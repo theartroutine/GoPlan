@@ -23,7 +23,7 @@ export interface TripMemory {
   source_photo_count: number;
   music: MemoryMusic;
   duration_seconds: number | null;
-  created_by: { id: string; display_name: string };
+  created_by: { id: string | null; display_name: string };
   can_manage: boolean;
   can_download: boolean;
   share: MemoryShare;

@@ -7,10 +7,11 @@ import { Button } from '@/shared/ui/Button';
 import { FormError } from '@/shared/ui/FormError';
 import { Screen } from '@/shared/ui/Screen';
 import { TextField } from '@/shared/ui/TextField';
-import { deleteMemory, renameMemory } from '../api';
+import { deleteMemory, renameMemory, setMemoryShare } from '../api';
 import { MemoryDownload } from '../components/MemoryDownload';
 import { MemoryArtwork, MemoryAttribution, MemoryMetadata, MemoryStatus } from '../components/MemoryPresentation';
 import { MemoryPlayer } from '../components/MemoryPlayer';
+import { MemoryShareControls } from '../components/MemoryShareControls';
 import { MEMORY_TITLE_MAX_LENGTH } from '../createMemoryInput';
 import { useMemoryDetail } from '../hooks/useMemoryDetail';
 
@@ -72,6 +73,15 @@ function MemoryDetail({ tripId, memoryId }: { tripId: string; memoryId: string }
             </>
           ) : null}
           {memory.can_download ? <MemoryDownload tripId={tripId} memoryId={memoryId} disabled={detail.busy} /> : null}
+          <MemoryShareControls
+            key={memory.share.url ?? 'disabled'}
+            memory={memory}
+            busy={detail.busy}
+            onChange={(enabled) => void detail.mutate(async (signal) => {
+              const share = await setMemoryShare(tripId, memoryId, enabled, signal);
+              if (!signal.aborted) detail.setMemory((current) => current ? { ...current, share } : current);
+            })}
+          />
           {detail.actionError ? <Text accessibilityLiveRegion="polite" style={styles.error}>{detail.actionError.message}</Text> : null}
           {memory.can_manage && (
             <View style={styles.management}>
