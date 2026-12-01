@@ -1,6 +1,6 @@
 import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSourceObject } from 'expo-video';
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, AppState, Modal, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { isPrivateMediaSessionOpen, subscribeToPrivateMediaGeneration } from '@/shared/media/privateMediaLifecycle';
 import { isProtectedAssetError } from '@/shared/media/protectedAssetTypes';
@@ -18,10 +18,16 @@ export function MemoryPlayer({ memory, onClose }: { memory: TripMemory; onClose:
   const [requested, setRequested] = useState(true);
   const [source, setSource] = useState<VideoSourceObject | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [resumeAt, setResumeAt] = useState(0);
+  const activeRequest = useRef<AbortController | null>(null);
+  const recoveryAttempted = useRef(false);
   const mediaOpen = useSyncExternalStore(subscribeToPrivateMediaGeneration, isPrivateMediaSessionOpen);
 
   useVisibleEffect(useCallback(() => {
     const controller = new AbortController();
+    activeRequest.current = controller;
+    recoveryAttempted.current = false;
+    setResumeAt(0);
     setError(null);
     void preparePlayback(tripId, id, controller.signal).then(
       (value) => {
@@ -35,6 +41,7 @@ export function MemoryPlayer({ memory, onClose }: { memory: TripMemory; onClose:
     );
     return () => {
       controller.abort();
+      activeRequest.current = null;
       setSource(null);
     };
   }, [id, tripId]), requested && mediaOpen);
@@ -45,6 +52,34 @@ export function MemoryPlayer({ memory, onClose }: { memory: TripMemory; onClose:
     });
     return () => subscription.remove();
   }, []);
+
+  const handleNativeFailure = async (failedSource: VideoSourceObject, position: number) => {
+    const controller = activeRequest.current;
+    if (!controller || controller.signal.aborted) return;
+    setSource(null);
+
+    let message = 'The video could not be played. Check your connection and try again.';
+    if (!recoveryAttempted.current) {
+      recoveryAttempted.current = true;
+      try {
+        const renewed = await preparePlayback(tripId, id, controller.signal);
+        if (controller.signal.aborted) return;
+        // An expired access token can fail a later AVPlayer range request. A
+        // fresh source retries that request with the rotated credential.
+        if (renewed.headers?.Authorization !== failedSource.headers?.Authorization) {
+          setResumeAt(position);
+          setSource(renewed);
+          return;
+        }
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        if (isProtectedAssetError(failure)) message = failure.message;
+      }
+    }
+
+    setError(message);
+    setRequested(false);
+  };
 
   const playerWidth = width - spacing.lg * 2;
 
@@ -58,11 +93,8 @@ export function MemoryPlayer({ memory, onClose }: { memory: TripMemory; onClose:
               source={source}
               memory={memory}
               width={playerWidth}
-              onFailure={() => {
-                setSource(null);
-                setRequested(false);
-                setError('The video could not be played. Check your connection and try again.');
-              }}
+              resumeAt={resumeAt}
+              onFailure={(position) => void handleNativeFailure(source, position)}
             />
           ) : (
             <>
@@ -81,23 +113,34 @@ export function MemoryPlayer({ memory, onClose }: { memory: TripMemory; onClose:
   );
 }
 
-function NativeMemoryVideo({ source, memory, width, onFailure }: {
+function NativeMemoryVideo({ source, memory, width, resumeAt, onFailure }: {
   source: VideoSourceObject;
   memory: TripMemory;
   width: number;
-  onFailure: () => void;
+  resumeAt: number;
+  onFailure: (position: number) => void;
 }) {
   const player = useVideoPlayer(source, (instance) => {
     instance.staysActiveInBackground = false;
     instance.allowsExternalPlayback = false;
-    instance.play();
+    if (!resumeAt) instance.play();
   });
   const { status } = useEvent(player, 'statusChange', { status: player.status });
   const [firstFrame, setFirstFrame] = useState(false);
+  const recoverySeeked = useRef(false);
+  const reportedError = useRef(false);
 
   useEffect(() => {
-    if (status === 'error') onFailure();
-  }, [onFailure, status]);
+    if (status === 'readyToPlay' && resumeAt > 0 && !recoverySeeked.current) {
+      recoverySeeked.current = true;
+      player.seekBy(resumeAt - player.currentTime);
+      player.play();
+    }
+    if (status === 'error' && !reportedError.current) {
+      reportedError.current = true;
+      onFailure(player.currentTime);
+    }
+  }, [onFailure, player, resumeAt, status]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
@@ -119,7 +162,7 @@ function NativeMemoryVideo({ source, memory, width, onFailure }: {
       <VideoView
         player={player}
         nativeControls
-        fullscreenOptions={{ enable: false }}
+        fullscreenOptions={{ enable: true }}
         contentFit="contain"
         style={StyleSheet.absoluteFill}
         onFirstFrameRender={() => setFirstFrame(true)}

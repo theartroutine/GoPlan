@@ -27,11 +27,12 @@ function MemoryList({ tripId }: { tripId: string }) {
   const onStatusUpdates = useCallback((updates: TripMemory[]) => {
     setMemories((current) => mergeMemoryStatuses(current, updates));
   }, [setMemories]);
-  const { pollError, pollExpired, resetPolling } = useRenderPolling(tripId, feed.memories, onStatusUpdates, !creating);
+  const { pollError, pollExpired, resetPolling } = useRenderPolling(tripId, feed.memories, onStatusUpdates, !creating, feed.revokeAccess);
   const refresh = () => {
     resetPolling();
     feed.refresh();
   };
+  const feedError = feed.error?.mode === 'more' ? null : feed.error;
   const closeCreate = () => {
     setCreatePressed(false);
     if (create === '1') router.setParams({ create: undefined });
@@ -60,9 +61,9 @@ function MemoryList({ tripId }: { tripId: string }) {
         onEndReachedThreshold={0.4}
         onEndReached={feed.error || !feed.hasMore ? undefined : feed.loadMore}
         ListHeaderComponent={
-          feed.error && feed.error.mode !== 'more' || pollError || pollExpired ? (
+          feedError || pollError || pollExpired ? (
             <View style={styles.section}>
-              {feed.error && feed.error.mode !== 'more' ? <FormError error={{ kind: 'message', message: feed.error.message }} /> : null}
+              {feedError ? <FormError error={{ kind: 'message', message: feedError.message }} /> : null}
               {pollError ? <Text style={styles.empty}>Could not update render progress. {pollError}</Text> : null}
               {pollExpired ? <Text style={styles.empty}>Automatic render updates paused. Refresh to check again.</Text> : null}
               <Button title="Refresh memories" onPress={refresh} variant="secondary" />

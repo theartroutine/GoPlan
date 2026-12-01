@@ -1,10 +1,14 @@
-import { normalizeApiError } from '@/shared/api/errors';
+import { normalizeApiError, type ApiError } from '@/shared/api/errors';
 import type { TripMemory } from './types';
 
 export const MEMORY_POLL_INTERVAL_MS = 6_000;
 export const MEMORY_POLL_LIMIT_MS = 15 * 60_000;
 const MAX_BACKOFF_MS = 60_000;
 const MAX_IDS_PER_REQUEST = 10;
+
+export function isTripAccessLost(error: ApiError): boolean {
+  return error.errorCode === 'TRIP_NOT_FOUND' || error.status === 401 || error.status === 403;
+}
 
 export function isUnfinishedMemory(memory: TripMemory): boolean {
   return memory.status === 'queued' || memory.status === 'rendering';
@@ -34,7 +38,7 @@ interface RenderPollOptions {
   getIds: () => string[];
   request: (ids: string[], signal: AbortSignal) => Promise<TripMemory[]>;
   onBatch: (memories: TripMemory[]) => void;
-  onError: (message: string | null) => void;
+  onError: (error: ApiError | null) => void;
 }
 
 export function createRenderPollLoop({ getIds, request, onBatch, onError }: RenderPollOptions) {
@@ -62,7 +66,8 @@ export function createRenderPollLoop({ getIds, request, onBatch, onError }: Rend
       if (controller.signal.aborted) return;
       const error = normalizeApiError(failure);
       delay = error.kind === 'throttled' ? MAX_BACKOFF_MS : Math.min(delay * 2, MAX_BACKOFF_MS);
-      onError(error.message);
+      onError(error);
+      if (isTripAccessLost(error)) return;
     } finally {
       inFlight = false;
     }

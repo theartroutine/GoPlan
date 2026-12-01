@@ -223,6 +223,22 @@ async function toProtectedAssetError(response: Response): Promise<ProtectedAsset
  * request and wait for it — including any refresh it triggers.
  */
 export function fetchProtectedResponse(options: ProtectedFetchOptions): Promise<Response> {
+  return runTrackedProtectedRequest(options, (response) => response);
+}
+
+/** Keeps the native request abortable until the consumer finishes reading. */
+export function consumeProtectedResponse<T>(
+  options: ProtectedFetchOptions,
+  consume: (response: Response, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  return runTrackedProtectedRequest(options, consume, new AbortController());
+}
+
+function runTrackedProtectedRequest<T>(
+  options: ProtectedFetchOptions,
+  consume: (response: Response, signal: AbortSignal) => T | Promise<T>,
+  bodyController?: AbortController,
+): Promise<T> {
   const { path, method = 'GET', body, headers, signal, transport = nativeProtectedTransport } = options;
 
   // Validate before the operation is registered: a malformed path is a
@@ -231,9 +247,9 @@ export function fetchProtectedResponse(options: ProtectedFetchOptions): Promise<
   assertNoCallerAuthorization(headers);
 
   return trackPrivateOperation(async (lifecycleSignal) => {
-    const linked = linkAbortSignals([signal, lifecycleSignal]);
+    const linked = linkAbortSignals([signal, lifecycleSignal, bodyController?.signal]);
     try {
-      return await runProtectedRequest({
+      const response = await runProtectedRequest({
         url: `${getApiBaseUrl()}${path}`,
         method,
         body,
@@ -241,7 +257,9 @@ export function fetchProtectedResponse(options: ProtectedFetchOptions): Promise<
         signal: linked.signal,
         transport,
       });
+      return await consume(response, linked.signal);
     } finally {
+      bodyController?.abort();
       linked.dispose();
     }
   });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { normalizeApiError, type ApiError } from '@/shared/api/errors';
+import { invalidateProtectedAssets } from '@/shared/media/protectedAssetStore';
 import { getMemory } from '../api';
 import { mergeMemoryStatuses } from '../renderPolling';
 import type { TripMemory } from '../types';
@@ -15,6 +16,13 @@ export function useMemoryDetail(tripId: string, memoryId: string, visible: boole
   const mutation = useRef<AbortController | null>(null);
   const mounted = useRef(false);
 
+  const revokeAccess = useCallback((failure: ApiError) => {
+    request.current?.abort();
+    setMemory(null);
+    setError(failure);
+    void invalidateProtectedAssets(`trip-memory:${tripId}:${memoryId}:`);
+  }, [memoryId, tripId]);
+
   const refresh = useCallback(async () => {
     if (mutation.current) return;
     request.current?.abort();
@@ -29,13 +37,13 @@ export function useMemoryDetail(tripId: string, memoryId: string, visible: boole
     } catch (failure) {
       if (!controller.signal.aborted) {
         const nextError = normalizeApiError(failure);
-        if ([401, 403, 404].includes(nextError.status ?? 0)) setMemory(null);
-        setError(nextError);
+        if ([401, 403, 404].includes(nextError.status ?? 0)) revokeAccess(nextError);
+        else setError(nextError);
       }
     } finally {
       if (request.current === controller) request.current = null;
     }
-  }, [memoryId, tripId]);
+  }, [memoryId, revokeAccess, tripId]);
 
   useVisibleEffect(useCallback(() => {
     void refresh();
@@ -55,7 +63,7 @@ export function useMemoryDetail(tripId: string, memoryId: string, visible: boole
       setMemory((current) => current ? mergeMemoryStatuses([current], updates)[0] : current);
     }
   }, []);
-  const polling = useRenderPolling(tripId, memory ? [memory] : [], onBatch, visible);
+  const polling = useRenderPolling(tripId, memory ? [memory] : [], onBatch, visible, revokeAccess);
 
   const mutate = async (operation: (signal: AbortSignal) => Promise<void>): Promise<void> => {
     if (!mounted.current || mutation.current) return;

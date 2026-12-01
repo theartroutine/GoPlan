@@ -1,11 +1,10 @@
 import * as MediaLibrary from 'expo-media-library';
 import { hasPhotoSaveCommitHeadroom, hasPhotoSaveWriteReserve } from '@/features/photos/photoSave';
 import { captureAuthTicket, isAuthTicketCurrent } from '@/shared/api/authSessionLifecycle';
-import { fetchProtectedResponse } from '@/shared/media/fetchProtectedAsset';
+import { consumeProtectedResponse } from '@/shared/media/fetchProtectedAsset';
 import {
   createSessionClosedError,
   linkAbortSignals,
-  trackPrivateRequest,
 } from '@/shared/media/privateMediaLifecycle';
 import {
   photoSaveTempCoordinator as store,
@@ -38,12 +37,9 @@ async function stageVideo(
   options: SaveMemoryOptions,
   ticket: PhotoSaveStoreTicket,
   staged: StagedVideo,
+  response: Response,
   signal: AbortSignal,
 ): Promise<{ uri: string; bytes: number }> {
-  const response = await fetchProtectedResponse({
-    path: memoryAssetPath(options.tripId, options.memoryId, 'download'),
-    signal,
-  });
   const body = response.body;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   const cancelReader = () => { void reader?.cancel().catch(() => undefined); };
@@ -85,7 +81,7 @@ async function stageVideo(
     await file.sink.close();
     return { uri: file.uri, bytes: received };
   } catch (error) {
-    await (reader ? reader.cancel() : body?.cancel())?.catch(() => undefined);
+    void (reader ? reader.cancel() : body?.cancel())?.catch(() => undefined);
     throw error;
   } finally {
     signal.removeEventListener('abort', cancelReader);
@@ -113,7 +109,10 @@ export async function saveMemoryVideo(options: SaveMemoryOptions): Promise<void>
       throw new ProtectedAssetError('forbidden', 'Allow GoPlan to add videos in Settings to save to Photos.');
     }
 
-    const { uri, bytes } = await trackPrivateRequest(linked.signal, (signal) => stageVideo(options, ticket, staged, signal));
+    const { uri, bytes } = await consumeProtectedResponse(
+      { path: memoryAssetPath(options.tripId, options.memoryId, 'download'), signal: linked.signal },
+      (response, signal) => stageVideo(options, ticket, staged, response, signal),
+    );
     const stat = await store.stat(uri);
     if (stat?.bytes !== bytes) throw invalidVideo();
     if (!hasPhotoSaveCommitHeadroom(store.availableBytes(), bytes)) {

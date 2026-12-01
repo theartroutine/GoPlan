@@ -3,17 +3,18 @@ import {
   __resetAuthSessionLifecycleForTests,
   activateAuthSession,
   beginAuthSessionOpening,
+  captureAuthTicket,
   publishAuthPair,
 } from '@/shared/api/authSessionLifecycle';
-import { fetchProtectedResponse } from '@/shared/media/fetchProtectedAsset';
+import { refreshTokens } from '@/shared/api/refresh';
 import { photoSaveTempCoordinator } from '@/shared/media/photoSaveTempStore';
 import { __resetPrivateMediaLifecycleForTests, startPrivateMediaSession } from '@/shared/media/privateMediaLifecycle';
-import { nativePhotoSaveFileStore } from '@/shared/media/protectedTransport';
-import { bytes, createFakeFileStore, createFakeResponse } from '@test/fakeProtectedTransport';
+import { nativePhotoSaveFileStore, nativeProtectedTransport } from '@/shared/media/protectedTransport';
+import { bytes, createFakeFileStore, createFakeResponse, jsonErrorResponse } from '@test/fakeProtectedTransport';
 import { preparePlayback } from '../playback';
 import { saveMemoryVideo } from '../saveMemoryVideo';
 
-jest.mock('@/shared/media/fetchProtectedAsset', () => ({ fetchProtectedResponse: jest.fn() }));
+jest.mock('@/shared/api/refresh', () => ({ refreshTokens: jest.fn() }));
 
 beforeEach(async () => {
   jest.clearAllMocks();
@@ -33,7 +34,7 @@ afterEach(() => {
 
 it('uses a range preflight and passes the latest token in the player header only', async () => {
   const probe = createFakeResponse({ status: 206, headers: { 'content-type': 'video/mp4' }, chunks: [bytes(1)] });
-  jest.mocked(fetchProtectedResponse).mockResolvedValueOnce(probe.response);
+  const fetch = jest.spyOn(nativeProtectedTransport, 'fetch').mockResolvedValueOnce(probe.response);
   const { signal } = new AbortController();
 
   expect(await preparePlayback('trip', 'memory', signal)).toEqual({
@@ -42,8 +43,31 @@ it('uses a range preflight and passes the latest token in the player header only
     contentType: 'progressive',
     useCaching: false,
   });
-  expect(fetchProtectedResponse).toHaveBeenCalledWith({ path: '/trips/trip/memories/memory/video', headers: { Range: 'bytes=0-0' }, signal });
-  expect(probe.cancelled()).toBe(true);
+  expect(fetch).toHaveBeenCalledWith(
+    'http://testserver:8000/api/trips/trip/memories/memory/video',
+    expect.objectContaining({ headers: { Range: 'bytes=0-0', Authorization: 'Bearer current-token' } }),
+  );
+  expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+});
+
+it('hands the player a fresh header when a request finds an expired credential', async () => {
+  const auth = captureAuthTicket();
+  if (!auth) throw new Error('Expected a signed-in fixture.');
+  const expired = jsonErrorResponse(401, { detail: 'Token expired.' });
+  const probe = createFakeResponse({ status: 206, headers: { 'content-type': 'video/mp4' }, chunks: [bytes(1)] });
+  const fetch = jest.spyOn(nativeProtectedTransport, 'fetch')
+    .mockResolvedValueOnce(expired.response)
+    .mockResolvedValueOnce(probe.response);
+  jest.mocked(refreshTokens).mockImplementationOnce(async () => {
+    publishAuthPair(auth, { access: 'renewed-token', refresh: 'renewed-refresh' });
+    return 'renewed-token';
+  });
+
+  const source = await preparePlayback('trip', 'memory', new AbortController().signal);
+  expect(fetch.mock.calls.map(([, init]) => init.headers.Authorization)).toEqual([
+    'Bearer current-token', 'Bearer renewed-token',
+  ]);
+  expect(source.headers?.Authorization).toBe('Bearer renewed-token');
 });
 
 function installStagingFileStore() {
@@ -60,7 +84,7 @@ it('streams a complete MP4 into a staged file, reports bytes and hands the file 
   const video = createFakeResponse({
     status: 200, headers: { 'content-type': 'video/mp4', 'content-length': '5' }, chunks: [bytes(2), bytes(3)],
   });
-  jest.mocked(fetchProtectedResponse).mockResolvedValueOnce(video.response);
+  jest.spyOn(nativeProtectedTransport, 'fetch').mockResolvedValueOnce(video.response);
   const onProgress = jest.fn();
 
   await saveMemoryVideo({ tripId: 'trip', memoryId: 'memory', signal: new AbortController().signal, onProgress, onSaving: jest.fn() });
@@ -75,8 +99,13 @@ it('cancels the stream and discards the partial MP4 before calling Photos', asyn
   const video = createFakeResponse({
     status: 200, headers: { 'content-type': 'video/mp4', 'content-length': '5' }, chunks: [bytes(2), bytes(3)],
   });
-  jest.mocked(fetchProtectedResponse).mockResolvedValueOnce(video.response);
-  const onProgress = jest.fn((received: number) => { if (received > 0) controller.abort(); });
+  const fetch = jest.spyOn(nativeProtectedTransport, 'fetch').mockResolvedValueOnce(video.response);
+  const onProgress = jest.fn((received: number) => {
+    if (received > 0) {
+      controller.abort();
+      expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+    }
+  });
 
   await expect(saveMemoryVideo({
     tripId: 'trip', memoryId: 'memory', signal: controller.signal, onProgress, onSaving: jest.fn(),

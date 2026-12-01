@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import type { ApiError } from '@/shared/api/errors';
 import { getMemoryStatuses } from '../api';
-import { createRenderPollLoop, isUnfinishedMemory, MEMORY_POLL_LIMIT_MS } from '../renderPolling';
+import { createRenderPollLoop, isTripAccessLost, isUnfinishedMemory, MEMORY_POLL_LIMIT_MS } from '../renderPolling';
 import type { TripMemory } from '../types';
 import { useVisibleEffect } from './useVisibleEffect';
 
@@ -9,6 +10,7 @@ export function useRenderPolling(
   memories: TripMemory[],
   onBatch: (updates: TripMemory[]) => void,
   visible = true,
+  onAccessLost?: (error: ApiError) => void,
 ) {
   const deadlines = useRef(new Map<string, number>());
   const poller = useRef<ReturnType<typeof createRenderPollLoop> | null>(null);
@@ -44,7 +46,14 @@ export function useRenderPolling(
       getIds,
       request: (ids, signal) => getMemoryStatuses(tripId, ids, signal),
       onBatch,
-      onError: setPollError,
+      onError: (error) => {
+        if (error && isTripAccessLost(error)) {
+          onAccessLost?.(error);
+          setPollError(null);
+        } else {
+          setPollError(error?.message ?? null);
+        }
+      },
     });
     poller.current = loop;
     loop.wake();
@@ -52,7 +61,7 @@ export function useRenderPolling(
       poller.current = null;
       loop.stop();
     };
-  }, [getIds, onBatch, tripId]), visible);
+  }, [getIds, onAccessLost, onBatch, tripId]), visible);
 
   return {
     pollError,
