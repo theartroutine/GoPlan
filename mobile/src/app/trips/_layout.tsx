@@ -165,6 +165,7 @@ export default function TripsLayout() {
         }}
       />
       <Stack.Screen name="[tripId]/memories/index" options={{ title: 'Memories' }} />
+      <Stack.Screen name="[tripId]/memories/[memoryId]" options={{ title: 'Memory Video' }} />
       <Stack.Screen
         name="[tripId]/edit"
         options={{
