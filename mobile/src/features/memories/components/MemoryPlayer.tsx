@@ -2,11 +2,11 @@ import { useEvent } from 'expo';
 import { useVideoPlayer, VideoView, type VideoSourceObject } from 'expo-video';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ActivityIndicator, AppState, Modal, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { isPrivateMediaSessionOpen, subscribeToPrivateMediaGeneration } from '@/shared/media/privateMediaLifecycle';
 import { isProtectedAssetError } from '@/shared/media/protectedAssetTypes';
 import { colors, spacing, typography } from '@/shared/theme/tokens';
 import { Button } from '@/shared/ui/Button';
-import { Screen } from '@/shared/ui/Screen';
 import { useVisibleEffect } from '../hooks/useVisibleEffect';
 import { preparePlayback } from '../playback';
 import type { TripMemory } from '../types';
@@ -81,34 +81,35 @@ export function MemoryPlayer({ memory, onClose }: { memory: TripMemory; onClose:
     setRequested(false);
   };
 
-  const playerWidth = width - spacing.lg * 2;
-
   return (
     <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
-      <Screen footer={<Button title="Done" variant="secondary" onPress={onClose} />}>
+      <SafeAreaView style={styles.screen}>
         <Text accessibilityRole="header" style={styles.title}>{memory.title}</Text>
         <View style={styles.stage}>
           {source && mediaOpen ? (
             <NativeMemoryVideo
               source={source}
               memory={memory}
-              width={playerWidth}
+              width={width}
               resumeAt={resumeAt}
               onFailure={(position) => void handleNativeFailure(source, position)}
             />
           ) : (
             <>
-              <MemoryArtwork memory={memory} width={playerWidth} height={playerWidth * 9 / 16} />
+              <MemoryArtwork memory={memory} width={width} height={width * 9 / 16} />
               {requested && mediaOpen ? <ActivityIndicator accessibilityLabel="Loading video" color={colors.primary} /> : null}
             </>
           )}
         </View>
-        <MemoryAttribution music={memory.music} />
-        {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
-        {!requested && !source ? (
-          <Button title={error ? 'Try playback again' : 'Play video'} disabled={!mediaOpen} onPress={() => setRequested(true)} />
-        ) : null}
-      </Screen>
+        <View style={styles.footer}>
+          <MemoryAttribution music={memory.music} />
+          {error ? <Text accessibilityLiveRegion="polite" style={styles.error}>{error}</Text> : null}
+          {!requested && !source ? (
+            <Button title={error ? 'Try playback again' : 'Play video'} disabled={!mediaOpen} onPress={() => setRequested(true)} />
+          ) : null}
+          <Button title="Done" variant="secondary" onPress={onClose} />
+        </View>
+      </SafeAreaView>
     </Modal>
   );
 }
@@ -158,17 +159,17 @@ function NativeMemoryVideo({ source, memory, width, resumeAt, onFailure }: {
   const height = width * 9 / 16;
 
   return (
-    <View style={{ width, height }}>
+    <View style={styles.video}>
       <VideoView
         player={player}
         nativeControls
-        fullscreenOptions={{ enable: true }}
+        fullscreenOptions={{ enable: false }}
         contentFit="contain"
         style={StyleSheet.absoluteFill}
         onFirstFrameRender={() => setFirstFrame(true)}
       />
       {!firstFrame ? (
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.poster]}>
           <MemoryArtwork memory={memory} width={width} height={height} />
           <ActivityIndicator accessibilityLabel="Loading video" color={colors.background} style={StyleSheet.absoluteFill} />
         </View>
@@ -178,7 +179,11 @@ function NativeMemoryVideo({ source, memory, width, resumeAt, onFailure }: {
 }
 
 const styles = StyleSheet.create({
-  title: { ...typography.heading, color: colors.text },
-  stage: { flex: 1, gap: spacing.md, justifyContent: 'center' },
+  screen: { flex: 1, backgroundColor: colors.background },
+  title: { ...typography.heading, color: colors.text, padding: spacing.md },
+  stage: { flex: 1, gap: spacing.md, justifyContent: 'center', backgroundColor: colors.viewerBackground },
+  video: { flex: 1 },
+  poster: { justifyContent: 'center' },
+  footer: { gap: spacing.sm, padding: spacing.md },
   error: { ...typography.body, color: colors.danger },
 });

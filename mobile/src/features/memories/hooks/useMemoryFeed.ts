@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { normalizeApiError, type ApiError } from '@/shared/api/errors';
 import { invalidateProtectedAssets } from '@/shared/media/protectedAssetStore';
 import { listMemories } from '../api';
+import { memoryPosterGroup } from '../posterCache';
 import { isTripAccessLost } from '../renderPolling';
 import type { TripMemory } from '../types';
 import { useVisibleEffect } from './useVisibleEffect';
@@ -24,7 +25,7 @@ export function useMemoryFeed(tripId: string, visible: boolean) {
     setMemories([]);
     setNextCursor(null);
     setError({ message: failure.message, mode: 'reconcile' });
-    void invalidateProtectedAssets(`trip-memory:${tripId}:`);
+    void invalidateProtectedAssets(memoryPosterGroup(tripId));
   }, [tripId]);
 
   const load = useCallback(async (mode: LoadMode, cursor: string | null = null) => {

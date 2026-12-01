@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { invalidateProtectedAssets } from '@/shared/media/protectedAssetStore';
+import { invalidateProtectedAsset } from '@/shared/media/protectedAssetStore';
 import { colors, spacing, typography } from '@/shared/theme/tokens';
 import { Button } from '@/shared/ui/Button';
 import { FormError } from '@/shared/ui/FormError';
@@ -14,6 +14,7 @@ import { MemoryPlayer } from '../components/MemoryPlayer';
 import { MemoryShareControls } from '../components/MemoryShareControls';
 import { MEMORY_TITLE_MAX_LENGTH } from '../createMemoryInput';
 import { useMemoryDetail } from '../hooks/useMemoryDetail';
+import { memoryPosterKey } from '../posterCache';
 
 export function MemoryDetailScreen() {
   const { tripId, memoryId } = useLocalSearchParams<{ tripId: string; memoryId: string }>();
@@ -41,7 +42,7 @@ function MemoryDetail({ tripId, memoryId }: { tripId: string; memoryId: string }
       { text: 'Delete video', style: 'destructive', onPress: () => void detail.mutate(async (signal) => {
         await deleteMemory(tripId, memoryId, signal);
         if (signal.aborted) return;
-        void invalidateProtectedAssets(`trip-memory:${tripId}:${memoryId}:`);
+        void invalidateProtectedAsset(memoryPosterKey(tripId, memoryId));
         router.dismissTo({ pathname: '/trips/[tripId]/memories', params: { tripId } });
       }) },
     ],

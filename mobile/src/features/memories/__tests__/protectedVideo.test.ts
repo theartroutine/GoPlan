@@ -7,10 +7,17 @@ import {
   publishAuthPair,
 } from '@/shared/api/authSessionLifecycle';
 import { refreshTokens } from '@/shared/api/refresh';
+import {
+  __resetProtectedAssetStoreForTests,
+  acquireProtectedAsset,
+  invalidateProtectedAsset,
+  invalidateProtectedAssets,
+} from '@/shared/media/protectedAssetStore';
 import { photoSaveTempCoordinator } from '@/shared/media/photoSaveTempStore';
 import { __resetPrivateMediaLifecycleForTests, startPrivateMediaSession } from '@/shared/media/privateMediaLifecycle';
 import { nativePhotoSaveFileStore, nativeProtectedTransport } from '@/shared/media/protectedTransport';
-import { bytes, createFakeFileStore, createFakeResponse, jsonErrorResponse } from '@test/fakeProtectedTransport';
+import { bytes, createFakeFileStore, createFakeResponse, createFakeTransport, imageResponse, jsonErrorResponse } from '@test/fakeProtectedTransport';
+import { memoryPosterGroup, memoryPosterKey } from '../posterCache';
 import { preparePlayback } from '../playback';
 import { saveMemoryVideo } from '../saveMemoryVideo';
 
@@ -113,4 +120,29 @@ it('cancels the stream and discards the partial MP4 before calling Photos', asyn
   expect(video.cancelled()).toBe(true);
   expect(MediaLibrary.Asset.create).not.toHaveBeenCalled();
   expect(store.contents().size).toBe(0);
+});
+
+
+it('invalidates a deleted memory poster by key and every poster from a revoked trip by group', async () => {
+  __resetProtectedAssetStoreForTests();
+  const transport = createFakeTransport(() => imageResponse([bytes(8)]).response);
+  const stage = (tripId: string, memoryId: string) => acquireProtectedAsset({
+    assetKey: memoryPosterKey(tripId, memoryId),
+    invalidationPrefix: memoryPosterGroup(tripId),
+    path: `/trips/${tripId}/memories/${memoryId}/poster`,
+    variant: { name: 'memory-poster', bucket: 'medium', maxBytes: 1024 },
+    transport,
+  });
+
+  const deleted = await stage('trip', 'deleted');
+  const remaining = await stage('trip', 'remaining');
+  const other = await stage('other-trip', 'memory');
+
+  await invalidateProtectedAsset(memoryPosterKey('trip', 'deleted'));
+  expect(await transport.files.exists(deleted.uri)).toBe(false);
+  expect(await transport.files.exists(remaining.uri)).toBe(true);
+
+  await invalidateProtectedAssets(memoryPosterGroup('trip'));
+  expect(await transport.files.exists(remaining.uri)).toBe(false);
+  expect(await transport.files.exists(other.uri)).toBe(true);
 });

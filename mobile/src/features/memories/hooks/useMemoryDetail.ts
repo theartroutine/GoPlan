@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { normalizeApiError, type ApiError } from '@/shared/api/errors';
-import { invalidateProtectedAssets } from '@/shared/media/protectedAssetStore';
+import { invalidateProtectedAsset, invalidateProtectedAssets } from '@/shared/media/protectedAssetStore';
 import { getMemory } from '../api';
-import { mergeMemoryStatuses } from '../renderPolling';
+import { memoryPosterGroup, memoryPosterKey } from '../posterCache';
+import { isTripAccessLost, mergeMemoryStatuses } from '../renderPolling';
 import type { TripMemory } from '../types';
 import { useRenderPolling } from './useRenderPolling';
 import { useVisibleEffect } from './useVisibleEffect';
@@ -20,7 +21,11 @@ export function useMemoryDetail(tripId: string, memoryId: string, visible: boole
     request.current?.abort();
     setMemory(null);
     setError(failure);
-    void invalidateProtectedAssets(`trip-memory:${tripId}:${memoryId}:`);
+    if (isTripAccessLost(failure)) {
+      void invalidateProtectedAssets(memoryPosterGroup(tripId));
+    } else {
+      void invalidateProtectedAsset(memoryPosterKey(tripId, memoryId));
+    }
   }, [memoryId, tripId]);
 
   const refresh = useCallback(async () => {

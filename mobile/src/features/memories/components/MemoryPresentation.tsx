@@ -3,6 +3,7 @@ import { ActivityIndicator, Linking, StyleSheet, Text, View } from 'react-native
 import { AuthenticatedImage } from '@/shared/media/AuthenticatedImage';
 import { colors, radii, spacing, typography } from '@/shared/theme/tokens';
 import { memoryAssetPath } from '../api';
+import { memoryPosterGroup, memoryPosterKey } from '../posterCache';
 import type { MemoryMusic, TripMemory } from '../types';
 
 const posterVariant = { name: 'memory-poster', bucket: 'medium', maxBytes: 8 * 1024 * 1024 } as const;
@@ -15,11 +16,10 @@ const statusLabels: Readonly<Record<string, string>> = {
 
 export function MemoryArtwork({ memory, width, height }: { memory: TripMemory; width: number; height: number }) {
   if (memory.status === 'ready') {
-    const prefix = `trip-memory:${memory.trip_id}:${memory.id}:`;
     return (
       <AuthenticatedImage
-        assetKey={`${prefix}poster`}
-        invalidationPrefix={prefix}
+        assetKey={memoryPosterKey(memory.trip_id, memory.id)}
+        invalidationPrefix={memoryPosterGroup(memory.trip_id)}
         path={memoryAssetPath(memory.trip_id, memory.id, 'poster')}
         variant={posterVariant}
         width={width}
