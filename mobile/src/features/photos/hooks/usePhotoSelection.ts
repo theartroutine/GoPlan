@@ -244,6 +244,19 @@ export function usePhotoSelection({
     return pendingAction !== null;
   }, []);
 
+  const finishUnavailableSelection = useCallback((removedCount: number): void => {
+    if (invalidatePendingAction()) {
+      startPromiseRef.current = null;
+    }
+    setSaveSnapshot(null);
+    setSelectionMode(false);
+    const subject = removedCount === 1 ? 'photo is' : 'photos are';
+    setFeedback({
+      kind: 'message',
+      message: `${removedCount} ${subject} no longer available.`,
+    });
+  }, [invalidatePendingAction]);
+
   const applySynchronousTombstone = useCallback(
     (photoId: string): void => {
       if (!scope.isCurrent(scopeTicket)) return;
@@ -255,6 +268,13 @@ export function usePhotoSelection({
       sessionRef.current?.markUnavailable(photoId);
       if (!selectedRef.current.has(photoId)) return;
 
+      const next = new Set(selectedRef.current);
+      next.delete(photoId);
+      replaceSelected(next);
+      if (next.size === 0 && !sessionRef.current) {
+        finishUnavailableSelection(1);
+        return;
+      }
       const pendingAction = pendingActionRef.current;
       if (pendingAction) {
         pendingAction.unavailableIds.add(photoId);
@@ -262,19 +282,9 @@ export function usePhotoSelection({
           current ? markSnapshotUnavailable(current, photoId) : current,
         );
       }
-
-      const next = new Set(selectedRef.current);
-      next.delete(photoId);
-      replaceSelected(next);
-      if (next.size === 0 && !sessionRef.current && !pendingAction) {
-        setSelectionMode(false);
-        setFeedback({
-          kind: 'message',
-          message: '1 photo is no longer available.',
-        });
-      }
     },
     [
+      finishUnavailableSelection,
       replaceSelected,
       scope,
       scopeTicket,
@@ -324,6 +334,11 @@ export function usePhotoSelection({
         pendingAction.unavailableIds.add(photoId);
       }
     }
+    replaceSelected(next);
+    if (next.size === 0 && !sessionRef.current) {
+      finishUnavailableSelection(removed.length);
+      return;
+    }
     if (pendingAction) {
       setSaveSnapshot((current) =>
         removed.reduce(
@@ -333,15 +348,7 @@ export function usePhotoSelection({
         ),
       );
     }
-    replaceSelected(next);
-    if (next.size === 0 && !sessionRef.current && !pendingAction) {
-      setSelectionMode(false);
-      setFeedback({
-        kind: 'message',
-        message: `${removed.length} ${removed.length === 1 ? 'photo is' : 'photos are'} no longer available.`,
-      });
-    }
-  }, [replaceSelected, tombstonedPhotoIds]);
+  }, [finishUnavailableSelection, replaceSelected, tombstonedPhotoIds]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state: AppStateStatus) => {
