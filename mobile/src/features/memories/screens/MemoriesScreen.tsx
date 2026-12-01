@@ -1,9 +1,11 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { colors, radii, spacing, typography } from '@/shared/theme/tokens';
 import { Button } from '@/shared/ui/Button';
 import { FormError } from '@/shared/ui/FormError';
 import { Screen } from '@/shared/ui/Screen';
+import { CreateMemoryForm } from '../components/CreateMemoryForm';
 import { MemoryArtwork, MemoryAttribution, MemoryMetadata, MemoryStatus } from '../components/MemoryPresentation';
 import { useMemoryFeed } from '../hooks/useMemoryFeed';
 
@@ -14,10 +16,30 @@ export function MemoriesScreen() {
 
 function MemoryList({ tripId }: { tripId: string }) {
   const router = useRouter();
-  const feed = useMemoryFeed(tripId, true);
+  const { create } = useLocalSearchParams<{ create?: string }>();
+  const [createPressed, setCreatePressed] = useState(false);
+  const creating = createPressed || create === '1';
+  const feed = useMemoryFeed(tripId, !creating);
+  const closeCreate = () => {
+    setCreatePressed(false);
+    if (create === '1') router.setParams({ create: undefined });
+  };
 
   return (
-    <Screen edges={['bottom', 'left', 'right']}>
+    <Screen
+      edges={['bottom', 'left', 'right']}
+      footer={<Button title="Create memory" onPress={() => setCreatePressed(true)} />}
+    >
+      {creating ? (
+        <CreateMemoryForm
+          tripId={tripId}
+          onClose={closeCreate}
+          onCreated={(memory) => {
+            feed.insert(memory);
+            closeCreate();
+          }}
+        />
+      ) : null}
       <FlatList
         data={feed.memories}
         keyExtractor={(memory) => memory.id}
