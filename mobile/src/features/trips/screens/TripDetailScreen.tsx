@@ -178,6 +178,10 @@ export function TripDetailScreen() {
     router.push(`/trips/${tripId}/photos`);
   }, [router, tripId]);
 
+  const openMemories = useCallback(() => {
+    router.push(`/trips/${tripId}/memories`);
+  }, [router, tripId]);
+
   if (status === 'loading') {
     return <LoadingScreen />;
   }
@@ -344,6 +348,7 @@ export function TripDetailScreen() {
               onPress={openPhotos}
               style={({ pressed }) => [
                 styles.planningRow,
+                styles.rowDivider,
                 pressed ? styles.planningRowPressed : null,
               ]}
             >
@@ -355,6 +360,21 @@ export function TripDetailScreen() {
                 <Text style={styles.planningDescription}>
                   Browse and share trip photos
                 </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Open Memories"
+              onPress={openMemories}
+              style={({ pressed }) => [styles.planningRow, pressed && styles.planningRowPressed]}
+            >
+              <View style={styles.infoIcon}>
+                <Ionicons name="film-outline" size={18} color={colors.primary} />
+              </View>
+              <View style={styles.planningCopy}>
+                <Text style={styles.infoText}>Memories</Text>
+                <Text style={styles.planningDescription}>Create and watch trip videos</Text>
               </View>
               <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
             </Pressable>

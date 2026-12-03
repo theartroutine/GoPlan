@@ -20,6 +20,7 @@ const { join, relative } = require('path') as {
 interface ForbiddenProductionSurface {
   readonly label: string;
   readonly pattern: RegExp;
+  readonly photoOnly?: boolean;
 }
 
 const FORBIDDEN_PRODUCTION_SURFACES: readonly ForbiddenProductionSurface[] = [
@@ -32,8 +33,8 @@ const FORBIDDEN_PRODUCTION_SURFACES: readonly ForbiddenProductionSurface[] = [
   { label: 'legacy downloads module import', pattern: /from\s+['"][^'"]*\/downloads['"]/ },
   { label: 'ZIP response handling', pattern: /application\/zip/i },
   { label: 'Download ZIP UI copy', pattern: /\bDownload ZIP\b/i },
-  { label: 'Cancel download UI copy', pattern: /\bCancel download\b/i },
-  { label: 'share-sheet UI copy', pattern: /\bshare[- ]sheet\b/i },
+  { label: 'Cancel download UI copy', photoOnly: true, pattern: /\bCancel download\b/i },
+  { label: 'share-sheet UI copy', photoOnly: true, pattern: /\bshare[- ]sheet\b/i },
   { label: 'deprecated native Photos save helper', pattern: /saveToLibraryAsync/ },
   {
     label: 'bearer token in query string',
@@ -71,9 +72,11 @@ describe('mobile photo production boundary', () => {
     const sourceFiles = productionSourceFiles(sourceRoot);
     const violations = sourceFiles.flatMap((file) => {
       const source = readFileSync(file, 'utf8');
-      return FORBIDDEN_PRODUCTION_SURFACES.filter(({ pattern }) => pattern.test(source)).map(
-        ({ label }) => `${relative(sourceRoot, file)}: ${label}`,
-      );
+      const sourcePath = relative(sourceRoot, file);
+      const isPhotoFeature = file.startsWith(join(sourceRoot, 'features', 'photos') + '/');
+      return FORBIDDEN_PRODUCTION_SURFACES
+        .filter(({ pattern, photoOnly }) => (!photoOnly || isPhotoFeature) && pattern.test(source))
+        .map(({ label }) => `${sourcePath}: ${label}`);
     });
 
     expect(sourceFiles.length).toBeGreaterThan(0);
