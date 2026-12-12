@@ -44,8 +44,15 @@ test("read earlier chat pages and return to the latest message", async ({ page }
     await expect(previous).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(history.locator('[role="group"]:focus')).toBeInViewport();
-    await composer.focus();
+    await history.getByRole("button", { name: "Select message" }).press("Enter");
+    await expect(history.getByRole("button", { pressed: true })).toBeFocused();
+    await previous.press("Enter");
+    const focused = history.locator("[data-message-select]:focus");
+    await expect(focused).toBeInViewport();
     await page.keyboard.press("Shift+Tab");
-    await expect(history.locator(":focus")).toBeInViewport();
+    await expect.poll(() => focused.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+    })).toBe(true);
   }
 });

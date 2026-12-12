@@ -227,7 +227,7 @@ function RoomMessages({
       }}
       onMouseMove={clearActiveMessageFromBlankSpace}
       onMouseLeave={clearActiveMessage}
-      className="flex flex-1 min-h-0 flex-col overflow-y-auto [overflow-anchor:none] px-3 py-3 sm:px-4"
+      className={`flex flex-1 min-h-0 flex-col overflow-y-auto [overflow-anchor:none] px-3 py-3 sm:px-4 ${isSelectionMode ? "scroll-pt-16" : ""}`}
     >
       {hasMoreOlder && (
         <div className="relative flex shrink-0 items-center justify-center py-1.5">
