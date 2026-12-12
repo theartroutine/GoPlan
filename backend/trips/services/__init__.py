@@ -58,6 +58,7 @@ from .invitations import (
     get_pending_invitations,
     send_trip_invitations,
 )
+from .invite_links import LinkChanged, LinkUnavailable, manage_invite_link, use_invite_link
 from .lifecycle import (
     cancel_trip,
     complete_trip,
@@ -95,6 +96,8 @@ __all__ = [
     "DEFAULT_REMINDER_MAX_BATCHES",
     "InvitationError",
     "InviteError",
+    "LinkChanged",
+    "LinkUnavailable",
     "NotFriendError",
     "NotTripCaptainError",
     "NotTripMemberError",
@@ -136,6 +139,7 @@ __all__ = [
     "get_trip_timeline",
     "get_user_trips",
     "leave_trip",
+    "manage_invite_link",
     "normalize_timeline_activity_input",
     "patch_custom_type",
     "patch_section",
@@ -154,4 +158,5 @@ __all__ = [
     "timeline_json_value",
     "update_timeline_activity_status",
     "update_trip",
+    "use_invite_link",
 ]

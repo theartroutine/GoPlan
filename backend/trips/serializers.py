@@ -893,3 +893,14 @@ def build_timeline_response(
             for s in sections
         ],
     }
+
+
+class ManageInviteLinkSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["replace", "revoke"])
+    version = serializers.UUIDField(allow_null=True)
+
+
+class UseInviteLinkSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["preview", "accept"])
+    credential = serializers.RegexField(r"\A[0-9a-f]{32}:[A-Za-z0-9_-]{43}\Z", max_length=76, trim_whitespace=False)
+    user_id = serializers.UUIDField()

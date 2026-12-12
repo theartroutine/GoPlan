@@ -18,6 +18,7 @@ from trips.views import (
     TimelineSectionListCreateAPIView,
     TripDetailUpdateAPIView,
     TripInvitationsAPIView,
+    TripInviteLinkAPIView,
     TripListCreateAPIView,
     TripTimelineAPIView,
 )
@@ -25,6 +26,7 @@ from trips.views import (
 app_name = "trips"
 
 urlpatterns = [
+    path("<uuid:trip_id>/invite-link", TripInviteLinkAPIView.as_view(), name="invite-link"),
     path("", TripListCreateAPIView.as_view(), name="list-create"),
     path("<uuid:trip_id>", TripDetailUpdateAPIView.as_view(), name="detail-update"),
     path("<uuid:trip_id>/invitations", TripInvitationsAPIView.as_view(), name="invitations"),

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack
+from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -73,8 +74,11 @@ def seed():
 
     sys.path.insert(0, str(BACKEND))
     django.setup()
+    from django.utils import timezone
     from friends.models import Friendship
-    from test_helpers import create_completed_user
+    from test_helpers import create_completed_user, create_verified_user
+    from trips.models import TripInviteLink
+    from trips.services import create_trip
 
     for index, device in enumerate(("desktop", "phone")):
         users = [
@@ -86,6 +90,17 @@ def seed():
         ]
         create_completed_user(
             f"artist-{device}@example.test", "artist", f"ART{index}00", display_name="Taylor Bay",
+        )
+        host = create_completed_user(f"host-{device}@example.test", "host", f"HST{index}00", display_name="Jo Lake")
+        create_completed_user(f"visitor-{device}@example.test", "visitor", f"VIS{index}00", display_name="Lee Park")
+        create_verified_user(f"new-{device}@example.test")
+        trip = create_trip(
+            captain=host, name="Island weekend", destination="Phu Quoc",
+            start_date=date.today(), end_date=date.today(),
+        )
+        TripInviteLink.objects.create(
+            trip=trip, issued_at=timezone.now() - timedelta(days=8),
+            expires_at=timezone.now() - timedelta(days=1),
         )
         low, high = sorted(users, key=lambda user: user.pk)
         Friendship.objects.create(user_low=low, user_high=high)
@@ -109,11 +124,13 @@ def run(stack, tmp):
 
     os.environ.clear()
     os.environ.update(base, DOCKER_HOST="unix:///var/run/docker.sock")
+    proxy_secret = secrets.token_hex(32)
     password = secrets.token_hex(24)
     db = container(stack, "postgres:16-alpine", 5432, "-e", "POSTGRES_DB=goplan_e2e",
                    "-e", f"POSTGRES_PASSWORD={password}")
     redis = "redis://" + HOST + ":" + container(stack, "redis:7-alpine", 6379)
     os.environ.update(
+        GOPLAN_INTERNAL_PROXY_SECRET=proxy_secret,
         DJANGO_SETTINGS_MODULE="e2e.settings", DJANGO_DEBUG="1",
         DJANGO_SECRET_KEY=secrets.token_hex(48), DJANGO_ALLOWED_HOSTS=HOST,
         DB_NAME="goplan_e2e", DB_HOST=HOST, DB_PORT=db, DB_USER="postgres", DB_PASSWORD=password,
@@ -141,7 +158,8 @@ def run(stack, tmp):
     worker = serve(stack, BACKEND, os.environ, sys.executable, "-m", "e2e.worker")
     api = serve(stack, BACKEND, os.environ, sys.executable, "-m", "daphne",
                 "-b", HOST, "-p", api_port, "configs.asgi:application")
-    app = serve(stack, frontend, browser, "node", "node_modules/next/dist/bin/next",
+    app = serve(stack, frontend, dict(browser, GOPLAN_INTERNAL_PROXY_SECRET=proxy_secret),
+                "node", "node_modules/next/dist/bin/next",
                 "start", "-H", HOST, "-p", web_port)
 
     def listening():
@@ -158,6 +176,7 @@ def run(stack, tmp):
     with subprocess.Popen(["node", "node_modules/@playwright/test/cli.js", "test"], cwd=frontend, env=browser,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as tests:
         for line in tests.stdout:
+            line = re.sub(r"[0-9a-f]{32}(?::|%3A)[A-Za-z0-9_-]{43}", "[redacted]", line)
             print(re.sub(r"(/share/memories/)[^\s'\"]+", r"\1[redacted]", line), end="", flush=True)
         return tests.wait()
 
