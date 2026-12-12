@@ -111,11 +111,6 @@ async function chat(page: Page, guest: Page) {
   await expect(text(guest, "Riverside walk")).toBeVisible();
 }
 
-async function complete(page: Page) {
-  await activate(button(page, "Complete trip"));
-  await activate(button(page, "Yes, complete"));
-}
-
 async function settle(page: Page, guest: Page) {
   await activate(link(page, "Overview"));
   await activate(button(page, "Start trip"));
@@ -150,8 +145,9 @@ async function settle(page: Page, guest: Page) {
   await activate(button(guest, "Close expense details"));
   await activate(button(page, "Close expense details"));
   await activate(link(page, "Overview"));
-  await complete(page);
+  await activate(button(page, "Complete trip"));
   await expect(page.getByRole("alertdialog")).toContainText("Finalize the settlement in Expenses");
+  await expect(button(page, "Yes, complete")).toHaveCount(0);
   await activate(link(page, "Go to Expenses"));
   await activate(button(page, "Finalize settlement"));
   await activate(button(page, "Finalize"));
@@ -167,8 +163,13 @@ async function settle(page: Page, guest: Page) {
   await expect(text(page, "Received")).toBeVisible();
   await expect(text(guest, "Received")).toBeVisible();
   await activate(link(page, "Overview"));
-  await complete(page);
+  await activate(button(page, "Complete trip"));
+  await expect(page.getByRole("alertdialog")).toContainText("No transfers outstanding");
+  await expect(link(page, "View expenses")).toBeVisible();
+  await activate(button(page, "Yes, complete"));
   await expect(text(page, "Completed")).toBeVisible();
+  await expect(text(page, "Trip summary")).toBeVisible();
+  await expect(link(page, "Expense report")).toBeVisible();
   await expect(button(page, "Complete trip")).toHaveCount(0);
   await activate(link(page, "Member"));
   await expect(text(page, "Sam Hill")).toBeVisible();

@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 from accounts.permissions import IsProfileCompleted
 from trips.models import MemberStatus, TripRole, TripStatus
 from trips.serializers import (
+    CompleteTripSerializer,
     CreateCustomTypeSerializer,
     CreateSpecialSectionSerializer,
     CreateTimelineActivitySerializer,
@@ -29,6 +30,7 @@ from trips.serializers import (
     UseInviteLinkSerializer,
     build_timeline_response,
     serialize_activity,
+    serialize_close_out,
     serialize_custom_type,
     serialize_section,
 )
@@ -69,6 +71,7 @@ from trips.services import (
     get_dashboard_action,
     get_invitable_friends,
     get_pending_invitations,
+    get_trip_close_out,
     get_trip_detail,
     get_trip_timeline,
     get_user_trips,
@@ -382,13 +385,31 @@ class StartTripAPIView(APIView):
         return Response({"status": trip.status}, status=status.HTTP_200_OK)
 
 
+class TripCloseOutAPIView(APIView):
+    permission_classes = TRIP_PERMISSIONS
+    throttle_scope = "trips_close_out"
+
+    def get(self, request, trip_id):
+        try:
+            review = get_trip_close_out(trip_id, request.user)
+        except TripNotFoundError:
+            return _trip_not_found_response()
+        except TripPermissionError as exc:
+            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_403_FORBIDDEN)
+        except StatusTransitionError as exc:
+            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
+        return Response(serialize_close_out(review), headers={"Cache-Control": "private, no-store"})
+
+
 class CompleteTripAPIView(APIView):
     permission_classes = TRIP_PERMISSIONS
     throttle_scope = "trips_complete"
 
     def post(self, request, trip_id):
+        serializer = CompleteTripSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         try:
-            trip = complete_trip(trip_id=trip_id, actor=request.user)
+            trip = complete_trip(trip_id=trip_id, actor=request.user, **serializer.validated_data)
         except TripNotFoundError as exc:
             return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
         except TripPermissionError as exc:

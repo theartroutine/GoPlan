@@ -579,10 +579,12 @@ describe("TimelineTab", () => {
 
     expect(await screen.findByText("Day 1")).not.toBeNull();
     expect(screen.queryByText("Breakfast")).toBeNull();
-    expect(navigationMock.replace).toHaveBeenCalledWith(
-      "/trips/trip-1/timeline?filter=mine",
-      { scroll: false },
-    );
+    await waitFor(() => {
+      expect(navigationMock.replace).toHaveBeenCalledWith(
+        "/trips/trip-1/timeline?filter=mine",
+        { scroll: false },
+      );
+    });
   });
 
   it("renders all day detail activities without Show N more", async () => {

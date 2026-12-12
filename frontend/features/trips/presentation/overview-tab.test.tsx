@@ -50,6 +50,7 @@ vi.mock("./trip-tab-data", () => ({
   useExpensesData: () => ({
     data: {
       ...tripContextValue.data.trip,
+      expenses: [],
       summary: { total_amount: "0" },
       permissions: { can_manage_expenses: true },
     },

@@ -23,6 +23,7 @@ from .activity_status import (
     update_timeline_activity_status,
 )
 from .captaincy import CaptaincyChangedError, transfer_captaincy
+from .close_out import get_trip_close_out
 from .custom_types import create_custom_type, delete_custom_type, patch_custom_type
 from .dashboard import get_dashboard_action
 from .errors import (
@@ -139,6 +140,7 @@ __all__ = [
     "get_dashboard_action",
     "get_invitable_friends",
     "get_pending_invitations",
+    "get_trip_close_out",
     "get_trip_detail",
     "get_trip_timeline",
     "get_user_trips",
