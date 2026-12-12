@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 
+from ai.agent.coverage import timeline_coverage
 from ai.models import AIActionDraft, AIActionDraftStatus
 from chat.models import ChatMessage
 from expenses.serializers import serialize_dashboard_response
@@ -131,13 +132,13 @@ def _now_in_trip_tz(trip) -> str:
     return datetime.now(tz=tz).isoformat()
 
 
-def _recent_chat_payload(*, trip, actor, limit: int) -> list[dict]:
-    messages = (
+def _recent_chat_payload(*, trip, actor, limit: int) -> tuple[list[dict], bool]:
+    messages = list(
         ChatMessage.objects
         .filter(trip=trip)
         .exclude(hidden_for_users__user=actor)
         .select_related("sender")
-        .order_by("-created_at", "-id")[:limit]
+        .order_by("-created_at", "-id")[:limit + 1]
     )
     return [
         {
@@ -149,8 +150,8 @@ def _recent_chat_payload(*, trip, actor, limit: int) -> list[dict]:
             ),
             "created_at": message.created_at.isoformat(),
         }
-        for message in reversed(list(messages))
-    ]
+        for message in reversed(messages[:limit])
+    ], len(messages) > limit
 
 
 def build_agent_context_bundle(*, trip, actor) -> AgentContextBundle:
@@ -173,6 +174,9 @@ def build_agent_context_bundle(*, trip, actor) -> AgentContextBundle:
         is_terminal=trip.status in {TripStatus.COMPLETED, TripStatus.CANCELLED},
         viewer_user_id=actor.id,
     )
+    section_totals = {
+        section["id"]: len(section["activities"]) for section in timeline["sections"]
+    }
     timeline = _limit_timeline_activities(timeline)
     dashboard = build_expense_dashboard(trip_id=trip.id, actor=actor)
     limited_expense_rows = dashboard["expenses"][
@@ -183,8 +187,20 @@ def build_agent_context_bundle(*, trip, actor) -> AgentContextBundle:
     expenses["expenses"] = expenses["expenses"][
         :settings.GOPLAN_AI_CONTEXT_EXPENSE_LIMIT
     ]
+    recent_chat, has_older = _recent_chat_payload(
+        trip=trip, actor=actor, limit=settings.GOPLAN_AI_CONTEXT_RECENT_CHAT_LIMIT,
+    )
 
     context = {
+        "coverage": {
+            "timeline": timeline_coverage(timeline, section_totals),
+            "expenses": {
+                "included": len(expenses["expenses"]),
+                "total": len(dashboard["expenses"]),
+                "summary_scope": "trip",
+            },
+            "recent_chat": {"included": len(recent_chat), "has_older": has_older},
+        },
         "trip": {
             "id": str(trip.id),
             "name": trip.name,
@@ -205,11 +221,7 @@ def build_agent_context_bundle(*, trip, actor) -> AgentContextBundle:
         "sections": _sections_payload(trip_sections=sections),
         "active_drafts": _active_drafts_payload(trip=trip),
         "now": _now_in_trip_tz(trip),
-        "recent_chat": _recent_chat_payload(
-            trip=trip,
-            actor=actor,
-            limit=settings.GOPLAN_AI_CONTEXT_RECENT_CHAT_LIMIT,
-        ),
+        "recent_chat": recent_chat,
     }
     return AgentContextBundle(
         context=context,
