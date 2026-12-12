@@ -2,17 +2,21 @@ from __future__ import annotations
 
 import threading
 import time
+from decimal import Decimal
+from queue import Queue
 from unittest.mock import patch
 
-from django.db import IntegrityError, close_old_connections, connections, transaction
+from django.db import IntegrityError, close_old_connections, connection, connections, transaction
 from django.test import TransactionTestCase
 
+from expenses.services import create_expense, finalize_settlement, reopen_settlement, set_contribution
 from friends.models import Friendship
 from test_helpers import create_completed_user
 from trips.models import InvitationStatus, MemberStatus, Trip, TripInvitation, TripMember, TripRole, TripStatus
 from trips.services import (
     InviteError,
     InvitationError,
+    StatusTransitionError,
     TripTerminalError,
     accept_invitation,
     cancel_trip,
@@ -72,6 +76,58 @@ class TripServiceConcurrencyTests(TransactionTestCase):
         thread = threading.Thread(target=runner)
         thread.start()
         return thread, outcome
+
+    def _assert_completion_waits_for_expense_change(self, trip, captain, change):
+        worker_pid = Queue()
+
+        def complete():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                worker_pid.put(cursor.fetchone()[0])
+            return complete_trip(trip.id, captain)
+
+        with transaction.atomic():
+            change()
+            thread, outcome = self._run_in_thread(complete)
+            pid = worker_pid.get(timeout=5)
+            # Commit only once PostgreSQL confirms completion is waiting for us.
+            deadline = time.monotonic() + 5
+            with connection.cursor() as cursor:
+                while time.monotonic() < deadline:
+                    cursor.execute("SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", [pid])
+                    if cursor.fetchone()[0]:
+                        break
+                    time.sleep(0.01)
+                else:
+                    self.fail("Completion did not wait for the expense transaction.")
+
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertIsInstance(outcome.get("error"), StatusTransitionError)
+        self.assertEqual(outcome["error"].error_code, "SETTLEMENT_REQUIRED")
+        trip.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.ONGOING)
+
+    def test_completion_sees_concurrent_first_expense(self):
+        captain = create_completed_user("cap@example.com", "captain", "CAP001")
+        trip = _make_trip(captain, status=TripStatus.ONGOING)
+        self._assert_completion_waits_for_expense_change(
+            trip, captain,
+            lambda: create_expense(trip_id=trip.id, actor=captain, title="Hotel", total_amount=Decimal("200")),
+        )
+
+    def test_completion_sees_concurrent_reopen(self):
+        captain = create_completed_user("cap@example.com", "captain", "CAP001")
+        trip = _make_trip(captain, status=TripStatus.ONGOING)
+        expense = create_expense(trip_id=trip.id, actor=captain, title="Hotel", total_amount=Decimal("200"))
+        set_contribution(
+            trip_id=trip.id, expense_id=expense.id, actor=captain,
+            target_user_id=captain.id, amount=expense.total_amount,
+        )
+        finalize_settlement(trip_id=trip.id, actor=captain)
+        self._assert_completion_waits_for_expense_change(
+            trip, captain, lambda: reopen_settlement(trip_id=trip.id, actor=captain),
+        )
 
     def test_send_trip_invitations_waits_for_terminal_trip_transition(self):
         captain = create_completed_user("cap@example.com", "captain", "CAP001")

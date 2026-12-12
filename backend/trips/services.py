@@ -14,6 +14,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime, parse_time
 from rest_framework import serializers as drf_serializers
 
+from expenses.models import SettlementStatus
 from friends.models import Friendship
 from notifications.models import NotificationType
 from notifications.services import create_notification
@@ -100,6 +101,10 @@ class StatusTransitionError(TripServiceError):
 
 class TripTerminalError(StatusTransitionError):
     error_code = "TRIP_TERMINAL"
+
+
+class SettlementRequiredError(StatusTransitionError):
+    error_code = "SETTLEMENT_REQUIRED"
 
 
 class TripCurrencyLockedError(TripServiceError):
@@ -637,6 +642,10 @@ def complete_trip(trip_id, actor) -> Trip:
 
         if trip.status != TripStatus.ONGOING:
             raise StatusTransitionError("Trip must be in ONGOING status to complete.")
+
+        # Expense creation, finalization and reopening take the same trip lock.
+        if trip.expenses.exists() and not trip.settlements.filter(status=SettlementStatus.FINALIZED).exists():
+            raise SettlementRequiredError("Finalize the settlement before completing this trip.")
 
         trip.status = TripStatus.COMPLETED
         trip.save(update_fields=["status", "updated_at"])
