@@ -358,6 +358,7 @@ REST_FRAMEWORK = {
         'trip_photos_list': '120/hour',
         'trip_photos_upload': '30/hour',
         'trip_photos_detail': '120/hour',
+        'trip_photo_burst': '180/minute',  # Two full pages plus a revisit.
         'trip_photo_assets': '600/hour',
         'trip_photos_download': '300/hour',
         'trip_photos_bulk_download': '30/hour',
@@ -365,6 +366,7 @@ REST_FRAMEWORK = {
         'trip_memories_create': '30/hour',
         'trip_memories_detail': '120/hour',
         'trip_memories_status': '600/hour',
+        'trip_memory_burst': '60/minute',
         'trip_memory_assets': '600/hour',
         'trip_memory_share_link': '60/hour',
         'public_memory_detail': '600/hour',

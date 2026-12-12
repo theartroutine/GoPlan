@@ -185,9 +185,11 @@ export async function bffFetchTripMemoryAssetBlob(
     responseType: "blob";
     signal?: AbortSignal;
     timeout?: number;
+    suppressThrottleToast?: boolean;
   } = {
     responseType: "blob",
   };
+  if (variant === "poster") requestConfig.suppressThrottleToast = true;
   if (options.signal) requestConfig.signal = options.signal;
   if (options.timeoutMs) requestConfig.timeout = options.timeoutMs;
 

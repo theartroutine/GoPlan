@@ -54,6 +54,7 @@ function memory(overrides: Partial<TripMemoryVideo> = {}): TripMemoryVideo {
 
 describe("MemoriesTab", () => {
   beforeEach(() => {
+    vi.stubGlobal("IntersectionObserver", undefined);
     vi.resetAllMocks();
     let objectUrlIndex = 0;
     Object.defineProperty(URL, "createObjectURL", {
@@ -86,6 +87,7 @@ describe("MemoriesTab", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 

@@ -1,17 +1,15 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element -- Blob object URLs cannot be optimized by next/image. */
-
-import { ImageIcon, RefreshCcw } from "lucide-react";
+import { RefreshCcw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { TripPhoto } from "@/features/trips/domain/photo-types";
 import { getTripPhotoErrorMessage } from "@/features/trips/domain/photo-errors";
 import {
-  bffFetchTripPhotoAssetBlob,
   bffListTripPhotos,
 } from "@/features/trips/infrastructure/photos-api";
-import { useAssetBlobUrlMap } from "@/features/trips/presentation/use-asset-blob-url";
+import { PhotoThumbnail } from "@/features/trips/presentation/photo-thumbnail";
+import { useTripPreviews } from "@/features/trips/presentation/trip-previews";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
@@ -58,19 +56,7 @@ export function MemoryPhotoPicker({
     [selectedIds],
   );
 
-  const getPhotoId = useCallback((photo: TripPhoto) => photo.id, []);
-  const fetchThumbnailBlob = useCallback(
-    (photo: TripPhoto, signal: AbortSignal) =>
-      bffFetchTripPhotoAssetBlob(tripId, photo.id, "thumbnail", { signal }),
-    [tripId],
-  );
-  const { errors: thumbnailErrors, urls: thumbnailUrls } = useAssetBlobUrlMap({
-    fetchBlob: fetchThumbnailBlob,
-    getId: getPhotoId,
-    items: photos,
-    resetKey: tripId,
-  });
-
+  const previews = useTripPreviews();
   const loadPhotos = useCallback(async (
     options: {
       append?: boolean;
@@ -108,6 +94,7 @@ export function MemoryPhotoPicker({
       setNextCursor(page.nextCursor);
     } catch (err) {
       if (!options.signal?.aborted) {
+        previews?.checkAccess(err);
         setError(getTripPhotoErrorMessage(err, LOAD_ERROR));
         if (!options.append) setPhotos([]);
       }
@@ -120,7 +107,7 @@ export function MemoryPhotoPicker({
         }
       }
     }
-  }, [tripId]);
+  }, [previews, tripId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -179,8 +166,6 @@ export function MemoryPhotoPicker({
         {photos.map((photo) => {
           const checked = selectedIdSet.has(photo.id);
           const selectedOrder = selectedOrderById.get(photo.id);
-          const thumbnailUrl = thumbnailUrls[photo.id] ?? null;
-          const thumbnailFailed = thumbnailErrors.has(photo.id);
           const selectionDisabled = disabled || (!checked && selectedIds.length >= maxSelectable);
           return (
             <label
@@ -203,20 +188,12 @@ export function MemoryPhotoPicker({
                 className="sr-only"
               />
               <span className="relative block aspect-square overflow-hidden bg-muted">
-                {thumbnailUrl ? (
-                  <img
-                    alt={photoAlt(photo)}
-                    src={thumbnailUrl}
-                    width={photo.thumbnail_width}
-                    height={photo.thumbnail_height}
-                    className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-                    loading="lazy"
-                  />
-                ) : (
-                  <span className="flex h-full w-full items-center justify-center text-muted-foreground">
-                    {thumbnailFailed ? <ImageIcon className="size-6" /> : <Spinner />}
-                  </span>
-                )}
+                <PhotoThumbnail
+                  tripId={tripId}
+                  photo={photo}
+                  alt={photoAlt(photo)}
+                  className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                />
                 <span
                   className={cn(
                     "absolute inset-0 bg-black/0 transition-colors group-hover:bg-black/10",

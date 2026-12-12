@@ -139,6 +139,7 @@ export async function bffFetchTripPhotoAssetBlob(
     const res = await bff.get<Blob>(tripPhotoAssetPath(tripId, photoId, variant), {
       responseType: "blob",
       signal: options.signal,
+      suppressThrottleToast: variant === "thumbnail",
     });
     return res.data;
   } catch (error) {

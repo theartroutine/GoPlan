@@ -29,10 +29,8 @@ import { PhotoLightbox } from "@/features/trips/presentation/photo-lightbox";
 import { PhotoSelectionBar } from "@/features/trips/presentation/photo-selection-bar";
 import { calculateInitialPhotoPageSizeFromElement } from "@/features/trips/presentation/photo-page-size";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
-import {
-  useAssetBlobUrl,
-  useAssetBlobUrlMap,
-} from "@/features/trips/presentation/use-asset-blob-url";
+import { useAssetBlobUrl } from "@/features/trips/presentation/use-asset-blob-url";
+import { useTripPreviews } from "@/features/trips/presentation/trip-previews";
 import { UploadFab } from "@/features/trips/presentation/upload-fab";
 import { UploadReviewDialog } from "@/features/trips/presentation/upload-review-dialog";
 import {
@@ -55,6 +53,7 @@ const DOWNLOAD_ERROR = "Could not download photos.";
 
 export function PhotosTab() {
   const { tripId } = useTripContext();
+  const previews = useTripPreviews();
   const galleryRootRef = useRef<HTMLDivElement | null>(null);
   const emptyStateInputRef = useRef<HTMLInputElement | null>(null);
   const [photos, setPhotos] = useState<TripPhoto[]>([]);
@@ -97,6 +96,7 @@ export function PhotosTab() {
       setNextCursor(page.nextCursor);
     } catch (err) {
       if (!signal?.aborted) {
+        previews?.checkAccess(err);
         setError(getTripPhotoErrorMessage(err, LOAD_ERROR));
         setPhotos([]);
         setNextCursor(null);
@@ -104,20 +104,8 @@ export function PhotosTab() {
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [pageSize, tripId]);
+  }, [pageSize, previews, tripId]);
 
-  const getPhotoId = useCallback((photo: TripPhoto) => photo.id, []);
-  const fetchThumbnailBlob = useCallback(
-    (photo: TripPhoto, signal: AbortSignal) =>
-      bffFetchTripPhotoAssetBlob(tripId, photo.id, "thumbnail", { signal }),
-    [tripId],
-  );
-  const { errors: thumbnailErrors, urls: thumbnailUrls } = useAssetBlobUrlMap({
-    fetchBlob: fetchThumbnailBlob,
-    getId: getPhotoId,
-    items: photos,
-    resetKey: tripId,
-  });
   const mediumAssetKey = selectedPhotoId
     ? `${tripId}:${selectedPhotoId}:medium`
     : null;
@@ -165,6 +153,7 @@ export function PhotosTab() {
       setPhotos((current) => [...current, ...page.results]);
       setNextCursor(page.nextCursor);
     } catch (err) {
+      previews?.checkAccess(err);
       setError(getTripPhotoErrorMessage(err, LOAD_ERROR));
     } finally {
       setLoadingMore(false);
@@ -254,6 +243,7 @@ export function PhotosTab() {
 
     try {
       await bffDeleteTripPhoto(tripId, photo.id);
+      previews?.remove(`${tripId}:${photo.id}:thumbnail`);
       setPhotos((current) => current.filter((item) => item.id !== photo.id));
       if (selectedPhoto?.id === photo.id) setSelectedPhoto(null);
       setSelectedIds((current) => {
@@ -289,6 +279,7 @@ export function PhotosTab() {
       const { blob, filename } = await bffDownloadTripPhoto(tripId, photo.id);
       triggerBrowserDownload(blob, filename);
     } catch (err) {
+      previews?.checkAccess(err);
       setDownloadError(getTripPhotoErrorMessage(err, DOWNLOAD_ERROR));
     } finally {
       setDownloadingPhotoId((current) => (current === photo.id ? null : current));
@@ -338,6 +329,7 @@ export function PhotosTab() {
       setSelectionMode(false);
       setSelectedIds(new Set());
     } catch (err) {
+      previews?.checkAccess(err);
       setDownloadError(getTripPhotoErrorMessage(err, DOWNLOAD_ERROR));
     } finally {
       setDownloadingZip(false);
@@ -418,8 +410,7 @@ export function PhotosTab() {
       {!loading && photos.length > 0 ? (
         <PhotoGrid
           photos={photos}
-          thumbnailErrors={thumbnailErrors}
-          thumbnailUrls={thumbnailUrls}
+          tripId={tripId}
           selectionMode={selectionMode}
           selectedIds={selectedIds}
           onOpen={setSelectedPhoto}

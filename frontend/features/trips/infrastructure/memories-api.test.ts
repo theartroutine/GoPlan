@@ -169,6 +169,7 @@ describe("memories-api", () => {
       "/api/trips/trip%2F1/memories/memory%2F1/poster",
       {
         responseType: "blob",
+        suppressThrottleToast: true,
         signal,
       },
     );
