@@ -212,6 +212,26 @@ def serialize_dashboard_response(dashboard: dict[str, object], *, request_user) 
     }
 
 
+def serialize_report_response(report, *, request_user):
+    dashboard = serialize_dashboard_response(report, request_user=request_user)
+    return {
+        "currency_code": dashboard["currency_code"],
+        "summary": dashboard["summary"],
+        "expenses": dashboard["expenses"],
+        "settlement": dashboard["settlement"],
+        "people": [
+            {
+                **person,
+                **{
+                    field: format_decimal(person[field], report["currency_code"])
+                    for field in ("share_amount", "contributed_amount", "surplus_held", "net_amount")
+                },
+            }
+            for person in report["people"]
+        ],
+    }
+
+
 def serialize_expense_detail_response(detail: dict[str, object]) -> dict[str, object]:
     expense = detail["expense"]
     financials = detail["financials"]

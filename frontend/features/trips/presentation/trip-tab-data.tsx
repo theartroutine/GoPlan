@@ -4,9 +4,9 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 
 import { subscribeTripTabs } from "@/features/trips/application/trip-tab-sync";
 import { TripTabRead } from "@/features/trips/application/trip-tab-read";
-import type { ExpenseDashboardResponse } from "@/features/trips/domain/expenses-types";
+import type { ExpenseDashboardResponse, ExpenseReport } from "@/features/trips/domain/expenses-types";
 import type { TimelineResponse } from "@/features/trips/domain/types";
-import { getExpensesDashboard } from "@/features/trips/infrastructure/expenses-api";
+import { getExpenseReport, getExpensesDashboard } from "@/features/trips/infrastructure/expenses-api";
 import { bffGetTimeline } from "@/features/trips/infrastructure/trips-api";
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -19,6 +19,7 @@ import { useTripAccessLost, useTripListAccessCheck } from "./trip-previews";
 type Reads = {
   timeline: TripTabRead<TimelineResponse>;
   expenses: TripTabRead<ExpenseDashboardResponse>;
+  report: TripTabRead<ExpenseReport>;
 };
 const Context = createContext<Reads | null>(null);
 
@@ -43,6 +44,13 @@ export function TripTabDataProvider({ children }: { children: ReactNode }) {
           return "Could not load the expenses dashboard.";
         },
       ),
+      report: new TripTabRead(
+        (signal) => initialTab?.report.read(signal) ?? getExpenseReport(tripId, signal),
+        (error) => {
+          checkAccess(error);
+          return "Could not load the expense report.";
+        },
+      ),
     };
   });
 
@@ -51,15 +59,21 @@ export function TripTabDataProvider({ children }: { children: ReactNode }) {
     return subscribeTripTabs(tripId, (tab) => {
       initialTab?.[tab].clear();
       reads[tab].invalidate();
+      if (tab === "expenses") {
+        initialTab?.report.clear();
+        reads.report.invalidate();
+      }
     }, loseAccess, () => {
       reads.timeline.joined();
       reads.expenses.joined();
+      reads.report.joined();
     });
   }, [initialTab, loseAccess, reads, tripId]);
 
   useEffect(() => () => {
     reads.timeline.clear();
     reads.expenses.clear();
+    reads.report.clear();
   }, [reads]);
 
   return <Context.Provider value={reads}>{children}</Context.Provider>;
@@ -95,7 +109,7 @@ function useTabRead<T>(read: TripTabRead<T>) {
     },
   }), [read]);
 
-  const reload = useCallback(() => read.reload(setState), [read]);
+  const reload = useCallback(async () => { await read.reload(setState); }, [read]);
   return { ...state, reload, externalRevision };
 }
 
@@ -105,6 +119,12 @@ export function useTimelineData() {
 
 export function useExpensesData() {
   return useTabRead(useReads().expenses);
+}
+
+export function useExpenseReportData() {
+  const report = useReads().report;
+  const state = useTabRead(report);
+  return { ...state, refreshForDownload: () => report.reload() };
 }
 
 export function TripTabRefreshError({ error, loading, retry, discard }: {

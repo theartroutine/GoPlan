@@ -7,6 +7,7 @@ from expenses.views import (
     ExpenseContributionAPIView,
     ExpenseDetailAPIView,
     ExpenseListCreateAPIView,
+    ExpenseReportAPIView,
     SettlementFinalizeAPIView,
     SettlementReopenAPIView,
     SettlementTransferReceivedAPIView,
@@ -42,6 +43,7 @@ urlpatterns = [
         name="settlement-transfer-received",
     ),
     path("<uuid:trip_id>/expenses", ExpenseListCreateAPIView.as_view(), name="list-create"),
+    path("<uuid:trip_id>/expenses/report", ExpenseReportAPIView.as_view(), name="report"),
     path(
         "<uuid:trip_id>/expenses/<uuid:expense_id>",
         ExpenseDetailAPIView.as_view(),

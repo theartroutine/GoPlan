@@ -3,6 +3,7 @@ import type {
   CreateExpensePayload,
   ExpenseDashboardResponse,
   ExpenseDetailResponse,
+  ExpenseReport,
   ExpenseResponse,
   MyPaymentsPage,
   SetContributionPayload,
@@ -25,6 +26,11 @@ export async function getExpensesDashboard(
     options?.signal ? { signal: options.signal } : undefined,
   );
   return res.data;
+}
+
+export async function getExpenseReport(tripId: string, signal?: AbortSignal): Promise<ExpenseReport> {
+  const { data } = await bff.get<ExpenseReport>(`/api/trips/${tripId}/expenses/report`, { signal });
+  return data;
 }
 
 export async function createExpense(

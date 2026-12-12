@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from notifications.models import NotificationType
 from notifications.services import create_notification
+from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import (
     InvitationStatus, MemberStatus, TripInviteLink, TripMember, TripRole, TripStatus,
 )
@@ -95,6 +96,8 @@ def use_invite_link(actor, *, credential, action, user_id):
             status=InvitationStatus.ACCEPTED, responded_at=now,
         )
         TripMember.objects.create(trip=trip, user=actor, role=TripRole.MEMBER)
+        if latest:
+            invalidate_trip_tab(trip.id, "expenses")
         create_notification(
             recipient=trip.memberships.select_related("user").get(
                 role=TripRole.CAPTAIN, status=MemberStatus.ACTIVE,

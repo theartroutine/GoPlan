@@ -621,6 +621,10 @@ def _expense_financials(expense: Expense) -> dict[str, object]:
 
 def build_expense_dashboard(*, trip_id, actor) -> dict[str, object]:
     trip, membership = _get_member_trip(trip_id, actor)
+    return _expense_dashboard(trip, membership)
+
+
+def _expense_dashboard(trip, membership) -> dict[str, object]:
     expenses = (
         Expense.objects.filter(trip=trip)
         .select_related("collector", "created_by")
@@ -680,6 +684,36 @@ def build_expense_dashboard(*, trip_id, actor) -> dict[str, object]:
         "expenses": expense_rows,
         "member_balances": member_balances,
     }
+
+
+@transaction.atomic
+def build_expense_report(*, trip_id, actor):
+    # Serialize the report's separate reads with expense, transfer and roster writes.
+    trip, membership = _get_member_trip(trip_id, actor, for_update=True)
+    dashboard = _expense_dashboard(trip, membership)
+    active = set(trip.memberships.filter(status=MemberStatus.ACTIVE).values_list("user_id", flat=True))
+    people = {}
+    # Keep the saved name from the newest expense that includes this person, even after departure.
+    for row in dashboard["expenses"]:
+        for participant in row["expense"].participants.all():
+            uid = str(participant.user_id)
+            person = people.setdefault(uid, {
+                "user_id": uid,
+                "display_name": participant.display_name_snapshot,
+                "identify_tag": participant.identify_tag_snapshot,
+                "former": participant.user_id not in active,
+                "share_amount": Decimal("0"),
+            })
+            person["share_amount"] += participant.share_amount
+
+    for uid, person in people.items():
+        balance = dashboard["member_balances"][uid]
+        # Personal balance is contributions minus share, before deducting funds held.
+        person["contributed_amount"] = person["share_amount"] + balance["personal_balance"]
+        person["surplus_held"] = balance["surplus_held"]
+        person["net_amount"] = balance["balance"]
+    dashboard["people"] = sorted(people.values(), key=lambda p: (-p["share_amount"], p["user_id"]))
+    return dashboard
 
 
 def build_expense_detail(*, trip_id, expense_id, actor) -> dict[str, object]:

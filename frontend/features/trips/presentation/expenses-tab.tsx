@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ChartNoAxesColumn,
   CheckCircle2,
   Loader2,
   Plus,
@@ -10,6 +11,7 @@ import {
   Trash2,
   WalletCards,
 } from "lucide-react";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { RefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -440,6 +442,11 @@ export function ExpensesTab() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button asChild variant="outline" className="mr-auto min-h-11 sm:min-h-9">
+          <Link href={`/trips/${tripId}/expenses/report`} prefetch={false}>
+            <ChartNoAxesColumn aria-hidden="true" />Expense report
+          </Link>
+        </Button>
         {canCreateExpense ? (
           <>
             {canFinalizeSettlement && (

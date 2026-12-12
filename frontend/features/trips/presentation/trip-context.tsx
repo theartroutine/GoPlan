@@ -83,6 +83,7 @@ export function TripProvider({
   useEffect(() => {
     const readsExpenses = pathname === `/trips/${tripId}/expenses` || pathname === `/trips/${tripId}/overview`;
     const tab = pathname === `/trips/${tripId}/timeline` ? initialTab.timeline
+      : pathname === `/trips/${tripId}/expenses/report` ? initialTab.report
       : readsExpenses ? initialTab.expenses : null;
     if (!tab || !initialLoading.current) return;
     let disposed = false;

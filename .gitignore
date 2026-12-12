@@ -29,6 +29,7 @@ notes/
 
 # Reports
 report/
+!frontend/app/**/expenses/report/
 
 # Local Playwright CLI artifacts
 .playwright-cli/

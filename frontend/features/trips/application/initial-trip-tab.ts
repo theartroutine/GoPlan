@@ -1,4 +1,4 @@
-import { getExpensesDashboard } from "@/features/trips/infrastructure/expenses-api";
+import { getExpenseReport, getExpensesDashboard } from "@/features/trips/infrastructure/expenses-api";
 import { bffGetTimeline } from "@/features/trips/infrastructure/trips-api";
 
 // One handoff per authenticated trip layout. The tab may mount before or after
@@ -44,9 +44,11 @@ function initialGet<T>(fetch: (signal?: AbortSignal) => Promise<T>) {
 export function createInitialTripTab(tripId: string) {
   const timeline = initialGet((signal) => bffGetTimeline(tripId, signal));
   const expenses = initialGet((signal) => getExpensesDashboard(tripId, { signal }));
+  const report = initialGet((signal) => getExpenseReport(tripId, signal));
   function clear() {
     timeline.clear();
     expenses.clear();
+    report.clear();
   }
-  return { timeline, expenses, clear };
+  return { timeline, expenses, report, clear };
 }

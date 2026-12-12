@@ -8,6 +8,7 @@ from django.utils import timezone
 from friends.models import Friendship
 from notifications.models import NotificationType
 from notifications.services import create_notification
+from realtime.trip_tabs import invalidate_trip_tab
 from shared.utils.identity import canonical_pair
 from trips.models import (
     InvitationStatus,
@@ -183,6 +184,7 @@ def accept_invitation(invitation_id, actor) -> TripMember:
                 "You are already an active member of this trip."
             ) from exc
 
+        invalidate_trip_tab(trip.id, "expenses")
         create_notification(
             recipient=invitation.inviter,
             notification_type=NotificationType.TRIP_INVITATION_ACCEPTED,
