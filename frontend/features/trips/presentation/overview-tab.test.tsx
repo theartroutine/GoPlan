@@ -44,6 +44,10 @@ vi.mock("@/features/trips/presentation/trip-context", () => ({
   useTripContext: () => tripContextValue,
 }));
 
+vi.mock("./trip-tab-data", () => ({
+  useTimelineData: () => ({ data: null, loading: true }),
+}));
+
 import { OverviewTab } from "./overview-tab";
 
 describe("OverviewTab", () => {

@@ -55,13 +55,13 @@ export function OverviewBudgetCard({
             <Wallet className="size-5" />
           </div>
           <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-            Budget
+            Estimated budget
           </p>
         </div>
 
         {hasBudget ? (
           <div className="space-y-1">
-            <p className="text-2xl font-extrabold leading-tight tracking-tight text-foreground">
+            <p className="wrap-anywhere text-2xl font-extrabold leading-tight tracking-tight text-foreground">
               {total}{" "}
               <span className="text-sm font-semibold text-muted-foreground">
                 {currencyCode}
