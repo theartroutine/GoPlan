@@ -711,6 +711,29 @@ describe("ExpensesTab", () => {
     expect(screen.getByRole("button", { name: "I sent it" })).not.toBeNull();
   });
 
+  it("disables reopening while the dashboard refreshes after marking a transfer sent", async () => {
+    const settlement = buildTripSettlement();
+    const permissions = { can_manage_expenses: true };
+    const refresh = createDeferred<ReturnType<typeof buildExpenseDashboardResponse>>();
+    expensesApiMock.getExpensesDashboard
+      .mockResolvedValueOnce(buildExpenseDashboardResponse({ permissions, settlement }))
+      .mockReturnValueOnce(refresh.promise);
+    const sent = buildSettlementTransfer({ payer_marked_sent_at: "2026-05-01T12:30:00Z" });
+    expensesApiMock.markSettlementTransferSent.mockResolvedValueOnce(sent);
+
+    render(<ExpensesTab />);
+    fireEvent.click(await screen.findByRole("button", { name: "I sent it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    await waitFor(() => expect(expensesApiMock.getExpensesDashboard).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("button", { name: "Reopen settlement" })).toBeDisabled();
+    refresh.resolve(buildExpenseDashboardResponse({
+      permissions,
+      settlement: buildTripSettlement({ transfers: [sent] }),
+    }));
+    expect(await screen.findByText(/cannot be reopened/i)).not.toBeNull();
+  });
+
   it("refreshes a stale reopen dialog and lets the recipient confirm a sent payment", async () => {
     const permissions = { can_manage_expenses: true };
     const { payer, recipient } = buildSettlementTransfer();
@@ -719,14 +742,10 @@ describe("ExpensesTab", () => {
       permissions,
       settlement: buildTripSettlement({ transfers: [transfer] }),
     });
+    const refresh = createDeferred<typeof dashboard>();
     expensesApiMock.getExpensesDashboard
       .mockResolvedValueOnce(dashboard)
-      .mockResolvedValueOnce({
-        ...dashboard,
-        settlement: buildTripSettlement({
-          transfers: [{ ...transfer, payer_marked_sent_at: "2026-05-01T12:30:00Z" }],
-        }),
-      });
+      .mockReturnValueOnce(refresh.promise);
     expensesApiMock.reopenSettlement.mockRejectedValueOnce({
       response: { status: 409, data: { error_code: "SETTLEMENT_TRANSFER_ACTIVITY" } },
     });
@@ -734,6 +753,15 @@ describe("ExpensesTab", () => {
     render(<ExpensesTab />);
     fireEvent.click(await screen.findByRole("button", { name: "Reopen settlement" }));
     fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+
+    await waitFor(() => expect(expensesApiMock.getExpensesDashboard).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("button", { name: "Reopen settlement" })).toBeDisabled();
+    refresh.resolve({
+      ...dashboard,
+      settlement: buildTripSettlement({
+        transfers: [{ ...transfer, payer_marked_sent_at: "2026-05-01T12:30:00Z" }],
+      }),
+    });
 
     expect(await screen.findByRole("button", { name: "I received it" })).not.toBeNull();
     expect(screen.queryByRole("alertdialog")).toBeNull();

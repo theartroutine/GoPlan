@@ -457,7 +457,12 @@ export function ExpensesTab() {
                 : "Settlement finalized. Expenses are locked."}
             </span>
             {!transfersStarted && (
-              <Button type="button" variant="outline" onClick={() => setSettlementAction("reopen")}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={settlementActionPending || loading}
+                onClick={() => setSettlementAction("reopen")}
+              >
                 <RotateCcw className="size-4" />
                 Reopen settlement
               </Button>
