@@ -15,7 +15,6 @@ import type { RefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
-  ExpenseDashboardResponse,
   ExpenseDetailResponse,
   ExpenseListItem,
   ExpenseResponse,
@@ -31,7 +30,6 @@ import {
   deleteExpense,
   finalizeSettlement,
   getExpenseDetail,
-  getExpensesDashboard,
   reopenSettlement,
 } from "@/features/trips/infrastructure/expenses-api";
 import { ExpenseDetailDrawer } from "@/features/trips/presentation/expense-detail-drawer";
@@ -47,7 +45,9 @@ import {
   type ExpenseFilter,
 } from "@/features/trips/presentation/expenses-url-state";
 import { SettlementPanel } from "@/features/trips/presentation/settlement-panel";
+import { TripTabRefreshError, useExpensesData } from "@/features/trips/presentation/trip-tab-data";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
+import { useTripPreviews, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -66,17 +66,19 @@ type SettlementAction = "finalize" | "reopen";
 const EMPTY_EXPENSES: ExpenseListItem[] = [];
 
 export function ExpensesTab() {
-  const { tripId, data: tripData, initialTab } = useTripContext();
+  const { tripId, data: tripData } = useTripContext();
   const { user } = useAuth();
+  const previews = useTripPreviews();
+  const checkWriteAccess = useTripWriteAccessCheck();
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [dashboard, setDashboard] = useState<ExpenseDashboardResponse | null>(null);
+  const {
+    data: dashboard, loading, preview, error, reload: loadDashboard, externalRevision,
+  } = useExpensesData();
   const [selectedExpenseDetail, setSelectedExpenseDetail] =
     useState<ExpenseDetailResponse | null>(null);
-  const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
@@ -90,10 +92,9 @@ export function ExpensesTab() {
   const [settlementActionError, setSettlementActionError] = useState<string | null>(null);
   const [detailDrawerOpen, setDetailDrawerOpen] = useState(false);
   const [optimisticSearch, setOptimisticSearch] = useState<string | null>(null);
-  const activeRequestRef = useRef<AbortController | null>(null);
   const activeDetailRequestRef = useRef<AbortController | null>(null);
-  const requestIdRef = useRef(0);
   const detailRequestIdRef = useRef(0);
+  const mounted = useRef(false);
   const latestRequestedSearchRef = useRef<string | null>(null);
   const selectedExpenseIdRef = useRef<string | null>(null);
   const routeSearch = searchParams.toString();
@@ -108,13 +109,21 @@ export function ExpensesTab() {
       }),
     [dashboardExpenses, effectiveSearch, pathname],
   );
-  const selectedExpenseId = expenseUrlState.selectedExpenseId;
+  const selectedExpenseId = preview ? null : expenseUrlState.selectedExpenseId;
   selectedExpenseIdRef.current = selectedExpenseId;
   const selectedExpense = useMemo(
     () => findSelectedExpense(dashboardExpenses, selectedExpenseId),
     [dashboardExpenses, selectedExpenseId],
   );
   const filterCounts = useMemo(() => getFilterCounts(dashboardExpenses), [dashboardExpenses]);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      selectedExpenseIdRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (optimisticSearch === null) return;
@@ -126,6 +135,7 @@ export function ExpensesTab() {
 
   const replaceExpensesUrl = useCallback(
     (href: string) => {
+      if (!mounted.current) return;
       const nextSearch = href.split("?")[1] ?? "";
       latestRequestedSearchRef.current = nextSearch;
       router.replace(href, { scroll: false });
@@ -149,56 +159,11 @@ export function ExpensesTab() {
     [effectiveSearch, pathname, replaceExpensesUrl],
   );
 
-  const loadDashboard = useCallback(async () => {
-    activeRequestRef.current?.abort();
-
-    const controller = new AbortController();
-    const requestId = requestIdRef.current + 1;
-
-    activeRequestRef.current = controller;
-    requestIdRef.current = requestId;
-    setLoading(true);
-    setError(null);
-
-    try {
-      const result = await (initialTab?.expenses.read(controller.signal)
-        ?? getExpensesDashboard(tripId, { signal: controller.signal }));
-
-      if (!isActiveRequest(controller, requestId, activeRequestRef, requestIdRef)) return;
-
-      setDashboard(result);
-    } catch (err) {
-      if (!isActiveRequest(controller, requestId, activeRequestRef, requestIdRef)) return;
-
-      setError(getExpenseErrorMessage(err, "Could not load the expenses dashboard."));
-      setDashboard(null);
-      setSelectedExpenseDetail(null);
-    } finally {
-      if (isActiveRequest(controller, requestId, activeRequestRef, requestIdRef)) {
-        setLoading(false);
-        activeRequestRef.current = null;
-      }
-    }
-  }, [initialTab, tripId]);
-
   useEffect(() => {
-    void loadDashboard();
-
-    return () => {
-      activeRequestRef.current?.abort();
-      activeDetailRequestRef.current?.abort();
-      activeRequestRef.current = null;
-      activeDetailRequestRef.current = null;
-      requestIdRef.current += 1;
-      detailRequestIdRef.current += 1;
-    };
-  }, [loadDashboard]);
-
-  useEffect(() => {
-    if (!dashboard || loading || !expenseUrlState.replacementHref) return;
+    if (!dashboard || loading || error || !expenseUrlState.replacementHref) return;
 
     replaceExpensesUrl(expenseUrlState.replacementHref);
-  }, [dashboard, expenseUrlState.replacementHref, loading, replaceExpensesUrl]);
+  }, [dashboard, error, expenseUrlState.replacementHref, loading, replaceExpensesUrl]);
 
   const loadSelectedExpenseDetail = useCallback(
     async (expenseId: string) => {
@@ -225,6 +190,7 @@ export function ExpensesTab() {
           return;
         }
 
+        previews?.checkAccess(err);
         setSelectedExpenseDetail(null);
         setDetailError(getExpenseErrorMessage(err, "Could not load contribution details."));
       } finally {
@@ -234,7 +200,7 @@ export function ExpensesTab() {
         }
       }
     },
-    [tripId],
+    [previews, tripId],
   );
 
   useEffect(() => {
@@ -255,7 +221,7 @@ export function ExpensesTab() {
       activeDetailRequestRef.current = null;
       detailRequestIdRef.current += 1;
     };
-  }, [loadSelectedExpenseDetail, selectedExpenseId]);
+  }, [externalRevision, loadSelectedExpenseDetail, selectedExpenseId]);
 
   useEffect(() => {
     if (!selectedExpenseId) setDetailDrawerOpen(false);
@@ -265,7 +231,8 @@ export function ExpensesTab() {
 
   if (loading && !dashboard) return <ExpensesLoadingState />;
 
-  if (error) {
+  const hasDraft = createDialogOpen || editDialogOpen || detailDrawerOpen;
+  if (error && (!dashboard || !hasDraft)) {
     return (
       <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-5">
         <p className="text-sm font-semibold text-destructive">{error}</p>
@@ -277,6 +244,7 @@ export function ExpensesTab() {
           variant="outline"
           size="sm"
           className="mt-4"
+          disabled={loading}
           onClick={() => void loadDashboard()}
         >
           <RefreshCcw className="size-4" />
@@ -287,6 +255,27 @@ export function ExpensesTab() {
   }
 
   if (!dashboard) return null;
+
+  if (preview) {
+    return (
+      <section aria-label="Recent expenses" className="space-y-3">
+        <p role="status" className="text-sm text-muted-foreground">
+          Checking amounts and payments...
+        </p>
+        {expenseUrlState.visibleExpenses.length === 0 && (
+          <p className="text-sm">No matching expenses in the last update.</p>
+        )}
+        <ul className="divide-y rounded-lg border bg-card empty:hidden">
+          {expenseUrlState.visibleExpenses.map((expense) => (
+            <li key={expense.id} className="flex min-h-14 items-center justify-between gap-3 px-3 text-sm">
+              <span className="truncate font-semibold">{expense.title}</span>
+              <span className="truncate text-muted-foreground">{expense.collector.display_name}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  }
 
   const canManageExpenses = dashboard.permissions.can_manage_expenses;
   const dashboardCurrencyCode = dashboard.currency_code;
@@ -330,7 +319,7 @@ export function ExpensesTab() {
       } catch (err) {
         // The expense may already have been removed by another captain. Treat
         // 404 as an authoritative "already deleted" so the UI converges.
-        if (getExpenseErrorStatus(err) !== 404) throw err;
+        if (getExpenseErrorStatus(err) !== 404 || getExpenseErrorCode(err) === "TRIP_NOT_FOUND") throw err;
       }
       const nextExpenseId = getNearestExpenseIdAfterDelete(
         expenseUrlState.visibleExpenses,
@@ -347,6 +336,7 @@ export function ExpensesTab() {
       setDetailDrawerOpen(false);
       await loadDashboard();
     } catch (err) {
+      checkWriteAccess(err);
       setDetailError(getExpenseErrorMessage(err, "Could not delete the expense. Try again later."));
     } finally {
       setExpenseActionPending(false);
@@ -383,10 +373,10 @@ export function ExpensesTab() {
   }
 
   async function handleContributionChanged(changedExpenseId: string) {
-    if (selectedExpenseIdRef.current === changedExpenseId) {
-      await loadSelectedExpenseDetail(changedExpenseId);
-    }
-    await loadDashboard();
+    await Promise.all([
+      loadDashboard(),
+      selectedExpenseIdRef.current === changedExpenseId && loadSelectedExpenseDetail(changedExpenseId),
+    ]);
   }
 
   async function handleSettlementAction() {
@@ -408,6 +398,7 @@ export function ExpensesTab() {
         selectedExpenseId ? loadSelectedExpenseDetail(selectedExpenseId) : Promise.resolve(),
       ]);
     } catch (err) {
+      checkWriteAccess(err);
       if (settlementAction === "reopen" && getExpenseErrorCode(err) === "SETTLEMENT_TRANSFER_ACTIVITY") {
         setSettlementAction(null);
         await loadDashboard();
@@ -500,6 +491,18 @@ export function ExpensesTab() {
         </div>
       )}
 
+      {error && (
+        <TripTabRefreshError
+          error={error}
+          loading={loading}
+          retry={loadDashboard}
+          discard={() => {
+            setCreateDialogOpen(false);
+            setEditDialogOpen(false);
+            setDetailDrawerOpen(false);
+          }}
+        />
+      )}
       <ExpenseFormDialog
         tripId={tripId}
         currencyCode={dashboardCurrencyCode}

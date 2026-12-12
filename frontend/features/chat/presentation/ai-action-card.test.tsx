@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AIActionDraft } from "@/features/chat/domain/ai-action-drafts";
@@ -7,7 +7,13 @@ import {
   confirmAIActionDraft,
   patchAIActionDraft,
 } from "@/features/chat/infrastructure/ai-action-drafts-api";
+import { getExpensesDashboard } from "@/features/trips/infrastructure/expenses-api";
+import { buildExpenseDashboardResponse } from "@/features/trips/presentation/expenses-test-helpers";
+import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
+import { TripTabDataProvider, useExpensesData } from "@/features/trips/presentation/trip-tab-data";
 import { AIActionCard } from "@/features/chat/presentation/ai-action-card";
+
+vi.mock("@/features/trips/infrastructure/expenses-api", () => ({ getExpensesDashboard: vi.fn() }));
 
 vi.mock("@/features/chat/infrastructure/ai-action-drafts-api", () => ({
   cancelAIActionDraft: vi.fn(),
@@ -62,6 +68,11 @@ function makeDraft(overrides: Partial<AIActionDraft> = {}): AIActionDraft {
   };
 }
 
+function Dashboard() {
+  const { data } = useExpensesData();
+  return <span>{data?.expenses[0]?.title ?? (data ? "Empty" : "Pending")}</span>;
+}
+
 describe("AIActionCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -92,6 +103,46 @@ describe("AIActionCard", () => {
 
     expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  it("discards a pending dashboard read when chat executes an expense write", async () => {
+    const old = Promise.withResolvers<ReturnType<typeof buildExpenseDashboardResponse>>();
+    vi.mocked(getExpensesDashboard)
+      .mockResolvedValueOnce(buildExpenseDashboardResponse())
+      .mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce(buildExpenseDashboardResponse({ expenses: [] }));
+    vi.mocked(confirmAIActionDraft).mockResolvedValueOnce({ draft: makeDraft({ status: "EXECUTED" }) });
+
+    const { rerender } = render(<Dashboard />, { wrapper: TripTabDataProvider });
+    await screen.findByText("Dinner in Da Nang");
+    rerender(<div />);
+    rerender(<Dashboard />);
+    rerender(<AIActionCard tripId="trip-1" draft={makeDraft()} onDraftChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByRole("img", { name: "Done" });
+    rerender(<Dashboard />);
+    await act(async () => old.resolve(buildExpenseDashboardResponse()));
+    expect(screen.getByText("Empty")).toBeVisible();
+    expect(getExpensesDashboard).toHaveBeenCalledTimes(3);
+  });
+
+  it("blocks cached trip content when confirming a draft reports lost membership", async () => {
+    vi.mocked(getExpensesDashboard).mockResolvedValueOnce(buildExpenseDashboardResponse());
+    vi.mocked(confirmAIActionDraft).mockRejectedValueOnce({
+      response: { status: 404, data: { error_code: "TRIP_NOT_FOUND" } },
+    });
+    const { rerender } = render(<Dashboard />, {
+      wrapper: ({ children }) => (
+        <TripPreviewProvider><TripTabDataProvider>{children}</TripTabDataProvider></TripPreviewProvider>
+      ),
+    });
+    await screen.findByText("Dinner in Da Nang");
+    rerender(<AIActionCard tripId="trip-1" draft={makeDraft()} onDraftChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await screen.findByText(/Trip access lost/);
+    rerender(<Dashboard />);
+    expect(screen.queryByText("Dinner in Da Nang")).toBeNull();
+    expect(getExpensesDashboard).toHaveBeenCalledTimes(1);
   });
 
   it("calls confirm handler and reports changed draft", async () => {

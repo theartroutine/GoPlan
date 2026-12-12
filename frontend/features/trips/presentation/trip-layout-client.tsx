@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 
 import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 import { useAuth } from "@/features/auth/application/auth-context";
+import { TripTabDataProvider } from "@/features/trips/presentation/trip-tab-data";
 import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 import { Spinner } from "@/shared/ui/spinner";
 import { TripProvider, useTripContext } from "@/features/trips/presentation/trip-context";
@@ -58,7 +59,9 @@ function TripShell({ children }: { children: React.ReactNode }) {
 
   return (
     <TripPreviewProvider>
-      <TripContent>{children}</TripContent>
+      <TripTabDataProvider>
+        <TripContent>{children}</TripContent>
+      </TripTabDataProvider>
     </TripPreviewProvider>
   );
 }

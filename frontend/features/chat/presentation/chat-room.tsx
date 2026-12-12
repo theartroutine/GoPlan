@@ -1,5 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
+
+import { useTripAccessLost } from "@/features/trips/presentation/trip-previews";
 import { Spinner } from "@/shared/ui/spinner";
 
 import { useTripChat } from "@/features/chat/application/use-trip-chat";
@@ -74,6 +77,11 @@ export function ChatRoom({
 }: Props) {
   const { status: wsStatus } = useWebSocket();
   const chat = useTripChat(tripId, currentUser);
+  const loseAccess = useTripAccessLost();
+  useEffect(() => {
+    if (chat.status === "kicked" || chat.errorCode === "TRIP_NOT_FOUND") loseAccess?.();
+  }, [chat.status, chat.errorCode, loseAccess]);
+
   const isChatClosed = isTerminal || chat.sendLockReason !== null;
   const chatWarning =
     chat.sendLockReason === "subscription"

@@ -13,6 +13,7 @@ import {
   normalizeExpenseMoneyInput,
 } from "@/features/trips/domain/expenses-money";
 import { setExpenseContribution } from "@/features/trips/infrastructure/expenses-api";
+import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
@@ -33,6 +34,7 @@ export function ContributionEditor({
   mutationLocked,
   onChanged,
 }: ContributionEditorProps) {
+  const checkWriteAccess = useTripWriteAccessCheck();
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [draftAmount, setDraftAmount] = useState("");
   const [pendingUserId, setPendingUserId] = useState<string | null>(null);
@@ -65,6 +67,7 @@ export function ContributionEditor({
       setEditingUserId(null);
       await onChanged(detail.id);
     } catch (err) {
+      checkWriteAccess(err);
       setError(
         getExpenseErrorMessage(
           err,

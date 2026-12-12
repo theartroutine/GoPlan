@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as renderUI, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -94,6 +94,11 @@ vi.mock("@/features/auth/application/auth-context", () => ({
 }));
 
 import { ExpensesTab } from "@/features/trips/presentation/expenses-tab";
+import { TripTabDataProvider } from "@/features/trips/presentation/trip-tab-data";
+
+function render(ui: React.ReactElement) {
+  return renderUI(ui, { wrapper: TripTabDataProvider });
+}
 
 describe("ExpensesTab", () => {
   beforeEach(() => {

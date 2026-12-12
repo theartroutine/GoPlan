@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as renderUI, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -44,6 +44,11 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { TimelineTab } from "@/features/trips/presentation/timeline-tab";
+import { TripTabDataProvider } from "@/features/trips/presentation/trip-tab-data";
+
+function render(ui: React.ReactElement) {
+  return renderUI(ui, { wrapper: TripTabDataProvider });
+}
 
 describe("TimelineTab", () => {
   beforeEach(() => {
