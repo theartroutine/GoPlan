@@ -28,6 +28,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/shared/ui/alert-dialog";
+import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 
 type SettlementPanelProps = {
@@ -47,6 +48,7 @@ export function SettlementPanel({
   currencyCode,
   onChanged,
 }: SettlementPanelProps) {
+  const checkWriteAccess = useTripWriteAccessCheck();
   const [pendingTransferIds, setPendingTransferIds] = useState<Set<string>>(() => new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -69,6 +71,7 @@ export function SettlementPanel({
 
       await onChanged();
     } catch (err) {
+      checkWriteAccess(err);
       setErrors((current) => ({
         ...current,
         [transfer.id]: getExpenseErrorMessage(

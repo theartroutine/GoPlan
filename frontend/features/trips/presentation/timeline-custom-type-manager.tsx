@@ -8,6 +8,7 @@ import {
   bffDeleteTimelineCustomType,
   bffPatchTimelineCustomType,
 } from "@/features/trips/infrastructure/trips-api";
+import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import {
@@ -34,6 +35,7 @@ function extractErrorMessage(err: unknown, fallback: string): string {
 }
 
 export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, onChanged }: Props) {
+  const checkWriteAccess = useTripWriteAccessCheck();
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -55,6 +57,7 @@ export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, 
       updateNewName("");
       onChanged();
     } catch (err) {
+      checkWriteAccess(err);
       setError(extractErrorMessage(err, "Failed to create custom type."));
     } finally {
       setCreating(false);
@@ -67,6 +70,7 @@ export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, 
       await bffPatchTimelineCustomType(tripId, ct.id, { is_active: !ct.is_active });
       onChanged();
     } catch (err) {
+      checkWriteAccess(err);
       setError(extractErrorMessage(err, "Failed to update custom type."));
     }
   }
@@ -80,6 +84,7 @@ export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, 
       setDeleteTarget(null);
       onChanged();
     } catch (err) {
+      checkWriteAccess(err);
       setDeleteTarget(null);
       setError(extractErrorMessage(err, "Failed to delete custom type."));
     } finally {

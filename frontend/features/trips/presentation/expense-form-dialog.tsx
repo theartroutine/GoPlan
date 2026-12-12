@@ -17,6 +17,7 @@ import {
   createExpense,
   updateExpense,
 } from "@/features/trips/infrastructure/expenses-api";
+import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import {
   Dialog,
@@ -54,6 +55,7 @@ export function ExpenseFormDialog({
   onCreated,
   onUpdated,
 }: ExpenseFormDialogProps) {
+  const checkWriteAccess = useTripWriteAccessCheck();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [totalAmount, setTotalAmount] = useState("");
@@ -129,6 +131,7 @@ export function ExpenseFormDialog({
       resetForm();
       onOpenChange(false);
     } catch (err) {
+      checkWriteAccess(err);
       setError(
         getExpenseErrorMessage(
           err,

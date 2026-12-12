@@ -1,6 +1,5 @@
 "use client";
 
-import axios from "axios";
 import {
   ArrowLeft,
   ArrowRight,
@@ -13,7 +12,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { getTodayDateOnly } from "@/features/trips/domain/date-only";
@@ -21,7 +20,6 @@ import type {
   CreateActivityPayload,
   PatchActivityPayload,
   TimelineActivity,
-  TimelineResponse,
   TimelineSection,
 } from "@/features/trips/domain/types";
 import {
@@ -29,7 +27,6 @@ import {
   bffCreateTimelineSection,
   bffDeleteTimelineActivity,
   bffDeleteTimelineSection,
-  bffGetTimeline,
   bffPatchTimelineActivity,
   bffPatchTimelineSection,
   bffUpdateTimelineActivityStatus,
@@ -59,7 +56,9 @@ import {
   TIMELINE_NOW_FOCUS_QUERY_PARAM,
   TIMELINE_NOW_FOCUS_QUERY_VALUE,
 } from "@/features/trips/presentation/timeline-url-state";
+import { TripTabRefreshError, useTimelineData } from "@/features/trips/presentation/trip-tab-data";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
+import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { cn } from "@/shared/lib/utils";
 import {
   AlertDialog,
@@ -351,15 +350,14 @@ function IconButton({
 }
 
 export function TimelineTab() {
-  const { tripId, data: tripData, initialTab } = useTripContext();
+  const { tripId, data: tripData } = useTripContext();
+  const checkWriteAccess = useTripWriteAccessCheck();
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
   const searchParamString = searchParams.toString();
 
-  const [data, setData] = useState<TimelineResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { data, loading, preview, error, reload: refetch } = useTimelineData();
   const [submitting, setSubmitting] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -369,27 +367,6 @@ export function TimelineTab() {
   const [customTypesOpen, setCustomTypesOpen] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState<DeleteDialogState>({ kind: "closed" });
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await (initialTab?.timeline.read(signal) ?? bffGetTimeline(tripId, signal));
-      if (!signal?.aborted) setData(result);
-    } catch (err: unknown) {
-      if (signal?.aborted || axios.isCancel(err)) return;
-      setError("Failed to load timeline.");
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, [initialTab, tripId]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
-  }, [load]);
-
-  const refetch = useCallback(() => load(), [load]);
   const members = useMemo(() => tripData?.members ?? [], [tripData]);
   const sectionIds = useMemo(
     () => new Set(data?.sections.map((section) => section.id) ?? []),
@@ -426,19 +403,19 @@ export function TimelineTab() {
   );
 
   useEffect(() => {
-    if (!data || timelineUrlState.replacementHref === null) {
+    if (!data || loading || error || timelineUrlState.replacementHref === null) {
       return;
     }
     router.replace(timelineUrlState.replacementHref, { scroll: false });
-  }, [data, router, timelineUrlState.replacementHref]);
+  }, [data, error, loading, router, timelineUrlState.replacementHref]);
 
   useEffect(() => {
-    if (!data || !targetActivityId) {
+    if (!data || preview || !targetActivityId) {
       return;
     }
 
     scrollTimelineActivityIntoView(targetActivityId);
-  }, [data, targetActivityId, timelineUrlState.dayId]);
+  }, [data, preview, targetActivityId, timelineUrlState.dayId]);
 
   useEffect(() => {
     function handleTimelineActivityFocus(event: Event) {
@@ -461,7 +438,7 @@ export function TimelineTab() {
   );
 
   useEffect(() => {
-    if (!shouldFocusNowMarker || targetActivityId || !selectedSection) {
+    if (preview || !shouldFocusNowMarker || targetActivityId || !selectedSection) {
       lastNowMarkerFocusKeyRef.current = null;
       return;
     }
@@ -479,14 +456,22 @@ export function TimelineTab() {
     if (scrollTimelineNowMarkerIntoView()) {
       lastNowMarkerFocusKeyRef.current = focusKey;
     }
-  }, [now.date, searchParamString, selectedSection, shouldFocusNowMarker, targetActivityId]);
+  }, [now.date, preview, searchParamString, selectedSection, shouldFocusNowMarker, targetActivityId]);
 
   if (loading && !data) return <TimelineSkeleton />;
-  if (error) return <p className="text-sm text-destructive">{error}</p>;
+  const hasDraft = activityModal.kind !== "closed" || sectionModal.kind !== "closed" || customTypesOpen;
+  if (error && (!data || !hasDraft)) {
+    return (
+      <div className="space-y-3">
+        <p role="alert" className="text-sm text-destructive">{error}</p>
+        <Button variant="outline" disabled={loading} onClick={() => void refetch()}>Try again</Button>
+      </div>
+    );
+  }
   if (!data) return null;
 
   const timelineData = data;
-  const canEdit = timelineData.permissions.can_edit_timeline;
+  const canEdit = !preview && timelineData.permissions.can_edit_timeline;
   const canCreateSections = canEdit && timelineData.permissions.can_create_sections;
   const canManageCustomTypes = canEdit && timelineData.permissions.can_manage_custom_types;
   const unavailableSectionDates = timelineData.sections.map((section) => section.section_date);
@@ -534,6 +519,7 @@ export function TimelineTab() {
       toast.success("Day added");
       await refetch();
     } catch (err) {
+      checkWriteAccess(err);
       setActionError(extractError(err, "Failed to create day."));
     } finally {
       setSubmitting(false);
@@ -553,6 +539,7 @@ export function TimelineTab() {
       toast.success("Day updated");
       await refetch();
     } catch (err) {
+      checkWriteAccess(err);
       setActionError(extractError(err, "Failed to update day."));
     } finally {
       setSubmitting(false);
@@ -568,6 +555,7 @@ export function TimelineTab() {
       toast.success("Activity added");
       await refetch();
     } catch (err) {
+      checkWriteAccess(err);
       setActionError(extractError(err, "Failed to create activity."));
     } finally {
       setSubmitting(false);
@@ -583,6 +571,7 @@ export function TimelineTab() {
       toast.success("Activity updated");
       await refetch();
     } catch (err) {
+      checkWriteAccess(err);
       setActionError(extractError(err, "Failed to update activity."));
     } finally {
       setSubmitting(false);
@@ -605,6 +594,7 @@ export function TimelineTab() {
       setDeleteDialog({ kind: "closed" });
       await refetch();
     } catch (err) {
+      checkWriteAccess(err);
       setDeleteDialog({ kind: "closed" });
       setActionError(
         extractError(
@@ -626,6 +616,7 @@ export function TimelineTab() {
       toast.success("Activity status updated");
       await refetch();
     } catch (err) {
+      checkWriteAccess(err);
       setActionError(extractError(err, "Failed to update activity status."));
     }
   }
@@ -696,7 +687,7 @@ export function TimelineTab() {
                   actions={renderActivityActions(activity)}
                   isCurrent={activeIds.has(activity.id)}
                   isHighlighted={targetActivityId === activity.id}
-                  onStatusChange={(nextStatus) => void handleUpdateActivityStatus(activity, nextStatus)}
+                  onStatusChange={preview ? undefined : (nextStatus) => void handleUpdateActivityStatus(activity, nextStatus)}
                 />
               </li>
               {isNowMarkerAfter(activity, nowMarkerPlacement) ? (
@@ -1079,6 +1070,9 @@ export function TimelineTab() {
   return (
     <TooltipProvider delayDuration={0}>
       <div className="space-y-4">
+        {preview && (
+          <p role="status" className="text-sm text-muted-foreground">Checking for timeline updates...</p>
+        )}
         {!selectedSection && (canCreateSections || canManageCustomTypes) && (
           <div className="flex flex-wrap items-center gap-2">
             {canCreateSections && (
@@ -1111,6 +1105,18 @@ export function TimelineTab() {
           renderOverview()
         )}
 
+        {error && (
+          <TripTabRefreshError
+            error={error}
+            loading={loading}
+            retry={refetch}
+            discard={() => {
+              closeActivityModal();
+              closeSectionModal();
+              setCustomTypesOpen(false);
+            }}
+          />
+        )}
         <TimelineActivityModal
           open={activityModal.kind !== "closed"}
           mode={activityModal.kind === "edit" ? "edit" : "create"}

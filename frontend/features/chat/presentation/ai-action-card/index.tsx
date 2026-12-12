@@ -8,6 +8,8 @@ import {
   confirmAIActionDraft,
   patchAIActionDraft,
 } from "@/features/chat/infrastructure/ai-action-drafts-api";
+import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
+import { useInvalidateTripTab } from "@/features/trips/presentation/trip-tab-data";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 
 import { CardActions } from "./card-actions";
@@ -60,6 +62,8 @@ function errorMessage(error: unknown, fallback: string): string {
 export function AIActionCard(props: CardProps) {
   const { tripId, draft, onDraftChanged } = props;
   const trip = useTripContext();
+  const invalidateTab = useInvalidateTripTab();
+  const checkWriteAccess = useTripWriteAccessCheck();
   const tripTimezone = trip.data?.trip.timezone;
   const [localDraft, setLocalDraft] = useState(draft);
   const [pending, setPending] = useState<"confirm" | "cancel" | "patch" | null>(
@@ -72,6 +76,10 @@ export function AIActionCard(props: CardProps) {
   }, [draft]);
 
   function applyDraft(next: AIActionDraft) {
+    if (next.status === "EXECUTED") {
+      if (next.action_type.startsWith("timeline.")) void invalidateTab("timeline");
+      if (/^(expense|settlement)\./.test(next.action_type)) void invalidateTab("expenses");
+    }
     setLocalDraft(next);
     onDraftChanged(next);
   }
@@ -84,6 +92,7 @@ export function AIActionCard(props: CardProps) {
       const res = await confirmAIActionDraft(tripId, localDraft.id);
       applyDraft(res.draft);
     } catch (caught) {
+      checkWriteAccess(caught);
       const next = draftFromError(caught);
       if (next) applyDraft(next);
       setError(errorMessage(caught, "Could not confirm this draft."));
@@ -100,6 +109,7 @@ export function AIActionCard(props: CardProps) {
       const res = await cancelAIActionDraft(tripId, localDraft.id);
       applyDraft(res.draft);
     } catch (caught) {
+      checkWriteAccess(caught);
       const next = draftFromError(caught);
       if (next) applyDraft(next);
       setError(errorMessage(caught, "Could not cancel this draft."));
@@ -116,6 +126,7 @@ export function AIActionCard(props: CardProps) {
       const res = await patchAIActionDraft(tripId, localDraft.id, payload);
       applyDraft(res.draft);
     } catch (caught) {
+      checkWriteAccess(caught);
       const next = draftFromError(caught);
       if (next) applyDraft(next);
       const detail = errorMessage(caught, "");

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/shared/ui/button";
@@ -9,8 +9,24 @@ import { PreviewQueue } from "@/features/trips/application/preview-queue";
 
 const PreviewContext = createContext<PreviewQueue | null>(null);
 
+const AccessLostContext = createContext<(() => void) | null>(null);
+
+export function useTripAccessLost() {
+  return useContext(AccessLostContext);
+}
+
 export function useTripPreviews() {
   return useContext(PreviewContext);
+}
+
+// A denied write may only mean the viewer is no longer assigned or allowed to pay.
+export function useTripWriteAccessCheck() {
+  const previews = useTripPreviews();
+  return (error: unknown) => {
+    if (getApiErrorStatus(error) === 401 || getApiErrorCode(error) === "TRIP_NOT_FOUND") {
+      previews?.checkAccess(error);
+    }
+  };
 }
 
 // The authenticated layout owns this instance. A fresh list must authorize
@@ -36,6 +52,10 @@ export function TripPreviewProvider({ children }: { children: ReactNode }) {
     },
   ));
   useEffect(() => () => queue.clear(), [queue]);
+  const loseAccess = useCallback(() => {
+    queue.clear();
+    setAccessError("denied");
+  }, [queue]);
 
   if (accessError === "temporary") {
     return (
@@ -48,5 +68,9 @@ export function TripPreviewProvider({ children }: { children: ReactNode }) {
   if (accessError === "denied") {
     return <p role="alert" className="p-6 text-center">Trip access lost. Reload to try again.</p>;
   }
-  return <PreviewContext.Provider value={queue}>{children}</PreviewContext.Provider>;
+  return (
+    <AccessLostContext.Provider value={loseAccess}>
+      <PreviewContext.Provider value={queue}>{children}</PreviewContext.Provider>
+    </AccessLostContext.Provider>
+  );
 }
