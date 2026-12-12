@@ -1,0 +1,57 @@
+# Browser journeys
+
+Run on Linux with local Docker at `/var/run/docker.sock`, Python 3.12, FFmpeg, Node 22
+(see the repository's `.nvmrc`) and pnpm 11.9.0. From the repository root run
+
+```sh
+cd backend
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+cd ../frontend
+pnpm install --frozen-lockfile
+pnpm exec playwright install --with-deps --only-shell chromium
+pnpm test:e2e
+```
+
+The last command owns the stack. Run it again for a fresh database and new
+ports. No existing app, Compose project, dotenv file or provider key is needed.
+The runner builds a temporary copy of the web app with its installed dependencies,
+runs migrations on a new PostgreSQL 16 container and starts a dedicated Redis 7
+container for cache, realtime and Celery. All ports bind to loopback. Cleanup
+targets the two newly returned container IDs, child processes and private
+temporary directory, including media and Playwright failure context. Server logs,
+traces, screenshots and videos are excluded from CI output.
+
+## What passes through the browser
+
+Playwright runs both journeys in Chromium at 1280 × 800 and in a 375 × 812
+touch context. HTTP goes through the Next.js BFF. Realtime uses the app's
+WebSocket ticket flow to Django ASGI.
+
+- Two verified friends sign in separately. The captain creates a trip, invites
+  the other person, saves a 30-minute reminder and checks it after reload.
+  The guest accepts, sees member controls and receives messages before and
+  after a forced socket close. The captain confirms an AI suggestion and the
+  guest sees the new activity. An expense paid by one person must split evenly.
+  Completion must direct the captain to settlement first. Both sides confirm
+  the transfer before the captain completes the trip.
+- A separate user uploads five generated JPEGs and creates a video. An
+  anonymous visitor opens its public page and reads an MP4 byte range through
+  the BFF. Disabling the link must revoke that access.
+
+The fixtures seed completed accounts and friendships. Mail stays in memory.
+A single Celery worker replaces only the model completion with deterministic
+tool calls and runs the real video renderer at 320 × 180 and 10 fps.
+The suite covers reminder configuration. Coverage excludes
+scheduled delivery, onboarding, external AI or mail, full-resolution rendering,
+codec playback or browsers other than Chromium.
+
+## CI evidence
+
+On a pull request to main, open **Web and Django** and inspect **Browser
+journeys**. The final step must list four passing tests with one worker and
+no retries. Failures identify the project, test and failing assertion.
+The job has a 15-minute limit. The separate Web and Django jobs still run
+their own checks. Keep browser tests named `*.journey.ts` so Vitest and
+Playwright collect different files.

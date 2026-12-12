@@ -1,0 +1,169 @@
+"""Own a fresh, loopback-only stack for one Playwright invocation."""
+
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+from contextlib import ExitStack
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from PIL import Image
+
+BACKEND = Path(__file__).resolve().parents[1]
+FRONTEND = BACKEND.parent / "frontend"
+HOST = "127.0.0.1"
+
+
+def container(stack, image, port, *options):
+    # Only remove an immutable ID returned by this invocation. No named volumes.
+    cid = subprocess.check_output([
+        "docker", "run", "--rm", "-d", "-p", f"{HOST}::{port}", *options, image,
+    ], text=True).strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", cid):
+        raise RuntimeError("Expected a new container ID")
+    stack.callback(subprocess.run, ["docker", "rm", "-f", cid], check=True,
+                   stdout=subprocess.DEVNULL)
+    mapping = subprocess.check_output(["docker", "port", cid, str(port)], text=True)
+    address, published = mapping.strip().rsplit(":", 1)
+    if address != HOST or not published.isdecimal():
+        raise RuntimeError("Expected a private loopback port")
+    return published
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind((HOST, 0))
+        return str(sock.getsockname()[1])
+
+
+def wait_for(label, ready):
+    for _ in range(120):
+        if ready():
+            return
+        time.sleep(0.25)
+    raise RuntimeError(f"{label} did not become ready")
+
+
+def stop(process):
+    if process.poll() is None:
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+
+def serve(stack, cwd, env, *command):
+    # ASGI access logs may include WebSocket credentials or private share URLs.
+    process = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    stack.callback(stop, process)
+    return process
+
+
+def seed():
+    import django
+
+    sys.path.insert(0, str(BACKEND))
+    django.setup()
+    from friends.models import Friendship
+    from test_helpers import create_completed_user
+
+    for index, device in enumerate(("desktop", "phone")):
+        users = [
+            create_completed_user(
+                f"{role}-{device}@example.test", role, f"WEB{index}{i}0",
+                display_name=name,
+            )
+            for i, (role, name) in enumerate([("captain", "Alex Lake"), ("guest", "Sam Hill")])
+        ]
+        create_completed_user(
+            f"artist-{device}@example.test", "artist", f"ART{index}00", display_name="Taylor Bay",
+        )
+        low, high = sorted(users, key=lambda user: user.pk)
+        Friendship.objects.create(user_low=low, user_high=high)
+
+
+def run(stack, tmp):
+    web_port, api_port = free_port(), free_port()
+    while api_port == web_port:
+        api_port = free_port()
+    web = f"http://{HOST}:{web_port}"
+    # Never import a developer's dotenv files, build output or service settings.
+    base = {"HOME": os.environ["HOME"], "PATH": os.environ["PATH"], "TMPDIR": str(tmp)}
+    frontend = tmp / "frontend"
+    shutil.copytree(FRONTEND, frontend, symlinks=True, ignore=shutil.ignore_patterns(
+        ".env*", ".next", "*.tsbuildinfo", "test-results", "playwright-report",
+    ))
+    browser = dict(base, NEXT_PUBLIC_APP_BASE_URL=web, NEXT_TELEMETRY_DISABLED="1",
+                   NEXT_PUBLIC_API_BASE_URL=f"http://{HOST}:{api_port}",
+                   NEXT_PUBLIC_WS_URL=f"ws://{HOST}:{api_port}")
+    subprocess.run(["node", "node_modules/next/dist/bin/next", "build"], cwd=frontend, env=browser, check=True)
+
+    os.environ.clear()
+    os.environ.update(base, DOCKER_HOST="unix:///var/run/docker.sock")
+    password = secrets.token_hex(24)
+    db = container(stack, "postgres:16-alpine", 5432, "-e", "POSTGRES_DB=goplan_e2e",
+                   "-e", f"POSTGRES_PASSWORD={password}")
+    redis = "redis://" + HOST + ":" + container(stack, "redis:7-alpine", 6379)
+    os.environ.update(
+        DJANGO_SETTINGS_MODULE="e2e.settings", DJANGO_DEBUG="1",
+        DJANGO_SECRET_KEY=secrets.token_hex(48), DJANGO_ALLOWED_HOSTS=HOST,
+        DB_NAME="goplan_e2e", DB_HOST=HOST, DB_PORT=db, DB_USER="postgres", DB_PASSWORD=password,
+        REDIS_URL=redis + "/0", CELERY_BROKER_URL=redis + "/1",
+        CELERY_RESULT_BACKEND=redis + "/2", REDIS_CACHE_URL=redis + "/3",
+        CORS_ALLOWED_ORIGINS=web, CSRF_TRUSTED_ORIGINS=web, FRONTEND_BASE_URL=web,
+    )
+    import psycopg
+
+    def database_ready():
+        try:
+            with psycopg.connect(host=HOST, port=db, dbname="goplan_e2e", user="postgres",
+                                 password=password, connect_timeout=2):
+                return True
+        except psycopg.OperationalError:
+            return False
+
+    wait_for("PostgreSQL", database_ready)
+    subprocess.run([sys.executable, "manage.py", "migrate", "--noinput", "--verbosity=0"],
+                   cwd=BACKEND, check=True)
+    seed()
+    for index in range(5):
+        Image.new("RGB", (320, 180), (40 * index, 120, 200)).save(tmp / f"{index}.jpg")
+
+    worker = serve(stack, BACKEND, os.environ, sys.executable, "-m", "e2e.worker")
+    api = serve(stack, BACKEND, os.environ, sys.executable, "-m", "daphne",
+                "-b", HOST, "-p", api_port, "configs.asgi:application")
+    app = serve(stack, frontend, browser, "node", "node_modules/next/dist/bin/next",
+                "start", "-H", HOST, "-p", web_port)
+
+    def listening():
+        for process in (worker, api, app):
+            if process.poll() is not None:
+                raise RuntimeError(f"{process.args[0:3]} exited with {process.returncode}")
+        for port in (web_port, api_port):
+            with socket.socket() as sock:
+                if sock.connect_ex((HOST, int(port))) != 0:
+                    return False
+        return True
+
+    wait_for("Web stack", listening)
+    with subprocess.Popen(["node", "node_modules/@playwright/test/cli.js", "test"], cwd=frontend, env=browser,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as tests:
+        for line in tests.stdout:
+            print(re.sub(r"(/share/memories/)[^\s'\"]+", r"\1[redacted]", line), end="", flush=True)
+        return tests.wait()
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    with ExitStack() as stack:
+        root = stack.enter_context(TemporaryDirectory(prefix="goplan-browser-"))
+        sys.exit(run(stack, Path(root)))
