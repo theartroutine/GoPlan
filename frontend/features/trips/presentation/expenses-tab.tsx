@@ -483,7 +483,7 @@ export function ExpensesTab() {
         )}
       </div>
 
-      <ExpenseSummaryStrip dashboard={dashboard} />
+      <ExpenseSummaryStrip dashboard={dashboard} currentUserId={user?.id ?? null} />
 
       <SettlementPanel
         tripId={tripId}

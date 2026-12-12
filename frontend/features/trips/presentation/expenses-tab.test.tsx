@@ -135,35 +135,25 @@ describe("ExpensesTab", () => {
     expect(await screen.findByText("Total expenses")).not.toBeNull();
     expect(screen.getAllByText("Collected").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Missing").length).toBeGreaterThan(0);
-    expect(screen.getByText("My balance")).not.toBeNull();
+    expect(screen.getByText("Balance unavailable")).not.toBeNull();
     expect(screen.getByRole("button", { name: /Hotel deposit/i })).not.toBeNull();
     expect(screen.getAllByText("Funded").length).toBeGreaterThan(0);
   });
 
-  it("renders compact trip metrics and personal balance without duplicated status summary", async () => {
+  it("shows the authenticated collector paying out surplus despite contributing above their share", async () => {
     expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
       buildExpenseDashboardResponse({
         summary: {
-          total_amount: "2500000",
-          paid_amount: "2600000",
+          total_amount: "200000",
+          paid_amount: "250000",
           missing_amount: "0",
-          surplus_amount: "100000",
+          surplus_amount: "50000",
         },
-        my_balance: { balance: "100000", surplus_held: "100000" },
-        expenses: [
-          buildExpenseListItem({
-            id: "expense-funded",
-            status: "FUNDED",
-            missing_amount: "0",
-            surplus_amount: "0",
-          }),
-          buildExpenseListItem({
-            id: "expense-over",
-            status: "OVERFUNDED",
-            missing_amount: "0",
-            surplus_amount: "100000",
-          }),
-        ],
+        my_balance: { balance: "20000", surplus_held: "50000" },
+        member_balances: {
+          "user-member": { balance: "30000" },
+          "user-payer": { balance: "-30000" },
+        },
       }),
     );
 
@@ -173,11 +163,13 @@ describe("ExpensesTab", () => {
     expect(screen.queryByText("Trip money overview")).toBeNull();
     expect(screen.queryByText("1 expense needs attention")).toBeNull();
     const summary = screen.getByRole("region", { name: "Expense summary" });
-    expect(within(summary).getByText("My balance")).not.toBeNull();
-    expect(screen.queryByRole("region", { name: "Personal expense balance" })).toBeNull();
-    expect(screen.getByText("+100.000 ₫")).not.toBeNull();
-    expect(screen.getByText(/Holding/)).not.toBeNull();
-    expect(screen.getByText(/group surplus/)).not.toBeNull();
+    expect(within(summary).getByText("Estimated net")).toBeInTheDocument();
+    expect(within(summary).getByText("You would pay 30.000 ₫")).toBeInTheDocument();
+    expect(within(summary).getByText("Paid vs. your share")).toBeInTheDocument();
+    expect(within(summary).getByText("+20.000 ₫")).toBeInTheDocument();
+    expect(within(summary).getByText("Group funds held")).toBeInTheDocument();
+    expect(within(summary).getAllByText("50.000 ₫")).toHaveLength(2);
+    expect(within(summary).queryByText(/owed|receive/i)).toBeNull();
   });
 
   it("renders financial status values for underfunded, funded, and overfunded expenses", async () => {
