@@ -75,12 +75,14 @@ def seed():
     sys.path.insert(0, str(BACKEND))
     django.setup()
     from django.utils import timezone
+    from e2e.expense_split import seed_expense_group
     from friends.models import Friendship
     from test_helpers import create_completed_user, create_verified_user
     from trips.models import TripInviteLink
     from trips.services import create_trip
 
     for index, device in enumerate(("desktop", "phone")):
+        seed_expense_group(index, device)
         users = [
             create_completed_user(
                 f"{role}-{device}@example.test", role, f"WEB{index}{i}0",

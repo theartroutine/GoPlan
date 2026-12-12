@@ -82,9 +82,12 @@ export type CreateExpensePayload = {
   description?: string;
   total_amount: string;
   collector_id?: string;
+  participant_ids?: string[];
 };
 
-export type UpdateExpensePayload = Partial<CreateExpensePayload>;
+export type UpdateExpensePayload = Partial<CreateExpensePayload> & {
+  expected_participant_ids?: string[];
+};
 
 export type SetContributionPayload = {
   amount: string;

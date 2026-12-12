@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from collections.abc import Sequence, Sized
 from decimal import Decimal, InvalidOperation
+from uuid import UUID
 
 from django.db import IntegrityError, transaction
 from django.db.models import Prefetch, Q
@@ -55,6 +56,10 @@ class ContributionUserNotParticipantError(ExpenseServiceError):
 
 class CollectorNotParticipantError(ExpenseServiceError):
     error_code = "COLLECTOR_NOT_PARTICIPANT"
+
+
+class ParticipantConflictError(ExpenseServiceError):
+    error_code = "PARTICIPANT_CONFLICT"
 
 
 class SettlementAlreadyFinalizedError(ExpenseServiceError):
@@ -671,6 +676,51 @@ def build_expense_detail(*, trip_id, expense_id, actor) -> dict[str, object]:
     }
 
 
+_OMITTED = object()
+
+
+def _selected_members(trip, participant_ids):
+    # The trip lock serializes this read with joining, leaving and removal.
+    members = list(
+        TripMember.objects.select_related("user")
+        .filter(trip=trip, status=MemberStatus.ACTIVE)
+        .order_by("joined_at", "id")
+    )
+    if participant_ids is _OMITTED:
+        return members
+    if not isinstance(participant_ids, (list, tuple)) or not participant_ids:
+        raise ExpenseServiceError("Select at least one participant.")
+    try:
+        selected = {UUID(str(value)) for value in participant_ids}
+    except ValueError as exc:
+        raise ExpenseServiceError("Invalid participant ID.") from exc
+    if len(selected) != len(participant_ids):
+        raise ExpenseServiceError("Choose each participant only once.")
+    members = [member for member in members if member.user_id in selected]
+    if len(members) != len(selected):
+        raise ExpenseServiceError("Select only active trip members. Refresh the trip to check who is still active.")
+    return members
+
+
+def _write_snapshot(expense, members, previous):
+    shares = split_amount_evenly(expense.total_amount, len(members), expense.currency_code)
+    rows = []
+    for member, share in zip(members, shares, strict=True):
+        participant = previous.get(member.user_id) or ExpenseParticipant(
+            expense=expense,
+            user=member.user,
+            display_name_snapshot=member.user.display_name,
+            identify_tag_snapshot=member.user.identify_tag,
+        )
+        participant.share_amount = share
+        rows.append(participant)
+    if previous:
+        # Reinsert in canonical order for subsequent amount-only edits. Retain
+        # the original identity and name snapshots of continuing participants.
+        expense.participants.all().delete()
+    ExpenseParticipant.objects.bulk_create(rows)
+
+
 @transaction.atomic
 def create_expense(
     *,
@@ -681,6 +731,7 @@ def create_expense(
     description: str = "",
     collector=None,
     collector_id=None,
+    participant_ids=_OMITTED,
 ) -> Expense:
     trip, membership = _get_member_trip(trip_id, actor, for_update=True)
     if membership.role != TripRole.CAPTAIN:
@@ -689,20 +740,14 @@ def create_expense(
     if _active_settlement(trip) is not None:
         raise SettlementAlreadyFinalizedError("Finalized trips cannot accept new expenses.")
 
-    active_memberships = list(
-        TripMember.objects.select_related("user")
-        .filter(trip=trip, status=MemberStatus.ACTIVE)
-        .order_by("joined_at", "id")
-    )
+    members = _selected_members(trip, participant_ids)
     normalized_total_amount = normalize_currency_amount(total_amount, trip.currency_code)
-    shares = split_amount_evenly(normalized_total_amount, len(active_memberships), trip.currency_code)
     if collector_id is not None:
         collector = _get_active_member_user(trip, collector_id)
     else:
         collector = collector or actor
-    active_member_ids = {membership.user_id for membership in active_memberships}
-    if collector.id not in active_member_ids:
-        raise ExpenseServiceError("Collector must be an active trip member.")
+    if collector.id not in {member.user_id for member in members}:
+        raise CollectorNotParticipantError("Select the collector as a participant or choose another collector.")
 
     expense = Expense.objects.create(
         trip=trip,
@@ -714,18 +759,7 @@ def create_expense(
         created_by=actor,
     )
 
-    ExpenseParticipant.objects.bulk_create(
-        [
-            ExpenseParticipant(
-                expense=expense,
-                user=membership.user,
-                display_name_snapshot=membership.user.display_name,
-                identify_tag_snapshot=membership.user.identify_tag,
-                share_amount=share_amount,
-            )
-            for membership, share_amount in zip(active_memberships, shares, strict=True)
-        ]
-    )
+    _write_snapshot(expense, members, {})
 
     ExpenseLedgerEntry.objects.create(
         trip=trip,
@@ -736,6 +770,7 @@ def create_expense(
             "expense_id": str(expense.id),
             "total_amount": str(expense.total_amount),
             "currency_code": expense.currency_code,
+            "participant_ids": [str(member.user_id) for member in members],
         },
     )
 
@@ -753,6 +788,8 @@ def update_expense(
     total_amount: Decimal | None = None,
     collector_id=None,
     update_collector: bool = False,
+    participant_ids=_OMITTED,
+    expected_participant_ids: Sequence[UUID] | None = None,
 ) -> Expense:
     trip, membership = _get_member_trip(trip_id, actor, for_update=True)
     if membership.role != TripRole.CAPTAIN:
@@ -778,40 +815,45 @@ def update_expense(
     if total_amount is not None:
         normalized_total_amount = normalize_currency_amount(total_amount, expense.currency_code)
         if normalized_total_amount != expense.total_amount:
-            participants = list(expense.participants.select_for_update().order_by("created_at", "id"))
-            if not participants:
-                raise ExpenseServiceError("Expense must have at least one participant.")
-
-            shares = split_amount_evenly(
-                normalized_total_amount,
-                len(participants),
-                expense.currency_code,
-            )
-            for participant, share_amount in zip(participants, shares, strict=True):
-                participant.share_amount = share_amount
-            ExpenseParticipant.objects.bulk_update(participants, ["share_amount"])
-
             expense.total_amount = normalized_total_amount
             changed_fields.append("total_amount")
             ledger_payload["total_amount"] = str(normalized_total_amount)
 
+    participants = list(expense.participants.select_for_update().order_by("created_at", "id"))
+    saved = {row.user_id: row for row in participants}
+    if expected_participant_ids is not None and list(saved) != list(expected_participant_ids):
+        raise ParticipantConflictError("The split changed. Reload the expense and review the participants.")
+
     if update_collector:
         collector = _get_active_member_user(trip, collector_id)
         if collector.id != expense.collector_id:
-            # Collector must remain inside the participant snapshot so balances
-            # stay mathematically consistent — otherwise surplus would be
-            # debited against a member who never received any cash.
-            if not ExpenseParticipant.objects.filter(
-                expense=expense, user_id=collector.id
-            ).exists():
-                raise CollectorNotParticipantError(
-                    "Collector must be a participant of this expense."
-                )
             expense.collector = collector
             changed_fields.append("collector")
             ledger_payload["collector_id"] = str(collector.id)
 
-    if changed_fields:
+    members = None
+    selected = saved.keys()
+    if participant_ids is not _OMITTED:
+        members = _selected_members(trip, participant_ids)
+        selected = {member.user_id for member in members}
+    if expense.collector_id not in selected:
+        raise CollectorNotParticipantError("Select the collector as a participant or choose another collector.")
+
+    if members is not None and selected != saved.keys():
+        if expense.contributions.filter(amount__gt=0).exclude(user_id__in=selected).exists():
+            raise ParticipantConflictError(
+                "Keep participants who have contributed. Correct their contribution first if it was recorded in error."
+            )
+        _write_snapshot(expense, members, saved)
+        ledger_payload["previous_participant_ids"] = [str(uid) for uid in saved]
+        ledger_payload["participant_ids"] = [str(member.user_id) for member in members]
+    elif "total_amount" in changed_fields:
+        shares = split_amount_evenly(expense.total_amount, len(participants), expense.currency_code)
+        for participant, share in zip(participants, shares, strict=True):
+            participant.share_amount = share
+        ExpenseParticipant.objects.bulk_update(participants, ["share_amount"])
+
+    if changed_fields or "participant_ids" in ledger_payload:
         expense.save(update_fields=[*changed_fields, "updated_at"])
         ExpenseLedgerEntry.objects.create(
             trip=trip,

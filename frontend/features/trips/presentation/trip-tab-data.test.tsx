@@ -262,6 +262,11 @@ describe("trip tab revisits", () => {
   });
 
   it.each([false, true])("keeps a new expense draft on late save (refresh fails: %s)", async (fail) => {
+    api.bffGetTrip.mockResolvedValue({
+      trip: { status: "PLANNING" },
+      members: [{ role: "CAPTAIN", user: { id: "user-payer", display_name: "Captain" } }],
+      my_membership: { role: "CAPTAIN" },
+    });
     const create = Promise.withResolvers<{ id: string }>();
     api.createExpense.mockReturnValueOnce(create.promise);
     const editable = buildExpenseDashboardResponse({ permissions: { can_manage_expenses: true } });

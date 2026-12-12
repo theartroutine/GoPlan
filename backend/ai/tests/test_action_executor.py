@@ -154,6 +154,8 @@ class ActionExecutorTests(TestCase):
                 push_chat_message.assert_not_called()
 
     def test_confirm_expense_create_executes_once(self):
+        member = create_completed_user("exec-rider@example.test", "execrider", "EXE999")
+        TripMember.objects.create(trip=self.trip, user=member, role=TripRole.MEMBER)
         draft = self._expense_create_draft()
 
         confirmed = confirm_action_draft(
@@ -165,6 +167,10 @@ class ActionExecutorTests(TestCase):
         self.assertEqual(confirmed.status, AIActionDraftStatus.CONFIRMED)
         self.assertEqual(Expense.objects.count(), 1)
         self.assertEqual(confirmed.result["object_type"], "expense")
+        self.assertCountEqual(
+            Expense.objects.get().participants.values_list("user_id", flat=True),
+            [self.captain.id, member.id],
+        )
 
     def test_confirm_expense_create_rejects_legacy_currency_mismatch(self):
         draft = self._expense_create_draft()

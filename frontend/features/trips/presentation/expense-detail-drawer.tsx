@@ -22,7 +22,7 @@ type ExpenseDetailDrawerProps = {
   tripId: string;
   mutationLockReason: "settlement" | "terminal" | null;
   onContributionChanged: (expenseId: string) => void | Promise<void>;
-  onEditExpense: (expense: ExpenseListItem | ExpenseDetailResponse) => void;
+  onEditExpense: (expense: ExpenseDetailResponse) => void;
   onDeleteExpense: (expense: ExpenseListItem | ExpenseDetailResponse) => void;
 };
 
