@@ -11,12 +11,13 @@ from expenses.services import (
     _active_settlement,
     _assert_trip_open_for_expenses,
     _get_member_trip,
+    _selected_members,
     create_expense,
     normalize_currency_amount,
     set_contribution,
     split_amount_evenly,
 )
-from trips.models import MemberStatus, TripMember, TripRole
+from trips.models import TripRole
 from trips.services import TripPermissionError
 
 
@@ -40,14 +41,6 @@ def _assert_open(trip):
     _assert_trip_open_for_expenses(trip)
     if _active_settlement(trip):
         raise SettlementAlreadyFinalizedError("Proposals are locked during settlement.")
-
-
-def _participants(trip, ids):
-    return list(
-        TripMember.objects.filter(trip=trip, status=MemberStatus.ACTIVE, user_id__in=ids)
-        .select_related("user")
-        .order_by("joined_at", "id")
-    )
 
 
 def _snapshot_ids(proposal):
@@ -77,9 +70,10 @@ def submit_proposal(*, trip_id, actor, request_id, title, description, currency_
     if any(set(_snapshot_ids(row)) == ids for row in matching.filter(status=ExpenseProposal.Status.PENDING)):
         raise ProposalConflict("An identical proposal is already pending. Refresh your proposals.")
 
-    members = _participants(trip, ids)
-    if len(members) != len(ids):
-        raise ProposalConflict("A selected person is unavailable. Reload the trip and check participants.")
+    try:
+        members = _selected_members(trip, participant_ids)
+    except ExpenseServiceError as exc:
+        raise ProposalConflict("A selected person is unavailable. Reload the trip and check participants.") from exc
     shares = split_amount_evenly(amount, members, currency_code)
     participants = [
         {
@@ -98,13 +92,17 @@ def submit_proposal(*, trip_id, actor, request_id, title, description, currency_
 
 def _approve(trip, proposal, actor):
     ids = _snapshot_ids(proposal)
-    members = _participants(trip, ids)
+    stale = "Currency or membership changed. Reject this proposal and request a new one."
+    try:
+        members = _selected_members(trip, ids)
+    except ExpenseServiceError as exc:
+        raise ProposalConflict(stale) from exc
     if (
         trip.currency_code != proposal.currency_code
         or [member.user_id for member in members] != ids
         or not any(member.user_id == proposal.proposer_id and member.role == TripRole.MEMBER for member in members)
     ):
-        raise ProposalConflict("Currency or membership changed. Reject this proposal and request a new one.")
+        raise ProposalConflict(stale)
 
     expense = create_expense(
         trip_id=trip.id, actor=actor, title=proposal.title, description=proposal.description,
