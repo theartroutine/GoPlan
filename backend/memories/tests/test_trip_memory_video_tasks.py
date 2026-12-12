@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -13,7 +14,10 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from memories.memory_video_services import (
+    MemoryVideoRenderActiveError,
+    _claim_memory_for_render,
     _finish_memory_render_success,
+    _mark_memory_render_failed,
     create_trip_memory_video,
     recover_stale_memory_renders,
 )
@@ -106,6 +110,12 @@ class TripMemoryVideoTaskTests(TestCase):
             source_photo_count=len(photos),
             music_key=MUSIC_KEY,
         )
+
+    def _rendering_memory(self, photos: list[TripPhoto], started_at: datetime) -> TripMemoryVideo:
+        memory = self._memory(photos, status=TripMemoryVideoStatus.RENDERING)
+        memory.render_started_at = started_at
+        memory.save(update_fields=["render_started_at"])
+        return memory
 
     @patch("memories.memory_video_services.render_trip_memory_video_task.apply_async")
     def test_create_memory_enqueues_render_task_and_stores_celery_task_id(self, apply_async):
@@ -284,30 +294,94 @@ class TripMemoryVideoTaskTests(TestCase):
         self.assertTrue(default_storage.exists(winning_poster_name))
 
     @patch("memories.memory_video_services.render_memory_video")
-    def test_render_task_retries_active_rendering_memory(self, render_memory_video):
+    def test_duplicate_delivery_retries_just_after_the_render_deadline(self, render_memory_video):
         from memories.tasks import render_trip_memory_video_task
 
-        photos = self._photos(2)
-        memory = self._memory(photos, status=TripMemoryVideoStatus.RENDERING)
+        photos = self._photos(50)
         started_at = timezone.now()
-        memory.render_started_at = started_at
-        memory.save(update_fields=["render_started_at", "updated_at"])
+        for count, age, countdown in [
+            (2, 1, 900),
+            (2, 900, 1),
+            (50, 960, 421),
+            (50, 1320, 61),
+            (50, 1380, 1),
+        ]:
+            with self.subTest(count=count, age=age):
+                memory = self._rendering_memory(photos[:count], started_at)
+                now = started_at + timezone.timedelta(seconds=age)
+                with (
+                    patch.object(timezone, "now", return_value=now),
+                    patch.object(render_trip_memory_video_task, "retry", side_effect=Retry()) as retry,
+                    self.assertRaises(Retry),
+                ):
+                    render_trip_memory_video_task(str(memory.id))
 
-        with (
-            self.settings(TRIP_MEMORY_RENDER_STALE_SECONDS=900),
-            patch.object(render_trip_memory_video_task, "retry", side_effect=Retry()) as retry,
-            self.assertRaises(Retry),
-        ):
-            render_trip_memory_video_task(str(memory.id))
+                retry.assert_called_once()
+                self.assertEqual(retry.call_args.kwargs["countdown"], countdown)
+                self.assertEqual(retry.call_args.kwargs["max_retries"], 3)
+                render_memory_video.assert_not_called()
+                memory.refresh_from_db()
+                self.assertEqual(memory.status, TripMemoryVideoStatus.RENDERING)
+                self.assertEqual(memory.render_started_at, started_at)
 
-        retry.assert_called_once()
-        retry_kwargs = retry.call_args.kwargs
-        self.assertGreaterEqual(retry_kwargs["countdown"], 1)
-        self.assertLessEqual(retry_kwargs["countdown"], 900)
-        render_memory_video.assert_not_called()
+    @patch("memories.memory_video_services.render_trip_memory_video_task.apply_async")
+    def test_recovery_waits_until_after_large_render_deadline(self, apply_async):
+        started_at = timezone.now()
+        memory = self._rendering_memory(self._photos(50), started_at)
+
+        for age in (960, 1320, 1380):
+            now = started_at + timezone.timedelta(seconds=age)
+            with patch.object(timezone, "now", return_value=now), self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(recover_stale_memory_renders(), {"requeued": 0, "failed": 0, "skipped": 0})
+        apply_async.assert_not_called()
+        memory.refresh_from_db()
+        self.assertEqual(memory.render_started_at, started_at)
+        self.assertEqual(memory.render_recovery_count, 0)
+
+        overdue = started_at + timezone.timedelta(seconds=1380, microseconds=1)
+        with patch.object(timezone, "now", return_value=overdue), self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(recover_stale_memory_renders()["requeued"], 1)
+        apply_async.assert_called_once_with(
+            args=[str(memory.id)], queue="memory_render", soft_time_limit=1200, time_limit=1320,
+        )
+        memory.refresh_from_db()
+        self.assertEqual(memory.render_recovery_count, 1)
+        self.assertEqual(memory.status, TripMemoryVideoStatus.QUEUED)
+
+    @patch("memories.memory_video_services.render_trip_memory_video_task.apply_async")
+    def test_healthy_large_renders_do_not_consume_recovery_limit(self, apply_async):
+        photos = self._photos(50)
+        now = timezone.now()
+        self._rendering_memory(photos, now - timezone.timedelta(seconds=1200))
+        self._rendering_memory(photos, now - timezone.timedelta(seconds=1000))
+        oldest_stale = self._rendering_memory(photos[:2], now - timezone.timedelta(seconds=902))
+        self._rendering_memory(photos[:2], now - timezone.timedelta(seconds=901))
+
+        with patch.object(timezone, "now", return_value=now), self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(recover_stale_memory_renders(limit=1)["requeued"], 1)
+        apply_async.assert_called_once_with(
+            args=[str(oldest_stale.id)], queue="memory_render", soft_time_limit=600, time_limit=720,
+        )
+
+    @override_settings(TRIP_MEMORY_RENDER_STALE_SECONDS=1500)
+    def test_reclaim_respects_configured_minimum_and_ignores_late_failure(self):
+        started_at = timezone.now()
+        memory = self._rendering_memory(self._photos(50), started_at)
+
+        with patch.object(timezone, "now", return_value=started_at + timezone.timedelta(seconds=1500)):
+            self.assertEqual(recover_stale_memory_renders()["requeued"], 0)
+            with self.assertRaises(MemoryVideoRenderActiveError) as active:
+                _claim_memory_for_render(str(memory.id))
+            self.assertEqual(active.exception.retry_after_seconds, 1)
+        overdue = started_at + timezone.timedelta(seconds=1501)
+        with patch.object(timezone, "now", return_value=overdue):
+            self.assertEqual(_claim_memory_for_render(str(memory.id)).render_started_at, overdue)
+        _mark_memory_render_failed(
+            memory_id=str(memory.id), expected_started_at=started_at, error_code="OLD", message="Late failure",
+        )
         memory.refresh_from_db()
         self.assertEqual(memory.status, TripMemoryVideoStatus.RENDERING)
-        self.assertEqual(memory.render_started_at, started_at)
+        self.assertEqual(memory.render_started_at, overdue)
 
     @patch("memories.memory_video_services.render_trip_memory_video_task.apply_async")
     def test_recover_stale_rendering_memory_requeues_and_increments_recovery_count(

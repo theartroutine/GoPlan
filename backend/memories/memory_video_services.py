@@ -4,6 +4,8 @@ import logging
 import secrets
 import time
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -151,6 +153,16 @@ def _render_task_time_limits(source_photo_count: int) -> dict[str, int]:
         "soft_time_limit": soft_time_limit,
         "time_limit": time_limit,
     }
+
+
+def _render_stale_minimum_seconds() -> int:
+    return _setting("TRIP_MEMORY_RENDER_STALE_SECONDS", 15 * 60)
+
+
+def _render_stale_at(started_at: datetime, source_photo_count: int) -> datetime:
+    hard_limit = _render_task_time_limits(source_photo_count)["time_limit"]
+    # Leave one scheduler interval for worker cleanup after the hard limit.
+    return started_at + timedelta(seconds=max(_render_stale_minimum_seconds(), hard_limit + 60))
 
 
 def _select_random_music_key() -> str:
@@ -542,9 +554,6 @@ class MemoryVideoRenderActiveError(Exception):
 
 def _claim_memory_for_render(memory_id: str) -> TripMemoryVideo | None:
     with transaction.atomic():
-        now = timezone.now()
-        stale_seconds = _setting("TRIP_MEMORY_RENDER_STALE_SECONDS", 15 * 60)
-        stale_cutoff = now - timezone.timedelta(seconds=stale_seconds)
         memory = (
             TripMemoryVideo.objects
             .select_for_update()
@@ -554,24 +563,13 @@ def _claim_memory_for_render(memory_id: str) -> TripMemoryVideo | None:
         if memory is None:
             return None
 
+        now = timezone.now()
         if memory.status == TripMemoryVideoStatus.RENDERING:
-            render_started_at = memory.render_started_at
-            if render_started_at is not None and render_started_at >= stale_cutoff:
-                stale_at = render_started_at + timezone.timedelta(seconds=stale_seconds)
-                retry_after_seconds = int((stale_at - now).total_seconds()) + 1
-                raise MemoryVideoRenderActiveError(retry_after_seconds)
-
-        can_claim = (
-            memory.status == TripMemoryVideoStatus.QUEUED
-            or (
-                memory.status == TripMemoryVideoStatus.RENDERING
-                and (
-                    memory.render_started_at is None
-                    or memory.render_started_at < stale_cutoff
-                )
-            )
-        )
-        if not can_claim:
+            if memory.render_started_at is not None:
+                stale_at = _render_stale_at(memory.render_started_at, memory.source_photo_count)
+                if now <= stale_at:
+                    raise MemoryVideoRenderActiveError(int((stale_at - now).total_seconds()) + 1)
+        elif memory.status != TripMemoryVideoStatus.QUEUED:
             return None
 
         memory.status = TripMemoryVideoStatus.RENDERING
@@ -617,16 +615,21 @@ def _mark_memory_render_failed(
 
 def recover_stale_memory_renders(*, limit: int = 25) -> dict[str, int]:
     now = timezone.now()
-    stale_seconds = _setting("TRIP_MEMORY_RENDER_STALE_SECONDS", 15 * 60)
-    stale_cutoff = now - timezone.timedelta(seconds=stale_seconds)
-    candidate_ids = list(
+    candidates = (
         TripMemoryVideo.objects.filter(
             status=TripMemoryVideoStatus.RENDERING,
-            render_started_at__lt=stale_cutoff,
+            render_started_at__lt=now - timedelta(seconds=_render_stale_minimum_seconds()),
         )
         .order_by("render_started_at", "created_at")
-        .values_list("id", flat=True)[:limit]
+        .values_list("id", "render_started_at", "source_photo_count")
     )
+    # Older, still-active large renders must not consume the recovery batch.
+    overdue_ids = (
+        memory_id
+        for memory_id, started_at, count in candidates.iterator()
+        if now > _render_stale_at(started_at, count)
+    )
+    candidate_ids = list(islice(overdue_ids, limit))
 
     requeued = 0
     failed = 0
@@ -648,7 +651,7 @@ def recover_stale_memory_renders(*, limit: int = 25) -> dict[str, int]:
             if (
                 memory.status != TripMemoryVideoStatus.RENDERING
                 or memory.render_started_at is None
-                or memory.render_started_at >= stale_cutoff
+                or now <= _render_stale_at(memory.render_started_at, memory.source_photo_count)
             ):
                 skipped += 1
                 continue
