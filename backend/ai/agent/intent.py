@@ -89,7 +89,7 @@ def _parse_trip_day_date(prompt: str, *, trip_start_date: str | None) -> date | 
     return start_date + timedelta(days=day_number - 1)
 
 
-def _requested_activity_date(*, prompt: str, context: dict) -> date | None:
+def requested_activity_date(*, prompt: str, context: dict) -> date | None:
     trip = context.get("trip")
     if not isinstance(trip, dict):
         return None
@@ -145,7 +145,7 @@ def _activity_time_arguments(prompt: str) -> dict:
 def timeline_activity_repair_arguments(*, prompt: str, context: dict) -> dict | None:
     if not prompt_requests_timeline_activity_creation(prompt):
         return None
-    requested_date = _requested_activity_date(prompt=prompt, context=context)
+    requested_date = requested_activity_date(prompt=prompt, context=context)
     return {
         **_activity_section_arguments(
             requested_date=requested_date,

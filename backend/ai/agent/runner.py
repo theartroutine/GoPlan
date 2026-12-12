@@ -10,6 +10,12 @@ from django.db import transaction
 from pydantic import ValidationError as PydanticValidationError
 
 from ai.agent.context import build_agent_context_bundle
+from ai.agent.coverage import (
+    COVERAGE_GUIDANCE,
+    coverage_reply,
+    incomplete_requested_day,
+    unavailable_target_reply,
+)
 from ai.agent.intent import (
     expense_create_repair_arguments,
     prompt_has_split_instructions,
@@ -39,6 +45,10 @@ class _AgentToolRunError(Exception):
     def __init__(self, error_code: str):
         super().__init__(error_code)
         self.error_code = error_code
+
+
+class _UnavailableTarget(Exception):
+    """Roll back the whole turn when a tool names an unseen row."""
 
 
 ACTION_TOOL_NAMES = {
@@ -78,7 +88,8 @@ def _v2_system_prompt() -> str:
         "will create the timeline day when the draft is confirmed. To create "
         "or finalize a settlement from current expenses, call "
         "`finalize_settlement` without a settlement_id.\n\n"
-        "WRITING STYLE (how your text reply must read):\n"
+        + COVERAGE_GUIDANCE
+        + "WRITING STYLE (how your text reply must read):\n"
         "- The chat already shows rich action cards beside your text, with "
         "every draft's details, friendly field labels, and confirm/cancel "
         "buttons. Do NOT repeat details that are already on the cards.\n"
@@ -144,10 +155,19 @@ def _maybe_repair_provider_result(
     context: dict,
     provider_result: DeepSeekToolResult,
 ) -> DeepSeekToolResult:
-    if _has_action_tool_call(provider_result):
+    prompt = interaction.prompt
+    has_action = _has_action_tool_call(provider_result)
+    clarification = coverage_reply(prompt=prompt, context=context, has_action=has_action)
+    if clarification:
+        return _with_usage_from(
+            provider_result,
+            text=None,
+            tool_calls=[_synthesized_tool_call("respond_to_user", {"message": clarification})],
+        )
+
+    if has_action:
         return provider_result
 
-    prompt = interaction.prompt
     if prompt_requests_timeline_activity_creation(prompt):
         repair_arguments = timeline_activity_repair_arguments(
             prompt=prompt,
@@ -326,6 +346,16 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                         AIInteractionErrorCode.TOOL_VALIDATION_FAILED
                     )
 
+                for field, kind in (("activity_id", "timeline_activity"), ("expense_id", "expense")):
+                    target_id = getattr(args, field, None)
+                    if target_id and str(target_id) not in target_versions[kind]:
+                        raise _UnavailableTarget
+
+                if getattr(args, "activity_id", None):
+                    day = incomplete_requested_day(interaction.prompt, context)
+                    if day and not any(row["id"] == str(args.activity_id) for row in day["activities"]):
+                        raise _UnavailableTarget
+
                 try:
                     handler_result = tool.handler(
                         trip=interaction.trip,
@@ -353,6 +383,9 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                     )
                 if handler_result.message is not None:
                     message_text = handler_result.message
+    except _UnavailableTarget:
+        drafts_created = 0
+        message_text = unavailable_target_reply(interaction.prompt)
     except _AgentToolRunError as exc:
         interaction.save(update_fields=save_fields)
         return AgentRunResult(error_code=exc.error_code)
