@@ -1,16 +1,20 @@
 import Link from "next/link";
-import { ArrowRight, Images, MapPin, Route, Wallet, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
+import { ArrowRight, ChevronDown, Images, MapPin, Route, Wallet, type LucideIcon } from "lucide-react";
+import { useEffect, type ReactNode } from "react";
 
 import { formatDateOnly } from "@/features/trips/domain/date-only";
-import type { TripStatus } from "@/features/trips/domain/types";
+import type { TimelineResponse, TripStatus } from "@/features/trips/domain/types";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import { nextOverviewActivity } from "@/features/trips/presentation/overview-next-activity";
 import { buildActivityHref } from "@/features/trips/presentation/timeline-url-state";
 import { useTimelineData } from "@/features/trips/presentation/trip-tab-data";
+import { TripToday } from "./trip-today";
+import { activityTime } from "./trip-today-model";
 
 type StepProps = {
+  children?: ReactNode;
   title: string;
   detail?: ReactNode;
   icon: LucideIcon;
@@ -20,7 +24,7 @@ type StepProps = {
   secondary?: { href: string; text: ReactNode };
 };
 
-function Step({ title, detail, icon: Icon, href, action, label, secondary }: StepProps) {
+function Step({ title, detail, icon: Icon, href, action, label, secondary, children }: StepProps) {
   return (
     <section className={cn(
       "flex min-w-0 flex-col gap-2 rounded-xl border bg-card px-4 py-3 shadow-xs sm:flex-row sm:items-center sm:gap-4 sm:px-5",
@@ -40,6 +44,7 @@ function Step({ title, detail, icon: Icon, href, action, label, secondary }: Ste
         <Button asChild className="min-h-11 rounded-full focus-visible:ring-foreground focus-visible:ring-offset-2 motion-reduce:transition-none sm:min-h-9">
           <Link href={href} prefetch={false}>{action}<ArrowRight aria-hidden="true" /></Link>
         </Button>
+        {children}
         {secondary && (
           <Link
             className="inline-flex min-h-11 items-center gap-1 text-sm font-medium underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2"
@@ -54,35 +59,65 @@ function Step({ title, detail, icon: Icon, href, action, label, secondary }: Ste
   );
 }
 
-function OngoingStep({ href, now }: { href: string; now: Date }) {
-  const { data, loading, error, preview } = useTimelineData();
-  const link = { icon: Route, href, action: "Open Timeline" };
-  if (loading || preview) return <Step {...link} title="Checking the itinerary…" />;
-  if (error || !data) return <Step {...link} title="Couldn’t load the itinerary" />;
-
+function ongoingSummary(data: TimelineResponse, now: Date, href: string) {
   const next = nextOverviewActivity(data.sections, data.trip_timezone, now);
-  if (!next) return <Step {...link} title="No upcoming activities" />;
+  if (!next) return { title: "No upcoming activities" };
 
   const { activity, day, current } = next;
   const place = activity.location.place?.title || activity.location.location_label || activity.meeting_point;
   const date = formatDateOnly(day, { weekday: "short", month: "short", day: "numeric" });
-  const time = activity.time_mode === "ALL_DAY" ? "All day"
-    : activity.time_mode === "FLEXIBLE" ? "Flexible"
-    : [activity.start_time, activity.end_time].filter(Boolean).map((t) => t?.slice(0, 5)).join("–");
+  return {
+    href: buildActivityHref(href, "", activity.id),
+    label: `${current ? "Now" : "Up next"} · ${date} · ${activityTime(activity)} (${data.trip_timezone})`,
+    title: activity.title,
+    detail: place && (
+      <span className="flex items-center gap-1">
+        <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
+        <span className="truncate">{place}</span>
+      </span>
+    ),
+  };
+}
+
+function OngoingStep({ href, now }: { href: string; now: Date }) {
+  const { data, loading, error, preview, reload } = useTimelineData();
+  const expanded = useSearchParams()?.get("today") === "1";
+  const link = { icon: Route, href, action: "Open Timeline" };
+
+  useEffect(() => {
+    if (loading) return;
+    function onVisibilityChange() {
+      if (!document.hidden) void reload();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [loading, reload]);
+
+  // Update the URL without remounting the Overview or refetching the timeline.
+  function toggleToday() {
+    const url = new URL(window.location.href);
+    if (expanded) url.searchParams.delete("today");
+    else url.searchParams.set("today", "1");
+    window.history.pushState(null, "", url);
+  }
+
+  if (loading || preview) return <Step {...link} title="Checking the itinerary…" />;
+  if (error || !data) return (
+    <Step {...link} title="Couldn’t load the itinerary">
+      <Button type="button" variant="outline" className="min-h-11" onClick={() => void reload()}>Try again</Button>
+    </Step>
+  );
 
   return (
-    <Step
-      {...link}
-      href={buildActivityHref(href, "", activity.id)}
-      label={`${current ? "Now" : "Up next"} · ${date} · ${time} (${data.trip_timezone})`}
-      title={activity.title}
-      detail={place && (
-        <span className="flex items-center gap-1">
-          <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
-          <span className="truncate">{place}</span>
-        </span>
-      )}
-    />
+    <>
+      <Step {...link} {...ongoingSummary(data, now, href)}>
+        <Button type="button" variant="ghost" className="min-h-11 rounded-full px-2"
+          aria-expanded={expanded} aria-controls={expanded ? "trip-today" : undefined} onClick={toggleToday}>
+          Today <ChevronDown aria-hidden="true" className={cn(expanded && "rotate-180")} />
+        </Button>
+      </Step>
+      {expanded && <TripToday data={data} now={now} />}
+    </>
   );
 }
 
