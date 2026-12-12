@@ -30,7 +30,7 @@ from ai.models import (
 )
 from chat.models import ChatMessage, ChatMessageSenderKind
 from expenses.models import Expense, ExpenseContribution
-from expenses.services import create_expense, finalize_settlement, set_contribution
+from expenses.services import create_expense, finalize_settlement, mark_transfer_sent, set_contribution
 from test_helpers import create_completed_user
 from trips.models import (
     MemberStatus,
@@ -1701,8 +1701,7 @@ class ActionDraftConfirmAPITests(APITestCase):
         self.assertEqual(draft.status, AIActionDraftStatus.READY)
         self.assertEqual(draft.error_code, "")
 
-    def test_confirm_received_before_transfer_sent_does_not_fail_draft(self):
-        self.client.force_authenticate(self.captain)
+    def _create_transfer_to_captain(self):
         member = create_completed_user(
             "confirm-api-member@example.com",
             "confirmmem",
@@ -1729,7 +1728,39 @@ class ActionDraftConfirmAPITests(APITestCase):
             amount=Decimal("100000"),
         )
         settlement = finalize_settlement(trip_id=self.trip.id, actor=self.captain)
-        transfer = settlement.transfers.get()
+        return settlement.transfers.get()
+
+    def test_confirm_reopen_rechecks_transfer_activity(self):
+        self.client.force_authenticate(self.captain)
+        transfer = self._create_transfer_to_captain()
+        draft = AIActionDraft.objects.create(
+            trip=self.trip,
+            interaction=self.interaction,
+            response_message=self.response,
+            requested_by=self.captain,
+            action_type="settlement.reopen",
+            status=AIActionDraftStatus.READY,
+            required_confirmation=AI_CONFIRMATION_CAPTAIN,
+            payload={},
+            preview={"title": "Reopen settlement"},
+            missing_fields=[],
+            preconditions={},
+            expires_at=timezone.now() + timedelta(hours=24),
+        )
+        mark_transfer_sent(trip_id=self.trip.id, transfer_id=transfer.id, actor=transfer.payer)
+
+        response = self.client.post(self._confirm_url(draft.id))
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["error_code"], "SETTLEMENT_TRANSFER_ACTIVITY")
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, AIActionDraftStatus.FAILED)
+        transfer.settlement.refresh_from_db()
+        self.assertEqual(transfer.settlement.status, "FINALIZED")
+
+    def test_confirm_received_before_transfer_sent_does_not_fail_draft(self):
+        self.client.force_authenticate(self.captain)
+        transfer = self._create_transfer_to_captain()
         draft = AIActionDraft.objects.create(
             trip=self.trip,
             interaction=self.interaction,

@@ -121,6 +121,10 @@ export type SettlementTransferRoleState = {
   actionLabel: string | null;
 };
 
+export function hasTransferActivity(transfers: SettlementTransfer[]): boolean {
+  return transfers.some((transfer) => transfer.payer_marked_sent_at || transfer.recipient_confirmed_at);
+}
+
 export function getSettlementTransferRoleState(
   transfer: SettlementTransfer,
   currentUserId: string,

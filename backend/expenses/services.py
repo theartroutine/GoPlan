@@ -65,6 +65,10 @@ class SettlementNotFinalizedError(ExpenseServiceError):
     error_code = "SETTLEMENT_NOT_FINALIZED"
 
 
+class SettlementTransferActivityError(ExpenseServiceError):
+    error_code = "SETTLEMENT_TRANSFER_ACTIVITY"
+
+
 class SettlementUnderfundedError(ExpenseServiceError):
     error_code = "SETTLEMENT_UNDERFUNDED"
 
@@ -924,35 +928,14 @@ def reopen_settlement(*, trip_id, actor) -> TripSettlement:
     if settlement is None:
         raise SettlementNotFinalizedError("This trip does not have a finalized settlement.")
 
-    # Snapshot any in-flight transfer state so reopening preserves the audit
-    # trail of money movements that may have already happened out-of-band.
-    in_flight_transfers = (
-        SettlementTransfer.objects.filter(settlement=settlement)
-        .filter(
-            Q(payer_marked_sent_at__isnull=False)
-            | Q(recipient_confirmed_at__isnull=False)
+    # Sending and confirming also lock the trip first, so neither can race this check.
+    if settlement.transfers.filter(
+        Q(payer_marked_sent_at__isnull=False) | Q(recipient_confirmed_at__isnull=False)
+    ).exists():
+        raise SettlementTransferActivityError(
+            "This settlement cannot be reopened after a transfer is marked sent or received. "
+            "Use the existing transfer list to track payments."
         )
-        .order_by("created_at", "id")
-    )
-    confirmed_transfers_snapshot = [
-        {
-            "transfer_id": str(transfer.id),
-            "payer_id": str(transfer.payer_id),
-            "recipient_id": str(transfer.recipient_id),
-            "amount": str(transfer.amount),
-            "payer_marked_sent_at": (
-                transfer.payer_marked_sent_at.isoformat()
-                if transfer.payer_marked_sent_at
-                else None
-            ),
-            "recipient_confirmed_at": (
-                transfer.recipient_confirmed_at.isoformat()
-                if transfer.recipient_confirmed_at
-                else None
-            ),
-        }
-        for transfer in in_flight_transfers
-    ]
 
     now = timezone.now()
     settlement.status = SettlementStatus.REOPENED
@@ -966,7 +949,7 @@ def reopen_settlement(*, trip_id, actor) -> TripSettlement:
         event_type=ExpenseLedgerEventType.SETTLEMENT_REOPENED,
         payload={
             "settlement_id": str(settlement.id),
-            "in_flight_transfers": confirmed_transfers_snapshot,
+            "in_flight_transfers": [],
         },
     )
 

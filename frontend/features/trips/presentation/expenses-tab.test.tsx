@@ -5,6 +5,7 @@ import {
   buildExpenseDashboardResponse,
   buildExpenseDetailResponse,
   buildExpenseListItem,
+  buildSettlementTransfer,
   buildTripSettlement,
 } from "@/features/trips/presentation/expenses-test-helpers";
 import type { TripStatus } from "@/features/trips/domain/types";
@@ -686,6 +687,61 @@ describe("ExpensesTab", () => {
     });
   });
 
+  it("keeps other transfers available but hides reopen after a payment", async () => {
+    expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
+      buildExpenseDashboardResponse({
+        permissions: { can_manage_expenses: true },
+        settlement: buildTripSettlement({
+          transfers: [
+            buildSettlementTransfer(),
+            buildSettlementTransfer({
+              id: "transfer-2",
+              payer_marked_sent_at: "2026-05-01T12:30:00Z",
+              recipient_confirmed_at: "2026-05-01T12:35:00Z",
+            }),
+          ],
+        }),
+      }),
+    );
+
+    render(<ExpensesTab />);
+
+    expect(await screen.findByText(/cannot be reopened/i)).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Reopen settlement" })).toBeNull();
+    expect(screen.getByRole("button", { name: "I sent it" })).not.toBeNull();
+  });
+
+  it("refreshes a stale reopen dialog and lets the recipient confirm a sent payment", async () => {
+    const permissions = { can_manage_expenses: true };
+    const { payer, recipient } = buildSettlementTransfer();
+    const transfer = buildSettlementTransfer({ payer: recipient, recipient: payer });
+    const dashboard = buildExpenseDashboardResponse({
+      permissions,
+      settlement: buildTripSettlement({ transfers: [transfer] }),
+    });
+    expensesApiMock.getExpensesDashboard
+      .mockResolvedValueOnce(dashboard)
+      .mockResolvedValueOnce({
+        ...dashboard,
+        settlement: buildTripSettlement({
+          transfers: [{ ...transfer, payer_marked_sent_at: "2026-05-01T12:30:00Z" }],
+        }),
+      });
+    expensesApiMock.reopenSettlement.mockRejectedValueOnce({
+      response: { status: 409, data: { error_code: "SETTLEMENT_TRANSFER_ACTIVITY" } },
+    });
+
+    render(<ExpensesTab />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reopen settlement" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+
+    expect(await screen.findByRole("button", { name: "I received it" })).not.toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reopen settlement" })).toBeNull();
+    expect(screen.getByText(/cannot be reopened/i)).not.toBeNull();
+    expect(screen.getByText("Not received")).not.toBeNull();
+  });
+
   it("refreshes the selected expense detail after reopening settlement", async () => {
     const selectedExpense = buildExpenseListItem({
       id: "expense-hotel",
@@ -740,7 +796,7 @@ describe("ExpensesTab", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open Hotel deposit" }));
 
     expect(
-      await screen.findByText("Settlement is finalized. Reopen it before editing expenses or contributions."),
+      await screen.findByText("Expenses and contributions are locked while the settlement is finalized."),
     ).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Reopen settlement" }));
@@ -757,7 +813,7 @@ describe("ExpensesTab", () => {
       ).toBeNull();
     });
     expect(
-      screen.queryByText("Settlement is finalized. Reopen it before editing expenses or contributions."),
+      screen.queryByText("Expenses and contributions are locked while the settlement is finalized."),
     ).toBeNull();
     expect(screen.getByRole("button", { name: "Edit expense" })).not.toBeNull();
   });
@@ -894,7 +950,7 @@ describe("ExpensesTab", () => {
 
     expect(await screen.findByText("Settlement finalized. Expenses are locked.")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Dinner in Da Nang/i }));
-    expect(screen.getByText("Settlement is finalized. Reopen it before editing expenses or contributions.")).not.toBeNull();
+    expect(screen.getByText("Expenses and contributions are locked while the settlement is finalized.")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Add expense" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit expense" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete expense" })).toBeNull();
