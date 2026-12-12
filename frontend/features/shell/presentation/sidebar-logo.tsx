@@ -1,17 +1,16 @@
 "use client";
 
-import { useSidebar } from "@/features/shell/application/sidebar-context";
 import { cn } from "@/shared/lib/utils";
 
 type SidebarLogoProps = {
+  isCollapsed: boolean;
   className?: string;
 };
 
 export function SidebarLogo({
   className,
+  isCollapsed,
 }: SidebarLogoProps) {
-  const { isCollapsed } = useSidebar();
-
   return (
     <div
       className={cn(

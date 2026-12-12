@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WsMessage } from "@/features/realtime/domain/types";
-import { bffWsTicket } from "@/features/realtime/infrastructure/realtime-api";
+import { bffRefreshWsTicket, bffWsTicket } from "@/features/realtime/infrastructure/realtime-api";
 import {
   WebSocketManager,
   resolveWebSocketBaseUrl,
@@ -22,6 +22,10 @@ type WebSocketManagerInternals = {
 };
 
 describe("WebSocketManager", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("upgrades non-local ws URLs on secure pages", () => {
     expect(resolveWebSocketBaseUrl("ws://api.example.com", "https:")).toBe(
       "wss://api.example.com",
@@ -52,6 +56,79 @@ describe("WebSocketManager", () => {
     testManager.emit("notification", message);
 
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["null", "42", '"primitive"', "[]"])(
+    "ignores parsed JSON without a string message type: %s",
+    async (payload) => {
+      class FakeWebSocket {
+        static readonly CONNECTING = 0;
+        static readonly OPEN = 1;
+        static readonly CLOSING = 2;
+        static readonly CLOSED = 3;
+        static instances: FakeWebSocket[] = [];
+
+        readyState = FakeWebSocket.CONNECTING;
+        onopen: ((event: Event) => void) | null = null;
+        onmessage: ((event: MessageEvent) => void) | null = null;
+        onclose: ((event: CloseEvent) => void) | null = null;
+        onerror: ((event: Event) => void) | null = null;
+        send = vi.fn();
+        close = vi.fn();
+
+        constructor() {
+          FakeWebSocket.instances.push(this);
+        }
+      }
+      vi.stubGlobal("WebSocket", FakeWebSocket);
+      vi.mocked(bffWsTicket).mockResolvedValueOnce({ ticket: "ticket" });
+      const manager = new WebSocketManager();
+      const listener = vi.fn();
+      manager.on("chat.message", listener);
+
+      manager.connect();
+      await vi.waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+      const socket = FakeWebSocket.instances[0];
+
+      expect(() => {
+        socket.onmessage?.({ data: payload } as MessageEvent);
+      }).not.toThrow();
+      expect(listener).not.toHaveBeenCalled();
+
+      manager.disconnect();
+      vi.unstubAllGlobals();
+    },
+  );
+
+  it("ignores a late expired-ticket failure after switching accounts", async () => {
+    const sockets: FakeSocket[] = [];
+    class FakeSocket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onclose: ((event: { code: number }) => void) | null = null;
+      close = vi.fn();
+      send = vi.fn();
+      constructor() { sockets.push(this); }
+    }
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const refresh = Promise.withResolvers<{ ticket: string }>();
+    vi.mocked(bffWsTicket).mockResolvedValueOnce({ ticket: "first" }).mockResolvedValueOnce({ ticket: "second" });
+    vi.mocked(bffRefreshWsTicket).mockReturnValueOnce(refresh.promise);
+    const manager = new WebSocketManager();
+    manager.connect();
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    sockets[0].onclose?.({ code: 4002 });
+    manager.disconnect();
+    manager.connect();
+    await vi.waitFor(() => expect(sockets).toHaveLength(2));
+    sockets[1].onopen?.();
+    refresh.reject({ isAxiosError: true, response: { status: 403 } });
+    await Promise.resolve();
+    expect(manager.getStatus()).toBe("connected");
+    expect(manager.send({ type: "trip.subscribe", trip_id: "new" })).toBe(true);
+    manager.disconnect();
   });
 
   describe("throttled ticket fetch", () => {

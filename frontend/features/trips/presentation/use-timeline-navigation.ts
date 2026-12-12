@@ -1,0 +1,151 @@
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useRef } from "react";
+
+import {
+  isTimelineActivityFocusEvent,
+  TIMELINE_ACTIVITY_FOCUS_EVENT,
+} from "@/features/trips/presentation/timeline-focus-events";
+import {
+  buildDayHref,
+  buildNowHref,
+  buildOverviewHref,
+  resolveTimelineUrlState,
+  TIMELINE_NOW_FOCUS_QUERY_PARAM,
+  TIMELINE_NOW_FOCUS_QUERY_VALUE,
+} from "@/features/trips/presentation/timeline-url-state";
+import type { useTimelineData } from "@/features/trips/presentation/trip-tab-data";
+import { prefersReducedMotion } from "@/shared/hooks/browser-preferences";
+
+export const TIMELINE_NOW_MARKER_ELEMENT_ID = "timeline-now-marker";
+
+export function timelineActivityElementId(activityId: string): string {
+  return `timeline-activity-${activityId}`;
+}
+
+function scrollTimelineElementIntoView(element: HTMLElement | null): boolean {
+  if (typeof element?.scrollIntoView !== "function") return false;
+
+  window.requestAnimationFrame(() => {
+    element.scrollIntoView({
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+      block: "center",
+    });
+  });
+  return true;
+}
+
+function scrollTimelineActivityIntoView(activityId: string): boolean {
+  return scrollTimelineElementIntoView(document.getElementById(timelineActivityElementId(activityId)));
+}
+
+function scrollTimelineNowMarkerIntoView(): boolean {
+  return scrollTimelineElementIntoView(document.getElementById(TIMELINE_NOW_MARKER_ELEMENT_ID));
+}
+
+export function useTimelineNavigation(
+  tripId: string,
+  { data, loading, preview, error }: ReturnType<typeof useTimelineData>,
+  today: string,
+) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const searchParamString = searchParams.toString();
+
+  const sectionIds = useMemo(
+    () => new Set(data?.sections.map((section) => section.id) ?? []),
+    [data?.sections],
+  );
+  const activitySectionIds = useMemo(() => {
+    const ids = new Map<string, string>();
+    for (const section of data?.sections ?? []) {
+      for (const activity of section.activities) {
+        ids.set(activity.id, section.id);
+      }
+    }
+    return ids;
+  }, [data?.sections]);
+  const timelineUrlState = useMemo(
+    () => resolveTimelineUrlState({
+      pathname,
+      search: searchParamString,
+      sectionIds,
+      activitySectionIds,
+    }),
+    [pathname, searchParamString, sectionIds, activitySectionIds],
+  );
+  const targetActivityId = timelineUrlState.targetActivityId ?? null;
+  const shouldFocusNowMarker =
+    searchParams.get(TIMELINE_NOW_FOCUS_QUERY_PARAM) === TIMELINE_NOW_FOCUS_QUERY_VALUE;
+  const lastNowMarkerFocusKeyRef = useRef<string | null>(null);
+  const selectedSection = useMemo(
+    () =>
+      data && timelineUrlState.dayId
+        ? data.sections.find((section) => section.id === timelineUrlState.dayId) ?? null
+        : null,
+    [data, timelineUrlState.dayId],
+  );
+
+  useEffect(() => {
+    if (!data || loading || error || timelineUrlState.replacementHref === null) {
+      return;
+    }
+    router.replace(timelineUrlState.replacementHref, { scroll: false });
+  }, [data, error, loading, router, timelineUrlState.replacementHref]);
+
+  useEffect(() => {
+    if (!data || preview || !targetActivityId) {
+      return;
+    }
+
+    scrollTimelineActivityIntoView(targetActivityId);
+  }, [data, preview, targetActivityId, timelineUrlState.dayId]);
+
+  useEffect(() => {
+    function handleTimelineActivityFocus(event: Event) {
+      if (!isTimelineActivityFocusEvent(event) || event.detail.tripId !== tripId) {
+        return;
+      }
+      scrollTimelineActivityIntoView(event.detail.activityId);
+    }
+
+    window.addEventListener(TIMELINE_ACTIVITY_FOCUS_EVENT, handleTimelineActivityFocus);
+    return () => {
+      window.removeEventListener(TIMELINE_ACTIVITY_FOCUS_EVENT, handleTimelineActivityFocus);
+    };
+  }, [tripId]);
+
+  useEffect(() => {
+    if (preview || !shouldFocusNowMarker || targetActivityId || !selectedSection) {
+      lastNowMarkerFocusKeyRef.current = null;
+      return;
+    }
+
+    if (selectedSection.section_date !== today) {
+      lastNowMarkerFocusKeyRef.current = null;
+      return;
+    }
+
+    const focusKey = `${selectedSection.id}:${searchParamString}`;
+    if (lastNowMarkerFocusKeyRef.current === focusKey) {
+      return;
+    }
+
+    if (scrollTimelineNowMarkerIntoView()) {
+      lastNowMarkerFocusKeyRef.current = focusKey;
+    }
+  }, [today, preview, searchParamString, selectedSection, shouldFocusNowMarker, targetActivityId]);
+
+  return {
+    selectedSection,
+    openChecklist: searchParams.get("checklist") === "1",
+    targetActivityId,
+    links: {
+      overview: () => buildOverviewHref(pathname, searchParamString),
+      day: (id: string) => buildDayHref(pathname, searchParamString, id),
+      now: (id: string) => buildNowHref(pathname, searchParamString, id),
+    },
+  };
+}
+
+export type TimelineLinks = ReturnType<typeof useTimelineNavigation>["links"];

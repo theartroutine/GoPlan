@@ -98,7 +98,7 @@ export function SecuritySection() {
 
   return (
     <section className="rounded-xl border border-border bg-card p-5">
-      <h3 className="mb-4 text-base font-semibold">Security</h3>
+      <h3 id="security" tabIndex={-1} className="mb-4 text-base font-semibold">Security</h3>
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
         <div>
           <Label htmlFor="current_password">Current password</Label>

@@ -54,6 +54,7 @@ function memory(overrides: Partial<TripMemoryVideo> = {}): TripMemoryVideo {
 
 describe("MemoriesTab", () => {
   beforeEach(() => {
+    vi.stubGlobal("IntersectionObserver", undefined);
     vi.resetAllMocks();
     let objectUrlIndex = 0;
     Object.defineProperty(URL, "createObjectURL", {
@@ -86,7 +87,27 @@ describe("MemoriesTab", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("distinguishes a failed first read from empty and retries only the missing page", async () => {
+    const first = memory({ title: "First" });
+    memoriesApiMock.bffListTripMemories
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValueOnce({ results: [first], nextCursor: "older" })
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValueOnce({ results: [first, memory({ id: "2", title: "Second" })], nextCursor: null });
+    render(<MemoriesTab />);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByText("No memories yet.")).toBeNull();
+    fireEvent.click(retry);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Second")).toBeVisible();
+    expect(screen.getAllByText("First")).toHaveLength(1);
+    expect(memoriesApiMock.bffListTripMemories.mock.calls.map(([, options]) => options.cursor))
+      .toEqual([undefined, undefined, "older", "older"]);
   });
 
   it("shows an empty state with create memory action", async () => {
@@ -372,7 +393,7 @@ describe("MemoriesTab", () => {
     expect(await screen.findByText("Older memory")).toBeInTheDocument();
     expect(memoriesApiMock.bffListTripMemories).toHaveBeenLastCalledWith(
       "trip_1",
-      { cursor: "cursor_2" },
+      { cursor: "cursor_2", signal: expect.any(AbortSignal) },
     );
   });
 

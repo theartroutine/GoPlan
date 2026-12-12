@@ -1,10 +1,12 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render as renderUI, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   buildExpenseDashboardResponse,
   buildExpenseDetailResponse,
   buildExpenseListItem,
+  buildExpenseParticipantContribution,
+  buildSettlementTransfer,
   buildTripSettlement,
 } from "@/features/trips/presentation/expenses-test-helpers";
 import type { TripStatus } from "@/features/trips/domain/types";
@@ -51,6 +53,10 @@ function createDeferred<T>() {
   return { promise, resolve };
 }
 
+vi.mock("@/features/trips/infrastructure/expense-proposals-api", () => ({
+  listProposals: async () => [],
+}));
+
 vi.mock("@/features/trips/infrastructure/expenses-api", () => expensesApiMock);
 
 vi.mock("next/navigation", () => ({
@@ -93,6 +99,11 @@ vi.mock("@/features/auth/application/auth-context", () => ({
 }));
 
 import { ExpensesTab } from "@/features/trips/presentation/expenses-tab";
+import { TripTabDataProvider } from "@/features/trips/presentation/trip-tab-data";
+
+function render(ui: React.ReactElement) {
+  return renderUI(ui, { wrapper: TripTabDataProvider });
+}
 
 describe("ExpensesTab", () => {
   beforeEach(() => {
@@ -134,35 +145,25 @@ describe("ExpensesTab", () => {
     expect(await screen.findByText("Total expenses")).not.toBeNull();
     expect(screen.getAllByText("Collected").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Missing").length).toBeGreaterThan(0);
-    expect(screen.getByText("My balance")).not.toBeNull();
+    expect(screen.getByText("Balance unavailable")).not.toBeNull();
     expect(screen.getByRole("button", { name: /Hotel deposit/i })).not.toBeNull();
     expect(screen.getAllByText("Funded").length).toBeGreaterThan(0);
   });
 
-  it("renders compact trip metrics and personal balance without duplicated status summary", async () => {
+  it("shows the authenticated collector paying out surplus despite contributing above their share", async () => {
     expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
       buildExpenseDashboardResponse({
         summary: {
-          total_amount: "2500000",
-          paid_amount: "2600000",
+          total_amount: "200000",
+          paid_amount: "250000",
           missing_amount: "0",
-          surplus_amount: "100000",
+          surplus_amount: "50000",
         },
-        my_balance: { balance: "100000", surplus_held: "100000" },
-        expenses: [
-          buildExpenseListItem({
-            id: "expense-funded",
-            status: "FUNDED",
-            missing_amount: "0",
-            surplus_amount: "0",
-          }),
-          buildExpenseListItem({
-            id: "expense-over",
-            status: "OVERFUNDED",
-            missing_amount: "0",
-            surplus_amount: "100000",
-          }),
-        ],
+        my_balance: { balance: "20000", surplus_held: "50000" },
+        member_balances: {
+          "user-member": { balance: "30000" },
+          "user-payer": { balance: "-30000" },
+        },
       }),
     );
 
@@ -172,11 +173,13 @@ describe("ExpensesTab", () => {
     expect(screen.queryByText("Trip money overview")).toBeNull();
     expect(screen.queryByText("1 expense needs attention")).toBeNull();
     const summary = screen.getByRole("region", { name: "Expense summary" });
-    expect(within(summary).getByText("My balance")).not.toBeNull();
-    expect(screen.queryByRole("region", { name: "Personal expense balance" })).toBeNull();
-    expect(screen.getByText("+100.000 ₫")).not.toBeNull();
-    expect(screen.getByText(/Holding/)).not.toBeNull();
-    expect(screen.getByText(/group surplus/)).not.toBeNull();
+    expect(within(summary).getByText("Estimated net")).toBeInTheDocument();
+    expect(within(summary).getByText("You would pay 30.000 ₫")).toBeInTheDocument();
+    expect(within(summary).getByText("Paid vs. your share")).toBeInTheDocument();
+    expect(within(summary).getByText("+20.000 ₫")).toBeInTheDocument();
+    expect(within(summary).getByText("Group funds held")).toBeInTheDocument();
+    expect(within(summary).getAllByText("50.000 ₫")).toHaveLength(2);
+    expect(within(summary).queryByText(/owed|receive/i)).toBeNull();
   });
 
   it("renders financial status values for underfunded, funded, and overfunded expenses", async () => {
@@ -342,7 +345,7 @@ describe("ExpensesTab", () => {
     render(<ExpensesTab />);
 
     fireEvent.click(await screen.findByRole("button", { name: /Open Expense B/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete expense" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete expense" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
 
     await waitFor(() => {
@@ -604,6 +607,10 @@ describe("ExpensesTab", () => {
 
     await waitFor(() => {
       expect(expensesApiMock.createExpense).toHaveBeenCalledWith("trip-1", {
+        collector_id: "user-collector",
+        participant_ids: ["user-collector", "user-member"],
+        check_participant_order: true,
+        currency_code: "VND",
         title: "Hotel deposit",
         description: "First night",
         total_amount: "1500000",
@@ -686,6 +693,89 @@ describe("ExpensesTab", () => {
     });
   });
 
+  it("keeps other transfers available but hides reopen after a payment", async () => {
+    expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
+      buildExpenseDashboardResponse({
+        permissions: { can_manage_expenses: true },
+        settlement: buildTripSettlement({
+          transfers: [
+            buildSettlementTransfer(),
+            buildSettlementTransfer({
+              id: "transfer-2",
+              payer_marked_sent_at: "2026-05-01T12:30:00Z",
+              recipient_confirmed_at: "2026-05-01T12:35:00Z",
+            }),
+          ],
+        }),
+      }),
+    );
+
+    render(<ExpensesTab />);
+
+    expect(await screen.findByText(/cannot be reopened/i)).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Reopen settlement" })).toBeNull();
+    expect(screen.getByRole("button", { name: "I sent it" })).not.toBeNull();
+  });
+
+  it("disables reopening while the dashboard refreshes after marking a transfer sent", async () => {
+    const settlement = buildTripSettlement();
+    const permissions = { can_manage_expenses: true };
+    const refresh = createDeferred<ReturnType<typeof buildExpenseDashboardResponse>>();
+    expensesApiMock.getExpensesDashboard
+      .mockResolvedValueOnce(buildExpenseDashboardResponse({ permissions, settlement }))
+      .mockReturnValueOnce(refresh.promise);
+    const sent = buildSettlementTransfer({ payer_marked_sent_at: "2026-05-01T12:30:00Z" });
+    expensesApiMock.markSettlementTransferSent.mockResolvedValueOnce(sent);
+
+    render(<ExpensesTab />);
+    fireEvent.click(await screen.findByRole("button", { name: "I sent it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    await waitFor(() => expect(expensesApiMock.getExpensesDashboard).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("button", { name: "Reopen settlement" })).toBeDisabled();
+    refresh.resolve(buildExpenseDashboardResponse({
+      permissions,
+      settlement: buildTripSettlement({ transfers: [sent] }),
+    }));
+    expect(await screen.findByText(/cannot be reopened/i)).not.toBeNull();
+  });
+
+  it("refreshes a stale reopen dialog and lets the recipient confirm a sent payment", async () => {
+    const permissions = { can_manage_expenses: true };
+    const { payer, recipient } = buildSettlementTransfer();
+    const transfer = buildSettlementTransfer({ payer: recipient, recipient: payer });
+    const dashboard = buildExpenseDashboardResponse({
+      permissions,
+      settlement: buildTripSettlement({ transfers: [transfer] }),
+    });
+    const refresh = createDeferred<typeof dashboard>();
+    expensesApiMock.getExpensesDashboard
+      .mockResolvedValueOnce(dashboard)
+      .mockReturnValueOnce(refresh.promise);
+    expensesApiMock.reopenSettlement.mockRejectedValueOnce({
+      response: { status: 409, data: { error_code: "SETTLEMENT_TRANSFER_ACTIVITY" } },
+    });
+
+    render(<ExpensesTab />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reopen settlement" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reopen" }));
+
+    await waitFor(() => expect(expensesApiMock.getExpensesDashboard).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("button", { name: "Reopen settlement" })).toBeDisabled();
+    refresh.resolve({
+      ...dashboard,
+      settlement: buildTripSettlement({
+        transfers: [{ ...transfer, payer_marked_sent_at: "2026-05-01T12:30:00Z" }],
+      }),
+    });
+
+    expect(await screen.findByRole("button", { name: "I received it" })).not.toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reopen settlement" })).toBeNull();
+    expect(screen.getByText(/cannot be reopened/i)).not.toBeNull();
+    expect(screen.getByText("Not received")).not.toBeNull();
+  });
+
   it("refreshes the selected expense detail after reopening settlement", async () => {
     const selectedExpense = buildExpenseListItem({
       id: "expense-hotel",
@@ -740,7 +830,7 @@ describe("ExpensesTab", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Open Hotel deposit" }));
 
     expect(
-      await screen.findByText("Settlement is finalized. Reopen it before editing expenses or contributions."),
+      await screen.findByText("Expenses and contributions are locked while the settlement is finalized."),
     ).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Reopen settlement" }));
@@ -757,7 +847,7 @@ describe("ExpensesTab", () => {
       ).toBeNull();
     });
     expect(
-      screen.queryByText("Settlement is finalized. Reopen it before editing expenses or contributions."),
+      screen.queryByText("Expenses and contributions are locked while the settlement is finalized."),
     ).toBeNull();
     expect(screen.getByRole("button", { name: "Edit expense" })).not.toBeNull();
   });
@@ -862,6 +952,10 @@ describe("ExpensesTab", () => {
 
     await waitFor(() => {
       expect(expensesApiMock.createExpense).toHaveBeenCalledWith("trip-1", {
+        collector_id: "user-collector",
+        participant_ids: ["user-collector", "user-member"],
+        check_participant_order: true,
+        currency_code: "USD",
         title: "Coffee",
         description: "",
         total_amount: "10.50",
@@ -894,7 +988,7 @@ describe("ExpensesTab", () => {
 
     expect(await screen.findByText("Settlement finalized. Expenses are locked.")).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Dinner in Da Nang/i }));
-    expect(screen.getByText("Settlement is finalized. Reopen it before editing expenses or contributions.")).not.toBeNull();
+    expect(screen.getByText("Expenses and contributions are locked while the settlement is finalized.")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Add expense" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit expense" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Delete expense" })).toBeNull();
@@ -1090,6 +1184,22 @@ describe("ExpensesTab", () => {
     });
   });
 
+  it("blocks removing a contributor and clears the warning when restored", async () => {
+    expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
+      buildExpenseDashboardResponse({ permissions: { can_manage_expenses: true } }),
+    );
+    render(<ExpensesTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Dinner in Da Nang/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit expense" }));
+    const participant = screen.getByRole("checkbox", { name: /Linh Tran/ });
+    fireEvent.click(participant);
+    expect(screen.getByRole("alert")).toHaveTextContent("Keep Linh Tran in the split");
+    expect(screen.getByRole("button", { name: "Save expense" })).toBeDisabled();
+    fireEvent.click(participant);
+    expect(screen.getByRole("button", { name: "Save expense" })).toBeEnabled();
+    expect(expensesApiMock.updateExpense).not.toHaveBeenCalled();
+  });
+
   it("lets captain edit an unlocked expense from the detail panel", async () => {
     expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
       buildExpenseDashboardResponse({ permissions: { can_manage_expenses: true } }),
@@ -1134,6 +1244,8 @@ describe("ExpensesTab", () => {
 
     await waitFor(() => {
       expect(expensesApiMock.updateExpense).toHaveBeenCalledWith("trip-1", "expense-food", {
+        expected_updated_at: "2026-05-01T12:00:00Z",
+        expected_participant_ids: ["user-collector", "user-member"],
         title: "Updated dinner",
         description: "Seafood dinner for the group",
         total_amount: "1500000",
@@ -1168,6 +1280,10 @@ describe("ExpensesTab", () => {
       buildExpenseDetailResponse({
         id: "expense-food",
         collector: departedCollector,
+        participants: [buildExpenseParticipantContribution({
+          user_id: departedCollector.id,
+          display_name: departedCollector.display_name,
+        })],
       }),
     );
     expensesApiMock.updateExpense.mockResolvedValueOnce(
@@ -1185,6 +1301,8 @@ describe("ExpensesTab", () => {
       expect(screen.getAllByText("Departed Collector").length).toBeGreaterThan(0);
     });
     fireEvent.click(screen.getByRole("button", { name: "Edit expense" }));
+    expect(screen.getByRole("button", { name: "Add all active" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: /Departed Collector/ })).toBeChecked();
     fireEvent.change(screen.getByLabelText("Expense name"), {
       target: { value: "Updated dinner" },
     });
@@ -1193,6 +1311,8 @@ describe("ExpensesTab", () => {
     await waitFor(() => {
       const payload = expensesApiMock.updateExpense.mock.calls[0]?.[2];
       expect(payload).toEqual({
+        expected_updated_at: "2026-05-01T12:00:00Z",
+        expected_participant_ids: ["user-departed"],
         title: "Updated dinner",
         description: "Seafood dinner for the group",
         total_amount: "1200000",

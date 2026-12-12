@@ -17,7 +17,7 @@ export function ActionIcon({ icon }: { icon: AIActionDisplay["icon"] }) {
   const { Icon, tint } = entry;
   return (
     <span
-      className={`inline-flex h-7 w-7 items-center justify-center rounded-lg ${tint}`}
+      className={`inline-flex shrink-0 h-7 w-7 items-center justify-center rounded-lg ${tint}`}
     >
       <Icon className="size-4" aria-hidden />
     </span>

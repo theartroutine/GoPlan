@@ -35,6 +35,7 @@ export function CreateTripForm() {
   const [timezone, setTimezone] = useState<string>(() => detectBrowserTimezone());
   const [currencyCode, setCurrencyCode] = useState(DEFAULT_TRIP_CURRENCY);
   const [budgetEstimate, setBudgetEstimate] = useState("");
+  const [missing, setMissing] = useState<"dates" | "destination" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -74,15 +75,18 @@ export function CreateTripForm() {
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
+    setMissing(null);
 
     if (!startDate || !endDate) {
-      setError("Please select both start and end dates.");
+      setMissing("dates");
+      document.getElementById(!startDate ? "start_date" : "end_date")?.focus();
       return;
     }
 
     const destination = pickerValue?.destination ?? rawDestination;
     if (!destination.trim()) {
-      setError("Please enter a destination.");
+      setMissing("destination");
+      document.getElementById("destination")?.focus();
       return;
     }
 
@@ -127,6 +131,8 @@ export function CreateTripForm() {
 
   const endMinDate = startDate ? new Date(startDate + "T00:00:00") : undefined;
   const isSubmitDisabled = loading;
+  const missingDates = missing === "dates" && (!startDate || !endDate);
+  const missingDestination = missing === "destination" && !(pickerValue?.destination ?? rawDestination).trim();
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -138,9 +144,13 @@ export function CreateTripForm() {
         <Label htmlFor="destination">Destination *</Label>
         <DestinationPicker
           id="destination"
+          errorId={missingDestination ? "destination-error" : undefined}
           onChange={handlePickerChange}
           onRawInputChange={setRawDestination}
         />
+        {missingDestination && (
+          <p id="destination-error" role="alert" className="text-sm text-destructive">Please enter a destination.</p>
+        )}
       </div>
       <CoverImagePicker coverUrl={coverPreviewUrl} onChange={handleCoverChange} />
       <div className="grid grid-cols-2 gap-3">
@@ -148,6 +158,7 @@ export function CreateTripForm() {
           <Label htmlFor="start_date">Start date *</Label>
           <DatePicker
             id="start_date"
+            errorId={missingDates && !startDate ? "date-error" : undefined}
             value={startDate}
             onChange={setStartDate}
             placeholder="Pick start date"
@@ -157,6 +168,7 @@ export function CreateTripForm() {
           <Label htmlFor="end_date">End date *</Label>
           <DatePicker
             id="end_date"
+            errorId={missingDates && !endDate ? "date-error" : undefined}
             value={endDate}
             onChange={setEndDate}
             placeholder="Pick end date"
@@ -164,6 +176,9 @@ export function CreateTripForm() {
           />
         </div>
       </div>
+      {missingDates && (
+        <p id="date-error" role="alert" className="text-sm text-destructive">Please select both start and end dates.</p>
+      )}
       <div className="space-y-1.5">
         <Label htmlFor="timezone">Trip timezone *</Label>
         <TimezonePicker
@@ -193,7 +208,7 @@ export function CreateTripForm() {
         </div>
       </div>
       <TripDescriptionField />
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         <Button asChild variant="outline" className="w-full sm:w-auto">
           <Link href="/">Cancel</Link>

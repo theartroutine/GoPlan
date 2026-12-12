@@ -67,6 +67,13 @@ describe("PhotoLightbox", () => {
     expect(within(dialog).getByText("May 24")).toBeInTheDocument();
   });
 
+  it("reveals keyboard controls without pointer movement", () => {
+    renderLightbox();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Tab" });
+    expect(screen.getByRole("button", { name: "Close photo viewer" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("button", { name: /Download photo/ })).toBeVisible();
+  });
+
   it("uses a viewport-sized viewer instead of the compact dialog width", () => {
     renderLightbox({
       photo: {
@@ -219,6 +226,22 @@ describe("PhotoLightbox", () => {
 
     expect(onNavigatePrevious).not.toHaveBeenCalled();
     expect(onNavigateNext).toHaveBeenCalledOnce();
+  });
+
+  it("moves focus to the available direction at each album boundary", () => {
+    const { rerender, props } = renderLightbox({ canNavigateNext: true });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Tab" });
+    const next = screen.getByRole("button", { name: "Next photo" });
+    const previous = screen.getByRole("button", { name: "Previous photo" });
+    next.focus();
+    fireEvent.click(next);
+    rerender(<PhotoLightbox {...props} canNavigateNext={false} canNavigatePrevious />);
+    expect(next).toBeDisabled();
+    expect(previous).toHaveFocus();
+    fireEvent.click(previous);
+    rerender(<PhotoLightbox {...props} />);
+    expect(previous).toBeDisabled();
+    expect(next).toHaveFocus();
   });
 
   it("navigates with left and right keyboard arrows", () => {

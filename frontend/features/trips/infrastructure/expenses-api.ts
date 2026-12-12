@@ -3,7 +3,9 @@ import type {
   CreateExpensePayload,
   ExpenseDashboardResponse,
   ExpenseDetailResponse,
+  ExpenseReport,
   ExpenseResponse,
+  MyPaymentsPage,
   SetContributionPayload,
   SettlementTransfer,
   TripSettlement,
@@ -24,6 +26,11 @@ export async function getExpensesDashboard(
     options?.signal ? { signal: options.signal } : undefined,
   );
   return res.data;
+}
+
+export async function getExpenseReport(tripId: string, signal?: AbortSignal): Promise<ExpenseReport> {
+  const { data } = await bff.get<ExpenseReport>(`/api/trips/${tripId}/expenses/report`, { signal });
+  return data;
 }
 
 export async function createExpense(
@@ -82,6 +89,18 @@ export async function finalizeSettlement(tripId: string): Promise<TripSettlement
 
 export async function reopenSettlement(tripId: string): Promise<TripSettlement> {
   const res = await bff.post<TripSettlement>(`/api/trips/${tripId}/settlement/reopen`);
+  return res.data;
+}
+
+export async function getMyPayments(
+  offset: number,
+  limit: number,
+  signal: AbortSignal,
+): Promise<MyPaymentsPage> {
+  const res = await bff.get<MyPaymentsPage>("/api/payments", {
+    params: { offset, limit },
+    signal,
+  });
   return res.data;
 }
 

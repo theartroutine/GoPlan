@@ -52,10 +52,11 @@ TOOLS: list[ToolSpec] = [
              "Draft a status change for an existing activity.",
              schemas.UpdateTimelineActivityStatusArgs, _h("update_timeline_activity_status")),
     ToolSpec("create_expense",
-             "Draft a new expense for the trip.",
+             "Draft an equal split among all active members. For custom splits, direct the user to Expenses.",
              schemas.CreateExpenseArgs, _h("create_expense")),
     ToolSpec("update_expense",
-             "Draft updates to an existing expense.",
+             "Preserve the expense split. Totals can change for EQUAL or PERCENTAGE. "
+             "For AMOUNT total changes or new shares, direct the user to Expenses.",
              schemas.UpdateExpenseArgs, _h("update_expense")),
     ToolSpec("delete_expense",
              "Draft deletion of an existing expense.",

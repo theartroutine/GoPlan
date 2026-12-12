@@ -6,7 +6,6 @@ import {
   getExpenseFundingPercent,
   getExpenseStatusLabel,
   getSettlementTransferRoleState,
-  getUserBalanceLabel,
   normalizeExpenseMoneyInput,
   summarizeExpenseDashboard,
 } from "@/features/trips/domain/expenses-money";
@@ -45,6 +44,7 @@ describe("expense money helpers", () => {
 
     expect(formatExpenseMoney("10.5", "USD")).toBe("$10.50");
     expect(formatExpenseMoney(0, "USD")).toBe("$0.00");
+    expect(formatExpenseMoney("90071992547409.93", "USD")).toBe("$90,071,992,547,409.93");
   });
 
   it("normalizes zero-decimal currency money input with common grouping separators", () => {
@@ -95,16 +95,8 @@ describe("expense money helpers", () => {
     expect(getExpenseStatusLabel("OVERFUNDED")).toBe("Overfunded");
   });
 
-  it("describes the current user's balance direction", () => {
-    expect(getUserBalanceLabel("-300000", "VND")).toContain("You owe");
-    expect(getUserBalanceLabel("-300000", "VND")).toMatch(/[₫đ]/i);
-
-    expect(getUserBalanceLabel("150000", "VND")).toContain("You are owed");
-    expect(getUserBalanceLabel("0", "VND")).toBe("Settled");
-  });
-
   it("formats zero-decimal currency balances without a decimal portion", () => {
-    expect(getUserBalanceLabel("-300000", "VND")).not.toMatch(/[.,]\d{2}\b/);
+    expect(formatExpenseMoney("-300000", "VND")).not.toMatch(/[.,]\d{2}\b/);
     expect(formatExpenseMoney("12500", "JPY")).not.toMatch(/[.,]\d{2}\b/);
     expect(formatExpenseMoney("12500", "JPY")).toMatch(/12[.,]?500/);
   });
@@ -166,28 +158,101 @@ describe("expense money helpers", () => {
       actionLabel: null,
     });
   });
+});
 
-  it("summarizes dashboard money using the dashboard currency", () => {
-    const response: ExpenseDashboardResponse = {
-      currency_code: "USD",
-      summary: {
-        total_amount: "500.50",
-        paid_amount: "250.25",
-        missing_amount: "250.25",
-        surplus_amount: "0",
-      },
-      permissions: { can_manage_expenses: true },
-      my_balance: { balance: "-250.25" },
-      member_balances: {},
-      expenses: [],
-      settlement: null,
+describe("viewer expense balance", () => {
+  const dashboard: ExpenseDashboardResponse = {
+    currency_code: "USD",
+    budget_estimate: null,
+    summary: {
+      total_amount: "500.50",
+      paid_amount: "500.50",
+      missing_amount: "0.00",
+      surplus_amount: "0.00",
+    },
+    permissions: { can_manage_expenses: true },
+    my_balance: { balance: "-10.00" },
+    member_balances: {
+      [payer.id]: { balance: "-10.00" },
+      [recipient.id]: { balance: "10.00" },
+    },
+    expenses: [],
+    settlement: null,
+  };
+
+  function finalized(transfers: SettlementTransfer[]): ExpenseDashboardResponse {
+    return {
+      ...dashboard,
+      settlement: { id: "settlement", status: "FINALIZED", finalized_at: "2026-05-01", transfers },
     };
+  }
 
-    expect(summarizeExpenseDashboard(response)).toMatchObject({
+  it("shows the noncollector's estimate in the trip currency", () => {
+    const response = { ...dashboard, my_balance: { balance: "10.00" } };
+    expect(summarizeExpenseDashboard(response, recipient.id)).toMatchObject({
       currencyCode: "USD",
       formattedTotal: "$500.50",
-      fundingPercent: 50,
-      myBalanceLabel: expect.stringContaining("You owe"),
+      fundingPercent: 100,
+      balance: { net: "You would receive $10.00", held: "$0.00", personal: "+$10.00" },
     });
+  });
+
+  it("uses the viewer row even when the collector's excess exactly offsets the surplus", () => {
+    const response = {
+      ...dashboard,
+      my_balance: { balance: "0.01", surplus_held: "0.01" },
+      member_balances: { [payer.id]: { balance: "0.00" } },
+    };
+    expect(summarizeExpenseDashboard(response, payer.id).balance).toMatchObject({
+      net: "No transfer expected", personal: "+$0.01", held: "$0.01",
+    });
+  });
+
+  it("never falls back to the personal difference without a viewer row", () => {
+    expect(summarizeExpenseDashboard(dashboard, null).balance).toBeNull();
+    expect(summarizeExpenseDashboard(dashboard, "new-member").balance).toBeNull();
+  });
+
+  it("keeps incomplete collection provisional even with a surplus on another expense", () => {
+    const response = {
+      ...dashboard,
+      summary: { ...dashboard.summary, missing_amount: "0.01", surplus_amount: "0.01" },
+    };
+    expect(summarizeExpenseDashboard(response, payer.id).balance).toMatchObject({
+      netLabel: "Net so far", net: "-$10.00", progress: ["Collection incomplete"],
+    });
+  });
+
+  it("separates unsent, pending and confirmed amounts for the viewer only", () => {
+    const sent = "2026-05-01T09:00:00Z";
+    const response = finalized([
+      makeTransfer({ amount: "0.10" }),
+      makeTransfer({ amount: "0.20", recipient: { ...recipient, id: "second" } }),
+      makeTransfer({ amount: "2.03", payer_marked_sent_at: sent }),
+      makeTransfer({ amount: "7.67", payer_marked_sent_at: sent, recipient_confirmed_at: sent }),
+      makeTransfer({ amount: "42.00", payer: { ...payer, id: "other" } }),
+    ]);
+    expect(summarizeExpenseDashboard(response, payer.id).balance).toMatchObject({
+      netLabel: "Net at settlement",
+      net: "-$10.00",
+      progress: ["To send $0.30", "Awaiting confirmation $2.03", "Paid $7.67"],
+    });
+  });
+
+  it("describes confirmed transfers as history for both sides", () => {
+    const transfer = makeTransfer({ amount: "10.00", payer_marked_sent_at: "2026-05-01" });
+    const response = finalized([{ ...transfer, recipient_confirmed_at: "2026-05-02" }]);
+    expect(summarizeExpenseDashboard(response, payer.id).balance?.progress).toEqual(["Paid $10.00"]);
+    const my_balance = { balance: "10.00" };
+    expect(summarizeExpenseDashboard({ ...response, my_balance }, recipient.id).balance).toEqual({
+      personal: "+$10.00",
+      held: "$0.00",
+      netLabel: "Net at settlement",
+      net: "+$10.00",
+      progress: ["Received $10.00"],
+    });
+    const pending = { ...finalized([transfer]), my_balance };
+    expect(summarizeExpenseDashboard(pending, recipient.id).balance?.progress)
+      .toEqual(["Awaiting your confirmation $10.00"]);
   });
 });

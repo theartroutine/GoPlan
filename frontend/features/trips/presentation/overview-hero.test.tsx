@@ -23,6 +23,27 @@ vi.mock("next/image", () => ({
 import { OverviewHero } from "./overview-hero";
 
 describe("OverviewHero", () => {
+  it("detaches parallax and removes the scroll cue only while ongoing", () => {
+    const { container, rerender } = render(null);
+    container.style.overflowY = "auto";
+    const add = vi.spyOn(container, "addEventListener");
+    const remove = vi.spyOn(container, "removeEventListener");
+    const props = { tripName: "Coast", destination: "Hoi An", coverImageUrl: null };
+    rerender(<OverviewHero {...props} status="PLANNING" />);
+    const listener = add.mock.calls.find(([event]) => event === "scroll")?.[1];
+    expect(listener).toBeDefined();
+
+    rerender(<OverviewHero {...props} status="ONGOING" />);
+    expect(remove).toHaveBeenCalledWith("scroll", listener);
+    expect(add.mock.calls.filter(([event]) => event === "scroll")).toHaveLength(1);
+    expect(container.querySelector(".animate-scroll-cue")).toBeNull();
+    expect(screen.getByText("Ongoing")).toBeVisible();
+    expect(screen.getByRole("heading", { level: 1, name: "Coast" })).toBeVisible();
+
+    rerender(<OverviewHero {...props} status="COMPLETED" />);
+    expect(container.querySelector(".animate-scroll-cue")).toBeInTheDocument();
+  });
+
   it("renders trip name, destination, and status badge", () => {
     render(
       <OverviewHero

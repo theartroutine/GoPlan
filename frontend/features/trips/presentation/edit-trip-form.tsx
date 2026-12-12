@@ -1,5 +1,7 @@
 "use client";
 
+import axios from "axios";
+import { toast } from "sonner";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 
@@ -31,10 +33,10 @@ import { Label } from "@/shared/ui/label";
 
 export function EditTripForm({
   trip,
-  onSaved,
+  onRefresh,
 }: {
   trip: TripDetail;
-  onSaved?: () => Promise<void> | void;
+  onRefresh?: () => Promise<void> | void;
 }) {
   const router = useRouter();
   const initialBudgetEstimate = apiBudgetToInputValue(trip.budget_estimate, trip.currency_code);
@@ -84,6 +86,7 @@ export function EditTripForm({
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (loading) return;
     setError(null);
 
     const form = new FormData(e.currentTarget);
@@ -151,9 +154,18 @@ export function EditTripForm({
 
     try {
       await bffUpdateTrip(trip.id, payload);
-      await onSaved?.();
+      await onRefresh?.();
       router.push(`/trips/${trip.id}/overview`);
     } catch (err) {
+      const response = axios.isAxiosError<{ error_code?: string }>(err) ? err.response : undefined;
+      if (
+        response?.status === 403 || response?.status === 404 ||
+        (response?.status === 409 && response.data?.error_code === "TRIP_TERMINAL")
+      ) {
+        toast.error("This trip is no longer available to edit.");
+        await onRefresh?.();
+        return;
+      }
       setError(
         extractBffErrorDetail(
           err,

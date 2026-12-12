@@ -1,0 +1,116 @@
+# Browser journeys
+
+Run on Linux with local Docker at `/var/run/docker.sock`, Python 3.12, FFmpeg, Node 22
+(see the repository's `.nvmrc`) and pnpm 11.9.0. From the repository root run
+
+```sh
+cd backend
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+cd ../frontend
+pnpm install --frozen-lockfile
+pnpm exec playwright install --with-deps --only-shell chromium
+pnpm test:e2e
+```
+
+The last command owns the stack. Run it again for a fresh database and new
+ports. No existing app, Compose project, dotenv file or provider key is needed.
+The runner builds a temporary copy of the web app with its installed dependencies,
+runs migrations on a new PostgreSQL 16 container and starts a dedicated Redis 7
+container for cache, realtime and Celery. All ports bind to loopback. Cleanup
+targets the two newly returned container IDs, child processes and private
+temporary directory, including media and Playwright failure context. Server logs,
+traces, screenshots and videos are excluded from CI output.
+
+## HTTP contracts
+
+The same `pnpm test:e2e` command runs `*.contract.ts` once in the Playwright
+`contracts` project. The Node worker gives the web Axios client the disposable
+Next.js origin. Requests use the real BFF routes and Django responses. Logins
+and invitation credentials exist only for that run. Browser journeys cover
+cookie handling and the user interface separately.
+
+[Web contracts](web.contract.ts) use [deterministic trips](../../backend/e2e/web_contracts.py)
+for pagination, splits, proposals, settlement, invitations and chat. The
+independent chat trip has a separate captain so the tests fit the normal
+per-user rate limit. Timeline deletion must return 200 with an empty object.
+Expense deletion must return 204 with no body. Assertions also cover rounding,
+stale edits, report totals, departed payers and the revision checked at completion.
+
+The [captaincy](captaincy.contract.ts), [checklist](checklist.contract.ts) and
+[poll](polls.contract.ts) contracts use their own groups. When changing an
+endpoint, check both the client and the expected outcome before updating a
+contract. Never save an authenticated response as a fixture.
+
+## What passes through the browser
+
+Playwright runs all journeys in Chromium at 1280 × 800 and in a 375 × 812
+touch context. HTTP goes through the Next.js BFF. Realtime uses the app's
+WebSocket ticket flow to Django ASGI.
+
+- A reader pages through 120 mixed-height chat messages, checks the reading position
+  after loading earlier messages and returns to the latest message.
+- A keyboard user skips navigation, checks the desktop tooltip or mobile drawer,
+  dismisses notifications, searches and recovers from missing trip dates.
+- Two verified friends sign in separately. The captain creates a trip, invites
+  the other person, saves a 30-minute reminder and checks it after reload.
+  The guest accepts and sees member controls. The captain can find the
+  Remove button on hover or touch. The phone journey cancels removal and
+  leaving, opens reactions and checks a multiline draft at reduced viewport
+  height. Device keyboards are outside this simulation. The guest receives
+  messages before and after a forced socket close. The captain confirms an AI
+  suggestion and the guest sees the new activity. An expense paid by one
+  person must split evenly.
+  Completion must direct the captain to settlement first. Both sides confirm
+  the transfer before the captain completes the trip.
+- A captain replaces an expired link and shares a locally decoded QR with a non-friend.
+  The visitor signs in, retries a failed preview, declines, then confirms membership.
+  A second account sets up a profile before the captain revokes its invitation.
+  These browser contexts use separate documentation IPs via the trusted BFF
+  headers so they retain independent refresh limits. Only the isolated servers
+  receive the ephemeral proxy secret.
+- A captain splits a taxi among three of six travelers, retries after a failed
+  request, and edits the group. A member can inspect the shares but cannot edit.
+  A [second journey](expense-split.journey.ts) takes custom shares through
+  editing, contributions and settlement with separate accounts.
+- [Overview](budget.journey.ts) compares the budget with spending across accounts
+  and clears obsolete amounts after failed reads. [Report tests](expense-report.journey.ts)
+  check the CSV download and loss of access during export.
+- [Close-out](close-out.journey.ts) covers a concurrent checklist change, a
+  pending proposal with no recorded expenses and a trip with outstanding
+  transfers. The parties can finish confirming a payment after completion.
+- [Captaincy](captaincy.journey.ts) verifies that management controls follow
+  the confirmed successor and the former captain can leave. [Checklist](checklist.journey.ts)
+  covers preparation without itinerary days.
+- [Today](trip-today.journey.ts) uses the trip time zone. Other journeys cover
+  [navigation](trip-navigation.journey.ts), [settings](settings.journey.ts),
+  [AI draft review](ai-draft-review.journey.ts) and
+  [itinerary changes after confirmation](itinerary.journey.ts).
+- A member proposes a taxi fare for three of four travelers. The browser drops
+  the first success response to check that retrying creates one proposal.
+  The captain rejects that fare, then reviews a new one with exact shares and
+  verifies the member's full contribution. A third proposal stays pending
+  and locked outside the settlement. Both accounts reload to check permissions.
+- A captain creates a poll, retries after a lost response, votes and closes it.
+  A second account votes, breaks a tie, reconnects and loses access after removal.
+  A separate HTTP contract checks the tallies and denies a nonmember.
+- A separate user uploads five generated JPEGs and creates a video. An
+  anonymous visitor opens its public page and reads an MP4 byte range through
+  the BFF. Disabling the link must revoke that access.
+
+The fixtures seed verified accounts, completed profiles and friendships. Mail stays in memory.
+A single Celery worker replaces only the model completion with deterministic
+tool calls and runs the real video renderer at 320 × 180 and 10 fps.
+The suite covers reminder configuration. Coverage excludes
+scheduled delivery, email verification, external AI or mail, full-resolution rendering,
+codec playback or browsers other than Chromium.
+
+## CI evidence
+
+On a pull request to main, open [Web and Django](../../.github/workflows/web-backend.yml) and inspect **Browser
+journeys**. The final step must list all passing tests with one worker and
+no retries. Failures identify the project, test and failing assertion.
+The job has a 15-minute limit. The separate Web and Django jobs still run
+their own checks. Use `*.journey.ts` for browser tests and `*.contract.ts`
+for HTTP contracts so Vitest and Playwright collect different files.

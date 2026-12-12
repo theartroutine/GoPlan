@@ -26,6 +26,7 @@ describe("OverviewMembersCard", () => {
   it("renders a single row with captain badge for one member", () => {
     render(
       <OverviewMembersCard
+        canEdit
         tripId="trip-1"
         members={[buildMember("1", "Alice", "CAPTAIN")]}
       />,
@@ -48,7 +49,7 @@ describe("OverviewMembersCard", () => {
       buildMember("4", "Eve"),
     ];
     const { container } = render(
-      <OverviewMembersCard tripId="trip-1" members={members} />,
+      <OverviewMembersCard canEdit tripId="trip-1" members={members} />,
     );
     expect(screen.getByText("5 members")).toBeInTheDocument();
     // 1 captain hero row + 3 featured rows + 1 compact crew avatar = 5 slots
@@ -70,7 +71,7 @@ describe("OverviewMembersCard", () => {
       ),
     ];
     const { container } = render(
-      <OverviewMembersCard tripId="trip-1" members={members} />,
+      <OverviewMembersCard canEdit tripId="trip-1" members={members} />,
     );
     expect(screen.getByText("12 members")).toBeInTheDocument();
     expect(screen.getByText("User1")).toBeInTheDocument();

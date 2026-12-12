@@ -19,3 +19,10 @@ export function getDashboardFilterStatus(
 ): TripStatus | null {
   return isTripStatus(value) ? value : null;
 }
+
+export function dashboardHref(status: TripStatus | null, query: string) {
+  const params = new URLSearchParams();
+  if (status) params.set("status", status);
+  if (query.trim()) params.set("q", query.trim());
+  return params.size ? `/?${params}` : "/";
+}

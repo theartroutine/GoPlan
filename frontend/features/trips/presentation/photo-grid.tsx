@@ -1,8 +1,6 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element -- Blob object URLs cannot be optimized by next/image. */
-
-import { Check, CheckSquare, Download, ImageIcon } from "lucide-react";
+import { Check, CheckSquare, Download } from "lucide-react";
 
 import type { TripPhoto } from "@/features/trips/domain/photo-types";
 import {
@@ -11,7 +9,7 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/shared/ui/context-menu";
-import { Spinner } from "@/shared/ui/spinner";
+import { PhotoThumbnail } from "@/features/trips/presentation/photo-thumbnail";
 import { cn } from "@/shared/lib/utils";
 
 function photoAlt(photo: TripPhoto): string {
@@ -24,8 +22,7 @@ function photoDescription(photo: TripPhoto): string {
 
 export type PhotoGridProps = {
   photos: TripPhoto[];
-  thumbnailErrors?: ReadonlySet<string>;
-  thumbnailUrls: Record<string, string>;
+  tripId: string;
   selectionMode: boolean;
   selectedIds: ReadonlySet<string>;
   onOpen: (photo: TripPhoto) => void;
@@ -36,8 +33,7 @@ export type PhotoGridProps = {
 
 export function PhotoGrid({
   photos,
-  thumbnailErrors,
-  thumbnailUrls,
+  tripId,
   selectionMode,
   selectedIds,
   onOpen,
@@ -48,8 +44,6 @@ export function PhotoGrid({
   return (
     <div className="-mx-4 -mt-3 grid grid-cols-3 gap-1 sm:-mx-6 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7">
       {photos.map((photo) => {
-        const thumbnailUrl = thumbnailUrls[photo.id];
-        const thumbnailFailed = thumbnailErrors?.has(photo.id) ?? false;
         const selected = selectedIds.has(photo.id);
 
         return (
@@ -68,20 +62,12 @@ export function PhotoGrid({
                 }
                 className="group relative block aspect-square w-full overflow-hidden bg-muted outline-none transition-opacity hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/50"
               >
-                {thumbnailUrl ? (
-                  <img
-                    alt={photoAlt(photo)}
-                    src={thumbnailUrl}
-                    width={photo.thumbnail_width}
-                    height={photo.thumbnail_height}
-                    className="h-full w-full object-cover"
-                    loading="lazy"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-muted-foreground">
-                    {thumbnailFailed ? <ImageIcon className="size-6" /> : <Spinner />}
-                  </div>
-                )}
+                <PhotoThumbnail
+                  tripId={tripId}
+                  photo={photo}
+                  alt={photoAlt(photo)}
+                  className="h-full w-full object-cover"
+                />
 
                 {selectionMode ? (
                   <>

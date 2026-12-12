@@ -89,6 +89,7 @@ export async function bffListTripMemories(
   const res = await bff.get<TripMemoryListResponse>(tripMemoriesPath(tripId), {
     params: Object.keys(params).length > 0 ? params : undefined,
     signal: options.signal,
+    suppressThrottleToast: true,
   });
 
   return {
@@ -185,9 +186,11 @@ export async function bffFetchTripMemoryAssetBlob(
     responseType: "blob";
     signal?: AbortSignal;
     timeout?: number;
+    suppressThrottleToast?: boolean;
   } = {
     responseType: "blob",
   };
+  if (variant === "poster") requestConfig.suppressThrottleToast = true;
   if (options.signal) requestConfig.signal = options.signal;
   if (options.timeoutMs) requestConfig.timeout = options.timeoutMs;
 

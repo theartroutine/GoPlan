@@ -3,7 +3,6 @@
 import {
   ImageIcon,
   Loader2,
-  RefreshCcw,
   Upload,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -29,10 +28,8 @@ import { PhotoLightbox } from "@/features/trips/presentation/photo-lightbox";
 import { PhotoSelectionBar } from "@/features/trips/presentation/photo-selection-bar";
 import { calculateInitialPhotoPageSizeFromElement } from "@/features/trips/presentation/photo-page-size";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
-import {
-  useAssetBlobUrl,
-  useAssetBlobUrlMap,
-} from "@/features/trips/presentation/use-asset-blob-url";
+import { useAssetBlobUrl } from "@/features/trips/presentation/use-asset-blob-url";
+import { useTripListAccessCheck, useTripPreviews } from "@/features/trips/presentation/trip-previews";
 import { UploadFab } from "@/features/trips/presentation/upload-fab";
 import { UploadReviewDialog } from "@/features/trips/presentation/upload-review-dialog";
 import {
@@ -45,6 +42,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
+import { useCursorList } from "@/shared/hooks/use-cursor-list";
+import { ListReadError, LoadMore } from "@/shared/ui/list-read-state";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 
@@ -55,17 +54,20 @@ const DOWNLOAD_ERROR = "Could not download photos.";
 
 export function PhotosTab() {
   const { tripId } = useTripContext();
+  const previews = useTripPreviews();
   const galleryRootRef = useRef<HTMLDivElement | null>(null);
   const emptyStateInputRef = useRef<HTMLInputElement | null>(null);
-  const [photos, setPhotos] = useState<TripPhoto[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const {
+    items: photos, setItems: setPhotos, loading, loadingMore, hasMore, failure, loadPage, empty,
+  } = useCursorList(
+    (cursor, signal) => bffListTripPhotos(tripId, { cursor, signal, pageSize: pageSize ?? undefined }),
+    (photo) => photo.id,
+    { ready: pageSize !== null, onError: useTripListAccessCheck() },
+  );
   const [uploading, setUploading] = useState(false);
   const [optimizing, setOptimizing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [stagedFiles, setStagedFiles] = useState<File[] | null>(null);
@@ -84,40 +86,6 @@ export function PhotosTab() {
   const canNavigateNextPhoto =
     selectedPhotoIndex >= 0 && selectedPhotoIndex < photos.length - 1;
 
-  const loadFirstPage = useCallback(async (signal?: AbortSignal) => {
-    if (pageSize === null) return;
-
-    setLoading(true);
-    setError(null);
-
-    try {
-      const page = await bffListTripPhotos(tripId, { pageSize, signal });
-      if (signal?.aborted) return;
-      setPhotos(page.results);
-      setNextCursor(page.nextCursor);
-    } catch (err) {
-      if (!signal?.aborted) {
-        setError(getTripPhotoErrorMessage(err, LOAD_ERROR));
-        setPhotos([]);
-        setNextCursor(null);
-      }
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, [pageSize, tripId]);
-
-  const getPhotoId = useCallback((photo: TripPhoto) => photo.id, []);
-  const fetchThumbnailBlob = useCallback(
-    (photo: TripPhoto, signal: AbortSignal) =>
-      bffFetchTripPhotoAssetBlob(tripId, photo.id, "thumbnail", { signal }),
-    [tripId],
-  );
-  const { errors: thumbnailErrors, urls: thumbnailUrls } = useAssetBlobUrlMap({
-    fetchBlob: fetchThumbnailBlob,
-    getId: getPhotoId,
-    items: photos,
-    resetKey: tripId,
-  });
   const mediumAssetKey = selectedPhotoId
     ? `${tripId}:${selectedPhotoId}:medium`
     : null;
@@ -142,39 +110,9 @@ export function PhotosTab() {
     setPageSize(calculateInitialPhotoPageSizeFromElement(galleryRootRef.current));
   }, [tripId]);
 
-  useEffect(() => {
-    if (pageSize === null) return;
-
-    const controller = new AbortController();
-    void loadFirstPage(controller.signal);
-    return () => {
-      controller.abort();
-    };
-  }, [loadFirstPage, pageSize]);
-
-  async function handleLoadMore() {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    setError(null);
-
-    try {
-      const page = await bffListTripPhotos(tripId, {
-        cursor: nextCursor,
-        pageSize: pageSize ?? undefined,
-      });
-      setPhotos((current) => [...current, ...page.results]);
-      setNextCursor(page.nextCursor);
-    } catch (err) {
-      setError(getTripPhotoErrorMessage(err, LOAD_ERROR));
-    } finally {
-      setLoadingMore(false);
-    }
-  }
-
   async function handleFilesSelected(files: File[]) {
     if (optimizing) return;
     setUploadError(null);
-    setError(null);
     setOptimizing(true);
     try {
       const result = await prepareTripPhotoFiles(files);
@@ -254,6 +192,7 @@ export function PhotosTab() {
 
     try {
       await bffDeleteTripPhoto(tripId, photo.id);
+      previews?.remove(`${tripId}:${photo.id}:thumbnail`);
       setPhotos((current) => current.filter((item) => item.id !== photo.id));
       if (selectedPhoto?.id === photo.id) setSelectedPhoto(null);
       setSelectedIds((current) => {
@@ -289,6 +228,7 @@ export function PhotosTab() {
       const { blob, filename } = await bffDownloadTripPhoto(tripId, photo.id);
       triggerBrowserDownload(blob, filename);
     } catch (err) {
+      previews?.checkAccess(err);
       setDownloadError(getTripPhotoErrorMessage(err, DOWNLOAD_ERROR));
     } finally {
       setDownloadingPhotoId((current) => (current === photo.id ? null : current));
@@ -338,6 +278,7 @@ export function PhotosTab() {
       setSelectionMode(false);
       setSelectedIds(new Set());
     } catch (err) {
+      previews?.checkAccess(err);
       setDownloadError(getTripPhotoErrorMessage(err, DOWNLOAD_ERROR));
     } finally {
       setDownloadingZip(false);
@@ -361,33 +302,16 @@ export function PhotosTab() {
           {downloadError}
         </div>
       ) : null}
-      {error ? (
-        <div className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          <span>{error}</span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              void loadFirstPage();
-            }}
-          >
-            <RefreshCcw />
-            Retry
-          </Button>
-        </div>
-      ) : null}
-
       {loading ? (
         <div className="flex justify-center py-16">
           <Spinner />
         </div>
       ) : null}
 
-      {!loading && photos.length === 0 ? (
+      {empty ? (
         <div className="flex min-h-72 flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 px-6 py-12 text-center">
           <ImageIcon className="mb-3 size-10 text-muted-foreground" />
-          <h2 className="text-base font-semibold">No photos yet.</h2>
+          <h2 className="text-base font-semibold"><span role="status">No photos yet.</span></h2>
           <p className="mt-1 max-w-sm text-sm text-muted-foreground">
             Upload the first photos from this trip.
           </p>
@@ -415,11 +339,10 @@ export function PhotosTab() {
         </div>
       ) : null}
 
-      {!loading && photos.length > 0 ? (
+      {photos.length > 0 ? (
         <PhotoGrid
           photos={photos}
-          thumbnailErrors={thumbnailErrors}
-          thumbnailUrls={thumbnailUrls}
+          tripId={tripId}
           selectionMode={selectionMode}
           selectedIds={selectedIds}
           onOpen={setSelectedPhoto}
@@ -429,19 +352,19 @@ export function PhotosTab() {
         />
       ) : null}
 
-      {!loading && nextCursor ? (
-        <div className="flex justify-center">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void handleLoadMore()}
-            disabled={loadingMore}
-          >
-            {loadingMore ? <Loader2 className="animate-spin" /> : null}
-            Load more photos
-          </Button>
+      {(failure || hasMore) && (
+        <div className="pb-[calc(5rem+env(safe-area-inset-bottom))]">
+          {failure ? (
+            <ListReadError
+              failure={failure}
+              message={hasMore ? "Could not load more photos." : LOAD_ERROR}
+              retry={loadPage}
+            />
+          ) : (
+            <LoadMore loading={loadingMore} onClick={loadPage} label="Load more photos" />
+          )}
         </div>
-      ) : null}
+      )}
 
       <PhotoLightbox
         photo={selectedPhoto}

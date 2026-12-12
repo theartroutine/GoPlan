@@ -1,7 +1,9 @@
 from datetime import date
+from decimal import Decimal
 
 from rest_framework.test import APITestCase
 from accounts.tokens import AccessToken
+from expenses.services import create_expense, finalize_settlement, reopen_settlement, set_contribution
 from test_helpers import create_completed_user
 from trips.models import (
     InvitationStatus, MemberStatus, TimelineActivityAssigneeScope,
@@ -72,6 +74,87 @@ class CompleteTripTests(APITestCase):
     def setUp(self):
         self.captain = create_completed_user("cap@example.com", "captain", "CAP001")
         self.trip = _make_trip(self.captain, status=TripStatus.ONGOING)
+        self.url = f"/api/trips/{self.trip.id}/complete"
+
+    def _add_expense(self, *, funded=False):
+        expense = create_expense(
+            trip_id=self.trip.id, actor=self.captain, title="Hotel", total_amount=Decimal("200")
+        )
+        if funded:
+            set_contribution(
+                trip_id=self.trip.id, expense_id=expense.id, actor=self.captain,
+                target_user_id=self.captain.id, amount=expense.total_amount,
+            )
+
+    def _assert_settlement_required(self):
+        response = self.client.post(self.url, **_auth(self.captain))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data, {
+            "error_code": "SETTLEMENT_REQUIRED",
+            "detail": "Finalize the settlement before completing this trip.",
+        })
+
+    def test_underfunded_trip_rejected_without_changes(self):
+        invitee = create_completed_user("inv@example.com", "invitee", "INV001")
+        invitation = _make_invitation(self.trip, self.captain, invitee)
+        self._add_expense(funded=True)
+        self._add_expense()
+        expenses = list(self.trip.expenses.order_by("id").values())
+        ledger = list(self.trip.expense_ledger_entries.order_by("id").values())
+        updated_at = self.trip.updated_at
+
+        self._assert_settlement_required()
+
+        self.trip.refresh_from_db()
+        invitation.refresh_from_db()
+        self.assertEqual(self.trip.status, TripStatus.ONGOING)
+        self.assertEqual(self.trip.updated_at, updated_at)
+        self.assertEqual(invitation.status, InvitationStatus.PENDING)
+        self.assertEqual(list(self.trip.expenses.order_by("id").values()), expenses)
+        self.assertEqual(list(self.trip.expense_ledger_entries.order_by("id").values()), ledger)
+        self.assertFalse(self.trip.settlements.exists())
+
+    def test_funded_trip_requires_active_settlement_even_without_transfers(self):
+        self._add_expense(funded=True)
+        self._assert_settlement_required()
+        finalize_settlement(trip_id=self.trip.id, actor=self.captain)
+        reopen_settlement(trip_id=self.trip.id, actor=self.captain)
+        self._assert_settlement_required()
+
+        settlement = finalize_settlement(trip_id=self.trip.id, actor=self.captain)
+        self.assertFalse(settlement.transfers.exists())
+        response = self.client.post(self.url, **_auth(self.captain))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, {"status": "COMPLETED"})
+
+    def test_pending_transfer_can_be_confirmed_after_completion(self):
+        member = create_completed_user("mem@example.com", "member", "MEM001")
+        _add_member(self.trip, member)
+        self._add_expense(funded=True)
+        settlement = finalize_settlement(trip_id=self.trip.id, actor=self.captain)
+        transfer = settlement.transfers.get()
+        url = f"/api/trips/{self.trip.id}/settlement/transfers/{transfer.id}"
+
+        response = self.client.post(self.url, **_auth(self.captain))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.post(f"{url}/sent", **_auth(member)).status_code, 200)
+        self.assertEqual(self.client.post(f"{url}/received", **_auth(self.captain)).status_code, 200)
+        transfer.refresh_from_db()
+        self.assertIsNotNone(transfer.recipient_confirmed_at)
+
+    def test_unsettled_expenses_do_not_override_permissions_or_prevent_cancellation(self):
+        other = create_completed_user("other@example.com", "other", "OTH001")
+        self._add_expense()
+        self.assertEqual(self.client.post(self.url, **_auth(other)).status_code, 404)
+        _add_member(self.trip, other)
+        self.assertEqual(self.client.post(self.url, **_auth(other)).status_code, 403)
+
+        response = self.client.post(f"/api/trips/{self.trip.id}/cancel", **_auth(self.captain))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["status"], "CANCELLED")
+        response = self.client.post(self.url, **_auth(self.captain))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["error_code"], "INVALID_STATUS_TRANSITION")
 
     def test_complete_200(self):
         res = self.client.post(f"/api/trips/{self.trip.id}/complete", **_auth(self.captain))

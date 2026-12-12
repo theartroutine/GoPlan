@@ -8,7 +8,7 @@ export function proxy(request: NextRequest) {
 
   const hasRefreshToken = request.cookies.has("refresh_token");
   const isAuthPage = AUTH_PAGES.includes(pathname);
-  const isPublicPage = PUBLIC_PAGES.some((path) => pathname.startsWith(path));
+  const isPublicPage = pathname === "/join" || PUBLIC_PAGES.some((path) => pathname.startsWith(path));
 
   // Not logged in -> redirect to login for protected pages
   if (!isAuthPage && !isPublicPage && !hasRefreshToken) {

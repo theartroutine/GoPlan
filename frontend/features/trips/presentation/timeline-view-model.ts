@@ -1,3 +1,4 @@
+import { getTodayDateOnly } from "@/features/trips/domain/date-only";
 import type {
   TimelineActivity,
   TimelineSection,
@@ -6,6 +7,7 @@ import type {
 const MINUTES_PER_DAY = 24 * 60;
 
 type LocalDateParts = {
+  displayTime: string;
   date: string;
   minutes: number;
 };
@@ -24,6 +26,16 @@ export type NowMarkerPlacement =
   | { kind: "inside"; activityId: string }
   | { kind: "between"; previousActivityId: string; nextActivityId: string }
   | { kind: "after"; activityId: string };
+
+export function sectionPositionLabel(sectionDate: string, timeZone: string): SectionDatePosition {
+  const today = getTodayDateOnly(timeZone);
+  if (sectionDate === today) return "Today";
+  return sectionDate < today ? "Past" : "Upcoming";
+}
+
+export function canDeleteDay(section: TimelineSection): boolean {
+  return section.activities.length === 0;
+}
 
 export function groupActivitiesForDay(activities: TimelineActivity[]): {
   allDay: TimelineActivity[];
@@ -171,7 +183,7 @@ function timeToMinutes(value: string | null): number | null {
   return hour * 60 + minute;
 }
 
-function localDateParts(timeZone: string, now: Date): LocalDateParts {
+export function localDateParts(timeZone: string, now: Date): LocalDateParts {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",
@@ -192,6 +204,7 @@ function localDateParts(timeZone: string, now: Date): LocalDateParts {
   return {
     date: `${year}-${month}-${day}`,
     minutes: hour * 60 + minute,
+    displayTime: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`,
   };
 }
 

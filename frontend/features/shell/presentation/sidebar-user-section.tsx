@@ -4,7 +4,6 @@ import { useCallback, useState } from "react";
 import { Check, Copy } from "lucide-react";
 
 import { useAuth } from "@/features/auth/application/auth-context";
-import { useSidebar } from "@/features/shell/application/sidebar-context";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
@@ -14,9 +13,8 @@ import {
   TooltipTrigger,
 } from "@/shared/ui/tooltip";
 
-export function SidebarUserSection() {
+export function SidebarUserSection({ isCollapsed }: { isCollapsed: boolean }) {
   const { user } = useAuth();
-  const { isCollapsed } = useSidebar();
   const [copied, setCopied] = useState(false);
 
   const handleCopy = useCallback(async () => {

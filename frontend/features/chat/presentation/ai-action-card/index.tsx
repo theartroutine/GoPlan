@@ -1,161 +1,192 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import type { AIActionDraft } from "@/features/chat/domain/ai-action-drafts";
 import {
   cancelAIActionDraft,
   confirmAIActionDraft,
+  getAIActionDraft,
   patchAIActionDraft,
 } from "@/features/chat/infrastructure/ai-action-drafts-api";
+import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
+import { useInvalidateTripTab } from "@/features/trips/presentation/trip-tab-data";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
+import { getApiErrorCode, getApiErrorData, getApiErrorStatus } from "@/shared/http/api-errors";
+import { Button } from "@/shared/ui/button";
 
 import { CardActions } from "./card-actions";
+import { CardShell } from "./card-shell";
+import type { CardProps } from "./display-types";
 import { FieldEditor } from "./field-editor";
-import type { CardProps, CardRenderer } from "./display-types";
-import { ExpenseCard } from "./renderers/expense-card";
-import { GenericCard } from "./renderers/generic-card";
-import { SettlementCard } from "./renderers/settlement-card";
-import { TimelineActivityCard } from "./renderers/timeline-activity-card";
-import { TransferCard } from "./renderers/transfer-card";
+import { isOpen, newerDraft, reviewHint } from "./review";
 
-const RENDERERS: Array<{ prefix: string; renderer: CardRenderer }> = [
-  { prefix: "timeline.activity.", renderer: TimelineActivityCard },
-  { prefix: "expense.", renderer: ExpenseCard },
-  { prefix: "settlement.transfer.", renderer: TransferCard },
-  { prefix: "settlement.", renderer: SettlementCard },
-];
+type Operation = "confirm" | "cancel" | "patch" | "refresh";
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+const progress = {
+  confirm: "Applying changes…",
+  cancel: "Cancelling draft…",
+  patch: "Saving details…",
+  refresh: "Checking draft…",
+};
+
+function isDraft(value: unknown): value is AIActionDraft {
+  return typeof value === "object" && value !== null &&
+    "id" in value && "status" in value && "display" in value &&
+    "action_type" in value && "updated_at" in value && "missing_fields" in value;
 }
 
-function errorResponseData(error: unknown): Record<string, unknown> | null {
-  const response = isRecord(error) ? error.response : null;
-  const data = isRecord(response) ? response.data : null;
-  return isRecord(data) ? data : null;
-}
+export function AIActionCard({ tripId, draft: remote, onDraftChanged }: CardProps) {
+  const { data, refresh } = useTripContext();
+  const invalidateTab = useInvalidateTripTab();
+  const checkWriteAccess = useTripWriteAccessCheck();
+  const [snapshot, setSnapshot] = useState(remote);
+  const [previous, setPrevious] = useState(remote);
+  const [pending, setPending] = useState<Operation | null>(null);
+  const [blocked, setBlocked] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const locked = useRef(false);
+  const region = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef(false);
 
-function isAIActionDraft(value: unknown): value is AIActionDraft {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.id === "string" &&
-    typeof value.action_type === "string" &&
-    typeof value.status === "string"
-  );
-}
+  // Adopt new chat revisions before exposing any actions. An older chat
+  // echo must not undo a successful PATCH, cancellation or confirmation.
+  if (remote !== previous) {
+    setPrevious(remote);
+    setSnapshot(newerDraft(snapshot, remote));
+  }
 
-function draftFromError(error: unknown): AIActionDraft | null {
-  const data = errorResponseData(error);
-  if (!data) return null;
-  return isAIActionDraft(data.draft) ? (data.draft as AIActionDraft) : null;
-}
+  const [closed, setClosed] = useState(false);
+  const readOnly = closed || data?.trip.status === "COMPLETED" || data?.trip.status === "CANCELLED";
+  const lostCaptaincy = snapshot.required_confirmation === "CAPTAIN" && data?.my_membership?.role === "MEMBER";
+  const draft = lostCaptaincy ? { ...snapshot, can_confirm: false } : snapshot;
+  const open = isOpen(draft) && !readOnly;
+  const conflict = editing !== null && (editing !== draft.updated_at || !draft.can_edit);
+  const editable = draft.status === "NEEDS_INFO" && draft.can_edit;
+  const busy = pending !== null;
 
-function errorMessage(error: unknown, fallback: string): string {
-  const data = errorResponseData(error);
-  if (typeof data?.detail === "string") return data.detail;
-  return fallback;
-}
+  useLayoutEffect(() => {
+    if (!busy && restoreFocus.current) {
+      restoreFocus.current = false;
+      if (document.activeElement === document.body || region.current?.contains(document.activeElement)) {
+        const target = region.current?.querySelector<HTMLElement>('[aria-invalid="true"], input:enabled, select:enabled, textarea:enabled');
+        (target ?? region.current)?.focus();
+      }
+    }
+  }, [busy]);
 
-export function AIActionCard(props: CardProps) {
-  const { tripId, draft, onDraftChanged } = props;
-  const trip = useTripContext();
-  const tripTimezone = trip.data?.trip.timezone;
-  const [localDraft, setLocalDraft] = useState(draft);
-  const [pending, setPending] = useState<"confirm" | "cancel" | "patch" | null>(
-    null,
-  );
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setLocalDraft(draft);
-  }, [draft]);
-
-  function applyDraft(next: AIActionDraft) {
-    setLocalDraft(next);
+  function accept(next: AIActionDraft) {
+    if (next.id !== draft.id) return;
+    setSnapshot((current) => newerDraft(current, next));
+    if (next.status === "CONFIRMED" || next.status === "EXECUTED") {
+      if (next.action_type.startsWith("timeline.")) void invalidateTab("timeline");
+      if (/^(expense|settlement)\./.test(next.action_type)) void invalidateTab("expenses");
+    }
     onDraftChanged(next);
   }
 
-  async function handleConfirm() {
-    if (pending !== null) return;
-    setPending("confirm");
-    setError(null);
+  async function submit(operation: Operation, payload?: Record<string, unknown>) {
+    if (locked.current || !open) return;
+    if (operation !== "refresh" && (blocked || conflict)) return;
+    if (operation === "confirm" && (draft.status !== "READY" || !draft.can_confirm)) return;
+    if (operation === "cancel" && !draft.can_cancel) return;
+    if (operation === "patch" && !editable) return;
+
+    locked.current = true;
+    setPending(operation);
+    setBlocked(null);
     try {
-      const res = await confirmAIActionDraft(tripId, localDraft.id);
-      applyDraft(res.draft);
-    } catch (caught) {
-      const next = draftFromError(caught);
-      if (next) applyDraft(next);
-      setError(errorMessage(caught, "Could not confirm this draft."));
+      const { draft: next } = operation === "patch"
+        ? await patchAIActionDraft(tripId, draft.id, payload ?? {})
+        : operation === "confirm"
+          ? await confirmAIActionDraft(tripId, draft.id)
+          : operation === "cancel"
+            ? await cancelAIActionDraft(tripId, draft.id)
+            : await getAIActionDraft(tripId, draft.id);
+      accept(next);
+      if (operation === "patch") {
+        setEditing(null);
+        setSaved(next.updated_at);
+      }
+    } catch (error) {
+      checkWriteAccess(error);
+      const response = getApiErrorData(error);
+      const code = getApiErrorCode(error);
+      const status = getApiErrorStatus(error);
+      const next = response && typeof response === "object" && "draft" in response ? response.draft : null;
+      if (isDraft(next)) accept(next);
+      if (operation === "patch" && code === "FIELD_VALIDATION_FAILED") throw error;
+      if (code === "TRIP_TERMINAL") {
+        setClosed(true);
+        void refresh({ background: true });
+      } else if (status === 403 || status === 401 || status === 404) {
+        setBlocked("You no longer have permission for this action. Refresh to check access.");
+      } else if (code === "AI_DRAFT_NOT_READY" && operation === "confirm" &&
+        (draft.action_type === "expense.create" || draft.action_type === "expense.update") &&
+        response && typeof response === "object" && "detail" in response && typeof response.detail === "string") {
+        setBlocked(response.detail);
+      } else if (code === "TRANSFER_NOT_SENT") {
+        setBlocked("The payer must mark the transfer as sent first. Refresh after they do.");
+      } else if (status === 409 || code === "AI_DRAFT_PATCH_FIELD_NOT_ALLOWED") {
+        setBlocked("The draft or trip changed. Refresh before continuing.");
+      } else {
+        setBlocked("Could not verify the result. Refresh before trying again.");
+      }
+      if (operation === "patch") throw error;
     } finally {
+      restoreFocus.current = true;
+      locked.current = false;
       setPending(null);
     }
   }
 
-  async function handleCancel() {
-    if (pending !== null) return;
-    setPending("cancel");
-    setError(null);
-    try {
-      const res = await cancelAIActionDraft(tripId, localDraft.id);
-      applyDraft(res.draft);
-    } catch (caught) {
-      const next = draftFromError(caught);
-      if (next) applyDraft(next);
-      setError(errorMessage(caught, "Could not cancel this draft."));
-    } finally {
-      setPending(null);
-    }
-  }
+  const error = open && !busy && (blocked || (conflict && "This draft changed. Review the latest version to discard your unsaved edits."));
+  const hint = pending ? progress[pending]
+    : readOnly && isOpen(draft) ? "This trip is read-only."
+    : error ? null
+    : editing && open ? "Unsaved changes. Save before confirming."
+    : reviewHint(draft);
 
-  async function handlePatch(payload: Record<string, unknown>) {
-    if (pending !== null) throw new Error("already pending");
-    setPending("patch");
-    setError(null);
-    try {
-      const res = await patchAIActionDraft(tripId, localDraft.id, payload);
-      applyDraft(res.draft);
-    } catch (caught) {
-      const next = draftFromError(caught);
-      if (next) applyDraft(next);
-      const detail = errorMessage(caught, "");
-      if (detail) setError(detail);
-      throw caught;
-    } finally {
-      setPending(null);
-    }
-  }
-
-  const renderer =
-    RENDERERS.find((r) => localDraft.action_type.startsWith(r.prefix))
-      ?.renderer ?? GenericCard;
-
-  const editorSlot =
-    localDraft.status === "NEEDS_INFO" && localDraft.can_edit ? (
-      <FieldEditor
-        fields={localDraft.missing_fields}
-        pending={pending === "patch"}
-        tripTimezone={tripTimezone}
-        onSave={handlePatch}
-      />
-    ) : null;
-
-  const actionsSlot = (
-    <CardActions
-      draft={localDraft}
-      pending={pending}
-      onConfirm={handleConfirm}
-      onCancel={handleCancel}
-    />
+  return (
+    <CardShell draft={draft}>
+      <div ref={region} tabIndex={-1} className="mt-3 space-y-2 border-t border-border pt-2 outline-offset-2">
+        <p role="status" className="text-xs leading-relaxed text-muted-foreground">
+          {open && !busy && !error && !editing && saved === draft.updated_at && "Draft saved. "}
+          {hint}
+        </p>
+        {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+        {open && editable && (
+          <FieldEditor
+            key={editing ?? draft.updated_at}
+            fields={draft.missing_fields}
+            pending={busy || !!error}
+            tripTimezone={data?.trip.timezone}
+            currency={data?.trip.currency_code}
+            onDirty={(dirty) => setEditing(dirty ? draft.updated_at : null)}
+            onSave={(payload) => submit("patch", payload)}
+          />
+        )}
+        {open && !error && (!editing || busy) && (
+          <CardActions
+            draft={draft}
+            pending={busy}
+            onConfirm={() => submit("confirm")}
+            onCancel={() => submit("cancel")}
+          />
+        )}
+        {open && !busy && (error || (!draft.can_confirm && !editable)) && (
+          <Button type="button" variant="outline" size="sm" className="any-pointer-coarse:min-h-10"
+            onClick={() => {
+              if (conflict && !blocked) {
+                setEditing(null);
+                region.current?.focus();
+              } else void submit("refresh");
+            }}>
+            {conflict && !blocked ? "Review latest" : "Refresh draft"}
+          </Button>
+        )}
+      </div>
+    </CardShell>
   );
-
-  return renderer({
-    tripId,
-    draft: localDraft,
-    onDraftChanged,
-    editorSlot,
-    actionsSlot,
-    helperOverride: null,
-    errorOverride: error,
-  });
 }

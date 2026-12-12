@@ -1,7 +1,7 @@
 "use client";
 
-import { Film, Loader2, Plus, RefreshCcw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Film, Loader2, Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import type {
   TripMemoryShare,
@@ -17,6 +17,7 @@ import { CreateMemoryDialog } from "@/features/trips/presentation/create-memory-
 import { MemoryVideoCard } from "@/features/trips/presentation/memory-video-card";
 import { MemoryVideoViewer } from "@/features/trips/presentation/memory-video-viewer";
 import { ShareMemoryDialog } from "@/features/trips/presentation/share-memory-dialog";
+import { useTripListAccessCheck, useTripPreviews } from "@/features/trips/presentation/trip-previews";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import {
   AlertDialog,
@@ -28,6 +29,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
+import { useCursorList } from "@/shared/hooks/use-cursor-list";
+import { ListReadError, LoadMore } from "@/shared/ui/list-read-state";
 import { Button } from "@/shared/ui/button";
 import {
   Dialog,
@@ -90,85 +93,25 @@ function MemoryLoadingSkeleton() {
 
 export function MemoriesTab() {
   const { tripId } = useTripContext();
-  const [memories, setMemories] = useState<TripMemoryVideo[]>([]);
-  const [loadedCursors, setLoadedCursors] = useState<(string | null)[]>([null]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const previews = useTripPreviews();
+  const {
+    items: memories, setItems: setMemories, loading, loadingMore, hasMore, failure, loadPage, empty,
+  } = useCursorList(
+    (cursor, signal) => bffListTripMemories(tripId, { cursor, signal }),
+    (memory) => memory.id,
+    { onError: useTripListAccessCheck() },
+  );
   const [deleting, setDeleting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [viewerMemory, setViewerMemory] = useState<TripMemoryVideo | null>(null);
   const [shareMemory, setShareMemory] = useState<TripMemoryVideo | null>(null);
   const [memoryPendingDelete, setMemoryPendingDelete] =
     useState<TripMemoryVideo | null>(null);
-  const loadedCursorsRef = useRef<(string | null)[]>([null]);
   const activeMemoryIdsRef = useRef<string[]>([]);
   const activeMemoryPollStateRef = useRef<Map<string, MemoryPollState>>(new Map());
   const pollInFlightRef = useRef(false);
   const hasActiveMemory = hasInProgressMemory(memories);
-
-  const loadMemories = useCallback(async (
-    options: {
-      cursors?: (string | null)[];
-      signal?: AbortSignal;
-      showLoading?: boolean;
-      showRefreshing?: boolean;
-    } = {},
-  ) => {
-    const cursors = options.cursors ?? [null];
-    if (options.showLoading) setLoading(true);
-    if (options.showRefreshing ?? !options.showLoading) setRefreshing(true);
-    setError(null);
-
-    try {
-      const pages = [];
-      for (const cursor of cursors) {
-        if (options.signal?.aborted) return;
-        pages.push(
-          await bffListTripMemories(tripId, {
-            cursor: cursor ?? undefined,
-            signal: options.signal,
-          }),
-        );
-      }
-      if (options.signal?.aborted) return;
-      const seen = new Set<string>();
-      const results = pages.flatMap((page) => page.results).filter((memory) => {
-        if (seen.has(memory.id)) return false;
-        seen.add(memory.id);
-        return true;
-      });
-      setMemories(results);
-      loadedCursorsRef.current = cursors;
-      setLoadedCursors(cursors);
-      setNextCursor(pages.at(-1)?.nextCursor ?? null);
-    } catch (err) {
-      if (!options.signal?.aborted) {
-        setError(getTripMemoryErrorMessage(err, LOAD_ERROR));
-        if (options.showLoading) setMemories([]);
-      }
-    } finally {
-      if (!options.signal?.aborted) {
-        if (options.showLoading) setLoading(false);
-        if (options.showRefreshing ?? !options.showLoading) setRefreshing(false);
-      }
-    }
-  }, [tripId]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadMemories({ signal: controller.signal, showLoading: true });
-    return () => {
-      controller.abort();
-    };
-  }, [loadMemories]);
-
-  useEffect(() => {
-    loadedCursorsRef.current = loadedCursors;
-  }, [loadedCursors]);
 
   useEffect(() => {
     const now = Date.now();
@@ -236,7 +179,8 @@ export function MemoriesTab() {
             current.map((memory) => updates.get(memory.id) ?? memory),
           );
         })
-        .catch(() => {
+        .catch((error: unknown) => {
+          if (!stopped) previews?.checkAccess(error);
           // Background polling is best-effort. Keep the current list visible on
           // transient network errors or throttles; the next tick can recover.
         })
@@ -251,37 +195,7 @@ export function MemoriesTab() {
       pollInFlightRef.current = false;
       window.clearInterval(interval);
     };
-  }, [hasActiveMemory, tripId]);
-
-  async function handleLoadMore() {
-    if (!nextCursor || loadingMore) return;
-    const cursor = nextCursor;
-    setLoadingMore(true);
-    setError(null);
-
-    try {
-      const page = await bffListTripMemories(tripId, { cursor });
-      setMemories((current) => {
-        const seen = new Set(current.map((memory) => memory.id));
-        return [
-          ...current,
-          ...page.results.filter((memory) => {
-            if (seen.has(memory.id)) return false;
-            seen.add(memory.id);
-            return true;
-          }),
-        ];
-      });
-      const nextLoadedCursors = [...loadedCursorsRef.current, cursor];
-      loadedCursorsRef.current = nextLoadedCursors;
-      setLoadedCursors(nextLoadedCursors);
-      setNextCursor(page.nextCursor);
-    } catch (err) {
-      setError(getTripMemoryErrorMessage(err, LOAD_ERROR));
-    } finally {
-      setLoadingMore(false);
-    }
-  }
+  }, [hasActiveMemory, previews, setMemories, tripId]);
 
   function handleCreated(memory: TripMemoryVideo) {
     setMemories((current) => [memory, ...current.filter((item) => item.id !== memory.id)]);
@@ -326,16 +240,6 @@ export function MemoriesTab() {
         </div>
       ) : null}
 
-      {error ? (
-        <div className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          <span>{error}</span>
-          <Button type="button" variant="ghost" size="sm" onClick={() => void loadMemories()}>
-            <RefreshCcw />
-            Retry
-          </Button>
-        </div>
-      ) : null}
-
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="sr-only">Memories</h2>
@@ -355,12 +259,12 @@ export function MemoriesTab() {
         <MemoryLoadingSkeleton />
       ) : null}
 
-      {!loading && memories.length === 0 ? (
+      {empty ? (
         <div className="flex min-h-72 flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 px-6 py-12 text-center">
           <div className="mb-4 flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground">
             <Film className="size-7" />
           </div>
-          <h2 className="text-base font-semibold">No memories yet.</h2>
+          <h2 className="text-base font-semibold"><span role="status">No memories yet.</span></h2>
           <p className="mt-1 max-w-sm text-sm text-muted-foreground">
             Turn this trip&apos;s photos into a private highlight video you can share.
           </p>
@@ -371,40 +275,29 @@ export function MemoriesTab() {
         </div>
       ) : null}
 
-      {!loading && memories.length > 0 ? (
-        <div className="space-y-4">
-          {refreshing ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" />
-              Refreshing
-            </div>
-          ) : null}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {memories.map((memory) => (
-              <MemoryVideoCard
-                key={memory.id}
-                memory={memory}
-                onDelete={setMemoryPendingDelete}
-                onPlay={setViewerMemory}
-                onShare={setShareMemory}
-              />
-            ))}
-          </div>
-          {nextCursor ? (
-            <div className="flex justify-center pt-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={loadingMore}
-                onClick={() => void handleLoadMore()}
-              >
-                {loadingMore ? <Loader2 className="animate-spin" /> : null}
-                Load more
-              </Button>
-            </div>
-          ) : null}
+      {memories.length > 0 && (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {memories.map((memory) => (
+            <MemoryVideoCard
+              key={memory.id}
+              memory={memory}
+              onDelete={setMemoryPendingDelete}
+              onPlay={setViewerMemory}
+              onShare={setShareMemory}
+            />
+          ))}
         </div>
-      ) : null}
+      )}
+
+      {failure ? (
+        <ListReadError
+          failure={failure}
+          message={hasMore ? "Could not load more memories." : LOAD_ERROR}
+          retry={loadPage}
+        />
+      ) : hasMore && (
+        <LoadMore loading={loadingMore} onClick={loadPage} />
+      )}
 
       <CreateMemoryDialog
         tripId={tripId}

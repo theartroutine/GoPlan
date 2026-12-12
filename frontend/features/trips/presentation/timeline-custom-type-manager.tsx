@@ -8,6 +8,7 @@ import {
   bffDeleteTimelineCustomType,
   bffPatchTimelineCustomType,
 } from "@/features/trips/infrastructure/trips-api";
+import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import {
@@ -23,6 +24,7 @@ import {
 
 type Props = {
   tripId: string;
+  readOnly?: boolean;
   customTypes: TimelineCustomTypeMeta[];
   onDirtyChange?: (dirty: boolean) => void;
   onChanged: () => void;
@@ -33,7 +35,8 @@ function extractErrorMessage(err: unknown, fallback: string): string {
   return data?.detail ?? fallback;
 }
 
-export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, onChanged }: Props) {
+export function TimelineCustomTypeManager({ tripId, readOnly, customTypes, onDirtyChange, onChanged }: Props) {
+  const checkWriteAccess = useTripWriteAccessCheck();
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -55,6 +58,7 @@ export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, 
       updateNewName("");
       onChanged();
     } catch (err) {
+      checkWriteAccess(err);
       setError(extractErrorMessage(err, "Failed to create custom type."));
     } finally {
       setCreating(false);
@@ -67,6 +71,7 @@ export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, 
       await bffPatchTimelineCustomType(tripId, ct.id, { is_active: !ct.is_active });
       onChanged();
     } catch (err) {
+      checkWriteAccess(err);
       setError(extractErrorMessage(err, "Failed to update custom type."));
     }
   }
@@ -80,6 +85,7 @@ export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, 
       setDeleteTarget(null);
       onChanged();
     } catch (err) {
+      checkWriteAccess(err);
       setDeleteTarget(null);
       setError(extractErrorMessage(err, "Failed to delete custom type."));
     } finally {
@@ -96,7 +102,7 @@ export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, 
             onChange={(e) => updateNewName(e.target.value)}
             placeholder="New custom type name"
           />
-          <Button type="submit" disabled={creating || !newName.trim()}>
+          <Button type="submit" disabled={readOnly || creating || !newName.trim()}>
             Add
           </Button>
         </form>
@@ -111,10 +117,10 @@ export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, 
                   {ct.name}
                 </span>
                 <div className="flex gap-1">
-                  <Button type="button" size="sm" variant="outline" onClick={() => handleToggleActive(ct)}>
+                  <Button type="button" size="sm" variant="outline" disabled={readOnly} onClick={() => handleToggleActive(ct)}>
                     {ct.is_active ? "Deactivate" : "Activate"}
                   </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => setDeleteTarget(ct)}>
+                  <Button type="button" size="sm" variant="outline" disabled={readOnly} onClick={() => setDeleteTarget(ct)}>
                     Delete
                   </Button>
                 </div>
@@ -143,7 +149,7 @@ export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, 
             <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={deleting}
+              disabled={readOnly || deleting}
               onClick={(event) => {
                 event.preventDefault();
                 void handleConfirmDelete();

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 from uuid import uuid4
 
+from django.db import OperationalError
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -15,10 +16,12 @@ from ai.action_types import (
     AI_CONFIRMATION_TRANSFER_RECIPIENT,
 )
 from ai.agent.executor import (
+    AIActionDraftForbiddenError,
     AIActionDraftNotReadyError,
     AIActionDraftStaleError,
     _check_preconditions,
     confirm_action_draft,
+    mark_action_draft_failed,
 )
 from ai.models import (
     AIActionDraft,
@@ -28,7 +31,9 @@ from ai.models import (
 )
 from chat.models import ChatMessage, ChatMessageSenderKind
 from expenses.models import Expense, ExpenseContribution
-from expenses.services import create_expense, finalize_settlement, set_contribution
+from expenses.services import (
+    ParticipantConflictError, create_expense, finalize_settlement, mark_transfer_sent, set_contribution,
+)
 from test_helpers import create_completed_user
 from trips.models import (
     MemberStatus,
@@ -40,8 +45,9 @@ from trips.models import (
     Trip,
     TripMember,
     TripRole,
+    TripStatus,
 )
-from trips.services import create_trip
+from trips.services import create_trip, transfer_captaincy
 
 
 class ActionExecutorTests(TestCase):
@@ -111,7 +117,64 @@ class ActionExecutorTests(TestCase):
             }
         }
 
+    @patch("ai.chat_changes.push_chat_message")
+    def test_terminal_trip_skips_failure_bookkeeping(self, push_chat_message):
+        draft = self._expense_create_draft()
+
+        for terminal_status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
+            with self.subTest(trip_status=terminal_status):
+                self.trip.status = terminal_status
+                self.trip.save(update_fields=["status"])
+                draft.refresh_from_db()
+                self.response.refresh_from_db()
+                self.trip.refresh_from_db()
+                draft_updated_at = draft.updated_at
+                response_updated_at = self.response.updated_at
+                trip_sequence = self.trip.chat_change_sequence
+                response_sequence = self.response.change_sequence
+
+                with self.captureOnCommitCallbacks(execute=False) as callbacks:
+                    returned = mark_action_draft_failed(
+                        draft_id=draft.id,
+                        trip_id=self.trip.id,
+                        error_code="AI_DRAFT_STALE",
+                        error_detail="Target changed.",
+                    )
+
+                self.assertIsNotNone(returned)
+                self.assertEqual(returned.status, AIActionDraftStatus.READY)
+                draft.refresh_from_db()
+                self.response.refresh_from_db()
+                self.trip.refresh_from_db()
+                self.assertEqual(draft.status, AIActionDraftStatus.READY)
+                self.assertEqual(draft.error_code, "")
+                self.assertEqual(draft.error_detail, "")
+                self.assertEqual(draft.updated_at, draft_updated_at)
+                self.assertEqual(self.response.updated_at, response_updated_at)
+                self.assertEqual(self.trip.chat_change_sequence, trip_sequence)
+                self.assertEqual(self.response.change_sequence, response_sequence)
+                self.assertEqual(callbacks, [])
+                push_chat_message.assert_not_called()
+
+    def test_pending_expense_draft_follows_the_current_captain(self):
+        draft = self._expense_create_draft()
+        captain = self.trip.memberships.get()
+        member = create_completed_user("new@example.test", "new", "NEW001")
+        target = self.trip.memberships.create(user=member, role=TripRole.MEMBER)
+        transfer_captaincy(
+            self.trip.id, self.captain, captain_membership_id=captain.id,
+            target_membership_id=target.id, trip_updated_at=self.trip.updated_at,
+        )
+        with self.assertRaises(AIActionDraftForbiddenError):
+            confirm_action_draft(draft_id=draft.id, trip_id=self.trip.id, actor=self.captain)
+        confirmed = confirm_action_draft(draft_id=draft.id, trip_id=self.trip.id, actor=member)
+        self.assertEqual(confirmed.confirmed_by, member)
+        self.assertEqual(confirmed.requested_by, self.captain)
+        self.assertEqual(Expense.objects.get().collector, self.captain)
+
     def test_confirm_expense_create_executes_once(self):
+        member = create_completed_user("exec-rider@example.test", "execrider", "EXE999")
+        TripMember.objects.create(trip=self.trip, user=member, role=TripRole.MEMBER)
         draft = self._expense_create_draft()
 
         confirmed = confirm_action_draft(
@@ -123,6 +186,48 @@ class ActionExecutorTests(TestCase):
         self.assertEqual(confirmed.status, AIActionDraftStatus.CONFIRMED)
         self.assertEqual(Expense.objects.count(), 1)
         self.assertEqual(confirmed.result["object_type"], "expense")
+        self.assertCountEqual(
+            Expense.objects.get().participants.values_list("user_id", flat=True),
+            [self.captain.id, member.id],
+        )
+
+    def test_confirm_expense_create_rejects_legacy_currency_mismatch(self):
+        draft = self._expense_create_draft()
+        draft.payload = {**draft.payload, "currency_code": "USD"}
+        draft.save(update_fields=["payload", "updated_at"])
+
+        with self.assertRaisesMessage(
+            AIActionDraftNotReadyError,
+            "Draft currency does not match the trip currency.",
+        ):
+            confirm_action_draft(
+                draft_id=draft.id,
+                trip_id=self.trip.id,
+                actor=self.captain,
+            )
+
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, AIActionDraftStatus.READY)
+        self.assertFalse(Expense.objects.exists())
+
+    def test_confirm_expense_create_rejects_legacy_invalid_amount(self):
+        draft = self._expense_create_draft()
+        draft.payload = {**draft.payload, "total_amount": "25.50"}
+        draft.save(update_fields=["payload", "updated_at"])
+
+        with self.assertRaisesMessage(
+            AIActionDraftNotReadyError,
+            "Draft is missing required field: total_amount.",
+        ):
+            confirm_action_draft(
+                draft_id=draft.id,
+                trip_id=self.trip.id,
+                actor=self.captain,
+            )
+
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, AIActionDraftStatus.READY)
+        self.assertFalse(Expense.objects.exists())
 
     def test_confirm_expense_contribution_set_accepts_batch_contributions(self):
         member = create_completed_user(
@@ -179,6 +284,51 @@ class ActionExecutorTests(TestCase):
         self.assertEqual(contributions[member.id], Decimal("600000"))
         self.assertEqual(confirmed.result["object_type"], "expense_contribution_batch")
         self.assertEqual(confirmed.result["updated_count"], 2)
+
+    def test_confirm_contribution_rejects_legacy_decimalfield_overflow(self):
+        expense = create_expense(
+            trip_id=self.trip.id,
+            actor=self.captain,
+            title="Dinner",
+            total_amount=Decimal("1200000"),
+            collector=self.captain,
+        )
+        draft = AIActionDraft.objects.create(
+            trip=self.trip,
+            interaction=self.interaction,
+            response_message=self.response,
+            requested_by=self.captain,
+            action_type="expense.contribution.set",
+            status=AIActionDraftStatus.READY,
+            required_confirmation=AI_CONFIRMATION_CAPTAIN,
+            payload={
+                "expense_id": str(expense.id),
+                "contributions": [
+                    {
+                        "user_id": str(self.captain.id),
+                        "amount": "1000000000000",
+                    }
+                ],
+            },
+            preview={"summary": "Captain paid"},
+            missing_fields=[],
+            preconditions=self._expense_preconditions(expense),
+            expires_at=timezone.now() + timedelta(hours=24),
+        )
+
+        with self.assertRaisesMessage(
+            AIActionDraftNotReadyError,
+            "Draft is missing required field: contributions.",
+        ):
+            confirm_action_draft(
+                draft_id=draft.id,
+                trip_id=self.trip.id,
+                actor=self.captain,
+            )
+
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, AIActionDraftStatus.READY)
+        self.assertFalse(ExpenseContribution.objects.exists())
 
     def test_confirm_expense_contribution_set_accepts_member_contributions_map(self):
         member = create_completed_user(
@@ -397,6 +547,36 @@ class ActionExecutorTests(TestCase):
         )
 
         self.assertEqual(Expense.objects.count(), 1)
+
+    def test_expense_draft_preserves_percentages_and_cannot_rebalance_fixed_amounts(self):
+        guest = create_completed_user("guest@example.test", "guest", "GST001")
+        TripMember.objects.create(trip=self.trip, user=guest, role=TripRole.MEMBER)
+        for mode in ["PERCENTAGE", "AMOUNT"]:
+            expense = create_expense(
+                trip_id=self.trip.pk, actor=self.captain, title="Dinner", total_amount=Decimal("100"),
+                split_mode=mode, split_values={self.captain.pk: Decimal("25"), guest.pk: Decimal("75")},
+            )
+            draft = AIActionDraft.objects.create(
+                trip=self.trip, interaction=self.interaction, response_message=self.response,
+                requested_by=self.captain, action_type="expense.update", status=AIActionDraftStatus.READY,
+                required_confirmation=AI_CONFIRMATION_CAPTAIN,
+                payload={"expense_id": str(expense.pk), "total_amount": "201"},
+                preview={"total_amount": "201"}, missing_fields=[],
+                preconditions={"target": {
+                    "type": "expense", "id": str(expense.pk), "updated_at": expense.updated_at.isoformat(),
+                }},
+                expires_at=timezone.now() + timedelta(hours=1),
+            )
+            if mode == "PERCENTAGE":
+                confirm_action_draft(draft_id=draft.pk, trip_id=self.trip.pk, actor=self.captain)
+                expected = [50, 151]
+            else:
+                with self.assertRaises(ParticipantConflictError):
+                    confirm_action_draft(draft_id=draft.pk, trip_id=self.trip.pk, actor=self.captain)
+                expected = [25, 75]
+            expense.refresh_from_db()
+            self.assertEqual(expense.split_mode, mode)
+            self.assertEqual(list(expense.participants.values_list("share_amount", flat=True)), expected)
 
     def test_stale_expense_update_draft_is_rejected(self):
         expense = create_expense(
@@ -670,6 +850,103 @@ class ActionExecutorTests(TestCase):
                 actor=self.captain,
             )
 
+    def test_confirm_rejects_invalid_target_merged_timeline_patch_without_mutation(self):
+        section = self.trip.timeline_sections.order_by("section_date").first()
+        activity = section.activities.create(
+            trip=self.trip,
+            title="Merged clock target",
+            time_mode=TimelineActivityTimeMode.TIME_RANGE,
+            start_time=time(10, 0),
+            end_time=time(11, 0),
+            system_type=TimelineSystemType.SIGHTSEEING,
+        )
+        draft = AIActionDraft.objects.create(
+            trip=self.trip,
+            interaction=self.interaction,
+            response_message=self.response,
+            requested_by=self.captain,
+            action_type="timeline.activity.update",
+            status=AIActionDraftStatus.READY,
+            required_confirmation=AI_CONFIRMATION_CAPTAIN,
+            payload={
+                "activity_id": str(activity.id),
+                "data": {"end_time": "09:00:00"},
+            },
+            preview={"title": activity.title},
+            missing_fields=[],
+            preconditions={
+                "target": {
+                    "type": "timeline_activity",
+                    "id": str(activity.id),
+                    "updated_at": activity.updated_at.isoformat(),
+                }
+            },
+            expires_at=timezone.now() + timedelta(hours=24),
+        )
+        original_trip_sequence = self.trip.chat_change_sequence
+        original_message_sequence = self.response.change_sequence
+
+        with self.assertRaises(AIActionDraftNotReadyError):
+            confirm_action_draft(
+                draft_id=draft.id,
+                trip_id=self.trip.id,
+                actor=self.captain,
+            )
+
+        activity.refresh_from_db()
+        draft.refresh_from_db()
+        self.trip.refresh_from_db()
+        self.response.refresh_from_db()
+        self.assertEqual(activity.start_time, time(10, 0))
+        self.assertEqual(activity.end_time, time(11, 0))
+        self.assertEqual(draft.status, AIActionDraftStatus.READY)
+        self.assertEqual(self.trip.chat_change_sequence, original_trip_sequence)
+        self.assertEqual(self.response.change_sequence, original_message_sequence)
+
+    def test_stale_precondition_precedes_invalid_target_merged_timeline_patch(self):
+        section = self.trip.timeline_sections.order_by("section_date").first()
+        activity = section.activities.create(
+            trip=self.trip,
+            title="Stale merged target",
+            time_mode=TimelineActivityTimeMode.TIME_RANGE,
+            start_time=time(10, 0),
+            end_time=time(11, 0),
+            system_type=TimelineSystemType.SIGHTSEEING,
+        )
+        stale_updated_at = activity.updated_at.isoformat()
+        activity.title = "Changed elsewhere"
+        activity.save(update_fields=["title", "updated_at"])
+        draft = AIActionDraft.objects.create(
+            trip=self.trip,
+            interaction=self.interaction,
+            response_message=self.response,
+            requested_by=self.captain,
+            action_type="timeline.activity.update",
+            status=AIActionDraftStatus.READY,
+            required_confirmation=AI_CONFIRMATION_CAPTAIN,
+            payload={
+                "activity_id": str(activity.id),
+                "data": {"end_time": "09:00:00"},
+            },
+            preview={"title": "Stale merged target"},
+            missing_fields=[],
+            preconditions={
+                "target": {
+                    "type": "timeline_activity",
+                    "id": str(activity.id),
+                    "updated_at": stale_updated_at,
+                }
+            },
+            expires_at=timezone.now() + timedelta(hours=24),
+        )
+
+        with self.assertRaises(AIActionDraftStaleError):
+            confirm_action_draft(
+                draft_id=draft.id,
+                trip_id=self.trip.id,
+                actor=self.captain,
+            )
+
     def test_confirm_timeline_activity_create_uses_timeline_service(self):
         section = self.trip.timeline_sections.order_by("section_date").first()
         draft = AIActionDraft.objects.create(
@@ -705,6 +982,118 @@ class ActionExecutorTests(TestCase):
         self.assertEqual(TimelineActivity.objects.count(), 1)
         self.assertEqual(confirmed.result["object_type"], "timeline_activity")
 
+    def test_confirm_timeline_activity_create_rejects_legacy_untrusted_references(self):
+        from trips.models import TimelineCustomType
+
+        section = self.trip.timeline_sections.order_by("section_date").first()
+        other_trip = create_trip(
+            captain=self.captain,
+            name="Executor Foreign Trip",
+            destination="Hue",
+            start_date="2026-08-01",
+            end_date="2026-08-02",
+        )
+        foreign_section = other_trip.timeline_sections.order_by("section_date").first()
+        foreign_custom = TimelineCustomType.objects.create(
+            trip=other_trip,
+            name="Executor foreign custom",
+            normalized_name="executor-foreign-custom",
+            created_by=self.captain,
+        )
+        left_assignee = create_completed_user(
+            "exec-left-assignee@example.com",
+            "execleftassignee",
+            "EXE002",
+        )
+        TripMember.objects.create(
+            trip=self.trip,
+            user=left_assignee,
+            role=TripRole.MEMBER,
+            status=MemberStatus.LEFT,
+        )
+
+        cases = (
+            {
+                "section_id": str(uuid4()),
+                "data": {
+                    "title": "Missing section",
+                    "time_mode": "FLEXIBLE",
+                    "system_type": "SIGHTSEEING",
+                },
+            },
+            {
+                "section_id": str(foreign_section.id),
+                "data": {
+                    "title": "Foreign section",
+                    "time_mode": "FLEXIBLE",
+                    "system_type": "SIGHTSEEING",
+                },
+            },
+            {
+                "section_id": str(section.id),
+                "data": {
+                    "title": "Foreign custom",
+                    "time_mode": "FLEXIBLE",
+                    "custom_type_id": str(foreign_custom.id),
+                },
+            },
+            {
+                "section_id": str(section.id),
+                "data": {
+                    "title": "Inactive assignee",
+                    "time_mode": "FLEXIBLE",
+                    "system_type": "SIGHTSEEING",
+                    "assignee_scope": "USER",
+                    "assignee_user_id": str(left_assignee.id),
+                },
+            },
+        )
+        original_trip_sequence = self.trip.chat_change_sequence
+        original_message_sequence = self.response.change_sequence
+
+        for payload in cases:
+            with self.subTest(title=payload["data"]["title"]):
+                draft = AIActionDraft.objects.create(
+                    trip=self.trip,
+                    interaction=self.interaction,
+                    response_message=self.response,
+                    requested_by=self.captain,
+                    action_type="timeline.activity.create",
+                    status=AIActionDraftStatus.READY,
+                    required_confirmation=AI_CONFIRMATION_CAPTAIN,
+                    payload=payload,
+                    preview={"title": payload["data"]["title"]},
+                    missing_fields=[],
+                    preconditions={},
+                    expires_at=timezone.now() + timedelta(hours=24),
+                )
+
+                with self.assertRaises(AIActionDraftNotReadyError):
+                    confirm_action_draft(
+                        draft_id=draft.id,
+                        trip_id=self.trip.id,
+                        actor=self.captain,
+                    )
+
+                draft.refresh_from_db()
+                self.trip.refresh_from_db()
+                self.response.refresh_from_db()
+                self.assertEqual(draft.status, AIActionDraftStatus.READY)
+                self.assertFalse(
+                    TimelineActivity.objects.filter(
+                        trip=self.trip,
+                        title=payload["data"]["title"],
+                    ).exists()
+                )
+                self.assertEqual(
+                    self.trip.chat_change_sequence,
+                    original_trip_sequence,
+                )
+                self.assertEqual(
+                    self.response.change_sequence,
+                    original_message_sequence,
+                )
+
     def test_confirm_timeline_activity_create_creates_missing_section_date(self):
         trip = create_trip(
             captain=self.captain,
@@ -721,6 +1110,12 @@ class ActionExecutorTests(TestCase):
             content="@GoPlanAI add day three activity",
             client_message_id=uuid4(),
         )
+        ai_response = ChatMessage.objects.create(
+            trip=trip,
+            sender_kind=ChatMessageSenderKind.AI,
+            sender_display_name_snapshot="GoPlanAI",
+            content="I prepared a draft.",
+        )
         interaction = AIInteraction.objects.create(
             trip=trip,
             requested_by=self.captain,
@@ -732,7 +1127,7 @@ class ActionExecutorTests(TestCase):
         draft = AIActionDraft.objects.create(
             trip=trip,
             interaction=interaction,
-            response_message=self.response,
+            response_message=ai_response,
             requested_by=self.captain,
             action_type="timeline.activity.create",
             status=AIActionDraftStatus.READY,
@@ -1035,7 +1430,130 @@ class ActionDraftConfirmAPITests(APITestCase):
     def _confirm_url(self, draft_id):
         return f"/api/trips/{self.trip.id}/ai/action-drafts/{draft_id}/confirm"
 
-    @patch("ai.views.push_chat_message")
+    @patch("ai.chat_changes.push_chat_message")
+    def test_terminal_trip_rejects_confirm_without_mutating_draft(
+        self,
+        push_chat_message,
+    ):
+        self.client.force_authenticate(self.captain)
+        draft = AIActionDraft.objects.create(
+            trip=self.trip,
+            interaction=self.interaction,
+            response_message=self.response,
+            requested_by=self.captain,
+            action_type="expense.create",
+            status=AIActionDraftStatus.READY,
+            required_confirmation=AI_CONFIRMATION_CAPTAIN,
+            payload={"title": "Dinner", "total_amount": "1200000"},
+            preview={"title": "Dinner"},
+            missing_fields=[],
+            preconditions={},
+            expires_at=timezone.now() + timedelta(hours=24),
+        )
+
+        for terminal_status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
+            for expired in (False, True):
+                with self.subTest(
+                    trip_status=terminal_status,
+                    expired=expired,
+                ):
+                    self.trip.status = terminal_status
+                    self.trip.save(update_fields=["status"])
+                    draft.expires_at = timezone.now() + (
+                        -timedelta(seconds=1)
+                        if expired
+                        else timedelta(hours=24)
+                    )
+                    draft.save(update_fields=["expires_at"])
+                    draft.refresh_from_db()
+                    self.response.refresh_from_db()
+                    self.trip.refresh_from_db()
+                    draft_updated_at = draft.updated_at
+                    response_updated_at = self.response.updated_at
+                    trip_sequence = self.trip.chat_change_sequence
+                    response_sequence = self.response.change_sequence
+
+                    with self.captureOnCommitCallbacks(execute=False) as callbacks:
+                        response = self.client.post(self._confirm_url(draft.id))
+
+                    self.assertEqual(response.status_code, 409)
+                    self.assertEqual(
+                        response.data,
+                        {
+                            "detail": "Completed or cancelled trips are read-only.",
+                            "error_code": "TRIP_TERMINAL",
+                        },
+                    )
+                    draft.refresh_from_db()
+                    self.response.refresh_from_db()
+                    self.trip.refresh_from_db()
+                    self.assertEqual(draft.status, AIActionDraftStatus.READY)
+                    self.assertIsNone(draft.confirmed_by_id)
+                    self.assertIsNone(draft.confirmed_at)
+                    self.assertEqual(draft.result, {})
+                    self.assertEqual(draft.error_code, "")
+                    self.assertEqual(draft.error_detail, "")
+                    self.assertEqual(draft.updated_at, draft_updated_at)
+                    self.assertEqual(self.response.updated_at, response_updated_at)
+                    self.assertEqual(self.trip.chat_change_sequence, trip_sequence)
+                    self.assertEqual(self.response.change_sequence, response_sequence)
+                    self.assertEqual(callbacks, [])
+                    push_chat_message.assert_not_called()
+
+    @patch("ai.chat_changes.push_chat_message")
+    @patch(
+        "ai.views.confirm_action_draft",
+        side_effect=OperationalError("deadlock detected"),
+    )
+    def test_transient_database_error_does_not_persist_failed_draft(
+        self,
+        confirm_action_draft_mock,
+        push_chat_message,
+    ):
+        self.client.force_authenticate(self.captain)
+        draft = AIActionDraft.objects.create(
+            trip=self.trip,
+            interaction=self.interaction,
+            response_message=self.response,
+            requested_by=self.captain,
+            action_type="expense.create",
+            status=AIActionDraftStatus.READY,
+            required_confirmation=AI_CONFIRMATION_CAPTAIN,
+            payload={"title": "Dinner", "total_amount": "1200000"},
+            preview={"title": "Dinner"},
+            missing_fields=[],
+            preconditions={},
+            expires_at=timezone.now() + timedelta(hours=24),
+        )
+        draft_updated_at = draft.updated_at
+        message_updated_at = self.response.updated_at
+
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            response = self.client.post(self._confirm_url(draft.id))
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.data,
+            {
+                "detail": "Draft execution failed.",
+                "error_code": "AI_DRAFT_EXECUTION_FAILED",
+            },
+        )
+        confirm_action_draft_mock.assert_called_once()
+        draft.refresh_from_db()
+        self.trip.refresh_from_db()
+        self.response.refresh_from_db()
+        self.assertEqual(draft.status, AIActionDraftStatus.READY)
+        self.assertEqual(draft.error_code, "")
+        self.assertEqual(draft.error_detail, "")
+        self.assertEqual(draft.updated_at, draft_updated_at)
+        self.assertEqual(self.trip.chat_change_sequence, 0)
+        self.assertEqual(self.response.change_sequence, 0)
+        self.assertEqual(self.response.updated_at, message_updated_at)
+        self.assertEqual(callbacks, [])
+        push_chat_message.assert_not_called()
+
+    @patch("ai.chat_changes.push_chat_message")
     def test_confirm_timeline_activity_create_returns_confirmed_draft(
         self,
         push_chat_message,
@@ -1098,9 +1616,10 @@ class ActionDraftConfirmAPITests(APITestCase):
             ).exists()
         )
 
-        response = self.client.post(
-            f"/api/trips/{trip.id}/ai/action-drafts/{draft.id}/confirm"
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f"/api/trips/{trip.id}/ai/action-drafts/{draft.id}/confirm"
+            )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
@@ -1157,7 +1676,8 @@ class ActionDraftConfirmAPITests(APITestCase):
             expires_at=timezone.now() + timedelta(hours=24),
         )
 
-        response = self.client.post(self._confirm_url(draft.id))
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(self._confirm_url(draft.id))
 
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.data["draft"]["status"], AIActionDraftStatus.FAILED)
@@ -1167,7 +1687,7 @@ class ActionDraftConfirmAPITests(APITestCase):
         self.assertEqual(draft.error_code, "AI_DRAFT_STALE")
         self.assertIn("changed", draft.error_detail)
 
-    @patch("ai.views.push_chat_message")
+    @patch("ai.chat_changes.push_chat_message")
     def test_expired_confirm_response_includes_updated_draft(self, push_chat_message):
         self.client.force_authenticate(self.captain)
         draft = AIActionDraft.objects.create(
@@ -1185,7 +1705,8 @@ class ActionDraftConfirmAPITests(APITestCase):
             expires_at=timezone.now() - timedelta(seconds=1),
         )
 
-        response = self.client.post(self._confirm_url(draft.id))
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(self._confirm_url(draft.id))
 
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.data["error_code"], "AI_DRAFT_EXPIRED")
@@ -1235,8 +1756,7 @@ class ActionDraftConfirmAPITests(APITestCase):
         self.assertEqual(draft.status, AIActionDraftStatus.READY)
         self.assertEqual(draft.error_code, "")
 
-    def test_confirm_received_before_transfer_sent_does_not_fail_draft(self):
-        self.client.force_authenticate(self.captain)
+    def _create_transfer_to_captain(self):
         member = create_completed_user(
             "confirm-api-member@example.com",
             "confirmmem",
@@ -1263,7 +1783,39 @@ class ActionDraftConfirmAPITests(APITestCase):
             amount=Decimal("100000"),
         )
         settlement = finalize_settlement(trip_id=self.trip.id, actor=self.captain)
-        transfer = settlement.transfers.get()
+        return settlement.transfers.get()
+
+    def test_confirm_reopen_rechecks_transfer_activity(self):
+        self.client.force_authenticate(self.captain)
+        transfer = self._create_transfer_to_captain()
+        draft = AIActionDraft.objects.create(
+            trip=self.trip,
+            interaction=self.interaction,
+            response_message=self.response,
+            requested_by=self.captain,
+            action_type="settlement.reopen",
+            status=AIActionDraftStatus.READY,
+            required_confirmation=AI_CONFIRMATION_CAPTAIN,
+            payload={},
+            preview={"title": "Reopen settlement"},
+            missing_fields=[],
+            preconditions={},
+            expires_at=timezone.now() + timedelta(hours=24),
+        )
+        mark_transfer_sent(trip_id=self.trip.id, transfer_id=transfer.id, actor=transfer.payer)
+
+        response = self.client.post(self._confirm_url(draft.id))
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["error_code"], "SETTLEMENT_TRANSFER_ACTIVITY")
+        draft.refresh_from_db()
+        self.assertEqual(draft.status, AIActionDraftStatus.FAILED)
+        transfer.settlement.refresh_from_db()
+        self.assertEqual(transfer.settlement.status, "FINALIZED")
+
+    def test_confirm_received_before_transfer_sent_does_not_fail_draft(self):
+        self.client.force_authenticate(self.captain)
+        transfer = self._create_transfer_to_captain()
         draft = AIActionDraft.objects.create(
             trip=self.trip,
             interaction=self.interaction,

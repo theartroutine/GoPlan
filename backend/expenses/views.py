@@ -1,19 +1,23 @@
 from __future__ import annotations
 
 from rest_framework import permissions, status
+from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import IsProfileCompleted
 from expenses.serializers import (
     ContributionResponseSerializer,
     CreateExpenseSerializer,
     ExpenseResponseSerializer,
+    MyPaymentSerializer,
     SetContributionSerializer,
     SettlementTransferSerializer,
     TripSettlementSerializer,
     UpdateExpenseSerializer,
     serialize_dashboard_response,
     serialize_expense_detail_response,
+    serialize_report_response,
 )
 from expenses.services import (
     CollectorNotParticipantError,
@@ -23,22 +27,25 @@ from expenses.services import (
     ExpenseServiceError,
     NotTransferPayerError,
     NotTransferRecipientError,
+    ParticipantConflictError,
     SettlementAlreadyFinalizedError,
     SettlementNotFinalizedError,
+    SettlementTransferActivityError,
     SettlementUnderfundedError,
     TransferNotFoundError,
     build_expense_dashboard,
     build_expense_detail,
+    build_expense_report,
     confirm_transfer_received,
     create_expense,
     delete_expense,
     finalize_settlement,
+    list_my_payments,
     mark_transfer_sent,
     reopen_settlement,
     set_contribution,
     update_expense,
 )
-from trips.permissions import IsProfileCompleted
 from trips.services import NotTripMemberError, TripNotFoundError, TripPermissionError, TripTerminalError
 
 EXPENSE_PERMISSIONS = [permissions.IsAuthenticated, IsProfileCompleted]
@@ -89,10 +96,7 @@ class ExpenseListCreateAPIView(APIView):
             expense = create_expense(
                 trip_id=trip_id,
                 actor=request.user,
-                title=data["title"],
-                description=data.get("description", ""),
-                total_amount=data["total_amount"],
-                collector_id=data.get("collector_id"),
+                **data,
             )
         except TripNotFoundError as exc:
             return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
@@ -102,12 +106,27 @@ class ExpenseListCreateAPIView(APIView):
             return _permission_error_response(exc)
         except TripTerminalError as exc:
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except SettlementAlreadyFinalizedError as exc:
+        except (SettlementAlreadyFinalizedError, ParticipantConflictError) as exc:
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
         except ExpenseServiceError as exc:
             return _service_error_response(exc, status_code=status.HTTP_400_BAD_REQUEST)
 
         return Response(ExpenseResponseSerializer(expense).data, status=status.HTTP_201_CREATED)
+
+
+class ExpenseReportAPIView(APIView):
+    permission_classes = EXPENSE_PERMISSIONS
+    throttle_scope = "expense_report"
+
+    def get(self, request, trip_id):
+        try:
+            report = build_expense_report(trip_id=trip_id, actor=request.user)
+        except TripNotFoundError:
+            return _trip_not_visible_response()
+        return Response(
+            serialize_report_response(report, request_user=request.user),
+            headers={"Cache-Control": "private, no-store"},
+        )
 
 
 class ExpenseDetailAPIView(APIView):
@@ -138,10 +157,7 @@ class ExpenseDetailAPIView(APIView):
                 trip_id=trip_id,
                 expense_id=expense_id,
                 actor=request.user,
-                title=data.get("title"),
-                description=data.get("description"),
-                total_amount=data.get("total_amount"),
-                collector_id=data.get("collector_id"),
+                **data,
                 update_collector="collector_id" in data,
             )
             detail = build_expense_detail(
@@ -155,7 +171,7 @@ class ExpenseDetailAPIView(APIView):
             return _trip_not_visible_response()
         except TripPermissionError as exc:
             return _permission_error_response(exc)
-        except (ExpenseLockedError, TripTerminalError, CollectorNotParticipantError) as exc:
+        except (ExpenseLockedError, TripTerminalError, CollectorNotParticipantError, ParticipantConflictError) as exc:
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
         except ExpenseServiceError as exc:
             return _service_error_response(exc, status_code=status.HTTP_400_BAD_REQUEST)
@@ -255,10 +271,25 @@ class SettlementReopenAPIView(APIView):
             return _permission_error_response(exc)
         except TripTerminalError as exc:
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except SettlementNotFinalizedError as exc:
+        except (SettlementNotFinalizedError, SettlementTransferActivityError) as exc:
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
 
         return Response(TripSettlementSerializer(settlement).data)
+
+
+class MyPaymentsPagination(LimitOffsetPagination):
+    default_limit = 10
+    max_limit = 20
+
+
+class MyPaymentsAPIView(APIView):
+    permission_classes = EXPENSE_PERMISSIONS
+    throttle_scope = "my_payments"
+
+    def get(self, request):
+        paginator = MyPaymentsPagination()
+        page = paginator.paginate_queryset(list_my_payments(actor=request.user), request)
+        return paginator.get_paginated_response(MyPaymentSerializer(page, many=True).data)
 
 
 class SettlementTransferSentAPIView(APIView):

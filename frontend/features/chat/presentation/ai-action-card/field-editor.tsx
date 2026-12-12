@@ -1,11 +1,11 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { toast } from "sonner";
 
 import type {
   AIActionDraftMissingField,
 } from "@/features/chat/domain/ai-action-drafts";
+import { getApiErrorData } from "@/shared/http/api-errors";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Textarea } from "@/shared/ui/textarea";
@@ -18,6 +18,8 @@ type Props = {
   fields: AIActionDraftMissingField[];
   pending: boolean;
   tripTimezone?: string;
+  currency?: string;
+  onDirty: (dirty: boolean) => void;
   onSave: (payload: Record<string, unknown>) => Promise<void>;
 };
 
@@ -26,13 +28,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function fieldErrorsFromError(error: unknown): Record<string, string> | null {
-  const response = isRecord(error) ? error.response : null;
-  const data = isRecord(response) ? response.data : null;
+  const data = getApiErrorData(error);
   const fe = isRecord(data) ? data.field_errors : null;
   if (!isRecord(fe)) return null;
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(fe)) {
-    if (typeof v === "string") out[k] = v;
+    if (typeof v === "string") out[k.split(".")[0]] = v;
   }
   return out;
 }
@@ -53,14 +54,18 @@ function payloadFieldNames(field: AIActionDraftMissingField): string[] {
   return [field.name];
 }
 
-export function FieldEditor({ fields, pending, tripTimezone, onSave }: Props) {
+export function FieldEditor({ fields, pending, tripTimezone, currency, onDirty, onSave }: Props) {
   const [values, setValues] = useState<Record<string, unknown>>({});
   const valuesRef = useRef<Record<string, unknown>>({});
+  const [rangeError, setRangeError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string | null>>(
     {},
   );
 
-  const editableFields = fields.filter((f) => f.type !== "target");
+  const editableFields = fields.filter((f) => f.type !== "target" && (f.type !== "select" || f.options?.length));
+  const dirty = Object.values(values).some(Boolean);
+  const hasInput = Object.values(values).some((value) => typeof value === "string" && value.trim());
+  const [reset, setReset] = useState(0);
   const allowedPayloadNames = new Set(editableFields.flatMap(payloadFieldNames));
   const editableFieldByPayloadName = new Map<string, AIActionDraftMissingField>();
   for (const field of editableFields) {
@@ -68,16 +73,31 @@ export function FieldEditor({ fields, pending, tripTimezone, onSave }: Props) {
       editableFieldByPayloadName.set(name, field);
     }
   }
-  const hasInlineError = Object.entries(fieldErrors).some(
+  const formError = Object.entries(fieldErrors).find(
+    ([name, error]) => !allowedPayloadNames.has(name) && error,
+  )?.[1];
+  const titleLimit = fields.find((field) => field.name === "title")?.constraints?.max_length;
+  const titleTooLong = typeof titleLimit === "number" &&
+    Array.from(String(values.title ?? "").trim()).length > titleLimit;
+  const hasInlineError = titleTooLong || !!rangeError || Object.entries(fieldErrors).some(
     ([name, error]) => allowedPayloadNames.has(name) && Boolean(error),
   );
 
   function setField(name: string, value: unknown) {
     valuesRef.current = { ...valuesRef.current, [name]: value };
     setValues(valuesRef.current);
+    onDirty(Object.values(valuesRef.current).some(Boolean));
     setFieldErrors((prev) => {
-      if (!prev[name]) return prev;
-      return { ...prev, [name]: null };
+      const next = { ...prev };
+      for (const key of Object.keys(next)) {
+        if (!allowedPayloadNames.has(key)) delete next[key];
+      }
+      if (name === "start_time" || name === "end_time") {
+        delete next.start_time;
+        delete next.end_time;
+      }
+      delete next[name];
+      return next;
     });
   }
 
@@ -89,7 +109,7 @@ export function FieldEditor({ fields, pending, tripTimezone, onSave }: Props) {
   }
 
   async function handleSubmit() {
-    if (hasInlineError) return;
+    if (pending || hasInlineError) return;
 
     // Strip empty string values; they signal "not filled".
     const payload: Record<string, unknown> = {};
@@ -109,31 +129,27 @@ export function FieldEditor({ fields, pending, tripTimezone, onSave }: Props) {
         payload[k] = v;
       }
     }
-    if (Object.keys(payload).length === 0) {
-      toast.error("Enter at least one field before saving.");
-      return;
-    }
+    if (Object.keys(payload).length === 0) return;
     try {
       await onSave(payload);
       setFieldErrors({});
-      toast.success("Draft updated");
+      valuesRef.current = {};
+      setValues({});
     } catch (err: unknown) {
       const fe = fieldErrorsFromError(err);
       if (fe) {
         for (const [k, v] of Object.entries(fe)) setError(k, v);
-      } else {
-        toast.error("Could not save. Please try again.");
       }
     }
   }
 
   function renderField(field: AIActionDraftMissingField) {
-    if (field.type === "target") {
+    if (!editableFields.includes(field)) {
       return (
         <div key={field.name} className="block space-y-1 text-xs">
           <span className="font-medium text-muted-foreground">{field.label}</span>
           <p className="rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground">
-            Ask GoPlanAI to clarify the target.
+            Ask GoPlanAI to clarify the target or suggest another option.
           </p>
         </div>
       );
@@ -154,6 +170,7 @@ export function FieldEditor({ fields, pending, tripTimezone, onSave }: Props) {
             {field.label}
           </span>
           <TimeRangePicker
+            key={reset}
             sectionIndex={sectionIndex}
             sectionDate={sectionDate}
             tripTimezone={tz}
@@ -164,10 +181,10 @@ export function FieldEditor({ fields, pending, tripTimezone, onSave }: Props) {
               setField("start_time", next.start);
               setField("end_time", next.end);
             }}
-            onError={(err) => setError("end_time", err)}
+            onError={setRangeError}
           />
           {fieldErrors.start_time || fieldErrors.end_time ? (
-            <span className="text-xs text-destructive">
+            <span role="alert" className="text-xs text-destructive">
               {fieldErrors.start_time ?? fieldErrors.end_time}
             </span>
           ) : null}
@@ -180,11 +197,12 @@ export function FieldEditor({ fields, pending, tripTimezone, onSave }: Props) {
         <label key={field.name} className="block space-y-1 text-xs">
           <span className="font-medium text-muted-foreground">{field.label}</span>
           <select
+            aria-invalid={!!fieldErrors[field.name]}
             aria-label={field.label}
             disabled={pending}
             value={String(values[field.name] ?? "")}
             onChange={(e) => setField(field.name, e.target.value)}
-            className="h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-10 min-w-0 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <option value="">Select...</option>
             {field.options.map((o) => (
@@ -194,7 +212,7 @@ export function FieldEditor({ fields, pending, tripTimezone, onSave }: Props) {
             ))}
           </select>
           {fieldErrors[field.name] ? (
-            <span className="text-xs text-destructive">{fieldErrors[field.name]}</span>
+            <span role="alert" className="text-xs text-destructive">{fieldErrors[field.name]}</span>
           ) : null}
         </label>
       );
@@ -205,6 +223,7 @@ export function FieldEditor({ fields, pending, tripTimezone, onSave }: Props) {
         <label key={field.name} className="block space-y-1 text-xs">
           <span className="font-medium text-muted-foreground">{field.label}</span>
           <Textarea
+            aria-invalid={!!fieldErrors[field.name]}
             aria-label={field.label}
             disabled={pending}
             value={String(values[field.name] ?? "")}
@@ -212,51 +231,64 @@ export function FieldEditor({ fields, pending, tripTimezone, onSave }: Props) {
             className={fieldErrors[field.name] ? "border-destructive" : undefined}
           />
           {fieldErrors[field.name] ? (
-            <span className="text-xs text-destructive">{fieldErrors[field.name]}</span>
+            <span role="alert" className="text-xs text-destructive">{fieldErrors[field.name]}</span>
           ) : null}
         </label>
       );
     }
 
-    const type =
-      field.type === "time"
-        ? "time"
-        : field.type === "date"
-        ? "date"
-        : field.type === "money"
-        ? "text"
-        : "text";
+    const error = field.name === "title" && titleTooLong
+      ? `Use up to ${titleLimit} characters for the title.`
+      : fieldErrors[field.name];
+    const isTime = field.type === "time" || ["start_time", "end_time"].includes(field.name);
+    const type = isTime ? "time" : field.type === "date" ? "date" : "text";
     return (
       <label key={field.name} className="block space-y-1 text-xs">
-        <span className="font-medium text-muted-foreground">{field.label}</span>
+        <span className="font-medium text-muted-foreground">
+          {field.label}{field.type === "money" && currency ? " · " + currency : ""}
+        </span>
         <Input
+          aria-invalid={!!error}
           aria-label={field.label}
           type={type}
           inputMode={field.type === "money" ? "decimal" : undefined}
           disabled={pending}
           value={String(values[field.name] ?? "")}
           onChange={(e) => setField(field.name, e.target.value)}
-          className={fieldErrors[field.name] ? "border-destructive" : undefined}
+          className={error ? "border-destructive" : undefined}
         />
-        {fieldErrors[field.name] ? (
-          <span className="text-xs text-destructive">{fieldErrors[field.name]}</span>
-        ) : null}
+        {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
       </label>
     );
   }
 
   return (
-    <div className="mt-3 space-y-3 border-t border-border pt-3">
+    <div className="space-y-3">
+      {formError && <p role="alert" className="text-xs text-destructive">{formError} Review the details or ask GoPlanAI for a new draft.</p>}
       {fields.map((field) => renderField(field))}
       {editableFields.length > 0 ? (
-        <div className="flex justify-end">
+        <div className="flex flex-wrap justify-end gap-2">
+          {dirty && (
+            <Button type="button" size="sm" variant="outline" disabled={pending}
+              className="any-pointer-coarse:min-h-10"
+              onClick={() => {
+                valuesRef.current = {};
+                setValues({});
+                setFieldErrors({});
+                setReset((value) => value + 1);
+                onDirty(false);
+              }}>
+              Discard edits
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"
             onClick={handleSubmit}
-            disabled={pending || hasInlineError}
+            className="any-pointer-coarse:min-h-10"
+            disabled={pending || hasInlineError || !hasInput}
           >
-            {pending ? "Saving..." : "Save info"}
+            Save info
           </Button>
         </div>
       ) : null}

@@ -1,0 +1,505 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ChatRoom } from "@/features/chat/presentation/chat-room";
+import { ExpensesTab } from "./expenses-tab";
+import { TimelineTab } from "./timeline-tab";
+import { TripLayoutClient } from "./trip-layout-client";
+import { buildTimelineActivity, buildTimelineResponse, buildTimelineSection } from "./timeline-test-helpers";
+import {
+  buildExpenseDashboardResponse,
+  buildExpenseDetailResponse,
+  buildExpenseListItem,
+  buildTripSettlement,
+} from "./expenses-test-helpers";
+
+const api = vi.hoisted(() => ({
+  bffGetTrip: vi.fn(),
+  bffGetTimeline: vi.fn(),
+  bffUpdateTimelineActivityStatus: vi.fn(),
+  bffPatchTimelineActivity: vi.fn(),
+  createExpense: vi.fn(),
+  getExpensesDashboard: vi.fn(),
+  listProposals: vi.fn(),
+  decideProposal: vi.fn(),
+  getExpenseDetail: vi.fn(),
+  replace: vi.fn(),
+  on: vi.fn(),
+  send: vi.fn(),
+  getStatus: () => "connected",
+  onStatusChange: () => () => {},
+  user: { id: "user-payer" } as { id: string } | null,
+  search: "",
+  path: "",
+}));
+
+vi.mock("@/features/chat/application/use-trip-chat", () => ({
+  useTripChat: () => ({ status: "kicked" }),
+}));
+vi.mock("@/features/realtime/application/ws-context", () => ({
+  useWebSocket: () => ({ status: "connected" }),
+}));
+vi.mock("./overview-action-strip", () => ({ OverviewActionStrip: () => null }));
+vi.mock("@/features/trips/infrastructure/trips-api", () => api);
+vi.mock("@/features/trips/infrastructure/expenses-api", () => api);
+vi.mock("@/features/trips/infrastructure/expense-proposals-api", () => api);
+vi.mock("@/features/auth/application/auth-context", () => ({ useAuth: () => ({ user: api.user }) }));
+vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({ wsManager: api }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => api.path,
+  useSearchParams: () => new URLSearchParams(api.search),
+  useRouter: () => ({ replace: api.replace }),
+}));
+
+function visit(tab: "timeline" | "expenses", search = "", tripId = "trip") {
+  api.path = `/trips/${tripId}/${tab}`;
+  api.search = search;
+  return (
+    <TripLayoutClient tripId={tripId}>
+      {tab === "timeline" ? <TimelineTab /> : <ExpensesTab />}
+    </TripLayoutClient>
+  );
+}
+
+const timeline = buildTimelineResponse({
+  permissions: { can_create_sections: true, can_edit_timeline: true, can_manage_custom_types: true },
+  sections: [buildTimelineSection({
+    activities: [buildTimelineActivity({
+      capabilities: { can_edit: true, can_delete: true, can_update_status: true },
+    })],
+  })],
+});
+const expenses = buildExpenseDashboardResponse({
+  permissions: { can_manage_expenses: true },
+  settlement: buildTripSettlement(),
+});
+
+function invalidate(domain: "timeline" | "expenses") {
+  const hint = api.on.mock.calls.find(([event]) => event === "trip.invalidated")?.[1];
+  act(() => hint({ trip_id: "trip", domain }));
+}
+
+async function editContribution() {
+  api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({
+    permissions: { can_manage_expenses: true },
+  }));
+  render(visit("expenses"));
+  fireEvent.click(await screen.findByRole("button", { name: "Open Dinner in Da Nang" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit contribution for Linh Tran" }));
+}
+
+describe("trip tab revisits", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    api.on.mockReturnValue(() => {});
+    api.user = { id: "user-payer" };
+    api.bffGetTrip.mockResolvedValue({ trip: { status: "PLANNING" }, members: [], my_membership: { role: "CAPTAIN" } });
+    api.bffGetTimeline.mockResolvedValue(timeline);
+    api.getExpensesDashboard.mockResolvedValue(expenses);
+    api.listProposals.mockResolvedValue([]);
+    api.getExpenseDetail.mockResolvedValue(buildExpenseDetailResponse());
+  });
+
+  it("shows cached days read-only and resolves deep links only after revalidation", async () => {
+    const { rerender } = render(visit("timeline"));
+    await screen.findByText("Add day");
+    rerender(visit("expenses"));
+    await screen.findByText("I sent it");
+    const next = Promise.withResolvers<typeof timeline>();
+    api.bffGetTimeline.mockReturnValueOnce(next.promise);
+    api.replace.mockClear();
+    rerender(visit("timeline", "day=sec_1&activity=new"));
+    expect(screen.queryByTestId("timeline-skeleton")).toBeNull();
+    expect(screen.getByText("Sample activity")).toBeVisible();
+    expect(screen.queryByText("Add activity")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Change status" })).toBeNull();
+    expect(api.replace).not.toHaveBeenCalled();
+    next.resolve(buildTimelineResponse({
+      sections: [buildTimelineSection({ activities: [buildTimelineActivity({ id: "new", title: "New stop" })] })],
+    }));
+    expect(await screen.findByText("New stop")).toBeVisible();
+    expect(api.bffGetTimeline).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps expense names but waits for fresh money, actions, selection and detail", async () => {
+    const { rerender } = render(visit("expenses"));
+    await screen.findByText("I sent it");
+    rerender(visit("timeline"));
+    await screen.findByText("Day 1");
+    const next = Promise.withResolvers<typeof expenses>();
+    api.getExpensesDashboard.mockReturnValueOnce(next.promise);
+    api.replace.mockClear();
+    rerender(visit("expenses", "expense=new&q=Dinner"));
+    expect(screen.queryByTestId("expenses-loading")).toBeNull();
+    expect(screen.getByText("Dinner in Da Nang")).toBeVisible();
+    expect(screen.queryByText("Total expenses")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Expense proposals" })).toBeNull();
+    expect(api.listProposals).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Reopen settlement")).toBeNull();
+    expect(screen.queryByText("I sent it")).toBeNull();
+    expect(api.replace).not.toHaveBeenCalled();
+    expect(api.getExpenseDetail).toHaveBeenCalledTimes(1);
+    next.resolve(buildExpenseDashboardResponse({
+      expenses: [buildExpenseListItem({ id: "new", title: "Dinner at home" })],
+    }));
+    await screen.findByText("Dinner at home");
+    expect(screen.getByRole("searchbox")).toHaveValue("Dinner");
+    expect(api.getExpenseDetail).toHaveBeenLastCalledWith("trip", "new", expect.anything());
+    expect(api.getExpensesDashboard).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops a former captain's private review on a denied decision without a socket event", async () => {
+    api.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      permissions: { can_manage_expenses: true }, settlement: null,
+    }));
+    api.listProposals.mockResolvedValueOnce([{
+      id: "proposal", title: "Private taxi", proposer: { id: "other", display_name: "Sam" },
+      status: "PENDING", currency_code: "USD", total_amount: "20.00", participants: [],
+    }]);
+    api.decideProposal.mockRejectedValueOnce({
+      response: { status: 403, data: { error_code: "PERMISSION_DENIED" } },
+    });
+    render(visit("expenses"));
+    fireEvent.click(await screen.findByText("Private taxi"));
+    api.bffGetTrip.mockResolvedValueOnce({ trip: { status: "PLANNING" }, members: [], my_membership: { role: "MEMBER" } });
+    api.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      permissions: { can_manage_expenses: false }, settlement: null,
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Reject proposal" }));
+    await screen.findByText("My proposals");
+    expect(screen.queryByText("Private taxi")).toBeNull();
+    expect(screen.queryByText("Approve and record payment")).toBeNull();
+  });
+
+  it("keeps trip access when the viewer can no longer update an activity", async () => {
+    api.bffUpdateTimelineActivityStatus.mockRejectedValueOnce({
+      response: { status: 403, data: { error_code: "PERMISSION_DENIED", detail: "No longer assigned." } },
+    });
+    render(visit("timeline", "day=sec_1"));
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Change status" }), { key: "Enter" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start activity" }));
+    await screen.findByText("No longer assigned.");
+    expect(screen.getByText("Sample activity")).toBeVisible();
+    expect(screen.queryByText(/Trip access lost/)).toBeNull();
+  });
+
+  it("shares the active read across switches and discards a pre-write response", async () => {
+    const mutation = Promise.withResolvers<void>();
+    api.bffUpdateTimelineActivityStatus.mockReturnValueOnce(mutation.promise);
+    const { rerender } = render(visit("timeline", "day=sec_1"));
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Change status" }), { key: "Enter" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start activity" }));
+    rerender(visit("expenses"));
+    await screen.findByText("Dinner in Da Nang");
+    const old = Promise.withResolvers<typeof timeline>();
+    api.bffGetTimeline.mockReturnValueOnce(old.promise).mockResolvedValueOnce(buildTimelineResponse({
+      sections: [buildTimelineSection({ label: "Updated day" })],
+    }));
+    rerender(visit("timeline"));
+    rerender(visit("expenses"));
+    rerender(visit("timeline"));
+    await waitFor(() => expect(api.bffGetTimeline).toHaveBeenCalledTimes(2));
+    mutation.resolve();
+    await screen.findByText("Updated day");
+    await act(async () => old.resolve(timeline));
+    expect(screen.queryByText("Day 1")).toBeNull();
+    expect(api.bffGetTimeline).toHaveBeenCalledTimes(3);
+    rerender(visit("expenses"));
+    rerender(visit("timeline"));
+    expect(screen.getByText("Updated day")).toBeVisible();
+  });
+
+  it("retries failed refreshes without leaving old permission or expense state", async () => {
+    const { rerender } = render(visit("expenses"));
+    await screen.findByText("I sent it");
+    rerender(visit("timeline"));
+    await screen.findByText("Add day");
+    api.getExpensesDashboard.mockRejectedValueOnce(new Error("offline"));
+    rerender(visit("expenses"));
+    fireEvent.click(await screen.findByText("Try again"));
+    expect(screen.getByTestId("expenses-loading")).toBeVisible();
+    await screen.findByText("I sent it");
+    api.bffGetTimeline.mockRejectedValueOnce(new Error("offline"));
+    rerender(visit("timeline"));
+    await screen.findByText("Failed to load timeline.");
+    expect(screen.queryByText("Day 1")).toBeNull();
+    fireEvent.click(screen.getByText("Try again"));
+    await screen.findByText("Add day");
+  });
+
+  it.each([401, 403, 404])("drops both tabs when an inactive read returns %i", async (status) => {
+    const { rerender } = render(visit("expenses"));
+    await screen.findByText("Dinner in Da Nang");
+    const denied = Promise.withResolvers<typeof expenses>();
+    api.getExpensesDashboard.mockReturnValueOnce(denied.promise);
+    rerender(visit("timeline"));
+    await screen.findByText("Day 1");
+    rerender(visit("expenses"));
+    rerender(visit("timeline"));
+    denied.reject({ response: { status } });
+    await screen.findByText(/Trip access lost/);
+    rerender(visit("expenses"));
+    expect(screen.queryByText("Dinner in Da Nang")).toBeNull();
+    expect(screen.queryByText("Day 1")).toBeNull();
+  });
+
+  it.each(["viewer", "trip", "logout"])("isolates late reads after %s changes", async (change) => {
+    const { rerender } = render(visit("timeline"));
+    await screen.findByText("Day 1");
+    const old = Promise.withResolvers<typeof expenses>();
+    api.getExpensesDashboard.mockReturnValueOnce(old.promise);
+    rerender(visit("expenses"));
+    await waitFor(() => expect(api.getExpensesDashboard).toHaveBeenCalledTimes(1));
+    const signal = api.getExpensesDashboard.mock.calls[0][1].signal;
+    api.bffGetTimeline.mockReturnValueOnce(new Promise(() => {}));
+    if (change === "viewer") api.user = { id: "other" };
+    if (change === "logout") {
+      api.user = null;
+      rerender(visit("timeline"));
+      api.user = { id: "user-payer" };
+    }
+    rerender(visit("timeline", "", change === "trip" ? "other" : "trip"));
+    await screen.findByTestId("timeline-skeleton");
+    expect(signal.aborted).toBe(true);
+    await act(async () => old.reject({ response: { status: 403 } }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("Day 1")).toBeNull();
+  });
+
+  it("unmounts private data on member removal before the trip recheck completes", async () => {
+    render(visit("expenses"));
+    await screen.findByText("Dinner in Da Nang");
+    api.bffGetTrip.mockRejectedValueOnce({ response: { status: 404 } });
+    const notify = api.on.mock.calls.find(([event]) => event === "notification")?.[1];
+    act(() => notify({
+      event: "created",
+      notification: { notification_type: "TRIP_MEMBER_REMOVED", payload: { trip_id: "trip" } },
+    }));
+    expect(screen.queryByText("Dinner in Da Nang")).toBeNull();
+    await screen.findByText(/Trip not found/);
+  });
+
+  it("honors a chat removal even without a separate notification", async () => {
+    const { rerender } = render(visit("timeline"));
+    await screen.findByText("Day 1");
+    api.path = "/trips/trip/chat";
+    rerender(
+      <TripLayoutClient tripId="trip">
+        <ChatRoom
+          tripId="trip"
+          currentUser={{ id: "user-payer", display_name: "Test", identify_tag: null, avatar_url: null }}
+          isTerminal={false}
+        />
+      </TripLayoutClient>,
+    );
+    await screen.findByText(/Trip access lost/);
+    rerender(visit("timeline"));
+    expect(screen.queryByText("Day 1")).toBeNull();
+  });
+
+  it("clears both tabs when an expense detail reports lost membership", async () => {
+    const { rerender } = render(visit("timeline"));
+    await screen.findByText("Day 1");
+    api.getExpenseDetail.mockRejectedValueOnce({
+      response: { status: 404, data: { error_code: "TRIP_NOT_FOUND" } },
+    });
+    rerender(visit("expenses"));
+    await screen.findByText(/Trip access lost/);
+    rerender(visit("timeline"));
+    expect(screen.queryByText("Day 1")).toBeNull();
+  });
+
+  it.each([false, true])("keeps a new expense draft on late save (refresh fails: %s)", async (fail) => {
+    api.bffGetTrip.mockResolvedValue({
+      trip: { status: "PLANNING" },
+      members: [{ role: "CAPTAIN", user: { id: "user-payer", display_name: "Captain" } }],
+      my_membership: { role: "CAPTAIN" },
+    });
+    const create = Promise.withResolvers<{ id: string }>();
+    api.createExpense.mockReturnValueOnce(create.promise);
+    const editable = buildExpenseDashboardResponse({ permissions: { can_manage_expenses: true } });
+    api.getExpensesDashboard.mockResolvedValue(editable);
+    const { rerender } = render(visit("expenses"));
+    fireEvent.click(await screen.findByText("Add expense"));
+    fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Bus" } });
+    fireEvent.change(screen.getByLabelText("Total amount"), { target: { value: "100000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create expense" }));
+    rerender(visit("timeline"));
+    await screen.findByText("Day 1");
+    rerender(visit("expenses", "expense=expense-food"));
+    fireEvent.click(await screen.findByText("Add expense"));
+    fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Taxi" } });
+    api.replace.mockClear();
+    if (fail) api.getExpensesDashboard.mockRejectedValueOnce({ response: { status: 503 } });
+    api.getExpensesDashboard.mockResolvedValueOnce({
+      ...editable, expenses: [...editable.expenses, buildExpenseListItem({ id: "bus", title: "Bus" })],
+    });
+    await act(async () => create.resolve({ id: "bus" }));
+    if (fail) {
+      expect(screen.getByRole("alertdialog")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    }
+    expect(await screen.findByText("Bus")).toBeInTheDocument();
+    expect(screen.getByLabelText("Expense name")).toHaveValue("Taxi");
+    expect(api.replace).not.toHaveBeenCalled();
+    expect(api.getExpenseDetail).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps a typed activity draft but blocks overwriting a concurrent edit", async () => {
+    render(visit("timeline", "day=sec_1"));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Sample activity" }));
+    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "My draft" } });
+    api.bffGetTimeline.mockResolvedValueOnce({
+      ...timeline,
+      sections: [buildTimelineSection({ activities: [buildTimelineActivity({ title: "Their edit" })] })],
+    });
+    invalidate("timeline");
+    await screen.findByText("Their edit");
+    expect(screen.getByLabelText("Title *")).toHaveValue("My draft");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("This activity changed");
+    expect(api.bffPatchTimelineActivity).not.toHaveBeenCalled();
+  });
+
+  it("cancels deletion when the activity changes under the confirmation", async () => {
+    render(visit("timeline", "day=sec_1"));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Sample activity" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Sample activity");
+    api.bffGetTimeline.mockResolvedValueOnce({
+      ...timeline,
+      sections: [buildTimelineSection({ activities: [buildTimelineActivity({ title: "New plan" })] })],
+    });
+    invalidate("timeline");
+    await screen.findByText("New plan");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("keeps a draft visible but blocks a concurrent split-only change", async () => {
+    const permissions = { can_manage_expenses: true };
+    api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({ permissions }));
+    render(visit("expenses"));
+    fireEvent.click(await screen.findByRole("button", { name: "Open Dinner in Da Nang" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit expense" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Percentages" }));
+    fireEvent.change(screen.getByLabelText(/Percentage for Minh/), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText(/Percentage for Linh/), { target: { value: "90" } });
+    expect(screen.getByRole("button", { name: "Save expense" })).toBeEnabled();
+    api.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      permissions, expenses: [buildExpenseListItem({ updated_at: "2026-05-01T12:00:01Z", split_mode: "AMOUNT" })],
+    }));
+    invalidate("expenses");
+    await screen.findByText(/This expense changed/);
+    expect(screen.getByLabelText(/Percentage for Linh/)).toHaveValue("90");
+    expect(screen.getByRole("button", { name: "Save expense" })).toBeDisabled();
+  });
+
+  it("cancels deletion when the expense changes under the confirmation", async () => {
+    const permissions = { can_manage_expenses: true };
+    api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({ permissions }));
+    render(visit("expenses"));
+    fireEvent.click(await screen.findByRole("button", { name: "Open Dinner in Da Nang" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete expense" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Dinner in Da Nang");
+    api.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      permissions, expenses: [buildExpenseListItem({ title: "Lunch" })],
+    }));
+    api.getExpenseDetail.mockResolvedValueOnce(buildExpenseDetailResponse({ title: "Lunch" }));
+    invalidate("expenses");
+    await screen.findByRole("button", { name: "Open Lunch" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("dismisses a stale delete confirmation after a failed detail refresh", async () => {
+    const permissions = { can_manage_expenses: true };
+    api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({ permissions }));
+    render(visit("expenses"));
+    const open = { name: "Open Dinner in Da Nang" };
+    fireEvent.click(await screen.findByRole("button", open));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete expense" }));
+    expect(screen.getByText("Confirm delete")).toBeVisible();
+    api.getExpenseDetail.mockRejectedValueOnce({ response: { status: 503 } });
+    invalidate("expenses");
+    await waitFor(() => expect(screen.queryByText("Confirm delete")).toBeNull());
+    if (screen.queryByText("Try again")) fireEvent.click(screen.getByText("Try again"));
+    else fireEvent.click(await screen.findByRole("button", open));
+    expect(await screen.findByRole("button", { name: "Delete expense" })).toBeEnabled();
+    expect(api.getExpenseDetail).toHaveBeenCalledTimes(3);
+  });
+
+  it("blocks only a changed contribution while keeping the new draft visible", async () => {
+    await editContribution();
+    const input = screen.getByLabelText("Amount Linh Tran contributed");
+    fireEvent.change(input, { target: { value: "45" } });
+    for (const index of [0, 1]) {
+      const detail = buildExpenseDetailResponse();
+      detail.participants[index].contributed_amount = "123";
+      api.getExpenseDetail.mockResolvedValueOnce(detail);
+      invalidate("expenses");
+      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(index + 2));
+      const save = screen.getByRole("button", { name: "Save contribution for Linh Tran" });
+      if (index === 0) expect(save).toBeEnabled();
+      else expect(save).toBeDisabled();
+    }
+    expect(screen.getByText(/This contribution changed/)).toBeVisible();
+    expect(input).toHaveValue("45");
+  });
+
+  it.each(["retry", "discard"])("handles a failed live detail read and %s", async (choice) => {
+    await editContribution();
+    const label = "Amount Linh Tran contributed";
+    fireEvent.change(screen.getByLabelText(label), { target: { value: "45" } });
+    api.getExpenseDetail.mockRejectedValueOnce({ response: { status: 503 } });
+    invalidate("expenses");
+    if (choice === "discard") {
+      fireEvent.click(await screen.findByText("Discard changes"));
+      fireEvent.click(await screen.findByRole("button", { name: "Open Dinner in Da Nang" }));
+      await screen.findByRole("button", { name: "Edit contribution for Linh Tran" });
+      expect(screen.queryByLabelText(label)).toBeNull();
+      return;
+    }
+    fireEvent.click(await screen.findByText("Try again"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save contribution for Linh Tran" })).toBeEnabled());
+    expect(screen.getByLabelText(label)).toHaveValue("45");
+  });
+
+  it("preserves an open draft through a burst, rechecks rights, then clears private UI on denial", async () => {
+    api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({
+      permissions: { can_manage_expenses: true },
+    }));
+    render(visit("expenses"));
+    fireEvent.click(await screen.findByText("Add expense"));
+    fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Museum" } });
+    const emit = (type: string) => api.on.mock.calls.find(([event]) => event === type)?.[1]({
+      type, trip_id: "trip", domain: "expenses",
+    });
+    api.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      permissions: { can_manage_expenses: false },
+    }));
+    act(() => {
+      emit("trip.invalidated");
+      emit("trip.invalidated");
+    });
+    await waitFor(() => expect(api.getExpensesDashboard).toHaveBeenCalledTimes(2));
+    expect(screen.getByLabelText("Expense name")).toHaveValue("Museum");
+    expect(screen.queryByText("Add expense", { selector: "button" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Create expense" })).toBeDisabled();
+    act(() => emit("trip.denied"));
+    expect(screen.queryByDisplayValue("Museum")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Trip access lost");
+  });
+
+  it("expires inactive snapshots after one minute", async () => {
+    const { rerender } = render(visit("timeline"));
+    await screen.findByText("Day 1");
+    rerender(visit("expenses"));
+    await screen.findByText("I sent it");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_001);
+    try {
+      api.bffGetTimeline.mockReturnValueOnce(new Promise(() => {}));
+      rerender(visit("timeline"));
+      expect(screen.getByTestId("timeline-skeleton")).toBeVisible();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+});

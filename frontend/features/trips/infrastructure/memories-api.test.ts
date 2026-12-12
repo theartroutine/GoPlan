@@ -73,6 +73,7 @@ describe("memories-api", () => {
     expect(bffMock.get).toHaveBeenCalledWith("/api/trips/trip%201/memories", {
       params: { cursor: "current-page", page_size: 20 },
       signal,
+      suppressThrottleToast: true,
     });
   });
 
@@ -169,6 +170,7 @@ describe("memories-api", () => {
       "/api/trips/trip%2F1/memories/memory%2F1/poster",
       {
         responseType: "blob",
+        suppressThrottleToast: true,
         signal,
       },
     );

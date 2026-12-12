@@ -1,93 +1,91 @@
 "use client";
 
-import axios from "axios";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
-import type { TripListItem } from "@/features/trips/domain/types";
+import { useNotifications } from "@/features/notifications/application/notifications-context";
+import { getApiErrorStatus } from "@/shared/http/api-errors";
+import { readFailure } from "@/shared/http/read-failure";
+import type { TripListItem, TripStatus } from "@/features/trips/domain/types";
 import { bffListTrips } from "@/features/trips/infrastructure/trips-api";
 
 const LOAD_TRIPS_ERROR_MESSAGE = "Failed to load trips.";
 const RETRY_DELAYS_MS = [150, 400];
-const SOFT_AUTH_ERROR_CODE = "refresh_auth_soft_failed";
 
-type ErrorPayload = {
-  code?: unknown;
-};
-
-function extractErrorCode(data: unknown): string | null {
-  if (typeof data !== "object" || data === null || Array.isArray(data)) {
-    return null;
+// router.refresh() preserves the client list. Reset cursors on acceptance,
+// never just for opening Notifications or loading older invitation history.
+export function useLastDashboardJoin() {
+  const { notifications } = useNotifications();
+  const [previous, setPrevious] = useState({ notifications, lastJoin: "" });
+  if (previous.notifications !== notifications) {
+    const pending = new Set(previous.notifications
+      .filter((item) => item.notification_type === "TRIP_INVITATION" && item.payload.invitation_status === "PENDING")
+      .map((item) => item.id));
+    const accepted = notifications.find((item) => pending.has(item.id) && item.payload.invitation_status === "ACCEPTED");
+    setPrevious({ notifications, lastJoin: accepted?.id ?? previous.lastJoin });
   }
-
-  const code = (data as ErrorPayload).code;
-  return typeof code === "string" ? code : null;
+  return previous.lastJoin;
 }
 
-function isRetryableTripLoadError(error: unknown): boolean {
-  if (!axios.isAxiosError(error)) {
-    return true;
-  }
-
-  const status = error.response?.status;
-  if (typeof status !== "number") {
-    return true;
-  }
-
-  if (status === 401) {
-    return extractErrorCode(error.response?.data) === SOFT_AUTH_ERROR_CODE;
-  }
-
-  return status === 429 || status >= 500;
-}
-
-type UseDashboardTripsResult = {
-  trips: TripListItem[];
-  loading: boolean;
-  error: string | null;
-  retry: () => void;
-};
-
-export function useDashboardTrips(): UseDashboardTripsResult {
+export function useDashboardTrips(status: TripStatus | null, q: string) {
   const [trips, setTrips] = useState<TripListItem[]>([]);
+  const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [requestVersion, setRequestVersion] = useState(0);
+  const [request, setRequest] = useState<{ cursor?: string } | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
 
-  const retry = useCallback(() => {
+  function loadPage() {
+    if (loading || unavailable) return;
     setLoading(true);
     setError(null);
-    setRequestVersion((currentVersion) => currentVersion + 1);
-  }, []);
+    setRequest({ cursor: next ?? undefined });
+  }
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
     async function loadTrips(attempt = 0) {
       try {
-        const data = await bffListTrips();
-        if (cancelled) return;
+        const data = await bffListTrips(
+          { ...request, q: q || undefined, status: status ?? undefined },
+          signal,
+        );
+        if (signal.aborted) return;
 
-        setTrips(data.results);
+        setTrips((current) => {
+          const byId = new Map(current.map((trip) => [trip.id, trip]));
+          for (const trip of data.results) byId.set(trip.id, trip);
+          return Array.from(byId.values());
+        });
+        setNext(data.next);
         setError(null);
         setLoading(false);
       } catch (error) {
-        if (cancelled) return;
+        if (signal.aborted) return;
 
-        const shouldRetry =
-          attempt < RETRY_DELAYS_MS.length &&
-          isRetryableTripLoadError(error);
-
-        if (shouldRetry) {
+        const status = getApiErrorStatus(error);
+        const reason = readFailure(error);
+        // Only the automatic first load gets bounded network recovery.
+        if (!request && attempt < RETRY_DELAYS_MS.length &&
+          (status === null || status >= 500 || (status === 401 && reason === "temporary" && attempt === 0))) {
           retryTimer = setTimeout(() => {
-            if (!cancelled) {
+            if (!signal.aborted) {
               void loadTrips(attempt + 1);
             }
           }, RETRY_DELAYS_MS[attempt]);
           return;
         }
 
-        setError(LOAD_TRIPS_ERROR_MESSAGE);
+        if (reason === "unavailable") {
+          setTrips([]);
+          setNext(null);
+          setUnavailable(true);
+          setError("Trips unavailable. Reload to check access.");
+        } else {
+          setError(status === 429 ? "Too many requests. Please wait before retrying." : LOAD_TRIPS_ERROR_MESSAGE);
+        }
         setLoading(false);
       }
     }
@@ -95,12 +93,12 @@ export function useDashboardTrips(): UseDashboardTripsResult {
     void loadTrips();
 
     return () => {
-      cancelled = true;
+      controller.abort();
       if (retryTimer) {
         clearTimeout(retryTimer);
       }
     };
-  }, [requestVersion]);
+  }, [request, q, status]);
 
-  return { trips, loading, error, retry };
+  return { trips, loading, error, unavailable, hasMore: Boolean(next), loadPage };
 }

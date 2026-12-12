@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const routerPush = vi.hoisted(() => vi.fn());
 const tripsApiMock = vi.hoisted(() => ({
   bffUpdateTrip: vi.fn(),
+  extractBffErrorDetail: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -22,9 +23,11 @@ describe("EditTripForm", () => {
     tripsApiMock.bffUpdateTrip.mockRejectedValue(new Error("backend validation failed"));
   });
 
-  it("blocks submission when destination is cleared", async () => {
+  function renderTrip() {
+    const onRefresh = vi.fn();
     render(
       <EditTripForm
+        onRefresh={onRefresh}
         trip={{
           id: "trip-1",
           name: "Summer Trip",
@@ -43,11 +46,44 @@ describe("EditTripForm", () => {
           timezone: "Asia/Ho_Chi_Minh",
           budget_estimate: null,
           cancelled_at: null,
+          updated_at: "2026-04-20T00:00:00Z",
           created_at: "2026-04-20T00:00:00Z",
         }}
       />,
     );
 
+    return onRefresh;
+  }
+
+  it("refreshes when the trip becomes terminal while editing", async () => {
+    tripsApiMock.bffUpdateTrip.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 409, data: { error_code: "TRIP_TERMINAL" } },
+    });
+    const refresh = renderTrip();
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it("keeps unsaved edits when only the currency is locked", async () => {
+    tripsApiMock.bffUpdateTrip.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 409, data: { error_code: "TRIP_CURRENCY_LOCKED" } },
+    });
+    tripsApiMock.extractBffErrorDetail.mockReturnValueOnce("Currency is locked.");
+    const refresh = renderTrip();
+    const name = screen.getByLabelText(/trip name/i);
+    fireEvent.change(name, { target: { value: "New trip name" } });
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(await screen.findByText("Currency is locked.")).toBeInTheDocument();
+    expect(name).toHaveValue("New trip name");
+    expect(refresh).not.toHaveBeenCalled();
+    expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  it("blocks submission when destination is cleared", async () => {
+    renderTrip();
     const destinationInput = screen.getByLabelText(/destination/i);
 
     fireEvent.change(destinationInput, { target: { value: "" } });
@@ -60,11 +96,11 @@ describe("EditTripForm", () => {
 
   it("formats VND budget input and sends budget estimate when updating a trip", async () => {
     tripsApiMock.bffUpdateTrip.mockResolvedValueOnce({ trip: { id: "trip-1" } });
-    const onSaved = vi.fn().mockResolvedValue(undefined);
+    const onRefresh = vi.fn().mockResolvedValue(undefined);
 
     render(
       <EditTripForm
-        onSaved={onSaved}
+        onRefresh={onRefresh}
         trip={{
           id: "trip-1",
           name: "Summer Trip",
@@ -83,6 +119,7 @@ describe("EditTripForm", () => {
           timezone: "Asia/Ho_Chi_Minh",
           budget_estimate: "3000000.00",
           cancelled_at: null,
+          updated_at: "2026-04-20T00:00:00Z",
           created_at: "2026-04-20T00:00:00Z",
         }}
       />,
@@ -107,10 +144,10 @@ describe("EditTripForm", () => {
       );
     });
     await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledTimes(1);
+      expect(onRefresh).toHaveBeenCalledTimes(1);
     });
     expect(routerPush).toHaveBeenCalledWith("/trips/trip-1/overview");
-    expect(onSaved.mock.invocationCallOrder[0]).toBeLessThan(routerPush.mock.invocationCallOrder[0]);
+    expect(onRefresh.mock.invocationCallOrder[0]).toBeLessThan(routerPush.mock.invocationCallOrder[0]);
   });
 
   it("sends currency code when updating a trip currency", async () => {
@@ -136,6 +173,7 @@ describe("EditTripForm", () => {
           timezone: "Asia/Ho_Chi_Minh",
           budget_estimate: "3000000.00",
           cancelled_at: null,
+          updated_at: "2026-04-20T00:00:00Z",
           created_at: "2026-04-20T00:00:00Z",
         }}
       />,
@@ -177,6 +215,7 @@ describe("EditTripForm", () => {
           timezone: "Asia/Ho_Chi_Minh",
           budget_estimate: "3000000.00",
           cancelled_at: null,
+          updated_at: "2026-04-20T00:00:00Z",
           created_at: "2026-04-20T00:00:00Z",
         }}
       />,
@@ -210,6 +249,7 @@ describe("EditTripForm", () => {
           timezone: "Asia/Ho_Chi_Minh",
           budget_estimate: "3000000.00",
           cancelled_at: null,
+          updated_at: "2026-04-20T00:00:00Z",
           created_at: "2026-04-20T00:00:00Z",
         }}
       />,

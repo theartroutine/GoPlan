@@ -4,6 +4,7 @@ import type {
   CreateSectionPayload,
   CreateTripPayload,
   CreateTripResponse,
+  DashboardAction,
   InvitableFriend,
   PatchActivityPayload,
   PatchCustomTypePayload,
@@ -14,18 +15,33 @@ import type {
   TimelineSection,
   UpdateActivityStatusPayload,
   TripDetail,
+  TripCloseOut,
   TripDetailResponse,
   TripInvitation,
   TripListResponse,
+  TripStatus,
   UpdateTripPayload,
 } from "@/features/trips/domain/types";
 import axios from "axios";
 
 import { bff } from "@/shared/http/bff-client";
 
-export async function bffListTrips(cursor?: string): Promise<TripListResponse> {
+export async function bffDashboardAction(signal: AbortSignal) {
+  const { data } = await bff.get<{ action: DashboardAction | null }>("/api/trips/next-action", {
+    signal,
+    suppressThrottleToast: true,
+  });
+  return data.action;
+}
+
+export async function bffListTrips(
+  params: { cursor?: string; q?: string; status?: TripStatus } = {},
+  signal?: AbortSignal,
+): Promise<TripListResponse> {
   const res = await bff.get<TripListResponse>("/api/trips", {
-    params: cursor ? { cursor } : undefined,
+    params,
+    signal,
+    suppressThrottleToast: true,
   });
   return res.data;
 }
@@ -45,8 +61,8 @@ export async function bffUpdateTrip(tripId: string, payload: UpdateTripPayload):
   return res.data;
 }
 
-export async function bffGetInvitations(tripId: string): Promise<{ invitations: TripInvitation[] }> {
-  const res = await bff.get<{ invitations: TripInvitation[] }>(`/api/trips/${tripId}/invitations`);
+export async function bffGetInvitations(tripId: string, signal?: AbortSignal): Promise<{ invitations: TripInvitation[] }> {
+  const res = await bff.get<{ invitations: TripInvitation[] }>(`/api/trips/${tripId}/invitations`, { signal, suppressThrottleToast: true });
   return res.data;
 }
 
@@ -72,8 +88,13 @@ export async function bffStartTrip(tripId: string): Promise<void> {
   await bff.post(`/api/trips/${tripId}/start`);
 }
 
-export async function bffCompleteTrip(tripId: string): Promise<void> {
-  await bff.post(`/api/trips/${tripId}/complete`);
+export async function bffGetTripCloseOut(tripId: string, signal: AbortSignal): Promise<TripCloseOut> {
+  const { data } = await bff.get<TripCloseOut>(`/api/trips/${tripId}/close-out`, { signal });
+  return data;
+}
+
+export async function bffCompleteTrip(tripId: string, revision?: string): Promise<void> {
+  await bff.post(`/api/trips/${tripId}/complete`, revision === undefined ? undefined : { expected_revision: revision });
 }
 
 export async function bffCancelTrip(tripId: string): Promise<void> {

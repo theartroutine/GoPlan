@@ -40,18 +40,10 @@ function streamFrom(bytes: number[]): ReadableStream<Uint8Array> {
   });
 }
 
-function requestHeaders(values: Record<string, string>): Headers {
-  const normalized = new Map(
-    Object.entries(values).map(([name, value]) => [name.toLowerCase(), value]),
-  );
-  return {
-    get(name: string) {
-      return normalized.get(name.toLowerCase()) ?? null;
-    },
-    entries() {
-      return normalized.entries();
-    },
-  } as Headers;
+function videoRequest(authorization = "Bearer access-token", range?: string) {
+  return new Request("https://app.example.com", {
+    headers: { Authorization: authorization, ...(range && { Range: range }) },
+  });
 }
 
 describe("proxyProtectedVideoStream", () => {
@@ -74,6 +66,29 @@ describe("proxyProtectedVideoStream", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["public", "private"])("cancels the upstream GET for %s HEAD", async (access) => {
+    const { proxyProtectedVideoStream, proxyPublicVideoStream } = await import(
+      "@/app/api/_lib/video-stream-proxy"
+    );
+    const cancel = vi.fn();
+    vi.mocked(fetch).mockResolvedValue(new Response(new ReadableStream({ cancel }), {
+      headers: { "Content-Type": "video/mp4", "Content-Length": "123" },
+    }));
+    const proxy = access === "public" ? proxyPublicVideoStream : proxyProtectedVideoStream;
+    const response = await proxy({
+      request: new Request("https://app.example.com", {
+        method: "HEAD",
+        headers: { Authorization: "Bearer test" },
+      }),
+      upstreamPath: UPSTREAM_PATH,
+      fallbackDetail: "Video request failed.",
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Length")).toBe("123");
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(response.body).toBeNull();
+  });
+
   it("forwards Range to upstream with Authorization", async () => {
     const { proxyProtectedVideoStream } = await import(
       "@/app/api/_lib/video-stream-proxy"
@@ -90,13 +105,9 @@ describe("proxyProtectedVideoStream", () => {
       }),
     );
 
+    const request = videoRequest("Bearer access-token", "bytes=0-3");
     await proxyProtectedVideoStream({
-      request: {
-        headers: requestHeaders({
-          Authorization: "Bearer access-token",
-          Range: "bytes=0-3",
-        }),
-      },
+      request,
       upstreamPath: UPSTREAM_PATH,
       fallbackDetail: "Video request failed.",
     });
@@ -105,6 +116,8 @@ describe("proxyProtectedVideoStream", () => {
       `https://api.example.com${UPSTREAM_PATH}`,
       expect.objectContaining({
         method: "GET",
+        signal: request.signal,
+        cache: "no-store",
         headers: {
           Authorization: "Bearer access-token",
           Range: "bytes=0-3",
@@ -132,7 +145,7 @@ describe("proxyProtectedVideoStream", () => {
     vi.mocked(fetch).mockResolvedValue(upstream);
 
     const response = await proxyProtectedVideoStream({
-      request: { headers: new Headers({ Authorization: "Bearer access-token" }) },
+      request: videoRequest(),
       upstreamPath: UPSTREAM_PATH,
       fallbackDetail: "Video request failed.",
     });
@@ -166,7 +179,7 @@ describe("proxyProtectedVideoStream", () => {
     );
 
     const response = await proxyProtectedVideoStream({
-      request: { headers: new Headers({ Authorization: "Bearer access-token" }) },
+      request: videoRequest(),
       upstreamPath: UPSTREAM_PATH,
       fallbackDetail: "Video request failed.",
     });
@@ -193,7 +206,7 @@ describe("proxyProtectedVideoStream", () => {
     );
 
     const response = await proxyProtectedVideoStream({
-      request: { headers: new Headers({ Authorization: "Bearer access-token" }) },
+      request: videoRequest(),
       upstreamPath: UPSTREAM_PATH.replace("/video", "/download"),
       fallbackDetail: "Video download failed.",
     });
@@ -222,7 +235,7 @@ describe("proxyProtectedVideoStream", () => {
     vi.mocked(fetch).mockResolvedValue(upstream);
 
     const response = await proxyProtectedVideoStream({
-      request: { headers: new Headers({ Authorization: "Bearer access-token" }) },
+      request: videoRequest(),
       upstreamPath: UPSTREAM_PATH,
       fallbackDetail: "Video request failed.",
     });
@@ -264,7 +277,7 @@ describe("proxyProtectedVideoStream", () => {
       );
 
     const response = await proxyProtectedVideoStream({
-      request: { headers: new Headers({ Authorization: "Bearer stale-access-token" }) },
+      request: videoRequest("Bearer stale-access-token"),
       upstreamPath: UPSTREAM_PATH,
       fallbackDetail: "Video request failed.",
     });
@@ -301,7 +314,7 @@ describe("proxyProtectedVideoStream", () => {
     );
 
     const response = await proxyProtectedVideoStream({
-      request: { headers: new Headers({ Authorization: "Bearer access-token" }) },
+      request: videoRequest(),
       upstreamPath: UPSTREAM_PATH,
       fallbackDetail: "Video request failed.",
     });
@@ -342,13 +355,9 @@ describe("proxyPublicVideoStream", () => {
     const blobSpy = vi.spyOn(upstream, "blob");
     vi.mocked(fetch).mockResolvedValue(upstream);
 
+    const request = videoRequest("Bearer should-not-forward", "bytes=4-5");
     const response = await proxyPublicVideoStream({
-      request: {
-        headers: requestHeaders({
-          Authorization: "Bearer should-not-forward",
-          Range: "bytes=4-5",
-        }),
-      },
+      request,
       upstreamPath: "/api/public/memories/public-slug/video",
       fallbackDetail: "Public memory video request failed.",
     });
@@ -357,6 +366,8 @@ describe("proxyPublicVideoStream", () => {
       "https://api.example.com/api/public/memories/public-slug/video",
       {
         method: "GET",
+        signal: request.signal,
+        cache: "no-store",
         headers: { Range: "bytes=4-5" },
       },
     );

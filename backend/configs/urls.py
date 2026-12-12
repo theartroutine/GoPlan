@@ -3,8 +3,12 @@ from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
 
+from configs import health
+
 # -------- Root URL Patterns --------
 urlpatterns = [
+    path('health/live/', health.live, name='health-live'),
+    path('health/ready/', health.ready, name='health-ready'),
     path('admin/', admin.site.urls),
     path('api/', include('api.urls')),
 ]

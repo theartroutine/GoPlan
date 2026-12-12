@@ -13,7 +13,7 @@ import { FormField } from "@/shared/ui/form-field";
 import { FormSuccessBanner } from "@/shared/ui/form-success-banner";
 import { Spinner } from "@/shared/ui/spinner";
 
-export function LoginForm() {
+export function LoginForm({ keepTab = false }: { keepTab?: boolean }) {
   const { loginSuccess } = useAuth();
   const searchParams = useSearchParams();
 
@@ -80,6 +80,7 @@ export function LoginForm() {
         <FormErrorBanner>
           Please verify your email address before signing in.{" "}
           <Link
+            target={keepTab ? "_blank" : undefined}
             href={`/verify-email?email=${encodeURIComponent(email)}`}
             className="font-medium underline underline-offset-2"
           >
@@ -120,6 +121,7 @@ export function LoginForm() {
 
       <div className="flex justify-end">
         <Link
+          target={keepTab ? "_blank" : undefined}
           href="/forgot-password"
           className="text-sm font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground/80"
         >

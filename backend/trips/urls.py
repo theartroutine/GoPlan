@@ -5,6 +5,7 @@ from django.urls import path
 from trips.views import (
     CancelTripAPIView,
     CompleteTripAPIView,
+    DashboardActionAPIView,
     InvitableFriendsAPIView,
     LeaveTripAPIView,
     RemoveMemberAPIView,
@@ -16,8 +17,11 @@ from trips.views import (
     TimelineCustomTypeListCreateAPIView,
     TimelineSectionDetailAPIView,
     TimelineSectionListCreateAPIView,
+    TransferCaptaincyAPIView,
+    TripCloseOutAPIView,
     TripDetailUpdateAPIView,
     TripInvitationsAPIView,
+    TripInviteLinkAPIView,
     TripListCreateAPIView,
     TripTimelineAPIView,
 )
@@ -25,14 +29,18 @@ from trips.views import (
 app_name = "trips"
 
 urlpatterns = [
+    path("<uuid:trip_id>/invite-link", TripInviteLinkAPIView.as_view(), name="invite-link"),
     path("", TripListCreateAPIView.as_view(), name="list-create"),
+    path("next-action", DashboardActionAPIView.as_view(), name="next-action"),
     path("<uuid:trip_id>", TripDetailUpdateAPIView.as_view(), name="detail-update"),
     path("<uuid:trip_id>/invitations", TripInvitationsAPIView.as_view(), name="invitations"),
     path("<uuid:trip_id>/invitations/invitable-friends", InvitableFriendsAPIView.as_view(), name="invitable-friends"),
     path("<uuid:trip_id>/start", StartTripAPIView.as_view(), name="trip-start"),
     path("<uuid:trip_id>/complete", CompleteTripAPIView.as_view(), name="trip-complete"),
+    path("<uuid:trip_id>/close-out", TripCloseOutAPIView.as_view(), name="trip-close-out"),
     path("<uuid:trip_id>/cancel", CancelTripAPIView.as_view(), name="trip-cancel"),
     path("<uuid:trip_id>/members/<uuid:user_id>", RemoveMemberAPIView.as_view(), name="trip-remove-member"),
+    path("<uuid:trip_id>/transfer-captaincy", TransferCaptaincyAPIView.as_view(), name="transfer-captaincy"),
     path("<uuid:trip_id>/leave", LeaveTripAPIView.as_view(), name="trip-leave"),
     path("<uuid:trip_id>/timeline", TripTimelineAPIView.as_view(), name="trip-timeline"),
     path("<uuid:trip_id>/timeline/sections", TimelineSectionListCreateAPIView.as_view(), name="timeline-sections"),

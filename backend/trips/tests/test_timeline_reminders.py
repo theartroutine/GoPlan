@@ -20,7 +20,7 @@ from trips.models import (
     TripRole,
     TripStatus,
 )
-from trips.services import create_timeline_activity, patch_timeline_activity, update_trip
+from trips.services import create_timeline_activity, patch_section, patch_timeline_activity, update_trip
 from trips.tests.timeline_helpers import make_timeline_activity, make_trip_with_timeline
 
 
@@ -35,8 +35,8 @@ def _auth(user):
 FROZEN_NOW = datetime(2026, 5, 31, 12, 0, tzinfo=dt_timezone.utc)
 
 
-def _frozen_now():
-    return patch("trips.services.timezone.now", return_value=FROZEN_NOW)
+def _frozen_now(now=FROZEN_NOW):
+    return patch("trips.services.reminder_schedule.timezone", **{"now.return_value": now})
 
 
 class TimelineReminderGenerationTests(APITestCase):
@@ -52,7 +52,7 @@ class TimelineReminderGenerationTests(APITestCase):
         self.section = self.trip.timeline_sections.get(section_date=date(2026, 6, 1))
 
     def test_create_timed_activity_generates_timezone_correct_reminders(self):
-        with _frozen_now():
+        with _frozen_now() as clock:
             activity = create_timeline_activity(
                 self.trip.id,
                 self.section.id,
@@ -67,6 +67,7 @@ class TimelineReminderGenerationTests(APITestCase):
                 },
             )
 
+        clock.now.assert_called_once_with()
         reminders = list(activity.reminders.order_by("-offset_minutes_before"))
         self.assertEqual([r.offset_minutes_before for r in reminders], [120, 30])
         self.assertEqual(
@@ -81,7 +82,7 @@ class TimelineReminderGenerationTests(APITestCase):
     def test_create_skips_expired_reminder_offsets(self):
         now = datetime(2026, 6, 1, 2, 0, tzinfo=dt_timezone.utc)
 
-        with patch("trips.services.timezone.now", return_value=now):
+        with _frozen_now(now):
             activity = create_timeline_activity(
                 self.trip.id,
                 self.section.id,
@@ -183,7 +184,7 @@ class TimelineReminderGenerationTests(APITestCase):
         before_due = datetime(2026, 5, 31, 12, 0, tzinfo=dt_timezone.utc)
         after_new_due = datetime(2026, 6, 1, 0, 45, tzinfo=dt_timezone.utc)
 
-        with patch("trips.services.timezone.now", return_value=before_due):
+        with _frozen_now(before_due):
             activity = create_timeline_activity(
                 self.trip.id,
                 self.section.id,
@@ -199,7 +200,7 @@ class TimelineReminderGenerationTests(APITestCase):
             )
         self.assertEqual(activity.reminders.filter(sent_at__isnull=True).count(), 1)
 
-        with patch("trips.services.timezone.now", return_value=after_new_due):
+        with _frozen_now(after_new_due):
             patch_timeline_activity(
                 self.trip.id,
                 activity.id,
@@ -208,6 +209,22 @@ class TimelineReminderGenerationTests(APITestCase):
             )
 
         self.assertFalse(activity.reminders.filter(sent_at__isnull=True).exists())
+
+    def test_section_label_preserves_reminder_and_date_change_reschedules_it(self):
+        activity = make_timeline_activity(trip=self.trip, section=self.section)
+        due = datetime(2026, 6, 1, 1, 30, tzinfo=dt_timezone.utc)
+        original = TimelineActivityReminder.objects.create(
+            activity=activity, offset_minutes_before=30, due_at_utc=due,
+        )
+        with _frozen_now():
+            patch_section(self.trip.pk, self.section.pk, actor=self.captain, label="Arrival")
+            self.assertEqual(activity.reminders.get(), original)
+            _, section = patch_section(
+                self.trip.pk, self.section.pk, actor=self.captain, section_date=date(2026, 6, 2),
+            )
+
+        self.assertEqual(section.label, "Arrival")
+        self.assertEqual(activity.reminders.get().due_at_utc, due + timedelta(days=1))
 
     def test_trip_timezone_change_regenerates_unsent_reminders(self):
         with _frozen_now():
@@ -225,7 +242,7 @@ class TimelineReminderGenerationTests(APITestCase):
                 },
             )
 
-            update_trip(self.trip, timezone="UTC")
+            update_trip(self.trip, actor=self.captain, timezone="UTC")
 
         reminder = activity.reminders.get()
         self.assertEqual(

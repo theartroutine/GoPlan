@@ -3,13 +3,19 @@ from __future__ import annotations
 import uuid
 
 from django.conf import settings
-from django.http import FileResponse, StreamingHttpResponse
+from django.http import FileResponse
 from rest_framework import permissions, status
 from rest_framework.pagination import CursorPagination
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import IsProfileCompleted
+from accounts.throttling import (
+    DevBypassScopedRateThrottle,
+    TripMemoryBurstThrottle,
+    TripPhotoBurstThrottle,
+)
 from memories.memory_video_services import (
     MemoryVideoDeleteBlockedError,
     MemoryVideoNotFoundError,
@@ -53,6 +59,7 @@ from memories.services import (
     TripPhotoValidationError,
     create_trip_photos,
     delete_trip_photo,
+    get_trip_photo,
     get_trip_photo_asset,
     get_trip_photo_download,
     get_trip_photos_for_download,
@@ -60,7 +67,7 @@ from memories.services import (
     safe_trip_photos_zip_filename,
     _get_active_membership,
 )
-from trips.permissions import IsProfileCompleted
+from memories.streaming import MediaStreamingResponse
 from trips.services import TripNotFoundError, TripTerminalError
 
 TRIP_PHOTO_PERMISSIONS = [permissions.IsAuthenticated, IsProfileCompleted]
@@ -243,6 +250,27 @@ class TripPhotoDetailAPIView(APIView):
     permission_classes = TRIP_PHOTO_PERMISSIONS
     throttle_scope = "trip_photos_detail"
 
+    def get(self, request, trip_id, photo_id):
+        try:
+            membership, photo = get_trip_photo(
+                trip_id=trip_id,
+                photo_id=photo_id,
+                actor=request.user,
+            )
+        except Exception as exc:
+            response = _map_service_error(exc)
+            if response is None:
+                raise
+            return response
+
+        return Response(
+            TripPhotoSerializer(
+                photo,
+                context={"actor": request.user, "membership": membership},
+            ).data,
+            status=status.HTTP_200_OK,
+        )
+
     def delete(self, request, trip_id, photo_id):
         try:
             delete_trip_photo(trip_id=trip_id, photo_id=photo_id, actor=request.user)
@@ -259,11 +287,11 @@ class TripPhotoAssetAPIView(APIView):
     throttle_scope = "trip_photo_assets"
 
     def get_throttles(self):
-        self.throttle_scope = (
-            "trip_photos_download"
-            if self.kwargs.get("variant") == "download"
-            else "trip_photo_assets"
-        )
+        variant = self.kwargs.get("variant")
+        if self.request.method in ("GET", "HEAD") and variant in ("thumbnail", "medium"):
+            return [TripPhotoBurstThrottle(), DevBypassScopedRateThrottle()]
+        if variant == "download":
+            self.throttle_scope = "trip_photos_download"
         return super().get_throttles()
 
     def get(self, request, trip_id, photo_id, variant: str):
@@ -331,7 +359,7 @@ class TripPhotoBulkDownloadAPIView(APIView):
             return response
 
         filename = safe_trip_photos_zip_filename(membership.trip.name)
-        response = StreamingHttpResponse(
+        response = MediaStreamingResponse(
             iter_trip_photos_zip(entries),
             content_type="application/zip",
         )
@@ -539,6 +567,12 @@ class TripMemoryVideoDetailAPIView(APIView):
 class TripMemoryVideoAssetAPIView(APIView):
     permission_classes = TRIP_MEMORY_PERMISSIONS
     throttle_scope = "trip_memory_assets"
+
+    def get_throttles(self):
+        variant = self.kwargs.get("variant")
+        if self.request.method in ("GET", "HEAD") and variant in ("video", "poster"):
+            return [TripMemoryBurstThrottle(), DevBypassScopedRateThrottle()]
+        return super().get_throttles()
 
     def get(self, request, trip_id, memory_id, variant: str):
         try:

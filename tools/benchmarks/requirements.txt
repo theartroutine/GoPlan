@@ -1,0 +1,2 @@
+# Test client only. Daphne's Autobahn already uses Twisted in the Django process.
+websockets==15.0.1

@@ -95,13 +95,18 @@ export function TimezonePicker({ id, value, onChange, required }: Props) {
           value={inputValue}
           onChange={handleInputChange}
           onFocus={() => setIsOpen(true)}
+          onBlur={() => {
+            setIsOpen(false);
+            setActiveIndex(-1);
+          }}
           onKeyDown={handleKeyDown}
           placeholder="Asia/Ho_Chi_Minh"
           required={required}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={isOpen && filteredTimezones.length > 0}
-          aria-controls={listboxId}
+          aria-controls={isOpen && filteredTimezones.length > 0 ? listboxId : undefined}
+          aria-activedescendant={isOpen && activeIndex >= 0 ? `${listboxId}-${activeIndex}` : undefined}
           autoComplete="off"
           className="pr-8"
         />
@@ -112,11 +117,13 @@ export function TimezonePicker({ id, value, onChange, required }: Props) {
         <ul
           id={listboxId}
           role="listbox"
+          tabIndex={-1}
           className="absolute z-50 mt-1 max-h-72 w-full overflow-auto rounded-md border border-border bg-popover py-1 shadow-md"
         >
           {filteredTimezones.map((timezone, index) => (
             <li
               key={timezone}
+              id={`${listboxId}-${index}`}
               role="option"
               aria-selected={timezone === value}
               className={cn(

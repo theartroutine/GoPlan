@@ -28,11 +28,13 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/shared/ui/alert-dialog";
+import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 
 type SettlementPanelProps = {
   tripId: string;
   settlement: TripSettlement | null;
+  refreshing?: boolean;
   currentUserId: string | null;
   currencyCode: string;
   onChanged: () => void | Promise<void>;
@@ -43,10 +45,12 @@ type PendingAction = "sent" | "received";
 export function SettlementPanel({
   tripId,
   settlement,
+  refreshing,
   currentUserId,
   currencyCode,
   onChanged,
 }: SettlementPanelProps) {
+  const checkWriteAccess = useTripWriteAccessCheck();
   const [pendingTransferIds, setPendingTransferIds] = useState<Set<string>>(() => new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -69,6 +73,7 @@ export function SettlementPanel({
 
       await onChanged();
     } catch (err) {
+      checkWriteAccess(err);
       setErrors((current) => ({
         ...current,
         [transfer.id]: getExpenseErrorMessage(
@@ -104,7 +109,7 @@ export function SettlementPanel({
             <h2 className="text-base font-semibold">Transfer list</h2>
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
-            Track each transfer. Realtime notifications will come in a later step.
+            Track each transfer as the payer and recipient confirm it.
           </p>
         </div>
         <span className="rounded-full border border-border bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
@@ -171,7 +176,7 @@ export function SettlementPanel({
                 {canMarkSent && (
                   <TransferActionDialog
                     action="sent"
-                    disabled={isPending}
+                    disabled={isPending || !!refreshing}
                     transfer={transfer}
                     onConfirm={() => void handleTransferAction(transfer, "sent")}
                   />
@@ -180,7 +185,7 @@ export function SettlementPanel({
                 {canConfirmReceived && (
                   <TransferActionDialog
                     action="received"
-                    disabled={isPending}
+                    disabled={isPending || !!refreshing}
                     transfer={transfer}
                     onConfirm={() => void handleTransferAction(transfer, "received")}
                   />
@@ -217,16 +222,18 @@ function getTransferGuidance(
   return `Waiting for ${transfer.recipient.display_name} to confirm receipt.`;
 }
 
-function TransferActionDialog({
+export function TransferActionDialog({
   action,
   disabled,
   transfer,
   onConfirm,
+  context,
 }: {
   action: PendingAction;
   disabled: boolean;
   transfer: SettlementTransfer;
   onConfirm: () => void;
+  context?: string;
 }) {
   const isSentAction = action === "sent";
   const buttonLabel = isSentAction ? "I sent it" : "I received it";
@@ -242,7 +249,7 @@ function TransferActionDialog({
           type="button"
           size="sm"
           variant={isSentAction ? "default" : "secondary"}
-          className="w-full justify-center sm:w-auto"
+          className="min-h-11 w-full justify-center sm:min-h-0 sm:w-auto"
           disabled={disabled}
         >
           {isSentAction ? <Send className="size-4" /> : <CheckCircle2 className="size-4" />}
@@ -252,7 +259,10 @@ function TransferActionDialog({
       <AlertDialogContent size="sm">
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
+          <AlertDialogDescription className="wrap-anywhere">
+            {context && <span className="mb-2 block font-medium text-foreground">{context}</span>}
+            {description}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={disabled}>Cancel</AlertDialogCancel>

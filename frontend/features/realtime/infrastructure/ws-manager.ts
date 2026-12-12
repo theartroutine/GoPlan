@@ -183,10 +183,7 @@ export class WebSocketManager {
       const { ticket } = await bffWsTicket();
       this.openSocketWithTicket(ticket, requestId);
     } catch (error) {
-      if (!this.isCurrentConnectRequest(requestId) || this.pageUnloading) {
-        this.isConnecting = false;
-        return;
-      }
+      if (!this.isCurrentConnectRequest(requestId) || this.pageUnloading) return;
 
       this.isConnecting = false;
       this.ws = null;
@@ -206,10 +203,7 @@ export class WebSocketManager {
   }
 
   private openSocketWithTicket(ticket: string, requestId: number): void {
-    if (!this.isCurrentConnectRequest(requestId) || this.pageUnloading) {
-      this.isConnecting = false;
-      return;
-    }
+    if (!this.isCurrentConnectRequest(requestId) || this.pageUnloading) return;
 
     let socketAuthHandled = false;
     const ws = new WebSocket(`${resolveWebSocketBaseUrl()}/ws/realtime`, [
@@ -235,12 +229,21 @@ export class WebSocketManager {
     ws.onmessage = (event: MessageEvent) => {
       if (!this.isActiveSocket(ws, requestId)) return;
 
-      let data: WsMessage;
+      let parsed: unknown;
       try {
-        data = JSON.parse(event.data as string) as WsMessage;
+        parsed = JSON.parse(event.data as string) as unknown;
       } catch {
         return;
       }
+      if (
+        typeof parsed !== "object" ||
+        parsed === null ||
+        Array.isArray(parsed) ||
+        typeof (parsed as { type?: unknown }).type !== "string"
+      ) {
+        return;
+      }
+      const data = parsed as WsMessage;
 
       if (data.type === "auth_error") {
         socketAuthHandled = true;
@@ -297,6 +300,7 @@ export class WebSocketManager {
       const { ticket } = await bffRefreshWsTicket();
       this.openSocketWithTicket(ticket, requestId);
     } catch (error) {
+      if (!this.isCurrentConnectRequest(requestId) || this.pageUnloading) return;
       this.isConnecting = false;
       this.ws = null;
 

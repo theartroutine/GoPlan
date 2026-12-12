@@ -23,7 +23,8 @@ import {
   bffDownloadTripMemoryVideo,
   bffFetchTripMemoryAssetBlob,
 } from "@/features/trips/infrastructure/memories-api";
-import { useAssetBlobUrl } from "@/features/trips/presentation/use-asset-blob-url";
+import { useTripPreviews } from "@/features/trips/presentation/trip-previews";
+import { useAssetBlobUrl, useNearViewport } from "@/features/trips/presentation/use-asset-blob-url";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import {
@@ -89,6 +90,7 @@ export function MemoryVideoCard({
   onPlay,
   onShare,
 }: MemoryVideoCardProps) {
+  const previews = useTripPreviews();
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [posterImageFailedKey, setPosterImageFailedKey] = useState<string | null>(null);
@@ -101,7 +103,8 @@ export function MemoryVideoCard({
   const canDownload = isReady && memory.can_download;
   const canDelete = memory.can_manage && (isReady || isFailed);
   const hasMenu = canShare || canDownload || canDelete;
-  const posterAssetKey = isReady
+  const { ref, near } = useNearViewport();
+  const posterAssetKey = isReady && near
     ? `${memory.trip_id}:${memory.id}:${memory.updated_at}:poster`
     : null;
   const fetchPosterBlob = useCallback(
@@ -112,6 +115,7 @@ export function MemoryVideoCard({
   const posterAsset = useAssetBlobUrl({
     assetKey: posterAssetKey,
     fetchBlob: fetchPosterBlob,
+    preview: "poster",
   });
   const posterUrl = posterAsset.url;
   const posterFailed =
@@ -130,6 +134,7 @@ export function MemoryVideoCard({
       );
       triggerBrowserDownload(download.blob, download.filename);
     } catch (err) {
+      previews?.checkAccess(err);
       setDownloadError(getTripMemoryErrorMessage(err, DOWNLOAD_ERROR));
     } finally {
       setDownloading(false);
@@ -154,7 +159,7 @@ export function MemoryVideoCard({
         )}
       >
         <div className="relative aspect-video w-full overflow-hidden bg-muted">
-          <div className={cn("absolute inset-0", POSTER_GRADIENT)} />
+          <span ref={ref} className={cn("absolute inset-0", POSTER_GRADIENT)} />
           <div className="absolute inset-0 flex items-center justify-center text-muted-foreground">
             <div className="flex size-12 items-center justify-center rounded-full border bg-background/80 shadow-sm backdrop-blur">
               <StatusIcon className="size-5" status={memory.status} />

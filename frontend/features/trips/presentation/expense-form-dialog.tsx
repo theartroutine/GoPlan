@@ -1,22 +1,25 @@
 "use client";
 
 import { Loader2, Pencil, Plus } from "lucide-react";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 
 import type { TripMemberItem } from "@/features/trips/domain/types";
 import type {
   ExpenseDetailResponse,
-  ExpenseListItem,
   ExpenseResponse,
   UpdateExpensePayload,
 } from "@/features/trips/domain/expenses-types";
+import { expenseTitleError } from "@/features/trips/domain/expense-title";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
+import { expenseSelection, initialSplit, previewSplit } from "@/features/trips/domain/expense-split";
 import { normalizeExpenseMoneyInput } from "@/features/trips/domain/expenses-money";
 import { apiBudgetToInputValue } from "@/features/trips/domain/money";
 import {
   createExpense,
   updateExpense,
 } from "@/features/trips/infrastructure/expenses-api";
+import { ExpenseSplitEditor } from "@/features/trips/presentation/expense-split-editor";
+import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import {
   Dialog,
@@ -35,68 +38,93 @@ type ExpenseFormDialogProps = {
   tripId: string;
   currencyCode: string;
   open: boolean;
+  readOnly?: boolean;
+  changed?: boolean;
   onOpenChange: (open: boolean) => void;
   mode?: "create" | "edit";
-  expense?: ExpenseListItem | ExpenseDetailResponse | null;
-  members?: TripMemberItem[];
+  expense?: ExpenseDetailResponse | null;
+  members: TripMemberItem[];
   onCreated?: (expense: ExpenseResponse) => void | Promise<void>;
   onUpdated?: (expense: ExpenseDetailResponse) => void | Promise<void>;
 };
 
-export function ExpenseFormDialog({
+export function ExpenseFormDialog(props: ExpenseFormDialogProps) {
+  const [submitting, setSubmitting] = useState(false);
+  return (
+    <Dialog open={props.open} onOpenChange={(open) => {
+      if (!submitting) props.onOpenChange(open);
+    }}>
+      <DialogContent className="grid-cols-[minmax(0,1fr)] gap-3 p-4 sm:px-6">
+        <ExpenseForm {...props} submitting={submitting} setSubmitting={setSubmitting} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ExpenseForm({
   tripId,
-  currencyCode,
-  open,
+  currencyCode: initialCurrency,
   onOpenChange,
+  readOnly,
+  changed,
   mode = "create",
   expense = null,
-  members = [],
+  members,
   onCreated,
   onUpdated,
-}: ExpenseFormDialogProps) {
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [totalAmount, setTotalAmount] = useState("");
-  const [collectorId, setCollectorId] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  submitting,
+  setSubmitting,
+}: ExpenseFormDialogProps & { submitting: boolean; setSubmitting: (value: boolean) => void }) {
+  const checkWriteAccess = useTripWriteAccessCheck();
   const isEditMode = mode === "edit";
-
-  useEffect(() => {
-    if (!open) return;
-    if (!isEditMode || !expense) {
-      resetForm();
-      return;
-    }
-
-    setTitle(expense.title);
-    setDescription(expense.description);
-    setTotalAmount(apiBudgetToInputValue(expense.total_amount, expense.currency_code));
-    setCollectorId(expense.collector.id);
-    setError(null);
-  }, [expense, isEditMode, open]);
+  const [currencyCode] = useState(initialCurrency);
+  const [draft, setDraft] = useState(() => initialSplit(expense));
+  const [title, setTitle] = useState(expense?.title ?? "");
+  const [description, setDescription] = useState(expense?.description ?? "");
+  const [totalAmount, setTotalAmount] = useState(() =>
+    apiBudgetToInputValue(expense?.total_amount, currencyCode),
+  );
+  // Freeze the visible roster for this draft, including the default "everyone" selection.
+  const [roster] = useState(members);
+  const [collectorId, setCollectorId] = useState(
+    expense?.collector.id ?? roster.find((member) => member.role === "CAPTAIN")?.user.id ?? "",
+  );
+  const [selected, setSelected] = useState(() => new Set(
+    expense?.participants.map((row) => row.user_id) ?? roster.map(({ user }) => user.id),
+  ));
+  const [invalidField, setInvalidField] = useState<"title" | "amount" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const split = expenseSelection(roster, expense, selected, collectorId);
+  const preview = previewSplit(totalAmount, currencyCode, split.ids, draft);
+  const allSelected = split.activeIds.every((id) => selected.has(id));
+  const people = [
+    ...roster.map(({ user }) => ({ ...user, departed: false })),
+    ...split.departed.map((row) => ({
+      id: row.user_id, display_name: row.display_name, identify_tag: row.identify_tag, departed: true,
+    })),
+  ];
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (readOnly || submitting || split.error || preview.error) return;
     const cleanTitle = title.trim();
     const cleanDescription = description.trim();
     const normalizedAmount = normalizeExpenseMoneyInput(totalAmount, currencyCode);
 
-    if (!cleanTitle) {
-      setError("Enter an expense name.");
+    setError(null);
+    if (expenseTitleError(cleanTitle)) {
+      setInvalidField("title");
+      document.getElementById(titleId)?.focus();
       return;
     }
-    if (
-      !normalizedAmount.value ||
-      Number(normalizedAmount.value) <= 0 ||
-      Number.isNaN(Number(normalizedAmount.value))
-    ) {
-      setError("Enter a valid total amount.");
+    if (!normalizedAmount.value || !preview.shares.size) {
+      setInvalidField("amount");
+      document.getElementById(totalAmountId)?.focus();
       return;
     }
 
     setSubmitting(true);
-    setError(null);
+    setInvalidField(null);
     try {
       if (isEditMode) {
         if (!expense) {
@@ -108,6 +136,10 @@ export function ExpenseFormDialog({
           title: cleanTitle,
           description: cleanDescription,
           total_amount: normalizedAmount.value,
+          expected_participant_ids: split.original,
+          expected_updated_at: expense.updated_at,
+          ...(draft.mode === "EQUAL" && expense.split_mode !== "EQUAL" ? { split_mode: draft.mode } : preview.payload),
+          ...(split.changed ? { participant_ids: split.ids, check_participant_order: true } : {}),
         };
         if (collectorId && collectorId !== expense.collector.id) {
           payload.collector_id = collectorId;
@@ -120,15 +152,18 @@ export function ExpenseFormDialog({
           title: cleanTitle,
           description: cleanDescription,
           total_amount: normalizedAmount.value,
-          ...(collectorId ? { collector_id: collectorId } : {}),
+          currency_code: currencyCode,
+          ...preview.payload,
+          collector_id: collectorId,
+          participant_ids: split.ids, check_participant_order: true,
         };
         const createdExpense = await createExpense(tripId, payload);
         await onCreated?.(createdExpense);
       }
 
-      resetForm();
       onOpenChange(false);
     } catch (err) {
+      checkWriteAccess(err);
       setError(
         getExpenseErrorMessage(
           err,
@@ -142,131 +177,156 @@ export function ExpenseFormDialog({
     }
   }
 
-  function handleOpenChange(nextOpen: boolean) {
-    if (submitting) return;
-    if (!nextOpen) resetForm();
-    onOpenChange(nextOpen);
-  }
-
-  function resetForm() {
-    setTitle("");
-    setDescription("");
-    setTotalAmount("");
-    setCollectorId("");
-    setError(null);
-  }
-
   const titleId = isEditMode ? "edit-expense-title" : "expense-title";
   const descriptionId = isEditMode ? "edit-expense-description" : "expense-description";
   const totalAmountId = isEditMode ? "edit-expense-total-amount" : "expense-total-amount";
   const collectorIdField = isEditMode ? "edit-expense-collector" : "expense-collector";
   const dialogTitle = isEditMode ? "Edit expense" : "Add expense";
   const submitLabel = isEditMode ? "Save expense" : "Create expense";
-  const showCurrentCollectorOption =
-    isEditMode &&
-    Boolean(collectorId) &&
-    !members.some((member) => member.user.id === collectorId);
+  const splitErrorId = collectorIdField + "-split-error";
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{dialogTitle}</DialogTitle>
-          <DialogDescription>
-            {isEditMode
-              ? "Update the expense details and collector for the current settlement."
-              : "Create a new expense for all active trip members."}
-          </DialogDescription>
-        </DialogHeader>
+    <>
+      <DialogHeader>
+        <DialogTitle>{dialogTitle}</DialogTitle>
+        <DialogDescription>
+          {isEditMode
+            ? "Keep the saved split or choose a new group."
+            : "Choose who shares the cost."}
+        </DialogDescription>
+      </DialogHeader>
 
-        <form className="space-y-4" onSubmit={handleSubmit}>
-          {error && <FormErrorBanner>{error}</FormErrorBanner>}
+      <form className="space-y-3" onSubmit={handleSubmit}>
+        {changed && !submitting && (
+          <FormErrorBanner>This expense changed. Copy your draft and reopen the expense to review it.</FormErrorBanner>
+        )}
+        <div className="space-y-2">
+          <Label htmlFor={titleId}>Expense name</Label>
+          <Input
+            id={titleId}
+            value={title}
+            aria-invalid={invalidField === "title"}
+            aria-describedby={invalidField === "title" ? `${titleId}-error` : undefined}
+            onChange={(event) => {
+              setTitle(event.target.value);
+              if (invalidField === "title") setInvalidField(null);
+            }}
+            disabled={submitting}
+            required
+            aria-required="true"
+          />
+          {invalidField === "title" && (
+            <p id={`${titleId}-error`} role="alert" className="text-sm text-destructive">
+              {expenseTitleError(title.trim())}
+            </p>
+          )}
+        </div>
 
-          <div className="space-y-2">
-            <Label htmlFor={titleId}>Expense name</Label>
+        <div className="space-y-2">
+          <Label htmlFor={descriptionId}>Description</Label>
+          <Textarea
+            className="min-h-12"
+            id={descriptionId}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            disabled={submitting}
+          />
+        </div>
+
+        <div className="space-y-2">
+          <Label htmlFor={totalAmountId}>Total amount</Label>
+          <div className="flex items-center gap-2">
             <Input
-              id={titleId}
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              maxLength={120}
+              id={totalAmountId}
+              value={totalAmount}
+              aria-invalid={invalidField === "amount"}
+              aria-describedby={invalidField === "amount" ? `${totalAmountId}-error` : undefined}
+              onChange={(event) => {
+                setTotalAmount(event.target.value);
+                if (invalidField === "amount") setInvalidField(null);
+              }}
+              inputMode="decimal"
               disabled={submitting}
               required
               aria-required="true"
             />
+            <span className="shrink-0 rounded-md border border-border bg-muted px-2.5 py-2 text-xs font-medium text-muted-foreground">
+              {currencyCode}
+            </span>
           </div>
-
-          <div className="space-y-2">
-            <Label htmlFor={descriptionId}>Description</Label>
-            <Textarea
-              id={descriptionId}
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              disabled={submitting}
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor={totalAmountId}>Total amount</Label>
-            <div className="flex items-center gap-2">
-              <Input
-                id={totalAmountId}
-                value={totalAmount}
-                onChange={(event) => setTotalAmount(event.target.value)}
-                inputMode="decimal"
-                disabled={submitting}
-                required
-                aria-required="true"
-              />
-              <span className="shrink-0 rounded-md border border-border bg-muted px-2.5 py-2 text-xs font-medium text-muted-foreground">
-                {currencyCode}
-              </span>
-            </div>
-          </div>
-
-          {members.length > 0 && (
-            <div className="space-y-2">
-              <Label htmlFor={collectorIdField}>Collector</Label>
-              <div className="relative">
-                <select
-                  id={collectorIdField}
-                  value={collectorId}
-                  onChange={(event) => setCollectorId(event.target.value)}
-                  disabled={submitting}
-                  className="h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-base shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm dark:bg-input/30"
-                >
-                  {!isEditMode && <option value="">Expense creator</option>}
-                  {showCurrentCollectorOption && (
-                    <option value={collectorId}>
-                      {expense?.collector.display_name ?? "Current collector"} (left trip)
-                    </option>
-                  )}
-                  {members.map((member) => (
-                    <option key={member.user.id} value={member.user.id}>
-                      {member.user.display_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+          {invalidField === "amount" && (
+            <p id={`${totalAmountId}-error`} role="alert" className="text-sm text-destructive">Enter a valid total amount.</p>
           )}
+        </div>
 
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={submitting} onClick={() => handleOpenChange(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={submitting}>
-              {submitting ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : isEditMode ? (
-                <Pencil className="size-4" />
-              ) : (
-                <Plus className="size-4" />
-              )}
-              {submitLabel}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        <div className="space-y-2">
+          <Label htmlFor={collectorIdField}>Collector</Label>
+          <select
+            id={collectorIdField}
+            value={collectorId}
+            onChange={(event) => {
+              setCollectorId(event.target.value);
+              setError(null);
+            }}
+            disabled={submitting}
+            aria-describedby={split.error ? splitErrorId : undefined}
+            className="h-11 w-full rounded-md border border-input bg-background px-3 text-base shadow-xs focus-visible:ring-2 focus-visible:ring-ring md:text-sm"
+          >
+            {people.filter((person) => !person.departed || person.id === expense?.collector.id).map((person) => (
+              <option key={person.id} value={person.id}>
+                {person.display_name} {person.identify_tag}{person.departed ? " (left trip)" : ""}
+              </option>
+            ))}
+          </select>
+          <p className="text-xs text-muted-foreground">Choosing a collector does not record a payment.</p>
+        </div>
+
+        <fieldset disabled={submitting} className="min-w-0 space-y-1">
+          <legend className="sr-only">Split method and participants</legend>
+          <ExpenseSplitEditor
+            draft={draft}
+            onChange={(next) => { setDraft(next); setError(null); }}
+            currency={currencyCode} preview={preview} people={people} selected={selected}
+            onToggle={(id, checked) => {
+              const next = new Set(selected);
+              if (checked) next.add(id);
+              else next.delete(id);
+              setSelected(next);
+              setError(null);
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span role="status" className="text-sm text-muted-foreground">
+                {selected.size} of {people.length} selected
+              </span>
+              <Button type="button" variant="ghost" className="min-h-11" onClick={() => {
+                setSelected(new Set(allSelected ? [] : [...selected, ...split.activeIds]));
+                setError(null);
+              }}>
+                {allSelected ? "Clear all" : split.departed.length ? "Add all active" : "Select all"}
+              </Button>
+            </div>
+          </ExpenseSplitEditor>
+          {split.error && <p id={splitErrorId} role="alert" className="text-sm text-destructive">{split.error}</p>}
+        </fieldset>
+
+        {error && <FormErrorBanner>{error}</FormErrorBanner>}
+        <DialogFooter className="flex-row flex-wrap justify-end">
+          <Button type="button" className="min-h-11" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button type="submit" className="min-h-11" disabled={readOnly || submitting || Boolean(split.error || preview.error)}>
+            {submitting ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : isEditMode ? (
+              <Pencil className="size-4" />
+            ) : (
+              <Plus className="size-4" />
+            )}
+            {submitLabel}
+          </Button>
+        </DialogFooter>
+      </form>
+    </>
   );
 }

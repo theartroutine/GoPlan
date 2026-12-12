@@ -8,20 +8,31 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
   type ReactNode,
 } from "react";
 
-import type { Notification } from "@/features/notifications/domain/types";
+import type {
+  Notification,
+  TripInvitationStatus,
+} from "@/features/notifications/domain/types";
 import {
   bffMarkAllRead,
   bffMarkRead,
   bffNotificationsList,
   bffUnreadCount,
 } from "@/features/notifications/infrastructure/notifications-api";
+import { getApiErrorStatus } from "@/shared/http/api-errors";
+import { readFailure, type ReadFailure } from "@/shared/http/read-failure";
 import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 import type { WsMessage } from "@/features/realtime/domain/types";
 
 // -------- State --------
+
+type TerminalTripInvitationStatus = Exclude<
+  TripInvitationStatus,
+  "PENDING"
+>;
 
 type NotificationsState = {
   unreadCount: number;
@@ -30,11 +41,19 @@ type NotificationsState = {
   notifications: Notification[];
   hasMore: boolean;
   cursor: string | null;
+  loadedMore: boolean;
   isListLoaded: boolean;
   isLoading: boolean;
+  listError: { reason: ReadFailure; more: boolean } | null;
   /** IDs optimistically marked read by THIS tab — used to avoid double-decrement
    *  when the WS echo arrives back for our own mark-read action. */
   optimisticReadIds: string[];
+  /** Terminal invitation states observed or confirmed during this provider
+   *  lifetime. They prevent an older PENDING REST/WS snapshot from restoring
+   *  invitation actions after the server has accepted a mutation. */
+  confirmedInvitationStatuses: Partial<
+    Record<string, TerminalTripInvitationStatus>
+  >;
 };
 
 const initialState: NotificationsState = {
@@ -44,16 +63,20 @@ const initialState: NotificationsState = {
   notifications: [],
   hasMore: false,
   cursor: null,
+  loadedMore: false,
   isListLoaded: false,
   isLoading: false,
+  listError: null,
   optimisticReadIds: [],
+  confirmedInvitationStatuses: {},
 };
 
 // -------- Actions --------
 
 type Action =
   | { type: "SET_UNREAD_COUNT"; count: number }
-  | { type: "SET_LOADING"; loading: boolean }
+  | { type: "LOAD_STARTED" }
+  | { type: "LOAD_FAILED"; reason: ReadFailure; more: boolean }
   | { type: "NOTIFICATIONS_LOADED"; notifications: Notification[]; nextCursor: string | null }
   | { type: "MORE_LOADED"; notifications: Notification[]; nextCursor: string | null }
   | { type: "NOTIFICATION_RECEIVED"; notification: Notification }
@@ -63,7 +86,12 @@ type Action =
   | { type: "MARK_ALL_READ" }
   | { type: "MARK_READ_ROLLBACK"; notificationId: string }
   | { type: "MARK_ALL_READ_RECONCILE" }
-  | { type: "RECONCILE_APPLIED"; count: number; notifications: Notification[]; nextCursor: string | null };
+  | { type: "RECONCILE_APPLIED"; count: number; notifications: Notification[]; nextCursor: string | null }
+  | {
+      type: "CONFIRM_INVITATION_STATUS";
+      notificationId: string;
+      status: TerminalTripInvitationStatus;
+    };
 
 // -------- Helpers --------
 
@@ -98,6 +126,96 @@ function upsertMany(
   return result;
 }
 
+function getInvitationStatus(
+  notification: Notification,
+): TripInvitationStatus | null {
+  if (notification.notification_type !== "TRIP_INVITATION") return null;
+
+  const payload: unknown = notification.payload;
+  if (
+    typeof payload !== "object" ||
+    payload === null ||
+    Array.isArray(payload)
+  ) {
+    return null;
+  }
+
+  const status = (payload as Record<string, unknown>).invitation_status;
+  return status === "PENDING" ||
+    status === "ACCEPTED" ||
+    status === "DECLINED" ||
+    status === "CANCELLED"
+    ? status
+    : null;
+}
+
+function getTerminalInvitationStatus(
+  notification: Notification,
+): TerminalTripInvitationStatus | null {
+  const status = getInvitationStatus(notification);
+  return status && status !== "PENDING" ? status : null;
+}
+
+function collectConfirmedInvitationStatuses(
+  current: NotificationsState["confirmedInvitationStatuses"],
+  notifications: Notification[],
+): NotificationsState["confirmedInvitationStatuses"] {
+  let result = current;
+
+  for (const notification of notifications) {
+    const status = getTerminalInvitationStatus(notification);
+    if (!status || result[notification.id]) continue;
+
+    if (result === current) result = { ...current };
+    result[notification.id] = status;
+  }
+
+  return result;
+}
+
+function applyConfirmedInvitationStatus(
+  notification: Notification,
+  confirmedStatuses: NotificationsState["confirmedInvitationStatuses"],
+): Notification {
+  if (notification.notification_type !== "TRIP_INVITATION") {
+    return notification;
+  }
+
+  const confirmedStatus = confirmedStatuses[notification.id];
+  const incomingStatus = getInvitationStatus(notification);
+
+  if (!confirmedStatus || !incomingStatus || incomingStatus === confirmedStatus) {
+    return notification;
+  }
+
+  return {
+    ...notification,
+    payload: {
+      ...notification.payload,
+      invitation_status: confirmedStatus,
+    },
+  };
+}
+
+function reconcileIncomingNotifications(
+  currentStatuses: NotificationsState["confirmedInvitationStatuses"],
+  notifications: Notification[],
+) {
+  const confirmedInvitationStatuses = collectConfirmedInvitationStatuses(
+    currentStatuses,
+    notifications,
+  );
+  return {
+    confirmedInvitationStatuses,
+    notifications: notifications.map((notification) =>
+      applyConfirmedInvitationStatus(
+        notification,
+        confirmedInvitationStatuses,
+      ),
+    ),
+  };
+}
+
 function mergePendingReconcile(
   current: NotificationsState["pendingReconcile"],
   requested: NotificationsState["pendingReconcile"],
@@ -111,6 +229,10 @@ function mergePendingReconcile(
 // -------- Reducer --------
 
 function reducer(state: NotificationsState, action: Action): NotificationsState {
+  // A hard denial requires a fresh authenticated mount. Neither a delayed
+  // mark-all snapshot nor a socket event can reauthorize these rows.
+  if (state.listError?.reason === "unavailable") return state;
+
   switch (action.type) {
     case "SET_UNREAD_COUNT":
       return {
@@ -121,36 +243,60 @@ function reducer(state: NotificationsState, action: Action): NotificationsState 
           state.pendingReconcile === "count_only" ? "none" : state.pendingReconcile,
       };
 
-    case "SET_LOADING":
-      return { ...state, isLoading: action.loading };
+    case "LOAD_STARTED":
+      return { ...state, isLoading: true, listError: null };
+
+    case "LOAD_FAILED":
+      return {
+        ...(action.reason === "unavailable" ? initialState : state),
+        isLoading: false,
+        listError: { reason: action.reason, more: action.more },
+      };
 
     case "NOTIFICATIONS_LOADED":
+    case "MORE_LOADED": {
+      const reconciled = reconcileIncomingNotifications(
+        state.confirmedInvitationStatuses,
+        action.notifications,
+      );
+      // A refresh that reaches our cached pages must not rewind pagination.
+      const keepTail = action.type === "NOTIFICATIONS_LOADED" && state.loadedMore &&
+        action.nextCursor !== null && state.notifications.some(
+          (row) => row.id === action.notifications.at(-1)?.id,
+        );
+      const cursor = keepTail ? state.cursor : action.nextCursor;
       return {
         ...state,
-        notifications: upsertMany(state.notifications, action.notifications),
-        hasMore: action.nextCursor !== null,
-        cursor: action.nextCursor,
+        notifications: upsertMany(state.notifications, reconciled.notifications),
+        confirmedInvitationStatuses: reconciled.confirmedInvitationStatuses,
+        loadedMore: keepTail || action.type === "MORE_LOADED",
+        hasMore: cursor !== null,
+        cursor,
         isListLoaded: true,
         isLoading: false,
       };
-
-    case "MORE_LOADED":
-      return {
-        ...state,
-        notifications: upsertMany(state.notifications, action.notifications),
-        hasMore: action.nextCursor !== null,
-        cursor: action.nextCursor,
-        isLoading: false,
-      };
+    }
 
     case "NOTIFICATION_RECEIVED": {
-      const exists = state.notifications.some((n) => n.id === action.notification.id);
-      const notifications = upsertNotification(state.notifications, action.notification);
+      const reconciled = reconcileIncomingNotifications(
+        state.confirmedInvitationStatuses,
+        [action.notification],
+      );
+      const incomingNotification = reconciled.notifications[0];
+      const exists = state.notifications.some(
+        (notification) => notification.id === incomingNotification.id,
+      );
+      const notifications = upsertNotification(
+        state.notifications,
+        incomingNotification,
+      );
 
       if (!state.unreadCountHydrated) {
         return {
           ...state,
           notifications,
+          confirmedInvitationStatuses:
+            reconciled.confirmedInvitationStatuses,
           pendingReconcile: mergePendingReconcile(
             state.pendingReconcile,
             "count_only",
@@ -161,6 +307,8 @@ function reducer(state: NotificationsState, action: Action): NotificationsState 
       return {
         ...state,
         notifications,
+        confirmedInvitationStatuses:
+          reconciled.confirmedInvitationStatuses,
         unreadCount: exists ? state.unreadCount : state.unreadCount + 1,
       };
     }
@@ -274,19 +422,49 @@ function reducer(state: NotificationsState, action: Action): NotificationsState 
         pendingReconcile: "snapshot_on_open",
       };
 
-    case "RECONCILE_APPLIED":
+    case "RECONCILE_APPLIED": {
+      const reconciled = reconcileIncomingNotifications(
+        state.confirmedInvitationStatuses,
+        action.notifications,
+      );
       return {
         ...state,
         unreadCount: action.count,
         unreadCountHydrated: true,
         pendingReconcile: "none",
-        notifications: action.notifications,
+        listError: null,
+        notifications: reconciled.notifications,
+        confirmedInvitationStatuses:
+          reconciled.confirmedInvitationStatuses,
         hasMore: action.nextCursor !== null,
         cursor: action.nextCursor,
+        loadedMore: false,
         isListLoaded: true,
         isLoading: false,
         optimisticReadIds: [],
       };
+    }
+
+    case "CONFIRM_INVITATION_STATUS": {
+      const status =
+        state.confirmedInvitationStatuses[action.notificationId] ??
+        action.status;
+      const confirmedInvitationStatuses = {
+        ...state.confirmedInvitationStatuses,
+        [action.notificationId]: status,
+      };
+
+      return {
+        ...state,
+        confirmedInvitationStatuses,
+        notifications: state.notifications.map((notification) =>
+          applyConfirmedInvitationStatus(
+            notification,
+            confirmedInvitationStatuses,
+          ),
+        ),
+      };
+    }
   }
 }
 
@@ -296,26 +474,30 @@ type NotificationsContextValue = {
   unreadCount: number;
   notifications: Notification[];
   isLoading: boolean;
+  listError: { reason: ReadFailure; more: boolean } | null;
   hasMore: boolean;
   isListLoaded: boolean;
   fetchNotifications: () => Promise<void>;
   loadMore: () => Promise<void>;
   markRead: (id: string) => Promise<void>;
   markAllRead: () => Promise<void>;
+  confirmTripInvitationStatus: (
+    notificationId: string,
+    status: TerminalTripInvitationStatus,
+  ) => void;
 };
 
 const NotificationsContext = createContext<NotificationsContextValue | null>(null);
 
 export function NotificationsProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const stateRef = useRef(state);
+
+  const unavailable = state.listError?.reason === "unavailable";
+  const [countAttempt, setCountAttempt] = useState(0);
+  const retryCountOnOpen = useRef(false);
 
   useEffect(() => {
-    stateRef.current = state;
-  });
-
-  // Fetch unread count on mount — retry with backoff on failure
-  useEffect(() => {
+    if (unavailable) return;
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout>;
     const MAX_RETRIES = 3;
@@ -325,8 +507,13 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         const data = await bffUnreadCount();
         if (cancelled) return;
         dispatch({ type: "SET_UNREAD_COUNT", count: data.unread_count });
-      } catch {
-        if (cancelled || attempt >= MAX_RETRIES) return;
+      } catch (error) {
+        if (cancelled) return;
+        if (countAttempt || attempt >= MAX_RETRIES || getApiErrorStatus(error) === 401 ||
+          readFailure(error) !== "temporary") {
+          retryCountOnOpen.current = true;
+          return;
+        }
         const delay = Math.min(2000 * 2 ** attempt, 10_000);
         retryTimer = setTimeout(() => {
           if (!cancelled) void hydrate(attempt + 1);
@@ -339,7 +526,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       clearTimeout(retryTimer);
     };
-  }, []);
+  }, [countAttempt, unavailable]);
 
   // Reconcile if WS events arrived before hydration
   useEffect(() => {
@@ -393,15 +580,28 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const fetchNotifications = useCallback(async () => {
-    if (stateRef.current.isLoading) return;
-    dispatch({ type: "SET_LOADING", loading: true });
+  const activeList = useRef<AbortController | null>(null);
+  useEffect(() => () => activeList.current?.abort(), []);
+
+  const { isLoading, cursor, hasMore, pendingReconcile } = state;
+  const readList = useCallback(async (more: boolean) => {
+    if (activeList.current || isLoading || unavailable) return;
+    if (!more && retryCountOnOpen.current && pendingReconcile !== "snapshot_on_open") {
+      retryCountOnOpen.current = false;
+      setCountAttempt((value) => value + 1);
+    }
+    if (more && (!hasMore || !cursor)) return;
+    const controller = new AbortController();
+    activeList.current = controller;
+    const { signal } = controller;
+    dispatch({ type: "LOAD_STARTED" });
     try {
-      if (stateRef.current.pendingReconcile === "snapshot_on_open") {
+      if (!more && pendingReconcile === "snapshot_on_open") {
         const [countData, listData] = await Promise.all([
           bffUnreadCount(),
-          bffNotificationsList(),
+          bffNotificationsList(undefined, signal),
         ]);
+        if (signal.aborted) return;
         dispatch({
           type: "RECONCILE_APPLIED",
           count: countData.unread_count,
@@ -409,33 +609,23 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
           nextCursor: listData.next_cursor,
         });
       } else {
-        const data = await bffNotificationsList();
+        const data = await bffNotificationsList(more ? cursor ?? undefined : undefined, signal);
+        if (signal.aborted) return;
         dispatch({
-          type: "NOTIFICATIONS_LOADED",
+          type: more ? "MORE_LOADED" : "NOTIFICATIONS_LOADED",
           notifications: data.results,
           nextCursor: data.next_cursor,
         });
       }
-    } catch {
-      dispatch({ type: "SET_LOADING", loading: false });
+    } catch (error) {
+      if (!signal.aborted) dispatch({ type: "LOAD_FAILED", reason: readFailure(error), more });
+    } finally {
+      if (activeList.current === controller) activeList.current = null;
     }
-  }, []);
+  }, [cursor, hasMore, isLoading, pendingReconcile, unavailable]);
 
-  const loadMore = useCallback(async () => {
-    const current = stateRef.current;
-    if (current.isLoading || !current.hasMore || !current.cursor) return;
-    dispatch({ type: "SET_LOADING", loading: true });
-    try {
-      const data = await bffNotificationsList(current.cursor);
-      dispatch({
-        type: "MORE_LOADED",
-        notifications: data.results,
-        nextCursor: data.next_cursor,
-      });
-    } catch {
-      dispatch({ type: "SET_LOADING", loading: false });
-    }
-  }, []);
+  const fetchNotifications = useCallback(() => readList(false), [readList]);
+  const loadMore = useCallback(() => readList(true), [readList]);
 
   const markRead = useCallback(async (id: string) => {
     dispatch({ type: "MARK_READ", notificationId: id });
@@ -470,19 +660,35 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const confirmTripInvitationStatus = useCallback(
+    (
+      notificationId: string,
+      status: TerminalTripInvitationStatus,
+    ) => {
+      dispatch({
+        type: "CONFIRM_INVITATION_STATUS",
+        notificationId,
+        status,
+      });
+    },
+    [],
+  );
+
   const value = useMemo(
     () => ({
       unreadCount: state.unreadCount,
       notifications: state.notifications,
       isLoading: state.isLoading,
+      listError: state.listError,
       hasMore: state.hasMore,
       isListLoaded: state.isListLoaded,
       fetchNotifications,
       loadMore,
       markRead,
       markAllRead,
+      confirmTripInvitationStatus,
     }),
-    [state.unreadCount, state.notifications, state.isLoading, state.hasMore, state.isListLoaded, fetchNotifications, loadMore, markRead, markAllRead],
+    [state.unreadCount, state.notifications, state.isLoading, state.listError, state.hasMore, state.isListLoaded, fetchNotifications, loadMore, markRead, markAllRead, confirmTripInvitationStatus],
   );
 
   return (

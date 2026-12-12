@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as renderUI, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -44,6 +44,11 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { TimelineTab } from "@/features/trips/presentation/timeline-tab";
+import { TripTabDataProvider } from "@/features/trips/presentation/trip-tab-data";
+
+function render(ui: React.ReactElement) {
+  return renderUI(ui, { wrapper: TripTabDataProvider });
+}
 
 describe("TimelineTab", () => {
   beforeEach(() => {
@@ -55,6 +60,80 @@ describe("TimelineTab", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("moves the overview clock to the next day at trip-local midnight", async () => {
+    vi.useFakeTimers({ now: new Date("2026-06-01T16:59:00Z") });
+    tripsApiMock.bffGetTimeline.mockResolvedValueOnce(buildTimelineResponse({
+      trip_timezone: "Asia/Ho_Chi_Minh",
+      sections: [
+        buildTimelineSection(),
+        buildTimelineSection({ id: "sec_2", section_date: "2026-06-02", label: "Day 2" }),
+      ],
+    }));
+
+    render(<TimelineTab />);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByRole("link", { name: "Now · Day 1 · 23:59" })).toBeTruthy();
+
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(screen.getByRole("link", { name: "Now · Day 2 · 00:00" }).getAttribute("href"))
+      .toBe("/trips/trip-1/timeline?day=sec_2&now=1");
+    expect(screen.queryByText("Now · Day 1 · 23:59")).toBeNull();
+    expect(tripsApiMock.bffGetTimeline).toHaveBeenCalledTimes(1);
+  });
+
+  it("allows only assigned status actions and removes them on a read-only refresh", async () => {
+    mockUseSearchParams("day=sec_1");
+    const assigned = buildTimelineActivity({
+      assignee_scope: "EVERYONE",
+      capabilities: { can_edit: false, can_delete: false, can_update_status: true },
+    });
+    tripsApiMock.bffGetTimeline
+      .mockResolvedValueOnce(buildTimelineResponse({
+        sections: [buildTimelineSection({ activities: [assigned] })],
+      }))
+      .mockResolvedValueOnce(buildTimelineResponse({
+        sections: [buildTimelineSection({ activities: [buildTimelineActivity({ status: "IN_PROGRESS" })] })],
+      }));
+
+    render(<TimelineTab />);
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Change status" }), { key: "Enter" });
+    expect(screen.queryByRole("menuitem", { name: "Mark done" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start activity" }));
+
+    expect(await screen.findByText("IN PROGRESS")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Change status" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit Sample activity" })).toBeNull();
+  });
+
+  it("locks a pending day edit and keeps its draft for retry after a rejected write", async () => {
+    mockUseSearchParams("day=sec_1");
+    const permissions = { can_edit_timeline: true, can_manage_custom_types: true, can_create_sections: true };
+    tripsApiMock.bffGetTimeline
+      .mockResolvedValueOnce(buildTimelineResponse({ permissions, sections: [buildTimelineSection()] }))
+      .mockResolvedValueOnce(buildTimelineResponse({
+        permissions, sections: [buildTimelineSection({ label: "New label" })],
+      }));
+    const pending = Promise.withResolvers<void>();
+    tripsApiMock.bffPatchTimelineSection.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(undefined);
+
+    render(<TimelineTab />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Day 1" }));
+    const input = screen.getByLabelText("Label *");
+    fireEvent.change(input, { target: { value: "New label" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save day" }));
+    expect(input).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveProperty("disabled", true);
+
+    await act(async () => pending.reject({ response: { data: { detail: "Retry this edit" } } }));
+    expect(screen.getByRole("dialog").textContent).toContain("Retry this edit");
+    expect(screen.getByLabelText("Label *")).toHaveProperty("value", "New label");
+    expect(tripsApiMock.bffGetTimeline).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Save day" }));
+    expect(await screen.findByRole("heading", { name: "New label" })).toBeTruthy();
+    expect(tripsApiMock.bffPatchTimelineSection).toHaveBeenLastCalledWith("trip-1", "sec_1", { label: "New label" });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("shows the loading skeleton while the request is in flight", () => {
@@ -500,10 +579,12 @@ describe("TimelineTab", () => {
 
     expect(await screen.findByText("Day 1")).not.toBeNull();
     expect(screen.queryByText("Breakfast")).toBeNull();
-    expect(navigationMock.replace).toHaveBeenCalledWith(
-      "/trips/trip-1/timeline?filter=mine",
-      { scroll: false },
-    );
+    await waitFor(() => {
+      expect(navigationMock.replace).toHaveBeenCalledWith(
+        "/trips/trip-1/timeline?filter=mine",
+        { scroll: false },
+      );
+    });
   });
 
   it("renders all day detail activities without Show N more", async () => {

@@ -1,67 +1,40 @@
 "use client";
 
+import * as Dialog from "@radix-ui/react-dialog";
 import {
   createContext,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
   useState,
-  useSyncExternalStore,
   type ReactNode,
 } from "react";
 
-const STORAGE_KEY = "goplan:sidebar";
+import { collapsedSidebar, useReducedMotion } from "@/shared/hooks/browser-preferences";
 
 type SidebarContextValue = {
   isCollapsed: boolean;
   toggle: () => void;
-  isMobileOpen: boolean;
-  openMobile: () => void;
   closeMobile: () => void;
 };
 
 const SidebarContext = createContext<SidebarContextValue | null>(null);
 
-// Simple external store backed by localStorage
-let listeners: Array<() => void> = [];
-
-function subscribe(listener: () => void): () => void {
-  listeners = [...listeners, listener];
-  return () => {
-    listeners = listeners.filter((l) => l !== listener);
-  };
-}
-
-function getSnapshot(): boolean {
-  return localStorage.getItem(STORAGE_KEY) === "true";
-}
-
-function getServerSnapshot(): boolean {
-  return false;
-}
-
-function setCollapsed(value: boolean): void {
-  localStorage.setItem(STORAGE_KEY, String(value));
-  for (const listener of listeners) {
-    listener();
-  }
-}
-
 export function SidebarProvider({ children }: { children: ReactNode }) {
-  const isCollapsed = useSyncExternalStore(
-    subscribe,
-    getSnapshot,
-    getServerSnapshot,
-  );
+  const { enabled: isCollapsed } = collapsedSidebar.useValue();
+  const reducedMotion = useReducedMotion();
+
+  // Include dialogs rendered outside the shell through portals.
+  useLayoutEffect(() => {
+    document.body.toggleAttribute("data-reduce-motion", reducedMotion);
+    return () => document.body.removeAttribute("data-reduce-motion");
+  }, [reducedMotion]);
 
   const [isMobileOpen, setIsMobileOpen] = useState(false);
 
   const toggle = useCallback(() => {
-    setCollapsed(!getSnapshot());
-  }, []);
-
-  const openMobile = useCallback(() => {
-    setIsMobileOpen(true);
+    collapsedSidebar.set(!collapsedSidebar.snapshot().enabled);
   }, []);
 
   const closeMobile = useCallback(() => {
@@ -69,13 +42,15 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ isCollapsed, toggle, isMobileOpen, openMobile, closeMobile }),
-    [isCollapsed, toggle, isMobileOpen, openMobile, closeMobile],
+    () => ({ isCollapsed, toggle, closeMobile }),
+    [isCollapsed, toggle, closeMobile],
   );
 
   return (
     <SidebarContext.Provider value={value}>
-      {children}
+      <Dialog.Root open={isMobileOpen} onOpenChange={setIsMobileOpen}>
+        {children}
+      </Dialog.Root>
     </SidebarContext.Provider>
   );
 }

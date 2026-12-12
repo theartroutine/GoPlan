@@ -90,6 +90,7 @@ class DisplayBuilderTests(TestCase):
         self.assertEqual(display["hero"]["kind"], "amount")
         self.assertEqual(display["hero"]["currency"], "VND")
         self.assertIn("2,000,000", display["hero"]["value"])
+        self.assertIn({"label": "Split", "value": "Equally among all active members"}, display["meta"])
         self.assertNotIn("fd46f358", repr(display))
 
     def test_expense_create_without_amount_does_not_show_zero_amount(self):
@@ -134,6 +135,7 @@ class DisplayBuilderTests(TestCase):
         self.assertEqual(display["kicker"], "Update expense")
         self.assertEqual(display["title"], "Hotel deposit")
         self.assertNotIn("hero", display)
+        self.assertIn({"label": "Split", "value": "Keep the saved split"}, display["meta"])
         self.assertIn(
             {"label": "Description", "value": "Refundable deposit paid by card."},
             display["meta"],

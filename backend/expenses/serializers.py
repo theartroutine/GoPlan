@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 from rest_framework import serializers
 
+from expenses.models import EXPENSE_TITLE_MAX_LENGTH, SplitMode
 from expenses.services import currency_amount_quantum
 
 
@@ -19,15 +21,46 @@ def format_decimal(value: Decimal, currency_code: str | None = None) -> str:
     return formatted.rstrip("0").rstrip(".") or "0"
 
 
-class CreateExpenseSerializer(serializers.Serializer):
-    title = serializers.CharField(max_length=120)
+class SplitValueSerializer(serializers.Serializer):
+    user_id = serializers.UUIDField()
+    value = serializers.CharField(max_length=15)
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and not isinstance(data.get("value"), str):
+            raise serializers.ValidationError({"value": "Enter the share as a decimal string."})
+        return super().to_internal_value(data)
+
+    def validate_value(self, value):
+        if not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,2})?", value):
+            raise serializers.ValidationError("Enter a nonnegative decimal with at most two decimal places.")
+        return Decimal(value)
+
+
+class ParticipantSelectionSerializer(serializers.Serializer):
+    participant_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False, required=False)
+    check_participant_order = serializers.BooleanField(required=False)
+    split_mode = serializers.ChoiceField(choices=SplitMode.choices, required=False)
+    split_values = SplitValueSerializer(many=True, allow_empty=False, required=False)
+
+    def validate_split_values(self, rows):
+        values = {row["user_id"]: row["value"] for row in rows}
+        if len(values) != len(rows):
+            raise serializers.ValidationError("Enter each person's share only once.")
+        return values
+
+
+class CreateExpenseSerializer(ParticipantSelectionSerializer):
+    currency_code = serializers.CharField(min_length=3, max_length=3, required=False)
+    title = serializers.CharField(max_length=EXPENSE_TITLE_MAX_LENGTH)
     description = serializers.CharField(required=False, allow_blank=True, default="")
     total_amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("0.01"))
     collector_id = serializers.UUIDField(required=False)
 
 
-class UpdateExpenseSerializer(serializers.Serializer):
-    title = serializers.CharField(max_length=120, required=False)
+class UpdateExpenseSerializer(ParticipantSelectionSerializer):
+    expected_updated_at = serializers.DateTimeField(required=False)
+    expected_participant_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False, required=False)
+    title = serializers.CharField(max_length=EXPENSE_TITLE_MAX_LENGTH, required=False)
     description = serializers.CharField(required=False, allow_blank=True)
     total_amount = serializers.DecimalField(
         max_digits=14,
@@ -54,6 +87,7 @@ class ExpenseResponseSerializer(serializers.Serializer):
     def to_representation(self, expense):
         return {
             "id": str(expense.id),
+            "split_mode": expense.split_mode,
             "title": expense.title,
             "description": expense.description,
             "total_amount": format_decimal(expense.total_amount, expense.currency_code),
@@ -86,6 +120,17 @@ class SettlementTransferSerializer(serializers.Serializer):
         }
 
 
+class MyPaymentSerializer(SettlementTransferSerializer):
+    def to_representation(self, transfer):
+        trip = transfer.settlement.trip
+        return {
+            **super().to_representation(transfer),
+            "trip_id": str(trip.id),
+            "trip_name": trip.name,
+            "currency_code": trip.currency_code,
+        }
+
+
 class TripSettlementSerializer(serializers.Serializer):
     def to_representation(self, settlement):
         currency_code = settlement.trip.currency_code
@@ -111,6 +156,7 @@ def _expense_status(financials: dict[str, object]) -> str:
 
 def serialize_dashboard_response(dashboard: dict[str, object], *, request_user) -> dict[str, object]:
     currency_code = dashboard["currency_code"]
+    budget = dashboard["trip"].budget_estimate
     member_balances = {
         user_id: {"balance": format_decimal(row["balance"], currency_code)}
         for user_id, row in dashboard["member_balances"].items()
@@ -130,6 +176,7 @@ def serialize_dashboard_response(dashboard: dict[str, object], *, request_user) 
 
     return {
         "currency_code": currency_code,
+        "budget_estimate": format_decimal(budget, currency_code) if budget is not None else None,
         "summary": {
             "total_amount": format_decimal(dashboard["summary"]["total_amount"], currency_code),
             "paid_amount": format_decimal(dashboard["summary"]["paid_amount"], currency_code),
@@ -147,6 +194,8 @@ def serialize_dashboard_response(dashboard: dict[str, object], *, request_user) 
         "expenses": [
             {
                 "id": str(row["expense"].id),
+                "split_mode": row["expense"].split_mode,
+                "updated_at": row["expense"].updated_at,
                 "title": row["expense"].title,
                 "description": row["expense"].description,
                 "total_amount": format_decimal(row["expense"].total_amount, row["expense"].currency_code),
@@ -163,6 +212,26 @@ def serialize_dashboard_response(dashboard: dict[str, object], *, request_user) 
     }
 
 
+def serialize_report_response(report, *, request_user):
+    dashboard = serialize_dashboard_response(report, request_user=request_user)
+    return {
+        "currency_code": dashboard["currency_code"],
+        "summary": dashboard["summary"],
+        "expenses": dashboard["expenses"],
+        "settlement": dashboard["settlement"],
+        "people": [
+            {
+                **person,
+                **{
+                    field: format_decimal(person[field], report["currency_code"])
+                    for field in ("share_amount", "contributed_amount", "surplus_held", "net_amount")
+                },
+            }
+            for person in report["people"]
+        ],
+    }
+
+
 def serialize_expense_detail_response(detail: dict[str, object]) -> dict[str, object]:
     expense = detail["expense"]
     financials = detail["financials"]
@@ -173,6 +242,8 @@ def serialize_expense_detail_response(detail: dict[str, object]) -> dict[str, ob
 
     return {
         "id": str(expense.id),
+        "split_mode": expense.split_mode,
+        "updated_at": expense.updated_at,
         "title": expense.title,
         "description": expense.description,
         "total_amount": format_decimal(expense.total_amount, expense.currency_code),
@@ -192,6 +263,7 @@ def serialize_expense_detail_response(detail: dict[str, object]) -> dict[str, ob
                 "display_name": participant.display_name_snapshot,
                 "identify_tag": participant.identify_tag_snapshot,
                 "share_amount": format_decimal(participant.share_amount, expense.currency_code),
+                "percentage": format_decimal(participant.percentage) if participant.percentage is not None else None,
                 "contributed_amount": format_decimal(
                     contributions_by_user_id.get(participant.user_id, Decimal("0")),
                     expense.currency_code,

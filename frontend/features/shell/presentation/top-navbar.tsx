@@ -1,5 +1,6 @@
 "use client";
 
+import * as Dialog from "@radix-ui/react-dialog";
 import { usePathname } from "next/navigation";
 import { ChevronLeft, ChevronRight, Menu } from "lucide-react";
 
@@ -15,6 +16,7 @@ import {
 import { DashboardNavbar } from "./dashboard-navbar";
 
 const PAGE_TITLES: Record<string, string> = {
+  "/payments": "My payments",
   "/friends": "Friends",
   "/friends/requests": "Friend Requests",
   "/friends/add": "Add Friend",
@@ -30,23 +32,30 @@ const SIDEBAR_LABELS = {
 
 export function TopNavbar() {
   const pathname = usePathname();
-  const { openMobile, isCollapsed, toggle } = useSidebar();
+  const { isCollapsed, toggle } = useSidebar();
 
   const isTripPage =
     pathname.startsWith("/trips/") && pathname.split("/").length > 2;
 
   return (
-    <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur-sm lg:px-6">
+    <header
+      className={`sticky top-0 z-10 flex shrink-0 items-center border-b border-border bg-background/80 backdrop-blur-sm lg:px-6 ${
+        isTripPage && pathname !== "/trips/create"
+          ? "min-h-14 px-1 md:gap-3 md:px-4"
+          : "h-14 gap-3 px-4"
+      }`}
+    >
       {/* Hamburger — mobile only */}
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className="lg:hidden shrink-0"
-        onClick={openMobile}
-        aria-label={SIDEBAR_LABELS.open}
-      >
-        <Menu className="h-5 w-5" />
-      </Button>
+      <Dialog.Trigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="shrink-0 any-pointer-coarse:size-11 lg:hidden"
+          aria-label={SIDEBAR_LABELS.open}
+        >
+          <Menu className="h-5 w-5" />
+        </Button>
+      </Dialog.Trigger>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -54,6 +63,7 @@ export function TopNavbar() {
             size="icon-sm"
             className="hidden shrink-0 rounded-lg border border-border/60 bg-background text-foreground transition-[background-color,border-color,color] duration-200 hover:bg-accent hover:text-accent-foreground lg:inline-flex"
             onClick={toggle}
+            aria-expanded={!isCollapsed}
             aria-label={isCollapsed ? SIDEBAR_LABELS.expand : SIDEBAR_LABELS.collapse}
           >
             {isCollapsed ? (
@@ -68,11 +78,11 @@ export function TopNavbar() {
         </TooltipContent>
       </Tooltip>
 
-      <div className="flex min-w-0 flex-1 items-center">
+      <div className="flex h-full min-w-0 flex-1 items-center">
         {pathname === "/" ? (
           <DashboardNavbar />
         ) : isTripPage ? (
-          <div id="trip-nav-portal" className="flex h-full w-full items-center" />
+          <div id="trip-nav-portal" className="@container w-full" />
         ) : (
           <h1 className="text-sm font-semibold">
             {PAGE_TITLES[pathname] ?? ""}

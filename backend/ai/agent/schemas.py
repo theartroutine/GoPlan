@@ -6,7 +6,9 @@ from enum import Enum
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_validator, model_validator
+
+from expenses.models import EXPENSE_TITLE_MAX_LENGTH
 
 
 def _parse_clock_time(value):
@@ -148,17 +150,31 @@ class UpdateTimelineActivityStatusArgs(BaseModel):
         return value
 
 
-class CreateExpenseArgs(BaseModel):
-    title: str | None = Field(default=None, min_length=1, max_length=200)
+class _ExpenseArgs(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=EXPENSE_TITLE_MAX_LENGTH)
+
+    @field_validator("title", mode="wrap")
+    @classmethod
+    def validate_title(cls, value, handler, info: ValidationInfo):
+        try:
+            return handler(value.strip() if isinstance(value, str) else value)
+        except ValidationError:
+            if isinstance(value, str) and info.context and info.context.get("draft_incomplete_expense"):
+                # Keep an explicit empty slot so a simultaneous amount change
+                # cannot become ready without the requested rename.
+                return ""
+            raise
+
+
+class CreateExpenseArgs(_ExpenseArgs):
     total_amount: Decimal | None = None
     currency_code: str | None = Field(default=None, min_length=3, max_length=3)
     collector_id: UUID | None = None
     description: str | None = Field(default=None, max_length=500)
 
 
-class UpdateExpenseArgs(BaseModel):
+class UpdateExpenseArgs(_ExpenseArgs):
     expense_id: UUID
-    title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=500)
     total_amount: Decimal | None = Field(default=None, gt=0)
     collector_id: UUID | None = None
