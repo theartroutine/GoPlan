@@ -15,9 +15,9 @@ def seed_web_contracts():
         for i, role in enumerate(("captain", "member", "other"))
     ]
 
-    def trip(name):
+    def trip(name, *, owner=captain):
         return create_trip(
-            captain=captain, name=name, destination="Hanoi", currency_code="USD",
+            captain=owner, name=name, destination="Hanoi", currency_code="USD",
             start_date=date(2030, 1, 1), end_date=date(2030, 1, 2),
         )
 
@@ -29,7 +29,8 @@ def seed_web_contracts():
     cancelled.save(update_fields=["status"])
 
     trip("Private invitation")
-    trip("Chat history")
+    # Use a separate captain so the contracts fit the normal per-user rate limit.
+    trip("Chat history", owner=other)
     for name in ("Group split", "Settlement", "Member proposal"):
         group = trip(name)
         for user in (member, other):
