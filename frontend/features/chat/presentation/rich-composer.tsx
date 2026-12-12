@@ -194,7 +194,7 @@ export function RichComposer({ disabled, isSending, placeholder, onSend }: Props
             disabled={disabled || sending}
             onChange={handleChange}
             onKeyDown={handleKeyDown}
-            className="min-h-6 min-w-0 flex-1 resize-none border-0 bg-transparent p-0 leading-6 shadow-none focus-visible:ring-0"
+            className="max-h-[min(10rem,35dvh)] min-h-6 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent p-0 leading-6 shadow-none focus-visible:ring-0"
             aria-label="Message"
           />
         </div>
@@ -202,7 +202,7 @@ export function RichComposer({ disabled, isSending, placeholder, onSend }: Props
           type="button"
           disabled={!canSubmit}
           onClick={() => void submit()}
-          className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-foreground transition-all hover:scale-105 active:scale-95 disabled:pointer-events-none disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40"
+          className="inline-flex size-9 shrink-0 any-pointer-coarse:size-11 items-center justify-center rounded-full bg-foreground transition-all hover:scale-105 active:scale-95 disabled:pointer-events-none disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40"
           aria-label="Send message"
           aria-busy={sending}
         >

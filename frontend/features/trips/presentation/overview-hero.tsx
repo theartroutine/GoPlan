@@ -94,7 +94,7 @@ export function OverviewHero({
 
       <div className="absolute inset-x-0 bottom-12 z-10 px-5 sm:bottom-14 sm:px-7">
         <h1
-          className="line-clamp-2 text-2xl font-bold leading-tight text-white sm:text-3xl lg:text-4xl"
+          className="line-clamp-2 wrap-anywhere text-2xl font-bold leading-tight text-white sm:text-3xl lg:text-4xl"
           style={{ textShadow: "0 2px 12px rgba(0,0,0,0.5)" }}
         >
           {tripName}

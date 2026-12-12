@@ -44,7 +44,7 @@ export function TopNavbar() {
         <Button
           variant="ghost"
           size="icon-sm"
-          className="lg:hidden shrink-0"
+          className="shrink-0 any-pointer-coarse:size-11 lg:hidden"
           aria-label={SIDEBAR_LABELS.open}
         >
           <Menu className="h-5 w-5" />
@@ -72,7 +72,7 @@ export function TopNavbar() {
         </TooltipContent>
       </Tooltip>
 
-      <div className="flex min-w-0 flex-1 items-center">
+      <div className="flex h-full min-w-0 flex-1 items-center">
         {pathname === "/" ? (
           <DashboardNavbar />
         ) : isTripPage ? (

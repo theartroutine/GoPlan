@@ -33,9 +33,13 @@ WebSocket ticket flow to Django ASGI.
   dismisses notifications, searches and recovers from missing trip dates.
 - Two verified friends sign in separately. The captain creates a trip, invites
   the other person, saves a 30-minute reminder and checks it after reload.
-  The guest accepts, sees member controls and receives messages before and
-  after a forced socket close. The captain confirms an AI suggestion and the
-  guest sees the new activity. An expense paid by one person must split evenly.
+  The guest accepts and sees member controls. The captain can find the
+  Remove button on hover or touch. The phone journey cancels removal and
+  leaving, opens reactions and checks a multiline draft at reduced viewport
+  height. Device keyboards are outside this simulation. The guest receives
+  messages before and after a forced socket close. The captain confirms an AI
+  suggestion and the guest sees the new activity. An expense paid by one
+  person must split evenly.
   Completion must direct the captain to settlement first. Both sides confirm
   the transfer before the captain completes the trip.
 - A separate user uploads five generated JPEGs and creates a video. An

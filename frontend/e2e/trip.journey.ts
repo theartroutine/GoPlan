@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { checkMemberActions, checkShortComposer } from "./responsive";
+
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const link = (page: Page, name: string) => page.getByRole("link", { name, exact: true });
 const text = (page: Page, value: string) => page.getByText(value, { exact: true });
@@ -76,8 +78,15 @@ async function send(page: Page, message: string) {
 async function chat(page: Page, guest: Page) {
   await activate(link(guest, "Chat"));
   await activate(link(page, "Chat"));
+  if (test.info().project.use.hasTouch) await checkShortComposer(page);
   await send(page, "Meet at the gate");
   await expect(text(guest, "Meet at the gate")).toBeVisible();
+  if (test.info().project.use.hasTouch) {
+    await button(guest, "Message actions").tap();
+    await button(guest, "Add reaction").tap();
+    await expect(guest.getByRole("dialog", { name: "Pick a reaction" })).toBeInViewport({ ratio: 1 });
+    await button(guest, "Add reaction").tap();
+  }
   const reconnect = guest.waitForEvent("websocket", ws => ws.url().endsWith("/ws/realtime"));
   await guest.evaluate(() => window.dispatchEvent(new Event("drop-connection")));
   const socket = await reconnect;
@@ -140,6 +149,10 @@ async function settle(page: Page, guest: Page) {
   await complete(page);
   await expect(text(page, "Completed")).toBeVisible();
   await expect(button(page, "Complete trip")).toHaveCount(0);
+  await activate(link(page, "Member"));
+  await expect(text(page, "Sam Hill")).toBeVisible();
+  await expect(button(page, "Remove Sam Hill")).toHaveCount(0);
+  await expect(button(page, "Invite")).toHaveCount(0);
 }
 
 test("two friends plan, chat, settle and complete a trip", async ({ page, browser }) => {
@@ -155,6 +168,9 @@ test("two friends plan, chat, settle and complete a trip", async ({ page, browse
   });
   await test.step("Sign in and create a trip", () => createTrip(page, "Market day", "captain"));
   await test.step("Invite a friend and accept as a member", () => joinTrip(page, guest));
+  await test.step("Check member actions", () =>
+    checkMemberActions(page, guest, !!test.info().project.use.hasTouch),
+  );
   await test.step("Save and reopen a timed reminder", () => schedule(page));
   await test.step("Reconnect chat and confirm a local AI suggestion", () => chat(page, guest));
   await test.step("Block early completion, finalize and confirm payment", () => settle(page, guest));
