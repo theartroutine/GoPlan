@@ -2,21 +2,24 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { useEffect, useRef } from "react";
 
 import { useDashboardTrips } from "@/features/trips/application/use-dashboard-trips";
-import { getDashboardFilterStatus } from "@/features/trips/presentation/dashboard-trip-filters";
+import type { TripStatus } from "@/features/trips/domain/types";
+import {
+  DASHBOARD_FILTER_TABS,
+  dashboardHref,
+  getDashboardFilterStatus,
+} from "@/features/trips/presentation/dashboard-trip-filters";
 import { TripCard } from "@/features/trips/presentation/trip-card";
+import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 
 export function DashboardContent() {
   const searchParams = useSearchParams();
-  const { trips, loading, error, retry } = useDashboardTrips();
-
-  const activeStatus = getDashboardFilterStatus(searchParams.get("status"));
-  const visibleTrips = activeStatus
-    ? trips.filter((trip) => trip.status === activeStatus)
-    : trips;
+  const status = getDashboardFilterStatus(searchParams.get("status"));
+  const query = searchParams.get("q")?.trim() ?? "";
 
   return (
     <div className="p-4 sm:p-6">
@@ -27,43 +30,95 @@ export function DashboardContent() {
         </Button>
       </div>
 
-      {loading && (
+      <nav aria-label="Trip status" className="mb-4 flex flex-wrap items-center gap-1">
+        {DASHBOARD_FILTER_TABS.map((tab) => (
+          <Link
+            key={tab.key}
+            href={dashboardHref(tab.status, query)}
+            aria-current={status === tab.status ? "page" : undefined}
+            className={cn(
+              "rounded-md px-3 py-3 text-sm font-medium transition-colors sm:py-2",
+              status === tab.status
+                ? "bg-accent text-accent-foreground"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            )}
+          >
+            {tab.label}
+          </Link>
+        ))}
+        {(status || query) && (
+          <Button asChild variant="link" className="h-11 sm:h-9">
+            <Link href="/">Reset filters</Link>
+          </Button>
+        )}
+      </nav>
+
+      <TripResults key={dashboardHref(status, query)} status={status} query={query} />
+    </div>
+  );
+}
+
+function TripResults({ status, query }: { status: TripStatus | null; query: string }) {
+  const { trips, loading, error, hasMore, loadPage } = useDashboardTrips(status, query);
+  const grid = useRef<HTMLDivElement>(null);
+  const focusIndex = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (loading || focusIndex.current === null) return;
+    grid.current?.querySelectorAll("a")[focusIndex.current]?.focus();
+    focusIndex.current = null;
+  }, [loading, trips]);
+
+  if (!loading && !error && trips.length === 0) {
+    return (
+      <div role="status" className="rounded-xl border border-dashed border-border p-12 text-center">
+        {status || query ? (
+          <p className="text-muted-foreground">No trips match your filters.</p>
+        ) : (
+          <>
+            <p className="text-muted-foreground">No trips yet.</p>
+            <Button asChild className="mt-4">
+              <Link href="/trips/create">Create your first trip</Link>
+            </Button>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div ref={grid} className="grid gap-4 sm:grid-cols-2 md:gap-5 xl:grid-cols-3">
+        {trips.map((trip, index) => (
+          <TripCard key={trip.id} trip={trip} eagerImage={index === 0} />
+        ))}
+      </div>
+      <p role="status" className="sr-only">
+        {loading ? "Loading trips" : `${trips.length} ${trips.length === 1 ? "trip" : "trips"} loaded`}
+      </p>
+      {loading && !hasMore && (
         <div className="flex justify-center py-12">
           <Spinner />
         </div>
       )}
-
-      {error && (
-        <div className="flex flex-col items-center gap-3 py-12 text-center">
-          <p className="text-sm text-destructive">{error}</p>
-          <Button type="button" variant="outline" size="sm" onClick={retry}>
-            Try again
+      {(error || hasMore) && (
+        <div className="flex flex-col items-center gap-3 py-6 text-center">
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11"
+            aria-disabled={loading}
+            onClick={(event) => {
+              if (event.detail === 0) focusIndex.current = trips.length;
+              loadPage();
+            }}
+            onBlur={() => { focusIndex.current = null; }}
+          >
+            {error ? "Try again" : loading ? "Loading trips..." : "Load more trips"}
           </Button>
         </div>
       )}
-
-      {!loading && !error && trips.length === 0 && (
-        <div className="rounded-xl border border-dashed border-border p-12 text-center">
-          <p className="text-muted-foreground">No trips yet.</p>
-          <Button asChild className="mt-4">
-            <Link href="/trips/create">Create your first trip</Link>
-          </Button>
-        </div>
-      )}
-
-      {!loading && !error && trips.length > 0 && visibleTrips.length === 0 && (
-        <div className="rounded-xl border border-dashed border-border p-12 text-center">
-          <p className="text-muted-foreground">No trips match this status.</p>
-        </div>
-      )}
-
-      {!loading && !error && visibleTrips.length > 0 && (
-        <div className="grid gap-4 sm:grid-cols-2 md:gap-5 xl:grid-cols-3">
-          {visibleTrips.map((trip, index) => (
-            <TripCard key={trip.id} trip={trip} eagerImage={index === 0} />
-          ))}
-        </div>
-      )}
-    </div>
+    </>
   );
 }

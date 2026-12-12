@@ -1,18 +1,22 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TripListResponse } from "@/features/trips/domain/types";
 
 const tripsApiMock = vi.hoisted(() => ({
   bffListTrips: vi.fn(),
+  push: vi.fn(),
+  query: "",
 }));
 
 vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(tripsApiMock.query),
+  useRouter: () => ({ push: tripsApiMock.push }),
 }));
 
 vi.mock("@/features/trips/infrastructure/trips-api", () => tripsApiMock);
 
+import { DashboardNavbar } from "@/features/shell/presentation/dashboard-navbar";
 import { DashboardContent } from "@/features/trips/presentation/dashboard-content";
 
 function makeTripListResponse(): TripListResponse {
@@ -51,6 +55,7 @@ function makeAxiosError(status: number, data?: Record<string, unknown>) {
 describe("DashboardContent", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    tripsApiMock.query = "";
   });
 
   it("retries transient soft-auth failures and renders trips after recovery", async () => {
@@ -126,5 +131,75 @@ describe("DashboardContent", () => {
     });
 
     expect(await screen.findByText("Beach Escape")).not.toBeNull();
+  });
+
+  it("submits a trimmed search with status and restores URL filters on navigation", async () => {
+    tripsApiMock.query = "status=PLANNING";
+    tripsApiMock.bffListTrips.mockResolvedValue({ results: [], next: null, previous: null });
+    const dashboard = <><DashboardNavbar /><DashboardContent /></>;
+    const view = render(dashboard);
+    const input = screen.getByRole("searchbox");
+    fireEvent.change(input, { target: { value: "  Porto & Sintra " } });
+    fireEvent.click(screen.getByRole("button", { name: "Search trips" }));
+    expect(tripsApiMock.push).toHaveBeenCalledWith("/?status=PLANNING&q=Porto+%26+Sintra");
+
+    tripsApiMock.query = "status=PLANNING&q=Porto+%26+Sintra";
+    view.rerender(<><DashboardNavbar /><DashboardContent /></>);
+    expect(screen.getByRole("link", { name: "Completed" })).toHaveAttribute(
+      "href", "/?status=COMPLETED&q=Porto+%26+Sintra",
+    );
+    expect(screen.getByRole("link", { name: "All" })).toHaveAttribute("href", "/?q=Porto+%26+Sintra");
+    expect(screen.getByRole("link", { name: "Reset filters" })).toHaveAttribute("href", "/");
+    expect(await screen.findByText("No trips match your filters.")).toBeInTheDocument();
+    expect(screen.queryByText("No trips yet.")).toBeNull();
+
+    tripsApiMock.query = "";
+    view.rerender(dashboard);
+    expect(screen.getByRole("searchbox")).toHaveValue("");
+    expect(await screen.findByText("No trips yet.")).toBeInTheDocument();
+  });
+
+  it("keeps rows on page failure and retries the same filtered cursor without duplicates", async () => {
+    tripsApiMock.query = "status=PLANNING&q=Beach";
+    const first = makeTripListResponse();
+    tripsApiMock.bffListTrips
+      .mockResolvedValueOnce({ ...first, next: "page+2" })
+      .mockRejectedValueOnce(makeAxiosError(400))
+      .mockResolvedValueOnce({
+        ...first,
+        results: [...first.results, { ...first.results[0], id: "trip-2", name: "Beach Walk" }],
+      });
+    render(<DashboardContent />);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more trips" }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByText("Beach Escape")).toBeInTheDocument();
+    fireEvent.click(retry);
+    expect(await screen.findByText("Beach Walk")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Beach Walk/ })).toHaveFocus();
+    expect(screen.getAllByText("Beach Escape")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Load more trips" })).toBeNull();
+    expect(tripsApiMock.bffListTrips).toHaveBeenCalledTimes(3);
+    for (const [params] of tripsApiMock.bffListTrips.mock.calls.slice(1)) {
+      expect(params).toEqual({ cursor: "page+2", status: "PLANNING", q: "Beach" });
+    }
+  });
+
+  it("ignores an old page after switching filters and starts again without a cursor", async () => {
+    let finish!: (page: TripListResponse) => void;
+    const pending = new Promise<TripListResponse>((resolve) => { finish = resolve; });
+    tripsApiMock.bffListTrips
+      .mockResolvedValueOnce({ ...makeTripListResponse(), next: "more" })
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce({ results: [], next: null, previous: null });
+    const view = render(<DashboardContent />);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more trips" }));
+    tripsApiMock.query = "status=COMPLETED";
+    view.rerender(<DashboardContent />);
+    expect(tripsApiMock.bffListTrips.mock.calls[1][1].aborted).toBe(true);
+    expect(screen.queryByText("Beach Escape")).toBeNull();
+    expect(await screen.findByText("No trips match your filters.")).toBeInTheDocument();
+    await act(async () => finish(makeTripListResponse()));
+    expect(screen.queryByText("Beach Escape")).toBeNull();
+    expect(tripsApiMock.bffListTrips.mock.lastCall?.[0]).toEqual({ status: "COMPLETED" });
   });
 });

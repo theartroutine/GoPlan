@@ -19,6 +19,7 @@ from trips.serializers import (
     TripDetailSerializer,
     TripInvitationSerializer,
     TripListItemSerializer,
+    TripListQuerySerializer,
     TripMemberSerializer,
     TripResponseSerializer,
     UpdateTimelineActivityStatusSerializer,
@@ -80,7 +81,7 @@ TRIP_PERMISSIONS = [permissions.IsAuthenticated, IsProfileCompleted]
 
 class TripListPagination(CursorPagination):
     page_size = 20
-    ordering = "-created_at"
+    ordering = ("-created_at", "-id")
     cursor_query_param = "cursor"
 
 
@@ -114,7 +115,9 @@ class TripListCreateAPIView(APIView):
     throttle_scope = "trips_list_create"
 
     def get(self, request):
-        trips = get_user_trips(request.user)
+        query = TripListQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        trips = get_user_trips(request.user, **query.validated_data)
         paginator = TripListPagination()
         page = paginator.paginate_queryset(trips, request)
         serializer = TripListItemSerializer(page, many=True, context={"request_user": request.user})

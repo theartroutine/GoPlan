@@ -1,9 +1,9 @@
 "use client";
 
 import axios from "axios";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
-import type { TripListItem } from "@/features/trips/domain/types";
+import type { TripListItem, TripStatus } from "@/features/trips/domain/types";
 import { bffListTrips } from "@/features/trips/infrastructure/trips-api";
 
 const LOAD_TRIPS_ERROR_MESSAGE = "Failed to load trips.";
@@ -40,39 +40,43 @@ function isRetryableTripLoadError(error: unknown): boolean {
   return status === 429 || status >= 500;
 }
 
-type UseDashboardTripsResult = {
-  trips: TripListItem[];
-  loading: boolean;
-  error: string | null;
-  retry: () => void;
-};
-
-export function useDashboardTrips(): UseDashboardTripsResult {
+export function useDashboardTrips(status: TripStatus | null, q: string) {
   const [trips, setTrips] = useState<TripListItem[]>([]);
+  const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [requestVersion, setRequestVersion] = useState(0);
+  const [request, setRequest] = useState<{ cursor?: string }>({});
 
-  const retry = useCallback(() => {
+  function loadPage() {
+    if (loading) return;
     setLoading(true);
     setError(null);
-    setRequestVersion((currentVersion) => currentVersion + 1);
-  }, []);
+    setRequest({ cursor: next ?? undefined });
+  }
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const { signal } = controller;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
     async function loadTrips(attempt = 0) {
       try {
-        const data = await bffListTrips();
-        if (cancelled) return;
+        const data = await bffListTrips(
+          { ...request, q: q || undefined, status: status ?? undefined },
+          signal,
+        );
+        if (signal.aborted) return;
 
-        setTrips(data.results);
+        setTrips((current) => {
+          const byId = new Map(current.map((trip) => [trip.id, trip]));
+          for (const trip of data.results) byId.set(trip.id, trip);
+          return Array.from(byId.values());
+        });
+        setNext(data.next);
         setError(null);
         setLoading(false);
       } catch (error) {
-        if (cancelled) return;
+        if (signal.aborted) return;
 
         const shouldRetry =
           attempt < RETRY_DELAYS_MS.length &&
@@ -80,7 +84,7 @@ export function useDashboardTrips(): UseDashboardTripsResult {
 
         if (shouldRetry) {
           retryTimer = setTimeout(() => {
-            if (!cancelled) {
+            if (!signal.aborted) {
               void loadTrips(attempt + 1);
             }
           }, RETRY_DELAYS_MS[attempt]);
@@ -95,12 +99,12 @@ export function useDashboardTrips(): UseDashboardTripsResult {
     void loadTrips();
 
     return () => {
-      cancelled = true;
+      controller.abort();
       if (retryTimer) {
         clearTimeout(retryTimer);
       }
     };
-  }, [requestVersion]);
+  }, [request, q, status]);
 
-  return { trips, loading, error, retry };
+  return { trips, loading, error, hasMore: Boolean(next), loadPage };
 }

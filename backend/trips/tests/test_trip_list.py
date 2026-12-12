@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from rest_framework.test import APITestCase
 
 from accounts.tokens import AccessToken
 from test_helpers import create_completed_user
-from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
+from trips.models import MemberStatus, Trip, TripInvitation, TripMember, TripRole, TripStatus
 
 LIST_URL = "/api/trips/"
 
@@ -73,3 +75,60 @@ class TripListTests(APITestCase):
     def test_list_requires_auth_401(self):
         response = self.client.get(LIST_URL)
         self.assertEqual(response.status_code, 401)
+
+    def test_filters_find_page_three_trip_before_pagination(self):
+        oldest = _make_trip_with_captain(
+            self.alice, name="Hidden Lagoon", destination="Porto & Sintra", status=TripStatus.COMPLETED,
+        )
+        for i in range(40):
+            _make_trip_with_captain(self.alice, name=f"Coastal trip {i}")
+
+        auth = _auth(self.alice)
+        page = self.client.get(LIST_URL, **auth).data
+        for _ in range(2):
+            self.assertEqual(len(page["results"]), 20)
+            page = self.client.get(LIST_URL + "?" + urlsplit(page["next"]).query, **auth).data
+        self.assertEqual([row["id"] for row in page["results"]], [str(oldest.id)])
+        self.assertIsNone(page["next"])
+
+        for filters in (
+            {"q": "  LaGOOn  "},
+            {"status": TripStatus.COMPLETED},
+            {"q": "porto &", "status": TripStatus.COMPLETED},
+        ):
+            with self.subTest(filters=filters):
+                data = self.client.get(LIST_URL, filters, **auth).data
+                self.assertEqual([row["id"] for row in data["results"]], [str(oldest.id)])
+                self.assertIsNone(data["next"])
+        data = self.client.get(LIST_URL, {"q": "lagoon", "status": TripStatus.PLANNING}, **auth).data
+        self.assertEqual(data["results"], [])
+
+    def test_filtered_pages_are_stable_when_timestamps_match(self):
+        trips = [_make_trip_with_captain(self.alice, name=f"Lake {i}") for i in range(41)]
+        Trip.objects.update(created_at=trips[0].created_at)
+        _make_trip_with_captain(self.alice, name="Lake", status=TripStatus.CANCELLED)
+        _make_trip_with_captain(self.alice, name="Mountain")
+        auth = _auth(self.alice)
+        page = self.client.get(LIST_URL, {"status": "PLANNING", "q": "Lake"}, **auth).data
+        ids = []
+        for size in (20, 20, 1):
+            self.assertEqual(len(page["results"]), size)
+            ids.extend(row["id"] for row in page["results"])
+            if page["next"]:
+                page = self.client.get(LIST_URL + "?" + urlsplit(page["next"]).query, **auth).data
+        self.assertIsNone(page["next"])
+        self.assertEqual(ids, sorted((str(trip.id) for trip in trips), reverse=True))
+
+    def test_search_only_returns_active_memberships(self):
+        invited = _make_trip_with_captain(self.bob)
+        TripInvitation.objects.create(trip=invited, inviter=self.bob, invitee=self.alice)
+        for status in (MemberStatus.LEFT, MemberStatus.REMOVED, MemberStatus.ACTIVE):
+            trip = _make_trip_with_captain(self.bob)
+            TripMember.objects.create(trip=trip, user=self.alice, role=TripRole.MEMBER, status=status)
+        data = self.client.get(LIST_URL, {"q": "Trip", "status": "PLANNING"}, **_auth(self.alice)).data
+        self.assertEqual([row["id"] for row in data["results"]], [str(trip.id)])
+        self.assertEqual(data["results"][0]["my_role"], TripRole.MEMBER)
+
+    def test_invalid_status_is_rejected(self):
+        response = self.client.get(LIST_URL, {"status": "UNKNOWN"}, **_auth(self.alice))
+        self.assertEqual(response.status_code, 400)
