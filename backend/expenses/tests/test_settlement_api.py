@@ -411,6 +411,71 @@ class SettlementAPITests(APITestCase):
         self.assertEqual(response.data["error_code"], "SETTLEMENT_EMPTY")
         self.assertFalse(SettlementTransfer.objects.filter(settlement__trip=empty_trip).exists())
 
+    def test_my_payments_after_departure_and_removal_without_trip_access(self):
+        for user, status in [(self.member_a, MemberStatus.LEFT), (self.member_c, MemberStatus.REMOVED)]:
+            TripMember.objects.filter(trip=self.trip, user=user).update(status=status)
+        self.assertEqual(self._finalize().status_code, 200)
+        self.trip.status = TripStatus.COMPLETED
+        self.trip.save(update_fields=["status"])
+        transfer = SettlementTransfer.objects.get(payer=self.member_a)
+
+        for user in (self.member_a, self.member_c):
+            for suffix in ("", "/expenses", "/timeline"):
+                response = self.client.get(f"/api/trips/{self.trip.id}{suffix}", **_auth(user))
+                self.assertEqual(response.status_code, 404)
+
+        response = self.client.get("/api/payments/", **_auth(self.member_a))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"], [{
+            "trip_id": str(self.trip.id),
+            "trip_name": self.trip.name,
+            "currency_code": "VND",
+            "id": str(transfer.id),
+            "payer": {"id": str(self.member_a.id), "display_name": "Member A",
+                      "identify_tag": self.member_a.identify_tag},
+            "recipient": {"id": str(self.member_c.id), "display_name": "Member C",
+                          "identify_tag": self.member_c.identify_tag},
+            "amount": "300000",
+            "payer_marked_sent_at": None,
+            "recipient_confirmed_at": None,
+        }])
+        self.assertEqual(self.client.post(self._sent_url(transfer), **_auth(self.member_a)).status_code, 200)
+        incoming = self.client.get("/api/payments/", **_auth(self.member_c)).data["results"]
+        self.assertEqual(len(incoming), 2)
+        sent = next(row for row in incoming if row["id"] == str(transfer.id))
+        self.assertIsNotNone(sent["payer_marked_sent_at"])
+        self.assertIsNone(sent["recipient_confirmed_at"])
+        received = self.client.post(self._received_url(transfer), **_auth(self.member_c))
+        self.assertEqual(received.status_code, 200)
+        confirmed = self.client.get("/api/payments/", **_auth(self.member_a)).data["results"]
+        self.assertIsNotNone(confirmed[0]["recipient_confirmed_at"])
+        self.assertEqual(TripMember.objects.filter(trip=self.trip, status=MemberStatus.ACTIVE).count(), 1)
+
+    def test_my_payments_requires_auth_and_scopes_pages_to_active_transfers(self):
+        self.assertEqual(self._finalize().status_code, 200)
+        self.assertEqual(self.client.get("/api/payments/").status_code, 401)
+        outsider = create_completed_user("other@example.com", "otheruser", "OTH001")
+        spoof = self.client.get(f"/api/payments/?user_id={self.member_c.id}", **_auth(outsider))
+        self.assertEqual(spoof.data["count"], 0)
+        self.assertEqual(spoof.data["results"], [])
+
+        ids = []
+        for offset in (0, 1):
+            response = self.client.get(f"/api/payments/?limit=1&offset={offset}", **_auth(self.member_c))
+            self.assertEqual(response.data["count"], 2)
+            self.assertEqual(len(response.data["results"]), 1)
+            ids.append(response.data["results"][0]["id"])
+        self.assertCountEqual(ids, [str(t.id) for t in SettlementTransfer.objects.all()])
+        captain = self.client.get("/api/payments/", **_auth(self.captain))
+        self.assertEqual(captain.data["count"], 1)
+        self.assertEqual(self.client.post(self._reopen_url(), **_auth(self.captain)).status_code, 200)
+        self.assertEqual(self.client.get("/api/payments/", **_auth(self.member_c)).data["count"], 0)
+        self.assertEqual(self._finalize().status_code, 200)
+        current = self.client.get("/api/payments/", **_auth(self.member_c)).data["results"]
+        self.assertEqual(len(current), 2)
+        self.assertTrue(all(row["id"] not in ids for row in current))
+
     def test_departed_payer_can_mark_finalized_transfer_sent(self):
         self._finalize()
         transfer = SettlementTransfer.objects.get(payer=self.member_a)

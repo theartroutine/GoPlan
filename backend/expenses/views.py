@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from rest_framework import permissions, status
+from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -9,6 +10,7 @@ from expenses.serializers import (
     ContributionResponseSerializer,
     CreateExpenseSerializer,
     ExpenseResponseSerializer,
+    MyPaymentSerializer,
     SetContributionSerializer,
     SettlementTransferSerializer,
     TripSettlementSerializer,
@@ -35,6 +37,7 @@ from expenses.services import (
     create_expense,
     delete_expense,
     finalize_settlement,
+    list_my_payments,
     mark_transfer_sent,
     reopen_settlement,
     set_contribution,
@@ -260,6 +263,21 @@ class SettlementReopenAPIView(APIView):
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
 
         return Response(TripSettlementSerializer(settlement).data)
+
+
+class MyPaymentsPagination(LimitOffsetPagination):
+    default_limit = 10
+    max_limit = 20
+
+
+class MyPaymentsAPIView(APIView):
+    permission_classes = EXPENSE_PERMISSIONS
+    throttle_scope = "my_payments"
+
+    def get(self, request):
+        paginator = MyPaymentsPagination()
+        page = paginator.paginate_queryset(list_my_payments(actor=request.user), request)
+        return paginator.get_paginated_response(MyPaymentSerializer(page, many=True).data)
 
 
 class SettlementTransferSentAPIView(APIView):

@@ -15,6 +15,7 @@ import {
 import { DashboardNavbar } from "./dashboard-navbar";
 
 const PAGE_TITLES: Record<string, string> = {
+  "/payments": "My payments",
   "/friends": "Friends",
   "/friends/requests": "Friend Requests",
   "/friends/add": "Add Friend",

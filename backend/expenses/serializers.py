@@ -86,6 +86,17 @@ class SettlementTransferSerializer(serializers.Serializer):
         }
 
 
+class MyPaymentSerializer(SettlementTransferSerializer):
+    def to_representation(self, transfer):
+        trip = transfer.settlement.trip
+        return {
+            **super().to_representation(transfer),
+            "trip_id": str(trip.id),
+            "trip_name": trip.name,
+            "currency_code": trip.currency_code,
+        }
+
+
 class TripSettlementSerializer(serializers.Serializer):
     def to_representation(self, settlement):
         currency_code = settlement.trip.currency_code

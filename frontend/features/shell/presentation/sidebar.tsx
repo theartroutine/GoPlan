@@ -8,6 +8,7 @@ import {
   LogOut,
   UserCircle,
   Users,
+  WalletCards,
   X,
 } from "lucide-react";
 
@@ -30,6 +31,7 @@ import { SidebarUserSection } from "./sidebar-user-section";
 
 const NAV_ITEMS: NavigationItem[] = [
   { key: "dashboard", label: "Dashboard", href: "/", icon: LayoutDashboard },
+  { key: "payments", label: "My payments", href: "/payments", icon: WalletCards },
   { key: "friends", label: "Friends", href: "/friends", icon: Users },
   { key: "profile", label: "Profile", href: "/profile", icon: UserCircle },
 ];
