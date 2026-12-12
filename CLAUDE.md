@@ -2,23 +2,23 @@
 
 ## 1. Authority
 
-- This is the root instruction file. Layer-specific details live in `frontend/CLAUDE.md`, `backend/CLAUDE.md`, and `mobile/CLAUDE.md`.
-- When working inside `frontend/`, `backend/`, or `mobile/`, apply the scoped CLAUDE.md first; this file governs cross-layer rules and defaults.
+- This root manual covers cross-layer defaults and backend work. Apply the scoped [frontend](frontend/CLAUDE.md) or [mobile](mobile/CLAUDE.md) manual first in its directory. See [backend service checks](backend/OPERATIONS.md) for local diagnostics.
 - Keep runtime truth, architecture invariants, and security rules aligned with `AGENTS.md`. Do not let only one manual introduce a feature-specific exception.
 
 ## 2. Project Context
 
-GoPlan is a web application for group trip planning — managing itineraries, expenses, tasks, and real-time communication for friend groups, families, and teams. It is a personal project built to enterprise-grade standards.
+GoPlan supports group trip planning, shared itineraries, checklists, polls, expenses, chat and memories. See the [architecture](README.md#architecture) and [trip rules](README.md#roles-and-expenses) before changing a shared workflow.
 
 ## 3. Runtime Truth
 
 | Layer | Stack |
 |---|---|
-| Frontend | Next.js 16, React 19, TypeScript 5, Tailwind CSS 4, shadcn/ui |
-| HTTP Integration | Axios, BFF flow (`browser → Next.js Route Handlers → Django`) |
-| Realtime Transport | WebSocket over ASGI; topology/auth transport must be documented per feature |
-| Backend | Django 5.2, DRF, SimpleJWT, PostgreSQL 16 |
-| Container | Podman Compose |
+| Frontend | Node 22, pnpm 11.9.0, Next.js 16, React 19, TypeScript 5, Tailwind CSS 4, shadcn/ui |
+| Web HTTP | Axios → explicit Next.js Route Handlers → Django for application data |
+| Realtime | Browser → Daphne and Django Channels at `/ws/realtime`, with a single-use ticket issued by Django through the BFF |
+| Backend | Python 3.12, Django 5.2, DRF, SimpleJWT, PostgreSQL 16 |
+| Background work | Redis 7 for channels, caching and Celery. Separate AI and FFmpeg render workers in local Compose. |
+| Local services | Podman Compose for development. The isolated Playwright runner uses Docker on Linux. |
 | Mobile | Expo SDK 57 (React Native), TypeScript 5, Expo Router; Axios direct to Django (no BFF) |
 
 Execution context:
@@ -65,12 +65,13 @@ Execution context:
 ## 5. Architecture Invariants (P0)
 
 - Browser HTTP/API calls must not call Django directly — they go through BFF (Next.js Route Handlers).
-- Refresh token: HttpOnly cookie only. Access token: in-memory only. Never localStorage/sessionStorage.
+- On the web, keep refresh tokens in HttpOnly cookies and access tokens in memory. Never persist tokens in localStorage or sessionStorage.
 - Backend-BFF-frontend contracts must stay aligned — do not finalize work when they are misaligned.
 - Backend layer separation: views (thin) → serializers (validation) → services (logic) → models (persistence).
-- Mobile-first responsive design — all UI must work on 375px+ viewport widths. Use Tailwind mobile-first breakpoints (base → sm → md → lg).
-- WebSocket transport is a separate architecture decision. Do not treat direct browser → Django or proxy-through-Next as an invariant by default; record the chosen topology and auth transport in the issue before implementation.
-- Do not hardcode bearer tokens in URLs as a blessed pattern. If a browser WebSocket temporarily uses query-string auth because of platform constraints, document the logging/leakage risk and treat it as an explicit trade-off, not a reusable default.
+- Build responsive web UI from 375 px up with Tailwind mobile-first breakpoints. Check touch and keyboard interactions.
+- The [WebSocket client](frontend/README.md#realtime-and-trip-reads) offers `goplan.realtime.v1` and the short-lived ticket as subprotocols. Keep credentials out of URLs and logs. Document any change to topology or authentication in the issue before implementation.
+- Check active membership and the current role for private trip access. Never infer captaincy from `Trip.created_by`, a cached preview or a realtime hint. Preserve the single active captain and the transfer parties' access to their own payments after departure.
+- Preserve saved expense splits, contributions, ledger entries and settlement locks. Use decimal amounts or integer minor units for accounting. Keep completion checks in the service under the trip lock.
 - Mobile app (React Native) calls Django directly — the BFF rule covers browsers only. Mobile refresh token: SecureStore/Keychain only. Mobile access token: in-memory only. Never AsyncStorage for tokens.
 
 ## 6. Security Baseline (P0)
@@ -82,6 +83,8 @@ Execution context:
 - Never commit real environment values.
 
 ## 7. Quality Gates
+
+[Pull request checks](.github/workflows/web-backend.yml) run Django checks, migration validation and tests, web lint, TypeScript, Vitest, a build and Playwright. Follow the [local verification guide](README.md#verification) and [browser setup](frontend/e2e/README.md) for isolated services and real HTTP contracts.
 
 | Change Type | Required | Recommended |
 |---|---|---|

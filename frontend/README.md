@@ -1,36 +1,60 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# GoPlan web development
 
-## Getting Started
+The responsive client uses the Next.js App Router, React, TypeScript, Tailwind CSS and shadcn/ui. Start with [local services and environment files](../README.md#local-development). Run the commands on this page from `frontend/` with Node 22 and pnpm 11.9.0.
 
-First, run the development server:
-
-```bash
+```sh
+pnpm install --frozen-lockfile
 pnpm dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open `http://localhost:3000`. In the local templates, `NEXT_PUBLIC_APP_BASE_URL` is the web origin, `NEXT_PUBLIC_API_BASE_URL` is the Django origin used by the BFF, and `NEXT_PUBLIC_WS_URL` is the WebSocket base without a path. Keep credentials out of all `NEXT_PUBLIC_*` settings.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Trace an HTTP request
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Find the screen under [app](app/) and its feature in [features](features/). For example, the expense report uses [trip tab data](features/trips/presentation/trip-tab-data.tsx), the [expense client](features/trips/infrastructure/expenses-api.ts) and the [report formatter](features/trips/domain/expense-report.ts).
+2. Use the shared [Axios client](shared/http/bff-client.ts) for browser API calls. It sends the in-memory access token to the same-origin `/api` route. The browser also sends the HttpOnly refresh cookie. Never store either token in local or session storage.
+3. Follow the named method in [app/api](app/api/). The [protected upstream helper](app/api/_lib/protected-upstream.ts) can refresh when the access token is absent or the upstream returns 401. Concurrent refreshes for one cookie share [one in-flight call](app/api/auth/_lib/refresh.ts) in a server process. After a successful refresh, the BFF updates the cookie. A successful retry returns the new access token via `X-Access-Token` on a non-cacheable response.
+4. Trace the upstream path through [Django routing](../backend/configs/urls.py), the [API includes](../backend/api/urls.py), then the app's URL patterns, view, serializer and service. The service rechecks the current actor and trip state. Keep the web types, validation errors and callers aligned.
 
-## Learn More
+### Choose the route contract
 
-To learn more about Next.js, take a look at the following resources:
+- Use [trip JSON forwarding](app/api/trips/_lib/trip-json.ts) for fixed 200, 201 or 204 successes without query parameters. Each route declares the method, segments, success status and whether to read raw request text. Pass decoded IDs and let the helper encode each segment once. A timeline deletion returns 200 with `{}`. Expense deletion returns an empty 204.
+- Preserve dedicated handling for login, pagination, invitation links, optional completion bodies, dynamic statuses, multipart uploads and private reads. The [video proxy](app/api/_lib/video-stream-proxy.ts) handles streaming and range responses. Keep each route's query and header allowlists, error codes, `Retry-After` and cache policy.
+- Public avatar and cover requests use the same web origin. [Next.js rewrites](next.config.ts) `/media/:path*` to Django's `/api/media/files/:path*`. Private trip media has its own access checks.
+- [Location search](app/api/location-search/) optionally calls HERE from the server. Plain-text destinations work with search disabled.
+- The optional `GOPLAN_INTERNAL_PROXY_SECRET` must match Django when forwarding a trusted client IP for throttling. It belongs only on the two servers.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Realtime and trip reads
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The [WebSocket manager](features/realtime/infrastructure/ws-manager.ts) requests a short-lived ticket using `POST /api/realtime/ws-ticket` through the BFF. The separate `POST /api/realtime/ws-ticket/refresh` can issue a new ticket for recovery. Both are throttled. Refreshing a ticket also requires a completed profile.
 
-## Deploy on Vercel
+The browser opens `/ws/realtime` directly on the ASGI origin and offers `goplan.realtime.v1` followed by the ticket as WebSocket subprotocols. Django [checks the origin](../backend/configs/asgi.py), [extracts the ticket](../backend/realtime/middleware.py) and [consumes it once](../backend/realtime/services.py) under a database lock. The ticket expires after 60 seconds. Keep credentials out of URLs and logs, including handshake headers.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+The trip layout [subscribes](features/trips/application/trip-tab-sync.ts) even when Chat is closed. A `trip.invalidated` event for expenses also invalidates the report. The client reconciles reads after joining, reconnecting and returning to the foreground. The [tab cache](features/trips/application/trip-tab-read.ts) may supply a preview for up to 60 seconds. Revalidate membership and permissions before enabling mutations. A role-change event prompts a fresh read and cannot confer captaincy.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Contracts worth checking
+
+All trip suffixes below follow `/api/trips/{tripId}`. See the [accounting rules](../README.md#roles-and-expenses) for worked examples.
+
+| Operation | Contract |
+|---|---|
+| Transfer captaincy | `POST /transfer-captaincy` takes `captain_membership_id`, `target_membership_id` and `trip_updated_at`. Refresh member data after a conflict. |
+| Create or edit an expense | `POST /expenses` or `PATCH /expenses/{expenseId}` uses user IDs for participants. Custom `split_values` pair each `user_id` with a decimal string `value`. Replacing `split_mode` requires `expected_updated_at` on edit. AI expense creation drafts an equal split. Use Expenses to change custom allocations. |
+| Propose a cost | `POST /expense-proposals` carries a retry-safe `request_id`. A captain reviews it at `POST /expense-proposals/{proposalId}/decision`. Editing an AI draft is a separate flow. |
+| Read spending | Overview and Expenses share `GET /expenses`. The [budget comparison](features/trips/domain/expenses-money.ts) uses the dashboard currency and totals. A failed read must not display stale spending. |
+| Download a report | `GET /expenses/report` returns private JSON. The [report page](features/trips/presentation/expense-report-page.tsx) reloads it before building the CSV. A failed or superseded read stops the download. |
+| Complete a trip | [The review dialog](features/trips/presentation/trip-completion-action.tsx) loads `GET /close-out` and sends `expected_revision` with `POST /complete`. Reload on `CLOSE_OUT_CHANGED` and resolve `SETTLEMENT_REQUIRED` in Expenses. The API still accepts a legacy empty completion request with role, status and settlement checks. |
+
+## Local checks
+
+The [Web job](../.github/workflows/web-backend.yml) runs the following after dependency installation. For a shell without a local environment file, set the API origin to a loopback fixture for these checks.
+
+```sh
+export NEXT_PUBLIC_API_BASE_URL=http://127.0.0.1:8000
+pnpm lint
+pnpm exec tsc --noEmit
+pnpm test --maxWorkers=2 --minWorkers=1
+pnpm build
+```
+
+Keep Vitest cases next to the code they cover. The [trip JSON tests](app/api/trips/_lib/trip-json.test.ts) exercise named handlers at the fetch boundary. For a real request through Next.js and Django, follow the [Playwright setup](e2e/README.md) and run `pnpm test:e2e`. The runner supplies its own origins and credentials. Check keyboard use, touch, loading, denial and retry behavior on both viewport sizes.

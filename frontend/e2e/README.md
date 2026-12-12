@@ -31,10 +31,15 @@ Next.js origin. Requests use the real BFF routes and Django responses. Logins
 and invitation credentials exist only for that run. Browser journeys cover
 cookie handling and the user interface separately.
 
-The inputs in `backend/e2e/web_contracts.py` include 21 matching trips, filter
-decoys and separate trips for splits, proposals, settlement, invitations and chat. Tests
-check the resulting values against known shares, balances, roles and state
-changes, including the web money helpers and chat parsers. When changing an
+[Web contracts](web.contract.ts) use [deterministic trips](../../backend/e2e/web_contracts.py)
+for pagination, splits, proposals, settlement, invitations and chat. The
+independent chat trip has a separate captain so the tests fit the normal
+per-user rate limit. Timeline deletion must return 200 with an empty object.
+Expense deletion must return 204 with no body. Assertions also cover rounding,
+stale edits, report totals, departed payers and the revision checked at completion.
+
+The [captaincy](captaincy.contract.ts), [checklist](checklist.contract.ts) and
+[poll](polls.contract.ts) contracts use their own groups. When changing an
 endpoint, check both the client and the expected outcome before updating a
 contract. Never save an authenticated response as a fixture.
 
@@ -67,7 +72,21 @@ WebSocket ticket flow to Django ASGI.
   receive the ephemeral proxy secret.
 - A captain splits a taxi among three of six travelers, retries after a failed
   request, and edits the group. A member can inspect the shares but cannot edit.
-  The two travelers also use separate test addresses for independent refresh limits.
+  A [second journey](expense-split.journey.ts) takes custom shares through
+  editing, contributions and settlement with separate accounts.
+- [Overview](budget.journey.ts) compares the budget with spending across accounts
+  and clears obsolete amounts after failed reads. [Report tests](expense-report.journey.ts)
+  check the CSV download and loss of access during export.
+- [Close-out](close-out.journey.ts) covers a concurrent checklist change, a
+  pending proposal with no recorded expenses and a trip with outstanding
+  transfers. The parties can finish confirming a payment after completion.
+- [Captaincy](captaincy.journey.ts) verifies that management controls follow
+  the confirmed successor and the former captain can leave. [Checklist](checklist.journey.ts)
+  covers preparation without itinerary days.
+- [Today](trip-today.journey.ts) uses the trip time zone. Other journeys cover
+  [navigation](trip-navigation.journey.ts), [settings](settings.journey.ts),
+  [AI draft review](ai-draft-review.journey.ts) and
+  [itinerary changes after confirmation](itinerary.journey.ts).
 - A member proposes a taxi fare for three of four travelers. The browser drops
   the first success response to check that retrying creates one proposal.
   The captain rejects that fare, then reviews a new one with exact shares and
@@ -89,7 +108,7 @@ codec playback or browsers other than Chromium.
 
 ## CI evidence
 
-On a pull request to main, open **Web and Django** and inspect **Browser
+On a pull request to main, open [Web and Django](../../.github/workflows/web-backend.yml) and inspect **Browser
 journeys**. The final step must list all passing tests with one worker and
 no retries. Failures identify the project, test and failing assertion.
 The job has a 15-minute limit. The separate Web and Django jobs still run
