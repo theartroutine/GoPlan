@@ -112,6 +112,10 @@ test("timeline revalidation returns the current viewer's permissions and committ
   const captainView = await bffGetTimeline(id);
   expect(captainView.permissions.can_edit_timeline).toBe(true);
   expect(captainView.sections[0].activities[0].status).toBe("IN_PROGRESS");
+  const deleted = await bff.delete(`/api/trips/${id}/timeline/activities/${activity.id}`);
+  expect(deleted.status).toBe(200);
+  expect(deleted.data).toEqual({});
+  expect((await bffGetTimeline(id)).sections[0].activities).toEqual([]);
 });
 
 test("omitted participants split across all members, explicit ids select only those riders", async () => {
@@ -149,6 +153,11 @@ test("omitted participants split across all members, explicit ids select only th
   await expectError(updateExpense(id, all.id, {
     split_mode: "EQUAL", expected_updated_at: detail.updated_at,
   }), 409, "PARTICIPANT_CONFLICT");
+  const duplicate = await createExpense(id, { ...payload, title: "Duplicate tickets" });
+  const deleted = await bff.delete(`/api/trips/${id}/expenses/${duplicate.id}`);
+  expect(deleted.status).toBe(204);
+  expect(deleted.data).toBe("");
+  await expectError(getExpenseDetail(id, duplicate.id), 404, "EXPENSE_NOT_FOUND");
   await login("member");
   const subset = await getExpenseDetail(id, ride.id);
   expect(subset.permissions.can_manage_expenses).toBe(false);
@@ -159,6 +168,7 @@ test("omitted participants split across all members, explicit ids select only th
   await expectError(updateExpense(id, all.id, {
     split_mode: "EQUAL", expected_updated_at: custom.updated_at,
   }), 403, "NOT_CAPTAIN");
+  await expectError(bff.delete(`/api/trips/${id}/expenses/${all.id}`), 403, "NOT_CAPTAIN");
 });
 
 test("a private proposal becomes one paid expense only after captain approval", async () => {
@@ -316,7 +326,7 @@ test("invite preview stays private and a revoked credential no longer grants mem
 });
 
 test("chat history and mutation sync agree on the server's change sequence", async () => {
-  const captain = await login("captain");
+  const captain = await login("other");
   const id = await tripId("Chat history");
   const send = (content: string) => bffSendChatMessage(id, { content, client_message_id: randomUUID() });
   const first = await send("Meet at the station");

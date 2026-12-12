@@ -1,11 +1,8 @@
 import type { NextRequest } from "next/server";
 
-import { buildProtectedResponse, protectedUpstreamCall } from "@/app/api/_lib/protected-upstream";
+import { proxyTripJson, type TripRouteContext } from "@/app/api/trips/_lib/trip-json";
 
-export async function DELETE(request: NextRequest, { params }: { params: Promise<{ tripId: string; userId: string }> }) {
+export async function DELETE(request: NextRequest, { params }: TripRouteContext<"userId">) {
   const { tripId, userId } = await params;
-  const authorization = request.headers.get("Authorization");
-  const result = await protectedUpstreamCall({ path: `/api/trips/${encodeURIComponent(tripId)}/members/${encodeURIComponent(userId)}`, method: "DELETE", authorization });
-  if (!result.ok) return result.response;
-  return buildProtectedResponse(result.data, result.refreshedAccessToken);
+  return proxyTripJson(request, [tripId, "members", userId], { method: "DELETE", status: 200 });
 }

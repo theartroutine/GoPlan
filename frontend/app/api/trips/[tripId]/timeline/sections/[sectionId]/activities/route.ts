@@ -1,22 +1,12 @@
 import type { NextRequest } from "next/server";
 
-import {
-  buildProtectedResponse,
-  protectedUpstreamCall,
-} from "@/app/api/_lib/protected-upstream";
+import { proxyTripJson, type TripRouteContext } from "@/app/api/trips/_lib/trip-json";
 
-export async function POST(
-  request: NextRequest,
-  { params }: { params: Promise<{ tripId: string; sectionId: string }> }
-) {
+export async function POST(request: NextRequest, { params }: TripRouteContext<"sectionId">) {
   const { tripId, sectionId } = await params;
-  const body = await request.text();
-  const result = await protectedUpstreamCall({
-    path: `/api/trips/${encodeURIComponent(tripId)}/timeline/sections/${encodeURIComponent(sectionId)}/activities`,
+  return proxyTripJson(request, [tripId, "timeline", "sections", sectionId, "activities"], {
     method: "POST",
-    body,
-    authorization: request.headers.get("Authorization"),
+    status: 201,
+    body: await request.text(),
   });
-  if (!result.ok) return result.response;
-  return buildProtectedResponse(result.data, result.refreshedAccessToken, 201);
 }
