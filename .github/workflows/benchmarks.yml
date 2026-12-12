@@ -1,0 +1,68 @@
+name: Web performance
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 4 * * 2'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: web-performance
+  cancel-in-progress: false
+
+jobs:
+  periodic:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: frontend/package.json
+      - name: Prepare dependencies and check benchmark logic
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          python -m pip install -r backend/requirements.txt -r tools/benchmarks/requirements.txt
+          python -m unittest discover -s tools/benchmarks
+          docker pull postgres:16-alpine
+          docker pull redis:7-alpine
+      - name: Measure disposable stack
+        run: |
+          sudo systemd-run --quiet --scope -p MemoryMax=4G -p CPUQuota=200% -p TasksMax=256 -p RuntimeMaxSec=420 \
+            sudo -u "$(id -un)" env PATH="$PATH" "$(command -v python)" tools/benchmarks/run.py periodic > current.json
+      - name: Compare with previous successful weekly run
+        if: success() || failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -s current.json || exit 1
+          prior=$(gh run list --workflow benchmarks.yml --branch main --event schedule --status success \
+            --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          args=()
+          if [[ -n "$prior" ]]; then
+            if gh run download "$prior" --name performance --dir previous; then
+              args+=(previous/current.json)
+            else
+              echo "::warning::Prior report unavailable. Check artifact retention."
+            fi
+          fi
+          python tools/benchmarks/report.py current.json "${args[@]}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: success() || failure()
+        with:
+          name: performance
+          path: current.json
+          retention-days: 21
+          if-no-files-found: error
