@@ -4,6 +4,7 @@ import type {
   ExpenseDashboardResponse,
   ExpenseDetailResponse,
   ExpenseResponse,
+  MyPaymentsPage,
   SetContributionPayload,
   SettlementTransfer,
   TripSettlement,
@@ -82,6 +83,18 @@ export async function finalizeSettlement(tripId: string): Promise<TripSettlement
 
 export async function reopenSettlement(tripId: string): Promise<TripSettlement> {
   const res = await bff.post<TripSettlement>(`/api/trips/${tripId}/settlement/reopen`);
+  return res.data;
+}
+
+export async function getMyPayments(
+  offset: number,
+  limit: number,
+  signal: AbortSignal,
+): Promise<MyPaymentsPage> {
+  const res = await bff.get<MyPaymentsPage>("/api/payments", {
+    params: { offset, limit },
+    signal,
+  });
   return res.data;
 }
 

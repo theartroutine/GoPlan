@@ -49,6 +49,17 @@ export type SettlementTransfer = {
   recipient_confirmed_at: string | null;
 };
 
+export type MyPayment = SettlementTransfer & {
+  trip_id: string;
+  trip_name: string;
+  currency_code: string;
+};
+
+export type MyPaymentsPage = {
+  count: number;
+  results: MyPayment[];
+};
+
 export type TripSettlement = {
   id: string;
   status: "FINALIZED" | "REOPENED";

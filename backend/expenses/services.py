@@ -205,6 +205,18 @@ def _active_settlement(
     return queryset.order_by("-created_at").first()
 
 
+def list_my_payments(*, actor):
+    # Payment obligations survive membership changes, including before finalization.
+    return (
+        SettlementTransfer.objects.filter(
+            Q(payer=actor) | Q(recipient=actor),
+            settlement__status=SettlementStatus.FINALIZED,
+        )
+        .select_related("payer", "recipient", "settlement__trip")
+        .order_by("-created_at", "-id")
+    )
+
+
 def _get_active_transfer(trip: Trip, transfer_id) -> SettlementTransfer:
     try:
         return (

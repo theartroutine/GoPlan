@@ -217,16 +217,18 @@ function getTransferGuidance(
   return `Waiting for ${transfer.recipient.display_name} to confirm receipt.`;
 }
 
-function TransferActionDialog({
+export function TransferActionDialog({
   action,
   disabled,
   transfer,
   onConfirm,
+  context,
 }: {
   action: PendingAction;
   disabled: boolean;
   transfer: SettlementTransfer;
   onConfirm: () => void;
+  context?: string;
 }) {
   const isSentAction = action === "sent";
   const buttonLabel = isSentAction ? "I sent it" : "I received it";
@@ -242,7 +244,7 @@ function TransferActionDialog({
           type="button"
           size="sm"
           variant={isSentAction ? "default" : "secondary"}
-          className="w-full justify-center sm:w-auto"
+          className="min-h-11 w-full justify-center sm:min-h-0 sm:w-auto"
           disabled={disabled}
         >
           {isSentAction ? <Send className="size-4" /> : <CheckCircle2 className="size-4" />}
@@ -252,7 +254,10 @@ function TransferActionDialog({
       <AlertDialogContent size="sm">
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
+          <AlertDialogDescription className="wrap-anywhere">
+            {context && <span className="mb-2 block font-medium text-foreground">{context}</span>}
+            {description}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={disabled}>Cancel</AlertDialogCancel>

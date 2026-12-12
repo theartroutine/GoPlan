@@ -402,6 +402,7 @@ REST_FRAMEWORK = {
         'chat_delete': '60/minute',
         'settlement_finalize': '30/hour',
         'settlement_reopen': '20/hour',
+        'my_payments': '240/hour',
         'settlement_transfer_action': '240/hour',
         'location_suggest': '30/minute',
         'location_lookup': '30/minute',
