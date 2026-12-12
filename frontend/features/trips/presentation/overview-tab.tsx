@@ -73,8 +73,6 @@ export function OverviewTab() {
     <OverviewBudgetCard
       canEdit={canEdit}
       tripId={tripId}
-      budgetEstimate={trip.budget_estimate}
-      currencyCode={trip.currency_code}
       memberCount={members.length}
     />
   );

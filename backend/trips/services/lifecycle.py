@@ -93,6 +93,7 @@ def update_trip(trip, *, actor, name=_UNSET, destination=_UNSET,
         _assert_captain(trip, actor)
         _assert_not_terminal(trip)
         old_timezone = trip.timezone
+        old_budget = (trip.budget_estimate, trip.currency_code)
 
         if name is not _UNSET:                       trip.name = name
         if destination is not _UNSET:                trip.destination = destination
@@ -122,6 +123,8 @@ def update_trip(trip, *, actor, name=_UNSET, destination=_UNSET,
         timezone_changed = trip.timezone != old_timezone
 
         trip.save()
+        if (trip.budget_estimate, trip.currency_code) != old_budget:
+            invalidate_trip_tab(trip.id, "expenses")
         if timezone_changed:
             regenerate_unsent_trip_reminders(trip)
             invalidate_trip_tab(trip.id, "timeline")

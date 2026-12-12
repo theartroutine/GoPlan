@@ -16,7 +16,7 @@ from trips.models import MemberStatus, TripMember, TripRole
 from trips.services import (
     create_custom_type, create_timeline_activity, create_timeline_day, create_trip,
     delete_section, delete_timeline_activity, patch_section, patch_timeline_activity,
-    update_timeline_activity_status,
+    update_timeline_activity_status, update_trip,
 )
 
 
@@ -64,6 +64,17 @@ class TripTabSocketTests(TransactionTestCase):
         await socket.send_json_to({"type": "ping"})
         self.assertEqual(await socket.receive_json_from(), {"type": "pong"})
         await self.write()
+        self.assertTrue(await socket.receive_nothing(timeout=0.1))
+        await socket.disconnect()
+
+    async def test_budget_and_currency_changes_refresh_expenses_without_sending_amounts(self):
+        socket = await self.subscribe()
+        for fields in [{"budget_estimate": Decimal("0")}, {"budget_estimate": None}, {"currency_code": "USD"}]:
+            await database_sync_to_async(update_trip)(self.trip, actor=self.captain, **fields)
+            self.assertEqual(await socket.receive_json_from(), {
+                "type": "trip.invalidated", **self.key, "domain": "expenses",
+            })
+        await database_sync_to_async(update_trip)(self.trip, actor=self.captain, name="Renamed")
         self.assertTrue(await socket.receive_nothing(timeout=0.1))
         await socket.disconnect()
 

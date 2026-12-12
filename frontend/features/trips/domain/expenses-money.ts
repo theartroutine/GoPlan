@@ -83,6 +83,41 @@ export function normalizeExpenseMoneyInput(
   return normalizeDecimalMoneyInput(trimmedValue);
 }
 
+export function toMinorUnits(value: string, wholeCurrency: boolean) {
+  const [whole, fraction = ""] = value.split(".");
+  return BigInt(wholeCurrency ? whole : whole + fraction.padEnd(2, "0"));
+}
+
+export function fromMinorUnits(value: bigint, wholeCurrency: boolean) {
+  if (wholeCurrency) return value.toString();
+  const digits = value.toString().padStart(3, "0");
+  return `${digits.slice(0, -2)}.${digits.slice(-2)}`;
+}
+
+export function compareTripBudget(dashboard: ExpenseDashboardResponse, memberCount: number) {
+  const { budget_estimate: estimate, currency_code: currency, summary } = dashboard;
+  const whole = isZeroDecimalTripCurrency(currency);
+  const spent = toMinorUnits(summary.total_amount, whole);
+  const format = (amount: bigint) => formatExpenseMoney(fromMinorUnits(amount, whole), currency);
+  const spending = { spent: format(spent), empty: spent === BigInt(0) };
+  if (estimate === null) return { ...spending, budget: null };
+
+  const budget = toMinorUnits(estimate, whole);
+  const count = BigInt(memberCount);
+  const over = spent > budget;
+  return {
+    ...spending,
+    budget: {
+      total: format(budget),
+      perPerson: count ? format((budget + count / BigInt(2)) / count) : null,
+      status: over ? "Over budget" : spent === budget ? "At budget" : "Remaining",
+      difference: format(over ? spent - budget : budget - spent),
+      // The meter is decorative. Only convert its bounded width to a number.
+      percent: budget ? Number((over ? budget : spent) * BigInt(10000) / budget) / 100 : null,
+    },
+  };
+}
+
 export function getExpenseFundingPercent(expenseOrAmounts: ExpenseFundingAmounts): number {
   const paidAmount = parseMoneyAmount(expenseOrAmounts.paid_amount);
   const totalAmount = parseMoneyAmount(expenseOrAmounts.total_amount);

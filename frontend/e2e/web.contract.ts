@@ -7,7 +7,7 @@ import { tokenManager } from "@/features/auth/infrastructure/token-manager";
 import {
   bffAddReaction, bffListChatHistory, bffSendChatMessage, bffSyncChangedChatMessages,
 } from "@/features/chat/infrastructure/chat-api";
-import { getSettlementTransferRoleState, summarizeExpenseDashboard } from "@/features/trips/domain/expenses-money";
+import { compareTripBudget, getSettlementTransferRoleState, summarizeExpenseDashboard } from "@/features/trips/domain/expenses-money";
 import { initialSplit, previewShares, previewSplit } from "@/features/trips/domain/expense-split";
 import type { ExpenseProposal } from "@/features/trips/domain/expense-proposals";
 import type { ExpenseResponse, MyPaymentsPage, SettlementTransfer } from "@/features/trips/domain/expenses-types";
@@ -21,7 +21,7 @@ import {
 } from "@/features/trips/infrastructure/invite-link-api";
 import {
   bffCompleteTrip, bffCreateTimelineActivity, bffGetTimeline, bffGetTrip, bffLeaveTrip, bffListTrips,
-  bffStartTrip, bffUpdateTimelineActivityStatus,
+  bffStartTrip, bffUpdateTimelineActivityStatus, bffUpdateTrip,
 } from "@/features/trips/infrastructure/trips-api";
 import { bff } from "@/shared/http/bff-client";
 
@@ -184,14 +184,20 @@ test("a private proposal becomes one paid expense only after captain approval", 
   expect(await list()).toEqual([]);
   await login("captain");
   expect(await list()).toEqual([pending]);
-  expect((await getExpensesDashboard(id)).expenses).toEqual([]);
+  expect(await getExpensesDashboard(id)).toMatchObject({ budget_estimate: null, expenses: [], summary: { total_amount: "0.00" } });
+  await bffUpdateTrip(id, { budget_estimate: "5.00" });
   const approved = await decideProposal(id, pending.id, "APPROVED");
   expect(approved).toMatchObject({
     id: pending.id, status: "APPROVED", decided_by: { id: captain },
     decided_at: expect.any(String), expense_id: expect.any(String),
   });
   await expectError(decideProposal(id, pending.id, "REJECTED"), 409, "PROPOSAL_CONFLICT");
-  expect((await getExpensesDashboard(id)).expenses).toMatchObject([{
+  const dashboard = await getExpensesDashboard(id);
+  expect(dashboard.budget_estimate).toBe("5.00");
+  expect(compareTripBudget(dashboard, 3)).toMatchObject({
+    spent: "$5.01", budget: { status: "Over budget", difference: "$0.01" },
+  });
+  expect(dashboard.expenses).toMatchObject([{
     id: approved.expense_id, collector: { id: payer }, paid_amount: "5.01", status: "FUNDED",
   }]);
 });
@@ -202,6 +208,7 @@ test("settlement uses net balances and preserves only the departed payer's payme
   const id = await tripId("Settlement");
   await expectError(bffCompleteTrip(id), 409, "INVALID_STATUS_TRANSITION");
   await bffStartTrip(id);
+  await bffUpdateTrip(id, { budget_estimate: "11.20" });
   const expense = await createExpense(id, {
     title: "Cab", total_amount: "10.20", participant_ids: [captain, payer],
   });
@@ -216,6 +223,9 @@ test("settlement uses net balances and preserves only the departed payer's payme
   expect(summarizeExpenseDashboard(dashboard, captain).balance?.net).toBe("You would receive $5.10");
   await expectError(bffCompleteTrip(id), 409, "SETTLEMENT_REQUIRED");
   const settlement = await finalizeSettlement(id);
+  expect(compareTripBudget(await getExpensesDashboard(id), 3)).toMatchObject({
+    spent: "$10.20", budget: { status: "Remaining", difference: "$1.00" },
+  });
   expect(settlement.status).toBe("FINALIZED");
   expect(settlement.transfers).toHaveLength(1);
   const [transfer] = settlement.transfers;

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TripLayoutClient } from "./trip-layout-client";
 import { TimelineTab } from "./timeline-tab";
 import { ExpensesTab } from "./expenses-tab";
+import { OverviewBudgetCard } from "./overview-budget-card";
 import { buildTimelineResponse, buildTimelineSection } from "./timeline-test-helpers";
 import { buildExpenseDashboardResponse } from "./expenses-test-helpers";
 
@@ -44,6 +45,7 @@ function page(tab: string, tripId = "one") {
     <StrictMode>
       <TripLayoutClient tripId={tripId}>
         {tab === "timeline" ? <TimelineTab /> : tab === "expenses" ? <ExpensesTab /> : null}
+        {tab === "overview" && <OverviewBudgetCard tripId={tripId} memberCount={2} canEdit={false} />}
       </TripLayoutClient>
     </StrictMode>
   );
@@ -97,6 +99,19 @@ describe("authenticated trip entry", () => {
       "/api/trips/one", `/api/trips/one/${tab}`,
       ...(tab === "expenses" ? ["/api/trips/one/expense-proposals"] : []),
     ]);
+  });
+
+  it("starts Overview spending with detail but shares the result only after membership is confirmed", async () => {
+    const pending = requests();
+    render(page("overview"));
+    await waitFor(() => expect(pending.map((r) => r.path)).toEqual([
+      "/api/trips/one", "/api/trips/one/expenses",
+    ]));
+    await act(async () => pending[1].respond(expenses));
+    expect(screen.queryByText("Spent (VND)")).toBeNull();
+    await act(async () => pending[0].respond(detail));
+    expect(await screen.findByText("Spent (VND)")).toBeVisible();
+    expect(pending).toHaveLength(2);
   });
 
   it("replaces only the requested GET during navigation and aborts it on exit", async () => {

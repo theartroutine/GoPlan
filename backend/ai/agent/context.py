@@ -179,6 +179,7 @@ def build_agent_context_bundle(*, trip, actor) -> AgentContextBundle:
         :settings.GOPLAN_AI_CONTEXT_EXPENSE_LIMIT
     ]
     expenses = serialize_dashboard_response(dashboard, request_user=actor)
+    expenses.pop("budget_estimate")
     expenses["expenses"] = expenses["expenses"][
         :settings.GOPLAN_AI_CONTEXT_EXPENSE_LIMIT
     ]
