@@ -99,6 +99,16 @@ describe("MembersTab", () => {
     expect(tripsApiMock.transfer).not.toHaveBeenCalled();
   });
 
+  it("does not request pending invitations after completion cancels them", () => {
+    const data = makeTripDetailResponse();
+    data.trip.status = "COMPLETED";
+    tripContextMock.useTripContext.mockReturnValue({ tripId: data.trip.id, data, refresh: vi.fn() });
+    tripsApiMock.bffGetInvitations.mockResolvedValue({ invitations: [] });
+    render(<MembersTab />);
+    expect(tripsApiMock.bffGetInvitations).not.toHaveBeenCalled();
+    expect(screen.queryByText("Loading pending invitations...")).toBeNull();
+  });
+
   it("shows a scoped error when pending invitation loading is throttled", async () => {
     tripsApiMock.bffGetInvitations.mockRejectedValueOnce(
       Object.assign(new Error("Request failed with status 429"), {

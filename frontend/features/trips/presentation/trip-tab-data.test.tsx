@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   replace: vi.fn(),
   on: vi.fn(),
   send: vi.fn(),
+  getStatus: () => "connected",
   onStatusChange: () => () => {},
   user: { id: "user-payer" } as { id: string } | null,
   search: "",

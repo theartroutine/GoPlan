@@ -25,11 +25,17 @@ function TripShell({ children }: { children: React.ReactNode }) {
     if (event.trip_id === tripId) void refresh({ background: ready && !isCaptain });
   }), [isCaptain, ready, refresh, tripId]);
 
-  useEffect(() => wsManager.onStatusChange((status) => {
-    if (status === "connected" && ready) {
-      void refresh({ background: true });
-    }
-  }), [ready, refresh]);
+  useEffect(() => {
+    if (!ready) return;
+    // The initial detail GET already authorized entry. Only recheck after
+    // an interruption, including the socket's immediate reconnect path.
+    const initial = wsManager.getStatus();
+    let recheck = initial === "connected" || initial === "reconnecting";
+    return wsManager.onStatusChange((status) => {
+      if (status === "connected" && recheck) void refresh({ background: true });
+      if (status === "connected" || status === "reconnecting") recheck = true;
+    });
+  }, [ready, refresh]);
 
   useEffect(() => wsManager.on("notification", ({ event, notification }) => {
     if (

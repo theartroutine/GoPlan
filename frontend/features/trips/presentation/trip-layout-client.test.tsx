@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   send: vi.fn(),
   on: vi.fn().mockReturnValue(() => {}),
+  getStatus: () => "connecting",
   onStatusChange: vi.fn<(callback: (status: string) => void) => () => void>(() => () => {}),
   viewer: "alice",
   path: "",
@@ -169,6 +170,11 @@ describe("authenticated trip entry", () => {
     expect(await screen.findByText("Private day")).toBeVisible();
     const reconnect = mocks.onStatusChange.mock.lastCall?.[0];
     act(() => reconnect?.("connected"));
+    expect(pending).toHaveLength(2);
+    act(() => {
+      reconnect?.("connecting");
+      reconnect?.("connected");
+    });
     await act(async () => pending[2].respond({ ...detail, members: [{ role: "CAPTAIN", membership_id: "new" }] }));
     expect(screen.queryByText("Private day")).toBeNull();
     expect(pending[3].path).toBe("/api/trips/one/timeline");

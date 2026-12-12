@@ -145,8 +145,10 @@ export function MembersTab() {
   const isTerminal =
     data?.trip.status === "COMPLETED" || data?.trip.status === "CANCELLED";
 
+  // Closing a trip cancels all pending invitations.
+  const canManage = isCaptain && !isTerminal;
   useEffect(() => {
-    if (!isCaptain) return;
+    if (!canManage) return;
     const controller = new AbortController();
     const { signal } = controller;
     bffGetInvitations(tripId, signal).then(
@@ -169,7 +171,7 @@ export function MembersTab() {
       },
     );
     return () => controller.abort();
-  }, [checkAccess, invitationRequest, isCaptain, refresh, tripId]);
+  }, [canManage, checkAccess, invitationRequest, refresh, tripId]);
 
   if (!data) return null;
 
@@ -179,7 +181,6 @@ export function MembersTab() {
     ? members.filter((m) => m.membership_id !== captain.membership_id)
     : members;
 
-  const canManage = isCaptain && !isTerminal;
   const removing = canManage && others.some((m) => m.membership_id === memberToRemove?.membership_id);
 
   async function handleConfirmRemove() {
@@ -270,19 +271,19 @@ export function MembersTab() {
           </div>
         )}
 
-        {isCaptain && loadingInvitations && (
+        {canManage && loadingInvitations && (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Spinner /> Loading pending invitations...
           </div>
         )}
-        {isCaptain && invitationError && (
+        {canManage && invitationError && (
           <ListReadError
             failure={invitationError}
             message="Could not load pending invitations."
             retry={refreshInvitations}
           />
         )}
-        {isCaptain && pendingInvitations.length > 0 && (
+        {canManage && pendingInvitations.length > 0 && (
           <section>
             <div className="mb-2.5 flex items-center gap-3">
               <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
