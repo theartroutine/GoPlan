@@ -31,7 +31,7 @@ test("keyboard navigation skips the shell and returns from overlays", async ({ p
     const dashboard = page.getByRole("link", { name: "Dashboard" });
     await dashboard.focus();
     await expect(dashboard).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("tooltip")).toHaveText("Dashboard");
+    await expect(page.getByRole("tooltip", { name: "Dashboard" })).toHaveText("Dashboard");
   }
 
   const bell = page.getByRole("button", { name: "Notifications", exact: true });

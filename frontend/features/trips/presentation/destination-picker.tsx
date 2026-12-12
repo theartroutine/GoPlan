@@ -47,7 +47,8 @@ export function DestinationPicker({
   const [inputValue, setInputValue] = useState(initialValue);
   const [suggestions, setSuggestions] = useState<LocationSuggestion[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [isOpen, setIsOpen] = useState(false);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const isOpen = showSuggestions && suggestions.length > 0;
   const [activeIndex, setActiveIndex] = useState(-1);
   // True when the current value should not trigger suggestions until the user edits it.
   const [isCommitted, setIsCommitted] = useState(() => initialValue.trim().length > 0);
@@ -64,7 +65,7 @@ export function DestinationPicker({
   useEffect(() => {
     function handlePointerDown(e: MouseEvent) {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
+        setShowSuggestions(false);
         setActiveIndex(-1);
       }
     }
@@ -92,14 +93,13 @@ export function DestinationPicker({
     if (normalizedQuery.length < 2) {
       lastRequestedQueryRef.current = "";
       setSuggestions([]);
-      setIsOpen(false);
+      setShowSuggestions(false);
       setIsLoading(false);
       setActiveIndex(-1);
       return;
     }
 
     if (normalizedQuery === lastRequestedQueryRef.current) {
-      setIsOpen(suggestions.length > 0);
       setActiveIndex(-1);
       return;
     }
@@ -120,7 +120,6 @@ export function DestinationPicker({
 
         lastRequestedQueryRef.current = normalizedQuery;
         setSuggestions(results);
-        setIsOpen(results.length > 0);
         setActiveIndex(-1);
       } catch {
         if (controller.signal.aborted || requestId !== requestIdRef.current) {
@@ -129,7 +128,7 @@ export function DestinationPicker({
 
         lastRequestedQueryRef.current = normalizedQuery;
         setSuggestions([]);
-        setIsOpen(false);
+        setShowSuggestions(false);
         setActiveIndex(-1);
       } finally {
         if (suggestAbortRef.current === controller) {
@@ -145,11 +144,17 @@ export function DestinationPicker({
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [inputValue, isCommitted, suggestions.length]);
+  }, [inputValue, isCommitted]);
 
   const handleInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const text = e.target.value;
+      if (text.trim() !== lastRequestedQueryRef.current) {
+        lastRequestedQueryRef.current = "";
+        setSuggestions([]);
+      }
+      setShowSuggestions(true);
+      setActiveIndex(-1);
       lookupAbortRef.current?.abort();
       lookupAbortRef.current = null;
       lookupRequestIdRef.current += 1;
@@ -173,7 +178,7 @@ export function DestinationPicker({
       setInputValue(displayName);
       onRawInputChange?.(displayName);
       setIsCommitted(true);
-      setIsOpen(false);
+      setShowSuggestions(false);
       setSuggestions([]);
       suggestAbortRef.current?.abort();
       lookupAbortRef.current?.abort();
@@ -239,7 +244,7 @@ export function DestinationPicker({
         e.preventDefault();
         void handleSelect(suggestions[activeIndex]);
       } else if (e.key === "Escape") {
-        setIsOpen(false);
+        setShowSuggestions(false);
         setActiveIndex(-1);
       }
     },
@@ -253,6 +258,10 @@ export function DestinationPicker({
           id={id}
           value={inputValue}
           onChange={handleInputChange}
+          onBlur={() => {
+            setShowSuggestions(false);
+            setActiveIndex(-1);
+          }}
           onKeyDown={handleKeyDown}
           placeholder="Da Lat, Tokyo, Paris..."
           required={required}
@@ -273,7 +282,7 @@ export function DestinationPicker({
         )}
       </div>
 
-      {isOpen && suggestions.length > 0 && (
+      {isOpen && (
         <ul
           id="destination-listbox"
           role="listbox"

@@ -346,6 +346,7 @@ describe("MessageList", () => {
         onRetry={vi.fn()}
         onToggleReaction={vi.fn()}
         onDeleteMessage={vi.fn()}
+        onHideMessagesForMe={vi.fn()}
       />,
     );
 
@@ -358,6 +359,14 @@ describe("MessageList", () => {
     fireEvent.keyDown(screen.getByRole("dialog", { name: "Pick a reaction" }), { key: "Escape" });
     expect(trigger).toHaveFocus();
     expect(screen.queryByRole("dialog")).toBeNull();
+
+    const select = screen.getByRole("button", { name: "Select message" });
+    act(() => select.focus());
+    fireEvent.click(select);
+    const selected = screen.getByRole("button", { name: "Select message", pressed: true });
+    expect(selected).toHaveFocus();
+    fireEvent.click(selected);
+    expect(message).toHaveFocus();
   });
 
   it("mounts hover controls only for the active message", () => {

@@ -44,6 +44,7 @@ export function TripTabBar() {
   const canLeave = !isCaptain && !isTerminal;
 
   async function handleLeave() {
+    if (leaving) return;
     setLeaving(true);
     setLeaveError(null);
     try {
@@ -111,7 +112,7 @@ export function TripTabBar() {
             {leaveError && <p role="alert" className="text-sm text-destructive">{leaveError}</p>}
             <AlertDialogFooter>
               <AlertDialogCancel disabled={leaving}>Cancel</AlertDialogCancel>
-              <Button variant="destructive" disabled={leaving} onClick={handleLeave}>
+              <Button variant="destructive" aria-disabled={leaving} onClick={handleLeave}>
                 {leaving ? "Leaving…" : "Yes, leave"}
               </Button>
             </AlertDialogFooter>

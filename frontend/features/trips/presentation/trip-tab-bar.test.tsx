@@ -82,6 +82,21 @@ describe("TripTabBar", () => {
     expect(navigationMock.leave).not.toHaveBeenCalled();
   });
 
+  it("keeps the confirmation focused after a failed leave and allows a retry", async () => {
+    navigationMock.role = "MEMBER";
+    navigationMock.leave.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(undefined);
+    render(<TripTabBar />);
+    fireEvent.click(screen.getByRole("button", { name: "Leave Trip" }));
+    const confirm = screen.getByRole("button", { name: "Yes, leave" });
+    confirm.focus();
+    fireEvent.click(confirm);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not leave trip.");
+    expect(confirm).toHaveFocus();
+    expect(navigationMock.push).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(navigationMock.push).toHaveBeenCalledWith("/"));
+  });
+
   it.each(["COMPLETED", "CANCELLED"])("hides Leave for %s trips", (status) => {
     navigationMock.role = "MEMBER";
     navigationMock.status = status;

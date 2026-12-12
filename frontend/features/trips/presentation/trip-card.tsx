@@ -49,9 +49,9 @@ export function TripCard({
         <div className="absolute inset-x-0 bottom-0 p-4">
           <div className="space-y-3 rounded-2xl border border-foreground/10 bg-black/28 p-4 backdrop-blur-sm">
             <div className="flex items-start justify-between gap-3">
-              <h3 className="line-clamp-2 text-xl font-semibold leading-tight text-white">
+              <h2 className="line-clamp-2 text-xl font-semibold leading-tight text-white">
                 {trip.name}
-              </h3>
+              </h2>
               <TripStatusBadge status={trip.status} variant="hero" className="shrink-0" />
             </div>
 

@@ -265,6 +265,7 @@ export function MessageBubble({
       type="button"
       onClick={() => onToggleSelected?.(message.id)}
       aria-label="Select message"
+      data-message-select=""
       aria-pressed={isSelected}
       className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition-colors ${
         isSelected ? "text-primary" : "text-muted-foreground hover:text-foreground"
@@ -304,7 +305,7 @@ export function MessageBubble({
     )
   );
 
-  const emojiPickerEl = canReact && (isHovered || keyboardActive || isReactionPickerOpen) ? (
+  const emojiPickerEl = canReact && (isHovered || (keyboardActive && !isSelectionMode) || isReactionPickerOpen) ? (
     <EmojiPicker
       showTrigger
       isOwn={isOwn}

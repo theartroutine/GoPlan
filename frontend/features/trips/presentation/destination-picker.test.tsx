@@ -45,6 +45,21 @@ describe("DestinationPicker", () => {
     );
   });
 
+  it("exposes the highlighted suggestion and closes it when tabbing away", async () => {
+    locationSearchApiMock.bffSuggestLocations.mockResolvedValue([
+      { provider: "here", provider_id: "here:test", title: "Test City", subtitle: "" },
+    ]);
+    render(<DestinationPicker onChange={vi.fn()} />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "test" } });
+    await act(() => vi.advanceTimersByTimeAsync(300));
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input).toHaveAttribute("aria-activedescendant", screen.getByRole("option").id);
+    fireEvent.blur(input);
+    expect(input).not.toHaveAttribute("aria-activedescendant");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
   it("aborts the previous suggest request when a new query is typed", async () => {
     locationSearchApiMock.bffSuggestLocations
       .mockImplementationOnce((_query: string, signal?: AbortSignal) =>
