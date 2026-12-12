@@ -6,14 +6,13 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 
+from ai.agent.context_reads import read_context_dashboard, read_context_timeline
 from ai.agent.coverage import timeline_coverage
 from ai.models import AIActionDraft, AIActionDraftStatus
 from chat.models import ChatMessage
 from expenses.serializers import serialize_dashboard_response
-from expenses.services import build_expense_dashboard
 from trips.models import MemberStatus, TripRole, TripStatus
 from trips.serializers import build_timeline_response
-from trips.services import get_trip_timeline
 
 
 @dataclass(frozen=True)
@@ -31,34 +30,11 @@ def _member_payload(membership) -> dict:
     }
 
 
-def _limit_timeline_activities(timeline: dict) -> dict:
-    remaining = settings.GOPLAN_AI_CONTEXT_TIMELINE_ACTIVITY_LIMIT
-    sections = []
-    for section in timeline["sections"]:
-        activities = section.get("activities", [])
-        limited_activities = activities[:remaining]
-        remaining = max(remaining - len(limited_activities), 0)
-        sections.append({**section, "activities": limited_activities})
-    return {**timeline, "sections": sections}
-
-
-def _included_timeline_activity_ids(timeline: dict) -> set[str]:
-    return {
-        str(activity["id"])
-        for section in timeline["sections"]
-        for activity in section.get("activities", [])
-        if activity.get("id")
-    }
-
-
-def _timeline_activity_target_versions(*, sections, timeline: dict) -> dict:
-    included_ids = _included_timeline_activity_ids(timeline)
+def _timeline_activity_target_versions(*, sections) -> dict:
     versions = {}
     for section in sections:
         for activity in section.activities.all():
             activity_id = str(activity.id)
-            if activity_id not in included_ids:
-                continue
             versions[activity_id] = {
                 "type": "timeline_activity",
                 "id": activity_id,
@@ -161,7 +137,9 @@ def build_agent_context_bundle(*, trip, actor) -> AgentContextBundle:
         .select_related("user")
         .order_by("joined_at", "id")
     )
-    sections, custom_types = get_trip_timeline(trip)
+    sections, custom_types = read_context_timeline(
+        trip=trip, limit=settings.GOPLAN_AI_CONTEXT_TIMELINE_ACTIVITY_LIMIT,
+    )
     is_captain = any(
         membership.user_id == actor.id and membership.role == TripRole.CAPTAIN
         for membership in memberships
@@ -174,19 +152,12 @@ def build_agent_context_bundle(*, trip, actor) -> AgentContextBundle:
         is_terminal=trip.status in {TripStatus.COMPLETED, TripStatus.CANCELLED},
         viewer_user_id=actor.id,
     )
-    section_totals = {
-        section["id"]: len(section["activities"]) for section in timeline["sections"]
-    }
-    timeline = _limit_timeline_activities(timeline)
-    dashboard = build_expense_dashboard(trip_id=trip.id, actor=actor)
-    limited_expense_rows = dashboard["expenses"][
-        :settings.GOPLAN_AI_CONTEXT_EXPENSE_LIMIT
-    ]
+    section_totals = {str(section.id): section.activity_count for section in sections}
+    dashboard = read_context_dashboard(
+        trip_id=trip.id, actor=actor, limit=settings.GOPLAN_AI_CONTEXT_EXPENSE_LIMIT,
+    )
     expenses = serialize_dashboard_response(dashboard, request_user=actor)
     expenses.pop("budget_estimate")
-    expenses["expenses"] = expenses["expenses"][
-        :settings.GOPLAN_AI_CONTEXT_EXPENSE_LIMIT
-    ]
     recent_chat, has_older = _recent_chat_payload(
         trip=trip, actor=actor, limit=settings.GOPLAN_AI_CONTEXT_RECENT_CHAT_LIMIT,
     )
@@ -196,7 +167,7 @@ def build_agent_context_bundle(*, trip, actor) -> AgentContextBundle:
             "timeline": timeline_coverage(timeline, section_totals),
             "expenses": {
                 "included": len(expenses["expenses"]),
-                "total": len(dashboard["expenses"]),
+                "total": dashboard["expense_count"],
                 "summary_scope": "trip",
             },
             "recent_chat": {"included": len(recent_chat), "has_older": has_older},
@@ -226,11 +197,8 @@ def build_agent_context_bundle(*, trip, actor) -> AgentContextBundle:
     return AgentContextBundle(
         context=context,
         target_versions={
-            "expense": _expense_target_versions(expense_rows=limited_expense_rows),
-            "timeline_activity": _timeline_activity_target_versions(
-                sections=sections,
-                timeline=timeline,
-            ),
+            "expense": _expense_target_versions(expense_rows=dashboard["expenses"]),
+            "timeline_activity": _timeline_activity_target_versions(sections=sections),
         },
     )
 
