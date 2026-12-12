@@ -79,6 +79,8 @@ test("a captain and member decide together without changing the itinerary", asyn
   await expect(polls(page)).toContainText(question);
   await expect(polls(page)).toContainText("Open · 0 votes");
   await expect(polls(member)).toContainText("Open · 0 votes");
+  const pendingVote = member.getByRole("link", { name: /awaiting your vote/ });
+  await expect(pendingVote).toBeVisible();
   await member.evaluate(() => document.body.setAttribute("data-drop-vote", ""));
   const reconnected = member.waitForEvent("websocket");
   await activate(button(page, /^Waterfall/));
@@ -94,6 +96,7 @@ test("a captain and member decide together without changing the itinerary", asyn
   await activate(button(member, /^Lake/));
   await expect(polls(member)).toContainText("2 votes · Tie");
   await expect(page.locator("article")).toContainText("2 votes · Tie");
+  await expect(pendingVote).toHaveCount(0);
   await expect(draft).toHaveValue("Keep this draft");
   await expect(draft).toBeFocused();
   await activate(button(page, "Cancel"));
