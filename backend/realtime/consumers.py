@@ -12,7 +12,8 @@ from chat.services import (
     ensure_user_can_access_trip_chat,
 )
 from realtime.services import is_ws_user_session_valid
-from trips.services import TripNotFoundError
+from realtime.trip_tabs import trip_group
+from trips.services import TripNotFoundError, get_trip_detail
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,7 @@ class RealtimeConsumer(BaseConsumer):
 
     async def connect(self):
         self._chat_groups = set()
+        self._trip_id = None
         await super().connect()
 
         if self.scope["user"].is_anonymous:
@@ -102,6 +104,7 @@ class RealtimeConsumer(BaseConsumer):
             self.notification_group = None
 
     async def disconnect(self, close_code):
+        await self._leave_trip()
         for group_name in getattr(self, "_chat_groups", set()).copy():
             try:
                 await self.channel_layer.group_discard(group_name, self.channel_name)
@@ -131,12 +134,69 @@ class RealtimeConsumer(BaseConsumer):
 
     async def handle_message(self, content):
         message_type = content.get("type")
+        if message_type in ("trip.subscribe", "trip.unsubscribe"):
+            await self._handle_trip_subscription(content)
+            return
         if message_type == "chat.subscribe":
             await self._handle_chat_subscribe(content)
             return
         if message_type == "chat.unsubscribe":
             await self._handle_chat_unsubscribe(content)
             return
+
+    async def _leave_trip(self):
+        trip_id, self._trip_id = self._trip_id, None
+        if trip_id:
+            try:
+                await self.channel_layer.group_discard(trip_group(trip_id), self.channel_name)
+            except Exception:
+                logger.exception("Failed to discard trip subscription")
+
+    async def _can_read_trip(self, trip_id):
+        try:
+            await database_sync_to_async(get_trip_detail)(trip_id, self.user)
+            return True
+        except TripNotFoundError:
+            await self._leave_trip()
+            await self.send_json({"type": "trip.denied", "trip_id": trip_id})
+        except Exception:
+            logger.exception("Could not verify trip subscription")
+            await self.close(code=settings.WS_CLOSE_CODES["SERVER_ERROR"])
+        return False
+
+    async def _handle_trip_subscription(self, content):
+        raw = content.get("trip_id")
+        if not isinstance(raw, str):
+            return
+        try:
+            trip_id = str(UUID(raw))
+        except ValueError:
+            return
+        if content["type"] == "trip.unsubscribe":
+            if trip_id == self._trip_id:
+                await self._leave_trip()
+            return
+
+        # Only the current trip layout subscribes, independently of Chat.
+        if self._trip_id != trip_id:
+            await self._leave_trip()
+        if not await self._can_read_trip(trip_id):
+            return
+        try:
+            await self.channel_layer.group_add(trip_group(trip_id), self.channel_name)
+        except Exception:
+            logger.exception("Could not join trip subscription")
+            await self.close(code=settings.WS_CLOSE_CODES["SERVER_ERROR"])
+            return
+        self._trip_id = trip_id
+        await self.send_json({"type": "trip.subscribed", "trip_id": trip_id})
+
+    async def trip_tab_push(self, event):
+        trip_id, domain = event.get("trip_id"), event.get("domain")
+        if not trip_id or trip_id != self._trip_id or domain not in ("timeline", "expenses"):
+            return
+        if await self._ensure_current_session() and await self._can_read_trip(trip_id):
+            await self.send_json({"type": "trip.invalidated", "trip_id": trip_id, "domain": domain})
 
     async def _handle_chat_subscribe(self, content):
         trip_id = content.get("trip_id")

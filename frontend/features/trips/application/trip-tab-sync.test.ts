@@ -1,0 +1,82 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
+import { TripTabRead } from "./trip-tab-read";
+import { subscribeTripTabs } from "./trip-tab-sync";
+
+function subscriber() {
+  return { result: vi.fn(), refreshing: vi.fn(), failed: vi.fn() };
+}
+
+describe("trip tab synchronization", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("joins on the shared socket, reconciles after each join and detaches the old trip", () => {
+    const send = vi.spyOn(wsManager, "send").mockReturnValue(true);
+    const status = vi.spyOn(wsManager, "onStatusChange");
+    const on = vi.spyOn(wsManager, "on");
+    const refresh = vi.fn();
+    const deny = vi.fn();
+    const stop = subscribeTripTabs("one", refresh, deny);
+    const emit = (type: string, trip_id: string, domain?: string) => {
+      const listener = on.mock.calls.find(([event]) => type === event)?.[1];
+      if (!listener) throw Error("Missing listener");
+      listener({ type, trip_id, domain });
+    };
+
+    expect(send).toHaveBeenCalledWith({ type: "trip.subscribe", trip_id: "one" });
+    emit("trip.invalidated", "one", "chat");
+    emit("trip.invalidated", "two", "timeline");
+    emit("trip.denied", "two");
+    expect(deny).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+    emit("trip.invalidated", "one", "expenses");
+    expect(refresh.mock.calls).toEqual([["expenses"]]);
+    status.mock.calls[0][0]("connected");
+    expect(send).toHaveBeenCalledTimes(2);
+    emit("trip.subscribed", "one");
+    expect(refresh.mock.calls).toEqual([["expenses"], ["timeline"], ["expenses"]]);
+    emit("trip.denied", "one");
+    expect(deny).toHaveBeenCalledOnce();
+    stop();
+    expect(send).toHaveBeenLastCalledWith({ type: "trip.unsubscribe", trip_id: "one" });
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(300_000);
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it("coalesces bursts for shared consumers and never accepts a superseded result", async () => {
+    const old = Promise.withResolvers<string>();
+    const fetch = vi.fn().mockReturnValueOnce(old.promise).mockResolvedValue("new");
+    const read = new TripTabRead<string>(fetch, () => "failed");
+    const overview = subscriber();
+    const timeline = subscriber();
+    const remove = read.subscribe(overview);
+    const leave = read.subscribe(timeline);
+    for (let i = 0; i < 40; i++) read.invalidate();
+    expect(fetch.mock.calls[0][0].aborted).toBe(true);
+    old.resolve("old");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const listener of [overview, timeline]) {
+      expect(listener.result).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ data: "new" }));
+    }
+    remove();
+    read.invalidate();
+    await read.reload(timeline.result);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(overview.result).toHaveBeenCalledOnce();
+    expect(timeline.refreshing).toHaveBeenLastCalledWith(false);
+    leave();
+    expect(read.initial().preview).toBe(true);
+    read.invalidate();
+    expect(read.initial().data).toBeNull();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+});

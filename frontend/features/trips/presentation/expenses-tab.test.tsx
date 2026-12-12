@@ -345,7 +345,7 @@ describe("ExpensesTab", () => {
     render(<ExpensesTab />);
 
     fireEvent.click(await screen.findByRole("button", { name: /Open Expense B/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete expense" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete expense" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
 
     await waitFor(() => {

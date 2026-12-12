@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from django.db import IntegrityError, transaction
 
+from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import TimelineActivity, TimelineCustomType
 
 from .access import _ensure_captain_can_mutate, _get_locked_trip
@@ -34,6 +35,7 @@ def create_custom_type(trip_id, *, actor, name, color_token="slate", icon_key="t
             )
         except IntegrityError:
             raise TimelineCustomTypeDuplicateError("A custom type with this name already exists for this trip.")
+        invalidate_trip_tab(trip.id, "timeline")
     return ct
 
 
@@ -64,6 +66,7 @@ def patch_custom_type(trip_id, type_id, *, actor, data: dict) -> TimelineCustomT
         if "is_active" in data:
             ct.is_active = data["is_active"]
         ct.save()
+        invalidate_trip_tab(trip.id, "timeline")
     return ct
 
 
@@ -78,3 +81,4 @@ def delete_custom_type(trip_id, type_id, *, actor) -> None:
         if TimelineActivity.objects.filter(custom_type=ct).exists():
             raise TimelineCustomTypeInUseError("Custom type is still used by timeline activities.")
         ct.delete()
+        invalidate_trip_tab(trip.id, "timeline")

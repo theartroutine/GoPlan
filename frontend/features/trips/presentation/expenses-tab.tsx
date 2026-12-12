@@ -81,6 +81,7 @@ export function ExpensesTab() {
     useState<ExpenseDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [proposalDraft, setProposalDraft] = useState(false);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [expenseForEdit, setExpenseForEdit] =
@@ -192,7 +193,9 @@ export function ExpensesTab() {
         }
 
         previews?.checkAccess(err);
-        setSelectedExpenseDetail(null);
+        // Keep an open contribution editor mounted on transient failures only.
+        const status = getExpenseErrorStatus(err);
+        if (status === 401 || status === 403 || status === 404) setSelectedExpenseDetail(null);
         setDetailError(getExpenseErrorMessage(err, "Could not load contribution details."));
       } finally {
         if (isActiveRequest(controller, requestId, activeDetailRequestRef, detailRequestIdRef)) {
@@ -232,7 +235,7 @@ export function ExpensesTab() {
 
   if (loading && !dashboard) return <ExpensesLoadingState />;
 
-  const hasDraft = createDialogOpen || editDialogOpen || detailDrawerOpen;
+  const hasDraft = proposalDraft || createDialogOpen || editDialogOpen || detailDrawerOpen;
   if (error && (!dashboard || !hasDraft)) {
     return (
       <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-5">
@@ -291,7 +294,19 @@ export function ExpensesTab() {
       : null;
   const canCreateExpense = canManageExpenses && expenseMutationLockReason === null;
   const canFinalizeSettlement = canCreateExpense && dashboard.expenses.length > 0;
-  const settlementActionCopy = getSettlementActionCopy(settlementAction);
+  const detailNeedsRetry = detailError && detailDrawerOpen && selectedExpenseDetail?.id === selectedExpenseId;
+  if (expensePendingDelete && !expenseActionPending && !loading && !detailLoading &&
+    (!canCreateExpense || selectedExpenseId !== expensePendingDelete.id ||
+      JSON.stringify(selectedExpenseDetail) !== JSON.stringify(expensePendingDelete))) {
+    setExpensePendingDelete(null);
+  }
+  const currentEdit = expenseForEdit && dashboardExpenses.find((row) => row.id === expenseForEdit.id);
+  const editChanged = expenseForEdit && (!currentEdit || currentEdit.title !== expenseForEdit.title ||
+    currentEdit.description !== expenseForEdit.description || currentEdit.total_amount !== expenseForEdit.total_amount ||
+    currentEdit.collector.id !== expenseForEdit.collector.id);
+  const canReopenSettlement = canManageExpenses && settlementFinalized && !tripTerminal && !transfersStarted;
+  const canConfirmSettlement = settlementAction === "finalize" ? canFinalizeSettlement : canReopenSettlement;
+  const settlementActionCopy = canConfirmSettlement ? getSettlementActionCopy(settlementAction) : null;
 
   async function handleExpenseCreated(expense: ExpenseResponse) {
     updateExpenseUrlState({ expenseId: expense.id, filter: "all", query: "" });
@@ -370,6 +385,9 @@ export function ExpensesTab() {
       filter: expenseUrlState.filter,
       query: expenseUrlState.query,
     });
+    if (expenseId === selectedExpenseId && !detailLoading && (detailError || !selectedExpenseDetail)) {
+      void loadSelectedExpenseDetail(expenseId);
+    }
     setDetailDrawerOpen(true);
   }
 
@@ -487,6 +505,10 @@ export function ExpensesTab() {
           currencyCode={dashboardCurrencyCode}
           captain={canManageExpenses}
           locked={expenseMutationLockReason !== null}
+          refreshing={loading}
+          expenseIds={dashboardExpenses.map(({ id }) => id).join(",")}
+          draftOpen={proposalDraft}
+          onDraftChange={setProposalDraft}
           reloadDashboard={loadDashboard}
         />
       )}
@@ -494,6 +516,7 @@ export function ExpensesTab() {
       <SettlementPanel
         tripId={tripId}
         settlement={dashboard.settlement}
+        refreshing={loading}
         currentUserId={user?.id ?? null}
         currencyCode={dashboardCurrencyCode}
         onChanged={loadDashboard}
@@ -511,6 +534,7 @@ export function ExpensesTab() {
           loading={loading}
           retry={loadDashboard}
           discard={() => {
+            setProposalDraft(false);
             setCreateDialogOpen(false);
             setEditDialogOpen(false);
             setDetailDrawerOpen(false);
@@ -521,6 +545,7 @@ export function ExpensesTab() {
         tripId={tripId}
         currencyCode={dashboardCurrencyCode}
         open={createDialogOpen}
+        readOnly={loading || !canCreateExpense}
         onOpenChange={setCreateDialogOpen}
         members={tripMembers}
         onCreated={handleExpenseCreated}
@@ -532,6 +557,8 @@ export function ExpensesTab() {
         mode="edit"
         expense={expenseForEdit}
         open={editDialogOpen}
+        readOnly={loading || !canCreateExpense || !!editChanged}
+        changed={!!editChanged}
         onOpenChange={(open) => {
           setEditDialogOpen(open);
           if (!open) setExpenseForEdit(null);
@@ -543,7 +570,7 @@ export function ExpensesTab() {
       <SettlementActionDialog
         action={settlementAction}
         actionCopy={settlementActionCopy}
-        pending={settlementActionPending}
+        pending={settlementActionPending || loading}
         onOpenChange={(open) => {
           if (!open && !settlementActionPending) setSettlementAction(null);
         }}
@@ -552,7 +579,7 @@ export function ExpensesTab() {
 
       <DeleteExpenseDialog
         expense={expensePendingDelete}
-        pending={expenseActionPending}
+        pending={expenseActionPending || loading || detailLoading || !!detailError}
         onOpenChange={(open) => {
           if (!open && !expenseActionPending) setExpensePendingDelete(null);
         }}
@@ -602,12 +629,28 @@ export function ExpensesTab() {
         </div>
       )}
 
+      {!error && detailNeedsRetry && selectedExpenseId && (
+        <TripTabRefreshError
+          error={detailError}
+          loading={detailLoading}
+          retry={() => loadSelectedExpenseDetail(selectedExpenseId)}
+          discard={() => {
+            setSelectedExpenseDetail(null);
+            setDetailDrawerOpen(false);
+          }}
+        />
+      )}
       <ExpenseDetailDrawer
         open={detailDrawerOpen && selectedExpense !== null}
-        onOpenChange={setDetailDrawerOpen}
+        onOpenChange={(open) => {
+          // Focusing the retry dialog counts as an outside interaction for the drawer.
+          if (!error && !detailNeedsRetry) setDetailDrawerOpen(open);
+        }}
         expense={selectedExpense}
-        detail={selectedExpenseDetail}
-        detailLoading={detailLoading}
+        detail={selectedExpenseDetail && !canManageExpenses
+          ? { ...selectedExpenseDetail, permissions: { can_manage_expenses: false } }
+          : selectedExpenseDetail}
+        detailLoading={loading || detailLoading || !!detailError}
         detailError={detailError}
         tripId={tripId}
         mutationLockReason={expenseMutationLockReason}

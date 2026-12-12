@@ -23,12 +23,19 @@ type Props = {
   currencyCode: string;
   captain: boolean;
   locked: boolean;
+  refreshing?: boolean;
+  expenseIds?: string;
+  onDraftChange?: (open: boolean) => void;
+  draftOpen?: boolean;
   reloadDashboard: () => Promise<void>;
 };
 
 const statusLabels = { PENDING: "Pending", APPROVED: "Approved", REJECTED: "Rejected" };
 
-export function ExpenseProposals({ tripId, userId, members, currencyCode, captain, locked, reloadDashboard }: Props) {
+export function ExpenseProposals({
+  tripId, userId, members, currencyCode, captain, locked, reloadDashboard,
+  refreshing, expenseIds, onDraftChange, draftOpen,
+}: Props) {
   const checkAccess = useTripListAccessCheck();
   const request = useRef<AbortController | null>(null);
   const [items, setItems] = useState<ExpenseProposal[]>([]);
@@ -47,7 +54,10 @@ export function ExpenseProposals({ tripId, userId, members, currencyCode, captai
     setFailed(false);
     try {
       const result = await listProposals(tripId, controller.signal);
-      if (!controller.signal.aborted) setItems(result);
+      if (controller.signal.aborted) return;
+      setItems(result);
+      setSelected((current) => current && current !== "new"
+        ? result.find((item) => item.id === current.id) ?? null : current);
     } catch (error) {
       if (controller.signal.aborted) return;
       checkAccess(error);
@@ -68,9 +78,13 @@ export function ExpenseProposals({ tripId, userId, members, currencyCode, captai
       disposed = true;
       request.current?.abort();
     };
-  }, [load]);
+  }, [load, expenseIds]);
 
   function saved(proposal: ExpenseProposal) {
+    request.current?.abort();
+    setLoading(false);
+    setFailed(false);
+    onDraftChange?.(false);
     setSelected(null);
     setItems((current) => [proposal, ...current.filter((row) => row.id !== proposal.id)]);
     setFeedback(proposal.status === "PENDING" ? "Sent for captain review."
@@ -112,7 +126,10 @@ export function ExpenseProposals({ tripId, userId, members, currencyCode, captai
           <RefreshCcw className={loading ? "animate-spin" : ""} />
         </Button>
         {!captain && !locked && (
-          <Button disabled={loading || failed} onClick={() => setSelected("new")}>Propose expense</Button>
+          <Button disabled={loading || failed} onClick={() => {
+            setSelected("new");
+            onDraftChange?.(true);
+          }}>Propose expense</Button>
         )}
       </div>
       {feedback && <p role="status">{feedback}</p>}
@@ -136,12 +153,15 @@ export function ExpenseProposals({ tripId, userId, members, currencyCode, captai
           )}
         </>
       )}
-      {selected === "new" && !locked && !captain && (
+      {selected === "new" && draftOpen !== false && !captain && (
         <ExpenseProposalForm tripId={tripId} userId={userId} currencyCode={currencyCode}
-          members={members} onClose={() => setSelected(null)} onSent={saved} />
+          members={members} readOnly={locked || refreshing} onClose={() => {
+            setSelected(null);
+            onDraftChange?.(false);
+          }} onSent={saved} />
       )}
       {selected && selected !== "new" && (
-        <ProposalDetails proposal={selected} tripId={tripId} canReview={captain && !locked}
+        <ProposalDetails proposal={selected} tripId={tripId} canReview={captain && !locked && !refreshing && !loading && !failed}
           onClose={() => setSelected(null)} onDecided={saved} />
       )}
     </section>

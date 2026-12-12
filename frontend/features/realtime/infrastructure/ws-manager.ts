@@ -183,10 +183,7 @@ export class WebSocketManager {
       const { ticket } = await bffWsTicket();
       this.openSocketWithTicket(ticket, requestId);
     } catch (error) {
-      if (!this.isCurrentConnectRequest(requestId) || this.pageUnloading) {
-        this.isConnecting = false;
-        return;
-      }
+      if (!this.isCurrentConnectRequest(requestId) || this.pageUnloading) return;
 
       this.isConnecting = false;
       this.ws = null;
@@ -206,10 +203,7 @@ export class WebSocketManager {
   }
 
   private openSocketWithTicket(ticket: string, requestId: number): void {
-    if (!this.isCurrentConnectRequest(requestId) || this.pageUnloading) {
-      this.isConnecting = false;
-      return;
-    }
+    if (!this.isCurrentConnectRequest(requestId) || this.pageUnloading) return;
 
     let socketAuthHandled = false;
     const ws = new WebSocket(`${resolveWebSocketBaseUrl()}/ws/realtime`, [
@@ -306,6 +300,7 @@ export class WebSocketManager {
       const { ticket } = await bffRefreshWsTicket();
       this.openSocketWithTicket(ticket, requestId);
     } catch (error) {
+      if (!this.isCurrentConnectRequest(requestId) || this.pageUnloading) return;
       this.isConnecting = false;
       this.ws = null;
 

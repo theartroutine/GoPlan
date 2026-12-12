@@ -6,6 +6,7 @@ from django.utils import timezone
 from expenses.models import SettlementStatus
 from notifications.models import NotificationType
 from notifications.services import create_notification
+from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import (
     InvitationStatus,
     MemberStatus,
@@ -122,6 +123,7 @@ def update_trip(trip, *, name=_UNSET, destination=_UNSET,
         trip.save()
         if timezone_changed:
             regenerate_unsent_trip_reminders(trip)
+            invalidate_trip_tab(trip.id, "timeline")
     return trip
 
 

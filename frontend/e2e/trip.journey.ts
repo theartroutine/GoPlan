@@ -53,7 +53,10 @@ async function joinTrip(page: Page, guest: Page) {
   await expect(button(guest, "Invite")).toHaveCount(0);
 }
 
-async function schedule(page: Page) {
+async function schedule(page: Page, guest: Page) {
+  await activate(link(guest, "Timeline"));
+  await activate(link(guest, "Open day"));
+  await expect(button(guest, "Add activity")).toHaveCount(0);
   await activate(link(page, "Timeline"));
   await activate(link(page, "Open day"));
   await activate(button(page, "Add activity"));
@@ -63,6 +66,7 @@ async function schedule(page: Page) {
   await activate(button(page, "30m"));
   await page.getByRole("dialog").getByRole("button", { name: "Add activity" }).click();
   await expect(text(page, "Market visit")).toBeVisible();
+  await expect(text(guest, "Market visit")).toBeVisible();
   await page.reload();
   await activate(button(page, "Edit Market visit"));
   await text(page, "More Details").click();
@@ -97,12 +101,13 @@ async function chat(page: Page, guest: Page) {
   await send(page, "Gate two");
   await expect(text(guest, "Gate two")).toBeVisible();
 
+  await activate(link(guest, "Timeline"));
+  await activate(link(guest, "Open day"));
+  await expect(text(guest, "Market visit")).toBeVisible();
   await send(page, "@GoPlanAI suggest a walk");
   await expect(text(page, "Riverside walk")).toBeVisible();
   await activate(button(page, "Confirm"));
   await expect(page.getByRole("img", { name: "Confirmed" })).toBeVisible();
-  await activate(link(guest, "Timeline"));
-  await activate(link(guest, "Open day"));
   await expect(text(guest, "Riverside walk")).toBeVisible();
 }
 
@@ -117,15 +122,32 @@ async function settle(page: Page, guest: Page) {
   await activate(button(page, "Yes, start"));
   await expect(button(page, "Complete trip")).toBeVisible();
   await activate(link(page, "Expenses"));
+  await activate(link(guest, "Expenses"));
+  await expect(text(guest, "No expenses yet")).toBeVisible();
+  // Hold the next ticket until the write has committed without a listener.
+  const resume = Promise.withResolvers<void>();
+  const paused = Promise.withResolvers<void>();
+  await guest.route("**/api/realtime/ws-ticket", async (route) => {
+    paused.resolve();
+    await resume.promise;
+    await route.continue();
+  }, { times: 1 });
+  await guest.evaluate(() => window.dispatchEvent(new Event("drop-connection")));
+  await paused.promise;
   await activate(button(page, "Add expense").first());
   await page.getByLabel("Expense name").fill("Lunch");
   await page.getByLabel("Total amount").fill("120000");
   await activate(button(page, "Create expense"));
   await activate(button(page, "Open Lunch"));
+  await expect(button(guest, "Open Lunch")).toHaveCount(0);
+  resume.resolve();
+  await activate(button(guest, "Open Lunch"));
   await activate(button(page, "Edit contribution for Alex Lake"));
   await page.getByLabel("Amount Alex Lake contributed").fill("120000");
   await activate(button(page, "Save contribution for Alex Lake"));
   await expect(text(page, "Overpaid")).toBeVisible();
+  await expect(text(guest, "Overpaid")).toBeVisible();
+  await activate(button(guest, "Close expense details"));
   await activate(button(page, "Close expense details"));
   await activate(link(page, "Overview"));
   await complete(page);
@@ -137,14 +159,13 @@ async function settle(page: Page, guest: Page) {
   await expect(transfers).toContainText(/60[.,]000/);
   await expect(text(page, "Not sent")).toBeVisible();
 
-  await activate(link(guest, "Expenses"));
   await activate(button(guest, "I sent it"));
   await activate(button(guest, "Confirm"));
   await expect(text(guest, "Sent")).toBeVisible();
-  await page.reload();
   await activate(button(page, "I received it"));
   await activate(button(page, "Confirm"));
   await expect(text(page, "Received")).toBeVisible();
+  await expect(text(guest, "Received")).toBeVisible();
   await activate(link(page, "Overview"));
   await complete(page);
   await expect(text(page, "Completed")).toBeVisible();
@@ -157,6 +178,12 @@ async function settle(page: Page, guest: Page) {
 
 test("two friends plan, chat, settle and complete a trip", async ({ page, browser }) => {
   const guest = await browser.newPage();
+  const throttled: number[] = [];
+  for (const viewer of [page, guest]) {
+    viewer.on("response", (response) => {
+      if (response.status() === 429) throttled.push(response.status());
+    });
+  }
   // Close the real transport once. Reconnection, tickets and messages stay on the real stack.
   await guest.addInitScript(() => {
     window.WebSocket = class extends WebSocket {
@@ -171,9 +198,10 @@ test("two friends plan, chat, settle and complete a trip", async ({ page, browse
   await test.step("Check member actions", () =>
     checkMemberActions(page, guest, !!test.info().project.use.hasTouch),
   );
-  await test.step("Save and reopen a timed reminder", () => schedule(page));
+  await test.step("Save and reopen a timed reminder", () => schedule(page, guest));
   await test.step("Reconnect chat and confirm a local AI suggestion", () => chat(page, guest));
   await test.step("Block early completion, finalize and confirm payment", () => settle(page, guest));
+  expect(throttled).toEqual([]);
 });
 
 test("publish and revoke a video made from five uploaded photos", async ({ page, browser }) => {

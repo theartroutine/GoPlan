@@ -29,8 +29,10 @@ export function TimelineDialogs({ data, dialogs }: {
     sectionModal, closeSectionModal, submitSection,
     customTypesOpen, setCustomTypesOpen, onCustomTypesChanged,
     deleteDialog, setDeleteDialog, deleting, handleConfirmDelete,
-    submitting, actionError,
+    submitting, actionError, refreshing,
   } = dialogs;
+
+  if (!data.permissions.can_edit_timeline) return null;
 
   const deleteTitle =
     deleteDialog.kind === "activity"
@@ -75,6 +77,7 @@ export function TimelineDialogs({ data, dialogs }: {
         open={customTypesOpen}
         tripId={tripId}
         customTypes={data.custom_types}
+        readOnly={refreshing || !data.permissions.can_manage_custom_types}
         onOpenChange={setCustomTypesOpen}
         onChanged={onCustomTypesChanged}
       />
@@ -95,7 +98,7 @@ export function TimelineDialogs({ data, dialogs }: {
             <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={deleting}
+              disabled={deleting || refreshing}
               onClick={(event) => {
                 event.preventDefault();
                 void handleConfirmDelete();

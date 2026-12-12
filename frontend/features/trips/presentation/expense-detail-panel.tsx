@@ -61,7 +61,7 @@ export function ExpenseDetailPanel({
   const statusTone = getExpenseStatusTone(displayExpense.status);
   const isLocked = displayExpense.locked || mutationLockReason !== null;
   const canManageExpense = matchedDetail?.permissions.can_manage_expenses ?? false;
-  const canMutateExpense = canManageExpense && !isLocked;
+  const canMutateExpense = canManageExpense && !isLocked && !detailLoading;
   const missingAmt = Number.parseFloat(displayExpense.missing_amount);
   const surplusAmt = Number.parseFloat(displayExpense.surplus_amount);
   const contributionGuidance = matchedDetail
@@ -255,7 +255,7 @@ export function ExpenseDetailPanel({
                 detail={matchedDetail}
                 tripId={tripId}
                 canManageExpenses={matchedDetail.permissions.can_manage_expenses}
-                mutationLocked={mutationLockReason !== null}
+                mutationLocked={detailLoading || mutationLockReason !== null}
                 onChanged={onContributionChanged}
               />
             ) : detailError ? (

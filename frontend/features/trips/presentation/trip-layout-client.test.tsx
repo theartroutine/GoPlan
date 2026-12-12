@@ -10,12 +10,12 @@ import { buildExpenseDashboardResponse } from "./expenses-test-helpers";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
-  on: vi.fn(),
+  on: vi.fn().mockReturnValue(() => {}),
   viewer: "alice",
   path: "",
 }));
 vi.mock("@/shared/http/bff-client", () => ({ bff: { get: mocks.get } }));
-vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({ wsManager: { on: mocks.on } }));
+vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({ wsManager: { on: mocks.on, send: vi.fn(), onStatusChange: () => () => {} } }));
 vi.mock("@/features/auth/application/auth-context", () => ({
   useAuth: () => ({ user: { id: mocks.viewer } }),
 }));

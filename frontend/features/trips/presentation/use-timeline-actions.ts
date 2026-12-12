@@ -48,7 +48,7 @@ function extractError(err: unknown, fallback: string): string {
 
 export function useTimelineActions(
   tripId: string,
-  { data, preview, reload: refetch }: ReturnType<typeof useTimelineData>,
+  { data, preview, loading, error, reload: refetch }: ReturnType<typeof useTimelineData>,
 ) {
   const checkWriteAccess = useTripWriteAccessCheck();
   const [submitting, setSubmitting] = useState(false);
@@ -59,6 +59,14 @@ export function useTimelineActions(
   const [sectionModal, setSectionModal] = useState<SectionModalState>({ kind: "closed" });
   const [customTypesOpen, setCustomTypesOpen] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState<DeleteDialogState>({ kind: "closed" });
+
+  if (data && !loading && !deleting && deleteDialog.kind !== "closed") {
+    const target = deleteDialog.kind === "activity" ? deleteDialog.activity : deleteDialog.section;
+    const current = deleteDialog.kind === "activity"
+      ? data.sections.flatMap((section) => section.activities).find((item) => item.id === target.id)
+      : data.sections.find((item) => item.id === target.id);
+    if (JSON.stringify(current) !== JSON.stringify(target)) setDeleteDialog({ kind: "closed" });
+  }
 
   const hasDraft = activityModal.kind !== "closed" || sectionModal.kind !== "closed" || customTypesOpen;
 
@@ -94,7 +102,14 @@ export function useTimelineActions(
 
   async function submitSection(payload: { label: string; section_date?: string }) {
     if (sectionModal.kind === "closed") return;
+    if (!canEdit) return setActionError("Wait for the timeline to refresh before saving.");
     const section = sectionModal.kind === "edit" ? sectionModal.section : null;
+    if (section) {
+      const current = data.sections.find((item) => item.id === section.id);
+      if (!current || current.section_date !== section.section_date || current.label !== section.label) {
+        return setActionError("This day changed. Copy your draft and reopen the day to review it.");
+      }
+    }
     const date = payload.section_date;
     if (!section && !date) return;
     if (date && sectionDateExists(date, section?.id)) {
@@ -123,6 +138,14 @@ export function useTimelineActions(
 
   async function submitActivity(payload: CreateActivityPayload | PatchActivityPayload) {
     if (activityModal.kind === "closed") return;
+    if (!canEdit) return setActionError("Wait for the timeline to refresh before saving.");
+    if (activityModal.kind === "edit") {
+      const current = data.sections.flatMap((section) => section.activities)
+        .find((item) => item.id === activityModal.activity.id);
+      if (JSON.stringify(current) !== JSON.stringify(activityModal.activity)) {
+        return setActionError("This activity changed. Copy your draft and reopen the activity to review it.");
+      }
+    }
     setSubmitting(true);
     setActionError(null);
     try {
@@ -146,7 +169,7 @@ export function useTimelineActions(
   }
 
   async function handleConfirmDelete() {
-    if (deleteDialog.kind === "closed") return;
+    if (!canEdit || deleteDialog.kind === "closed") return;
 
     setDeleting(true);
     setActionError(null);
@@ -188,7 +211,7 @@ export function useTimelineActions(
     }
   }
 
-  const canEdit = !preview && data?.permissions.can_edit_timeline;
+  const canEdit = !preview && !loading && !error && data?.permissions.can_edit_timeline;
   return {
     editor: canEdit ? {
       openActivityModal: changeActivityModal,
@@ -197,7 +220,7 @@ export function useTimelineActions(
       setCustomTypesOpen,
     } : null,
     // Assignees may change status without permission to edit the timeline.
-    updateStatus: preview ? undefined : handleUpdateActivityStatus,
+    updateStatus: preview || loading || error ? undefined : handleUpdateActivityStatus,
     hasDraft,
     discardDraft,
     actionError,
@@ -206,7 +229,7 @@ export function useTimelineActions(
       sectionModal, closeSectionModal, submitSection,
       customTypesOpen, setCustomTypesOpen, onCustomTypesChanged: refetch,
       deleteDialog, setDeleteDialog, deleting, handleConfirmDelete,
-      submitting, actionError,
+      submitting, actionError, refreshing: loading || !!error,
     },
   };
 }

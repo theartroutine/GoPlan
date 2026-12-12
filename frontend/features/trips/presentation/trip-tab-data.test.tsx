@@ -17,12 +17,15 @@ const api = vi.hoisted(() => ({
   bffGetTrip: vi.fn(),
   bffGetTimeline: vi.fn(),
   bffUpdateTimelineActivityStatus: vi.fn(),
+  bffPatchTimelineActivity: vi.fn(),
   createExpense: vi.fn(),
   getExpensesDashboard: vi.fn(),
   listProposals: vi.fn(),
   getExpenseDetail: vi.fn(),
   replace: vi.fn(),
   on: vi.fn(),
+  send: vi.fn(),
+  onStatusChange: () => () => {},
   user: { id: "user-payer" } as { id: string } | null,
   search: "",
   path: "",
@@ -69,9 +72,24 @@ const expenses = buildExpenseDashboardResponse({
   settlement: buildTripSettlement(),
 });
 
+function invalidate(domain: "timeline" | "expenses") {
+  const hint = api.on.mock.calls.find(([event]) => event === "trip.invalidated")?.[1];
+  act(() => hint({ trip_id: "trip", domain }));
+}
+
+async function editContribution() {
+  api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({
+    permissions: { can_manage_expenses: true },
+  }));
+  render(visit("expenses"));
+  fireEvent.click(await screen.findByRole("button", { name: "Open Dinner in Da Nang" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit contribution for Linh Tran" }));
+}
+
 describe("trip tab revisits", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    api.on.mockReturnValue(() => {});
     api.user = { id: "user-payer" };
     api.bffGetTrip.mockResolvedValue({ trip: { status: "PLANNING" }, members: [], my_membership: { role: "CAPTAIN" } });
     api.bffGetTimeline.mockResolvedValue(timeline);
@@ -300,6 +318,113 @@ describe("trip tab revisits", () => {
     expect(screen.getByLabelText("Expense name")).toHaveValue("Taxi");
     expect(api.replace).not.toHaveBeenCalled();
     expect(api.getExpenseDetail).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps a typed activity draft but blocks overwriting a concurrent edit", async () => {
+    render(visit("timeline", "day=sec_1"));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Sample activity" }));
+    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "My draft" } });
+    api.bffGetTimeline.mockResolvedValueOnce({
+      ...timeline,
+      sections: [buildTimelineSection({ activities: [buildTimelineActivity({ title: "Their edit" })] })],
+    });
+    invalidate("timeline");
+    await screen.findByText("Their edit");
+    expect(screen.getByLabelText("Title *")).toHaveValue("My draft");
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("This activity changed");
+    expect(api.bffPatchTimelineActivity).not.toHaveBeenCalled();
+  });
+
+  it("cancels deletion when the activity changes under the confirmation", async () => {
+    render(visit("timeline", "day=sec_1"));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Sample activity" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Sample activity");
+    api.bffGetTimeline.mockResolvedValueOnce({
+      ...timeline,
+      sections: [buildTimelineSection({ activities: [buildTimelineActivity({ title: "New plan" })] })],
+    });
+    invalidate("timeline");
+    await screen.findByText("New plan");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("cancels deletion when the expense changes under the confirmation", async () => {
+    const permissions = { can_manage_expenses: true };
+    api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({ permissions }));
+    render(visit("expenses"));
+    fireEvent.click(await screen.findByRole("button", { name: "Open Dinner in Da Nang" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete expense" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Dinner in Da Nang");
+    api.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      permissions, expenses: [buildExpenseListItem({ title: "Lunch" })],
+    }));
+    api.getExpenseDetail.mockResolvedValueOnce(buildExpenseDetailResponse({ title: "Lunch" }));
+    invalidate("expenses");
+    await screen.findByRole("button", { name: "Open Lunch" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("blocks only a changed contribution while keeping the new draft visible", async () => {
+    await editContribution();
+    const input = screen.getByLabelText("Amount Linh Tran contributed");
+    fireEvent.change(input, { target: { value: "45" } });
+    for (const index of [0, 1]) {
+      const detail = buildExpenseDetailResponse();
+      detail.participants[index].contributed_amount = "123";
+      api.getExpenseDetail.mockResolvedValueOnce(detail);
+      invalidate("expenses");
+      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(index + 2));
+      const save = screen.getByRole("button", { name: "Save contribution for Linh Tran" });
+      if (index === 0) expect(save).toBeEnabled();
+      else expect(save).toBeDisabled();
+    }
+    expect(screen.getByText(/This contribution changed/)).toBeVisible();
+    expect(input).toHaveValue("45");
+  });
+
+  it.each(["retry", "discard"])("handles a failed live detail read and %s", async (choice) => {
+    await editContribution();
+    const label = "Amount Linh Tran contributed";
+    fireEvent.change(screen.getByLabelText(label), { target: { value: "45" } });
+    api.getExpenseDetail.mockRejectedValueOnce({ response: { status: 503 } });
+    invalidate("expenses");
+    if (choice === "discard") {
+      fireEvent.click(await screen.findByText("Discard changes"));
+      fireEvent.click(await screen.findByRole("button", { name: "Open Dinner in Da Nang" }));
+      await screen.findByRole("button", { name: "Edit contribution for Linh Tran" });
+      expect(screen.queryByLabelText(label)).toBeNull();
+      return;
+    }
+    fireEvent.click(await screen.findByText("Try again"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save contribution for Linh Tran" })).toBeEnabled());
+    expect(screen.getByLabelText(label)).toHaveValue("45");
+  });
+
+  it("preserves an open draft through a burst, rechecks rights, then clears private UI on denial", async () => {
+    api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({
+      permissions: { can_manage_expenses: true },
+    }));
+    render(visit("expenses"));
+    fireEvent.click(await screen.findByText("Add expense"));
+    fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Museum" } });
+    const emit = (type: string) => api.on.mock.calls.find(([event]) => event === type)?.[1]({
+      type, trip_id: "trip", domain: "expenses",
+    });
+    api.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      permissions: { can_manage_expenses: false },
+    }));
+    act(() => {
+      emit("trip.invalidated");
+      emit("trip.invalidated");
+    });
+    await waitFor(() => expect(api.getExpensesDashboard).toHaveBeenCalledTimes(2));
+    expect(screen.getByLabelText("Expense name")).toHaveValue("Museum");
+    expect(screen.queryByText("Add expense", { selector: "button" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Create expense" })).toBeDisabled();
+    act(() => emit("trip.denied"));
+    expect(screen.queryByDisplayValue("Museum")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Trip access lost");
   });
 
   it("expires inactive snapshots after one minute", async () => {

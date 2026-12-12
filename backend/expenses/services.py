@@ -19,6 +19,7 @@ from expenses.models import (
     SettlementTransfer,
     TripSettlement,
 )
+from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
 from trips.services import (
     NotTripMemberError,
@@ -546,6 +547,7 @@ def set_contribution(
         },
     )
 
+    invalidate_trip_tab(trip.id, "expenses")
     return contribution
 
 
@@ -774,6 +776,7 @@ def create_expense(
         },
     )
 
+    invalidate_trip_tab(trip.id, "expenses")
     return expense
 
 
@@ -862,6 +865,7 @@ def update_expense(
             event_type=ExpenseLedgerEventType.EXPENSE_UPDATED,
             payload=ledger_payload,
         )
+        invalidate_trip_tab(trip.id, "expenses")
 
     return expense
 
@@ -900,6 +904,7 @@ def delete_expense(*, trip_id, expense_id, actor) -> None:
             "contributions": contributions_snapshot,
         },
     )
+    invalidate_trip_tab(trip.id, "expenses")
     expense.delete()
 
 
@@ -965,6 +970,7 @@ def finalize_settlement(*, trip_id, actor) -> TripSettlement:
         },
     )
 
+    invalidate_trip_tab(trip.id, "expenses")
     return (
         TripSettlement.objects.prefetch_related("transfers__payer", "transfers__recipient")
         .get(pk=settlement.pk)
@@ -1007,6 +1013,7 @@ def reopen_settlement(*, trip_id, actor) -> TripSettlement:
         },
     )
 
+    invalidate_trip_tab(trip.id, "expenses")
     return (
         TripSettlement.objects.prefetch_related("transfers__payer", "transfers__recipient")
         .get(pk=settlement.pk)
@@ -1039,6 +1046,7 @@ def mark_transfer_sent(*, trip_id, transfer_id, actor) -> SettlementTransfer:
         transfer_id=transfer.id,
     )
 
+    invalidate_trip_tab(trip.id, "expenses")
     return transfer
 
 
@@ -1071,4 +1079,5 @@ def confirm_transfer_received(*, trip_id, transfer_id, actor) -> SettlementTrans
         transfer_id=transfer.id,
     )
 
+    invalidate_trip_tab(trip.id, "expenses")
     return transfer

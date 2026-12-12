@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 from datetime import timedelta
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from django.db import close_old_connections, connections, transaction
@@ -532,8 +532,15 @@ class AIActionDraftChangeSequenceTests(TestCase):
         self.response_message.refresh_from_db()
         self.assertEqual(self.trip.chat_change_sequence, 12)
         self.assertEqual(self.response_message.change_sequence, 12)
-        self.assertEqual(len(callbacks), 1)
-        callbacks[0]()
+        self.assertEqual(len(callbacks), 2)
+        with patch("realtime.trip_tabs.get_channel_layer") as layer:
+            send = layer.return_value.group_send = AsyncMock()
+            for callback in callbacks:
+                callback()
+            send.assert_awaited_once_with(
+                f"trip_tabs_{self.trip.pk}",
+                {"type": "trip_tab_push", "trip_id": str(self.trip.pk), "domain": "expenses"},
+            )
         push_chat_message.assert_called_once()
 
     @patch("ai.chat_changes.push_chat_message")

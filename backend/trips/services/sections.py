@@ -4,6 +4,7 @@ from datetime import date, timedelta
 
 from django.db import IntegrityError, transaction
 
+from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import TimelineSection, Trip
 
 from .access import _ensure_captain_can_mutate, _get_locked_trip
@@ -91,6 +92,7 @@ def create_timeline_day(trip_id, *, actor, section_date, label) -> tuple[Trip, T
             raise TimelineSectionDateConflictError(
                 "This date already has a timeline day."
             ) from exc
+        invalidate_trip_tab(trip.id, "timeline")
     return trip, section
 
 _UNSET_TIMELINE = object()
@@ -144,6 +146,7 @@ def patch_section(
             ) from exc
         if date_changed:
             regenerate_unsent_section_reminders(section)
+        invalidate_trip_tab(trip.id, "timeline")
     return trip, section
 
 
@@ -159,3 +162,4 @@ def delete_section(trip_id, section_id, *, actor) -> None:
         if section.activities.count() > 0:
             raise TimelineSectionNotEmptyError("Cannot delete a section that still contains activities.")
         section.delete()
+        invalidate_trip_tab(trip.id, "timeline")

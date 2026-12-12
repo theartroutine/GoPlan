@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from django.db import transaction
 
+from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import (
     TimelineActivity,
     TimelineActivityAssigneeScope,
@@ -78,6 +79,7 @@ def create_timeline_activity(trip_id, section_id, *, actor, data: dict) -> Timel
             activity,
             data.get("reminder_offsets_minutes", []),
         )
+        invalidate_trip_tab(trip.id, "timeline")
     return activity
 
 
@@ -172,6 +174,7 @@ def patch_timeline_activity(trip_id, activity_id, *, actor, data: dict) -> Timel
                 activity,
                 plan.final_reminder_offsets,
             )
+        invalidate_trip_tab(trip.id, "timeline")
     return activity
 
 
@@ -184,3 +187,4 @@ def delete_timeline_activity(trip_id, activity_id, *, actor) -> None:
         except TimelineActivity.DoesNotExist:
             raise TimelineActivityNotFoundError("Activity not found.")
         activity.delete()
+        invalidate_trip_tab(trip.id, "timeline")

@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
+import { subscribeTripTabs } from "@/features/trips/application/trip-tab-sync";
 import { TripTabRead } from "@/features/trips/application/trip-tab-read";
 import type { ExpenseDashboardResponse } from "@/features/trips/domain/expenses-types";
 import type { TimelineResponse } from "@/features/trips/domain/types";
@@ -13,7 +14,7 @@ import {
 } from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
 import { useTripContext } from "./trip-context";
-import { useTripListAccessCheck } from "./trip-previews";
+import { useTripAccessLost, useTripListAccessCheck } from "./trip-previews";
 
 type Reads = {
   timeline: TripTabRead<TimelineResponse>;
@@ -24,6 +25,7 @@ const Context = createContext<Reads | null>(null);
 // Mount inside the viewer/trip key and both membership and media access gates.
 export function TripTabDataProvider({ children }: { children: ReactNode }) {
   const { tripId, initialTab } = useTripContext();
+  const loseAccess = useTripAccessLost();
   const checkAccess = useTripListAccessCheck();
   const [reads] = useState(() => {
     return {
@@ -43,6 +45,14 @@ export function TripTabDataProvider({ children }: { children: ReactNode }) {
       ),
     };
   });
+
+  useEffect(() => {
+    if (!loseAccess) return;
+    return subscribeTripTabs(tripId, (tab) => {
+      initialTab?.[tab].clear();
+      reads[tab].invalidate();
+    }, loseAccess);
+  }, [initialTab, loseAccess, reads, tripId]);
 
   useEffect(() => () => {
     reads.timeline.clear();

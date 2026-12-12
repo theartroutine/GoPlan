@@ -18,7 +18,8 @@ type Subscriber<T> = {
 export class TripTabRead<T> {
   private cached: { data: T; expires: number } | null = null;
   private controller: AbortController | null = null;
-  private listener: Subscriber<T> | null = null;
+  private readonly listeners = new Set<Subscriber<T>>();
+  private pending?: ReturnType<typeof setTimeout>;
   private timer?: ReturnType<typeof setTimeout>;
 
   constructor(
@@ -32,11 +33,11 @@ export class TripTabRead<T> {
   }
 
   subscribe(listener: Subscriber<T>) {
-    this.listener = listener;
-    if (!this.controller) void this.load();
+    this.listeners.add(listener);
+    if (!this.controller && !this.pending) void this.load();
     return () => {
-      if (this.listener !== listener) return;
-      this.listener = null;
+      this.listeners.delete(listener);
+      if (this.listeners.size) return;
       // Preserve cold-entry cancellation when the route changes before first paint.
       if (!this.cached) this.clear();
     };
@@ -46,14 +47,27 @@ export class TripTabRead<T> {
     this.controller?.abort();
     this.controller = null;
     clearTimeout(this.timer);
+    clearTimeout(this.pending);
+    this.pending = undefined;
     this.cached = null;
+  }
+
+  // Forget stale previews and retire pre-commit responses immediately. Coalesce
+  // related writes (e.g. an expense and its payment) into one bounded window.
+  invalidate() {
+    if (this.pending) return;
+    this.clear();
+    if (!this.listeners.size) return;
+    for (const listener of this.listeners) listener.refreshing(false);
+    this.pending = setTimeout(() => void this.reload(), 200);
   }
 
   // A write can finish after its tab unmounts. Refresh the current visit, if any.
   async reload(source?: Subscriber<T>["result"]) {
+    // An immediate read after a local save subsumes a queued socket echo.
     this.clear();
-    if (!this.listener) return;
-    this.listener.refreshing(source !== this.listener.result);
+    if (!this.listeners.size) return;
+    for (const listener of this.listeners) listener.refreshing(source !== listener.result);
     await this.load();
   }
 
@@ -66,12 +80,12 @@ export class TripTabRead<T> {
       clearTimeout(this.timer);
       this.cached = { data, expires: Date.now() + PREVIEW_TTL_MS };
       this.timer = setTimeout(() => { this.cached = null; }, PREVIEW_TTL_MS);
-      this.listener?.result({ data, loading: false, preview: false, error: null });
+      for (const listener of this.listeners) listener.result({ data, loading: false, preview: false, error: null });
     } catch (error) {
       if (controller.signal.aborted) return;
       this.clear();
       const message = this.describeError(error);
-      this.listener?.failed(message);
+      for (const listener of this.listeners) listener.failed(message);
     } finally {
       if (this.controller === controller) this.controller = null;
     }

@@ -106,7 +106,6 @@ test("member outlay is private until the captain records one verified payment", 
   await expect(proposals(page)).toContainText("Approved. Payment recorded.");
   expect((await page.request.post(decisionPath, { ...approval, headers: captainHeaders })).status()).toBe(409);
   await expect(button(page, "Open Airport taxi")).toHaveCount(1);
-  await payer.reload();
   await activate(button(payer, "Open Airport taxi"));
   const detail = payer.getByRole("dialog", { name: "Details for Airport taxi" });
   await expect(detail).toContainText(/Ari Park.*33[.,]333.*100[.,]000.*66[.,]667/);
