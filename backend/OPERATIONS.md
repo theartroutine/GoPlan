@@ -1,0 +1,44 @@
+# Web service checks
+
+Keep probes on the internal Django listener. Use an allowed host and HTTPS
+where required. Keep browser traffic on the existing Next.js BFF.
+
+- `GET /health/live/` returns 200 if Django can serve a request. It needs no
+  database, Redis or worker. Check listener and startup logs if it fails.
+- `GET /health/ready/` returns 200 after PostgreSQL `SELECT 1` and Redis
+  cache and channel pings. These share a two-second budget. A 503 means
+  stop routing traffic and check the `readiness_failed` log for the first
+  failing dependency. Check connectivity and configuration, then retry.
+  Both probes accept HEAD and disable caching. Dev Compose checks readiness
+  every 15 seconds after allowing for migration and startup.
+
+From the repo root with the dev stack running:
+
+```sh
+podman compose exec backend python manage.py service_health
+podman compose logs --since 5m backend-scheduler backend-worker backend-memory-render-worker
+```
+
+The command returns a JSON snapshot with a four-second collection deadline.
+Read the fields even if the command exits successfully.
+
+- `broker: unavailable` means Redis queue depths could not be read.
+  A null measurement is unknown. Check connectivity and retry.
+- For `celery` and `memory_render`, zero pending with a responding consumer
+  means no backlog. A worker could still be running a task. Pending counts
+  exclude reserved and running tasks. Zero responding consumers means
+  respondents reported no subscription to that queue. Null means no usable
+  replies within the inspection window. Check worker logs, queue selection
+  and broker connectivity if backlog grows or replies stay missing.
+- Compare `media` snapshots. Rising oldest queued age (seconds since last
+  update) calls for checking the render worker. Overdue renders use the
+  scheduler's photo-dependent recovery deadline. Failed counts include
+  historical failures. Check worker logs for new failures and scheduler
+  logs for repeated errors or missing cycles. The dev scheduler runs reminder,
+  AI and render recovery commands then sleeps 60 seconds. Its status cannot
+  be inferred from HTTP probes or worker replies.
+
+Filter backend JSON logs on `message=http_request`. Group by route and method,
+track 4xx and 5xx separately, and compare `duration_ms` percentiles over time.
+This measures Django response creation and excludes streamed body transfer.
+Keep service logs private.

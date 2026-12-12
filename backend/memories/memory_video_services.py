@@ -13,6 +13,7 @@ from django.conf import settings
 from django.core.files import File
 from django.core.files.storage import default_storage
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Min, Q
 from django.utils import timezone
 
 from memories.memory_video_rendering import (
@@ -613,8 +614,7 @@ def _mark_memory_render_failed(
     )
 
 
-def recover_stale_memory_renders(*, limit: int = 25) -> dict[str, int]:
-    now = timezone.now()
+def _overdue_render_ids(now: datetime):
     candidates = (
         TripMemoryVideo.objects.filter(
             status=TripMemoryVideoStatus.RENDERING,
@@ -624,12 +624,34 @@ def recover_stale_memory_renders(*, limit: int = 25) -> dict[str, int]:
         .values_list("id", "render_started_at", "source_photo_count")
     )
     # Older, still-active large renders must not consume the recovery batch.
-    overdue_ids = (
+    return (
         memory_id
         for memory_id, started_at, count in candidates.iterator()
         if now > _render_stale_at(started_at, count)
     )
-    candidate_ids = list(islice(overdue_ids, limit))
+
+
+def memory_render_summary() -> dict[str, int | None]:
+    now = timezone.now()
+    status = TripMemoryVideoStatus
+    queued = Q(status=status.QUEUED)
+    counts = TripMemoryVideo.objects.exclude(status=status.READY).aggregate(
+        queued=Count("pk", filter=queued),
+        rendering=Count("pk", filter=Q(status=status.RENDERING)),
+        failed=Count("pk", filter=Q(status=status.FAILED)),
+        oldest=Min("updated_at", filter=queued),
+    )
+    oldest = counts.pop("oldest")
+    return {
+        **counts,
+        "oldest_queued_seconds": max(0, int((now - oldest).total_seconds())) if oldest else None,
+        "overdue": sum(1 for _ in _overdue_render_ids(now)),
+    }
+
+
+def recover_stale_memory_renders(*, limit: int = 25) -> dict[str, int]:
+    now = timezone.now()
+    candidate_ids = list(islice(_overdue_render_ids(now), limit))
 
     requeued = 0
     failed = 0
