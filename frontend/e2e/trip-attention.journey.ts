@@ -16,8 +16,10 @@ test("personal trip actions open authorized panels and clear after a vote or tas
     await activate(viewer.getByRole("link").filter({ has: heading }));
   }
 
-  await page.route("**/attention", (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await page.route("**/attention", (route) => route.fulfill({ status: 503, json: {} }));
   await visit(page, "member");
+  await expect(page.getByRole("button", { name: "Retry actions" })).toBeVisible();
+  await page.unroute("**/attention");
   const success = page.waitForResponse((res) => res.url().endsWith("/attention") && res.ok());
   await activate(page.getByRole("button", { name: "Retry actions" }));
   const response = await success;

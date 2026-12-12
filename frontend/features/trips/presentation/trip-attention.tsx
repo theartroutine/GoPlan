@@ -84,9 +84,11 @@ export function TripAttentionProvider({ children }: { children: ReactNode }) {
   }, [active, invalidate, read, refresh, role, status, tripId]);
 
   useEffect(() => {
-    if (previous.current !== pathname && pathname.endsWith("/overview")) invalidate();
+    if (previous.current !== pathname && previous.current !== `/trips/${tripId}` && pathname.endsWith("/overview")) {
+      invalidate();
+    }
     previous.current = pathname;
-  }, [invalidate, pathname]);
+  }, [invalidate, pathname, tripId]);
 
   const current = counts?.status === status && counts?.role === role ? counts : null;
   return (
