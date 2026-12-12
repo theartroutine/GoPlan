@@ -8,10 +8,8 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 
 from chat.services import (
-    build_personalized_chat_event_payload_for_viewer,
+    build_visible_chat_event_for_viewer,
     ensure_user_can_access_trip_chat,
-    is_chat_message_hidden_for_user,
-    personalize_chat_event_payload_for_viewer,
 )
 from realtime.services import is_ws_user_session_valid
 from trips.services import TripNotFoundError
@@ -228,122 +226,43 @@ class RealtimeConsumer(BaseConsumer):
         )
 
     async def chat_message_push(self, event):
-        if not await self._ensure_current_session():
-            return
-
-        data = event.get("data")
-        if not isinstance(data, dict):
-            logger.warning("chat_message_push received event without dict data")
-            return
-
-        trip_id = data.get("trip_id")
-        if not isinstance(trip_id, str) or not trip_id:
-            logger.warning("chat_message_push received event without trip_id")
-            return
-
-        try:
-            await database_sync_to_async(ensure_user_can_access_trip_chat)(
-                self.user,
-                trip_id,
-            )
-        except TripNotFoundError:
-            await self._discard_chat_group(trip_id)
-            await self.send_json({"type": "chat.kicked", "trip_id": trip_id})
-            return
-        except Exception:
-            logger.exception("Failed to verify chat access before push")
-            return
-
-        message = data.get("message")
-        message_id = message.get("id") if isinstance(message, dict) else None
-        if await database_sync_to_async(is_chat_message_hidden_for_user)(
-            user=self.user,
-            trip_id=trip_id,
-            message_id=message_id,
-        ):
-            return
-
-        personalized = await database_sync_to_async(
-            build_personalized_chat_event_payload_for_viewer
-        )(data, self.user)
-        await self.send_json(personalized)
+        await self._forward_message_event(event, "chat.message")
 
     async def chat_message_deleted_push(self, event):
-        if not await self._ensure_current_session():
-            return
-
-        data = event.get("data")
-        if not isinstance(data, dict):
-            logger.warning("chat_message_deleted_push received event without dict data")
-            return
-
-        trip_id = data.get("trip_id")
-        if not isinstance(trip_id, str) or not trip_id:
-            logger.warning("chat_message_deleted_push received event without trip_id")
-            return
-
-        try:
-            await database_sync_to_async(ensure_user_can_access_trip_chat)(
-                self.user,
-                trip_id,
-            )
-        except TripNotFoundError:
-            await self._discard_chat_group(trip_id)
-            await self.send_json({"type": "chat.kicked", "trip_id": trip_id})
-            return
-        except Exception:
-            logger.exception("Failed to verify chat access before deleted-message push")
-            return
-
-        message = data.get("message")
-        message_id = message.get("id") if isinstance(message, dict) else None
-        if await database_sync_to_async(is_chat_message_hidden_for_user)(
-            user=self.user,
-            trip_id=trip_id,
-            message_id=message_id,
-        ):
-            return
-
-        await self.send_json(
-            personalize_chat_event_payload_for_viewer(data, self.user)
-        )
+        await self._forward_message_event(event, "chat.message_deleted")
 
     async def chat_reaction_update_push(self, event):
+        await self._forward_message_event(event, "chat.reaction_update")
+
+    async def _forward_message_event(self, event, expected_type):
         if not await self._ensure_current_session():
             return
 
         data = event.get("data")
-        if not isinstance(data, dict):
-            logger.warning("chat_reaction_update_push received event without dict data")
+        if not isinstance(data, dict) or data.get("type") != expected_type:
+            logger.warning("Invalid %s event data", expected_type)
             return
-
         trip_id = data.get("trip_id")
         if not isinstance(trip_id, str) or not trip_id:
-            logger.warning("chat_reaction_update_push received event without trip_id")
+            logger.warning("%s event without trip_id", expected_type)
             return
 
         try:
-            await database_sync_to_async(ensure_user_can_access_trip_chat)(
-                self.user,
-                trip_id,
+            payload = await database_sync_to_async(build_visible_chat_event_for_viewer)(
+                data, self.user,
             )
         except TripNotFoundError:
             await self._discard_chat_group(trip_id)
             await self.send_json({"type": "chat.kicked", "trip_id": trip_id})
             return
         except Exception:
-            logger.exception("Failed to verify chat access before reaction push")
+            logger.exception("Failed to prepare %s push", expected_type)
+            # Reconnect so the client can reconcile the missed change.
+            await self.close(code=settings.WS_CLOSE_CODES["SERVER_ERROR"])
             return
 
-        message_id = data.get("message_id")
-        if await database_sync_to_async(is_chat_message_hidden_for_user)(
-            user=self.user,
-            trip_id=trip_id,
-            message_id=message_id,
-        ):
-            return
-
-        await self.send_json(data)
+        if payload is not None:
+            await self.send_json(payload)
 
     async def chat_ai_typing_started_push(self, event):
         await self._forward_chat_event_if_authorized(event, "AI typing started")
