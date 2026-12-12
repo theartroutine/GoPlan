@@ -1,5 +1,7 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { TripRole, TripStatus } from "@/features/trips/domain/types";
 
 const tripContextValue = {
   tripId: "trip-1",
@@ -9,7 +11,8 @@ const tripContextValue = {
       name: "Trip",
       destination: "Da Lat",
       cover_image_url: null as string | null,
-      status: "PLANNING" as const,
+      status: "PLANNING" as TripStatus,
+      timezone: "Asia/Tokyo",
       start_date: "2026-05-30",
       end_date: "2026-06-02",
       budget_estimate: null as string | null,
@@ -29,7 +32,7 @@ const tripContextValue = {
         },
       },
     ],
-    my_membership: { role: "CAPTAIN" as const, status: "ACTIVE", joined_at: "" },
+    my_membership: { role: "CAPTAIN" as TripRole, status: "ACTIVE", joined_at: "" },
   },
   loading: false,
   error: null,
@@ -44,6 +47,36 @@ vi.mock("@/features/trips/presentation/trip-context", () => ({
 import { OverviewTab } from "./overview-tab";
 
 describe("OverviewTab", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    tripContextValue.data.my_membership.role = "CAPTAIN";
+    tripContextValue.data.trip.status = "PLANNING";
+  });
+
+  it("uses midnight in the trip timezone even while the overview stays open", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-29T14:59:30Z"));
+    render(<OverviewTab />);
+    expect(screen.getByText("Scheduled start in 1 day")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.getByText("Still planning")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["MEMBER", "PLANNING"],
+    ["MEMBER", "ONGOING"],
+    ["CAPTAIN", "COMPLETED"],
+    ["CAPTAIN", "CANCELLED"],
+  ] as const)("hides edit and invite links for %s on %s trips", (role, status) => {
+    const { trip, my_membership } = tripContextValue.data;
+    trip.status = status;
+    trip.description = "";
+    trip.budget_estimate = null;
+    my_membership.role = role;
+    render(<OverviewTab />);
+    expect(screen.queryByRole("link", { name: /Set a budget|Set a description|Invite/i })).toBeNull();
+  });
+
   it("renders Dates + Members + Budget and About empty states when optional fields are absent", () => {
     tripContextValue.data.trip.budget_estimate = null;
     tripContextValue.data.trip.description = "";

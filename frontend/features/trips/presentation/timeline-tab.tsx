@@ -16,6 +16,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
+import { getTodayDateOnly } from "@/features/trips/domain/date-only";
 import type {
   CreateActivityPayload,
   PatchActivityPayload,
@@ -147,20 +148,8 @@ function extractError(err: unknown, fallback: string): string {
   return data?.detail ?? fallback;
 }
 
-function localDate(timeZone: string): string {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const values = new Map(parts.map((part) => [part.type, part.value]));
-
-  return `${values.get("year") ?? "0000"}-${values.get("month") ?? "01"}-${values.get("day") ?? "01"}`;
-}
-
 function sectionPositionLabel(sectionDate: string, timeZone: string): SectionDatePosition {
-  const today = localDate(timeZone);
+  const today = getTodayDateOnly(timeZone);
   if (sectionDate === today) return "Today";
   return sectionDate < today ? "Past" : "Upcoming";
 }

@@ -38,7 +38,10 @@ function TripShell({ children }: { children: React.ReactNode }) {
   if (error || !data) {
     return (
       <div className="p-6 text-center">
-        <p className="text-sm text-destructive">{error ?? "Something went wrong."}</p>
+        <p role="alert" className="text-sm text-destructive">{error ?? "Something went wrong."}</p>
+        <button type="button" className="min-h-11 text-sm underline" onClick={() => void refresh()}>
+          Retry
+        </button>
       </div>
     );
   }
@@ -64,9 +67,7 @@ function TripShell({ children }: { children: React.ReactNode }) {
   }
 
   if (isOverview) {
-    const { trip, my_membership, members } = data;
-    const isCaptain = my_membership.role === "CAPTAIN";
-    const isTerminal = trip.status === "COMPLETED" || trip.status === "CANCELLED";
+    const { trip, my_membership } = data;
     return (
       <>
         {portalTarget && createPortal(<TripTabBar />, portalTarget)}
@@ -79,10 +80,9 @@ function TripShell({ children }: { children: React.ReactNode }) {
           />
           <OverviewActionStrip
             tripId={tripId}
-            isCaptain={isCaptain}
-            isTerminal={isTerminal}
-            memberCount={members.length}
-            onCancelled={refresh}
+            role={my_membership.role}
+            status={trip.status}
+            refresh={refresh}
           />
           <div className="px-4 pb-6 pt-2 sm:px-6 sm:pb-8">
             {children}

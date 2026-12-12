@@ -1,12 +1,13 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
+import { canManageTrip } from "@/features/trips/domain/trip-permissions";
 import { OverviewBudgetCard } from "@/features/trips/presentation/overview-budget-card";
 import { OverviewDatesCard } from "@/features/trips/presentation/overview-dates-card";
 import { OverviewDescriptionCard } from "@/features/trips/presentation/overview-description-card";
 import { OverviewMembersCard } from "@/features/trips/presentation/overview-members-card";
-import { getTodayDateOnly } from "@/features/trips/domain/trip-countdown";
+import { getTodayDateOnly } from "@/features/trips/domain/date-only";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import { useInView } from "@/shared/hooks/use-in-view";
 
@@ -44,10 +45,16 @@ function StaggerCard({ index, className, fullBleed, children }: CardWrapperProps
 
 export function OverviewTab() {
   const { tripId, data } = useTripContext();
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
   if (!data) return null;
 
   const { trip, members } = data;
-  const today = getTodayDateOnly();
+  const canEdit = canManageTrip(data.my_membership.role, trip.status);
+  const today = getTodayDateOnly(trip.timezone, now);
   const cards: {
     key: string;
     node: ReactNode;
@@ -73,7 +80,7 @@ export function OverviewTab() {
     key: "members",
     fullBleed: true,
     className: "h-full sm:col-start-2 sm:row-start-1 sm:row-span-3",
-    node: <OverviewMembersCard tripId={tripId} members={members} />,
+    node: <OverviewMembersCard canEdit={canEdit} tripId={tripId} members={members} />,
   });
 
   cards.push({
@@ -82,6 +89,7 @@ export function OverviewTab() {
     className: "sm:col-start-1 sm:row-start-2",
     node: (
       <OverviewBudgetCard
+        canEdit={canEdit}
         tripId={tripId}
         budgetEstimate={trip.budget_estimate}
         currencyCode={trip.currency_code}
@@ -93,7 +101,7 @@ export function OverviewTab() {
   cards.push({
     key: "description",
     className: "sm:col-start-1 sm:row-start-3",
-    node: <OverviewDescriptionCard tripId={tripId} description={trip.description} />,
+    node: <OverviewDescriptionCard canEdit={canEdit} tripId={tripId} description={trip.description} />,
   });
 
   return (
