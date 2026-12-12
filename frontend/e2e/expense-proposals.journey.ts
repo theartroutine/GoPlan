@@ -45,7 +45,12 @@ test("member outlay is private until the captain records one verified payment", 
   expect((await page.request.get(path)).status()).toBe(401);
   await expect(button(payer, "Add expense")).toHaveCount(0);
   await expect(proposals(payer)).toContainText("No pending proposals");
-  await fillProposal(payer, "Duplicate fare");
+  const longName = "ế".repeat(119) + "🚕x";
+  await fillProposal(payer, longName);
+  await activate(button(payer, "Send proposal"));
+  await expect(payer.getByRole("alert")).toContainText("120 characters");
+  await expect(payer.getByLabel("Expense name")).toHaveValue(longName);
+  await payer.getByLabel("Expense name").fill("Duplicate fare");
   await payer.getByLabel("Amount you paid").fill("1.5");
   await activate(button(payer, "Send proposal"));
   await expect(payer.getByLabel("Amount you paid")).toBeFocused();

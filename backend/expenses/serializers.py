@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from expenses.models import SplitMode
+from expenses.models import EXPENSE_TITLE_MAX_LENGTH, SplitMode
 from expenses.services import currency_amount_quantum
 
 
@@ -51,7 +51,7 @@ class ParticipantSelectionSerializer(serializers.Serializer):
 
 class CreateExpenseSerializer(ParticipantSelectionSerializer):
     currency_code = serializers.CharField(min_length=3, max_length=3, required=False)
-    title = serializers.CharField(max_length=120)
+    title = serializers.CharField(max_length=EXPENSE_TITLE_MAX_LENGTH)
     description = serializers.CharField(required=False, allow_blank=True, default="")
     total_amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("0.01"))
     collector_id = serializers.UUIDField(required=False)
@@ -60,7 +60,7 @@ class CreateExpenseSerializer(ParticipantSelectionSerializer):
 class UpdateExpenseSerializer(ParticipantSelectionSerializer):
     expected_updated_at = serializers.DateTimeField(required=False)
     expected_participant_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False, required=False)
-    title = serializers.CharField(max_length=120, required=False)
+    title = serializers.CharField(max_length=EXPENSE_TITLE_MAX_LENGTH, required=False)
     description = serializers.CharField(required=False, allow_blank=True)
     total_amount = serializers.DecimalField(
         max_digits=14,

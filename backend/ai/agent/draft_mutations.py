@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from ai.action_types import (
     AI_ACTION_EXPENSE_CREATE,
+    AI_ACTION_EXPENSE_UPDATE,
     AI_ACTION_TIMELINE_ACTIVITY_CREATE,
     AI_ACTION_TIMELINE_ACTIVITY_UPDATE,
 )
@@ -35,6 +36,7 @@ from ai.agent.executor import (
 from ai.agent.payload_validation import (
     TIMELINE_ACTIVITY_DATA_FIELDS,
     missing_payload_field_names,
+    normalize_expense_title,
 )
 from ai.agent.preconditions import (
     action_requires_stale_precondition,
@@ -115,7 +117,7 @@ def _apply_draft_patch_payload(draft: AIActionDraft, patch_payload: dict) -> dic
         if not data_overridden:
             next_payload["data"] = data
         return next_payload
-    return {**next_payload, **patch_payload}
+    return normalize_expense_title(draft.action_type, {**next_payload, **patch_payload})
 
 
 def _allowed_patch_fields(draft: AIActionDraft) -> set[str]:
@@ -347,6 +349,9 @@ def patch_action_draft(
                     next_preconditions = _timeline_activity_preconditions(
                         timeline_result.activity
                     )
+                elif draft.action_type == AI_ACTION_EXPENSE_UPDATE and draft.preconditions.get("target"):
+                    # Completing the name must not authorize a newer version of the expense.
+                    next_preconditions = draft.preconditions
                 else:
                     next_preconditions = (
                         build_backend_preconditions(

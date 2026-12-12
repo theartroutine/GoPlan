@@ -37,6 +37,7 @@ test("draft review keeps edits separate from execution and respects each viewer"
   await expect(visit).toContainText("Unsaved changes");
   await expect(button(visit, "Confirm")).toHaveCount(0);
   await expect(fare).toContainText("Needs info");
+  await expect(page.getByText(/Please enter an expense name of 1 to 120 characters/)).toBeVisible();
   const history = page.getByRole("region", { name: "Chat history" });
   await history.press("Home");
   await expect(history.getByRole("listitem").first()).toHaveAttribute("aria-setsize", "52");
@@ -53,6 +54,17 @@ test("draft review keeps edits separate from execution and respects each viewer"
   expect(await visit.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= window.innerWidth)).toBe(true);
   if (!phone) await expect(visit.getByRole("status").locator("..")).toBeFocused();
 
+  const title = fare.getByRole("textbox", { name: "Title" });
+  const name = "ế".repeat(119) + "🚕";
+  await title.fill(name + "x");
+  await expect(fare.getByRole("alert")).toContainText("120 characters");
+  await expect(button(fare, "Save info")).toBeDisabled();
+  await title.fill(" " + name + " ");
+  await activate(button(fare, "Save info"));
+  await expect(fare).toContainText("Draft saved");
+  await expect(fare).toContainText(name);
+  await expect(button(fare, "Confirm")).toBeEnabled();
+  expect(await fare.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await activate(button(fare, "Cancel"));
   await expect(fare).toContainText("Cancelled");
   await expect(visit).toContainText("Ready");

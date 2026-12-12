@@ -14,12 +14,16 @@ from ai.agent.context import build_agent_context_bundle
 from ai.agent.coverage import (
     COVERAGE_GUIDANCE,
     coverage_reply,
+    expense_title_reply,
     requested_sections,
     unavailable_target_reply,
 )
+from ai.agent.draft_validation import InvalidExpenseTitleError
 from ai.agent.intent import (
+    EXPENSE_TITLE_RE,
     expense_create_repair_arguments,
     prompt_has_split_instructions,
+    prompt_requests_expense_creation,
     prompt_requests_settlement_finalization,
     prompt_requests_timeline_activity_creation,
     timeline_activity_repair_arguments,
@@ -171,7 +175,10 @@ def _maybe_repair_provider_result(
     if has_action:
         return provider_result
 
-    if prompt_requests_timeline_activity_creation(prompt):
+    # An expense name can itself mention an activity.
+    request = EXPENSE_TITLE_RE.sub(" ", prompt)
+    intent = request if prompt_requests_expense_creation(request) else prompt
+    if prompt_requests_timeline_activity_creation(intent):
         repair_arguments = timeline_activity_repair_arguments(
             prompt=prompt,
             context=context,
@@ -329,6 +336,7 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
 
     drafts_created = 0
     message_text: str | None = provider_result.text
+    needs_expense_title = False
 
     try:
         with transaction.atomic():
@@ -343,7 +351,9 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                     raise _AgentToolRunError(AIInteractionErrorCode.TOOL_UNKNOWN)
 
                 try:
-                    args = tool.schema.model_validate_json(tc.arguments_json)
+                    args = tool.schema.model_validate_json(
+                        tc.arguments_json, context={"draft_incomplete_expense": True},
+                    )
                 except PydanticValidationError:
                     _v2_log(
                         "ai.tool_call.rejected",
@@ -375,6 +385,8 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                         args=args,
                         target_versions=target_versions,
                     )
+                except InvalidExpenseTitleError:
+                    raise
                 except Exception:
                     _v2_log(
                         "ai.tool_call.failed",
@@ -383,6 +395,8 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                     raise _AgentToolRunError(AIInteractionErrorCode.INTERNAL_ERROR)
 
                 if handler_result.draft is not None:
+                    if tool.name in {"create_expense", "update_expense"} and args.title == "":
+                        needs_expense_title = True
                     drafts_created += 1
                     _v2_log(
                         "ai.tool_call.applied",
@@ -390,9 +404,13 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                     )
                 if handler_result.message is not None:
                     message_text = handler_result.message
+    except InvalidExpenseTitleError:
+        drafts_created = 0
+        needs_expense_title = True
     except _UnavailableTarget:
         drafts_created = 0
         message_text = unavailable_target_reply(interaction.prompt)
+        needs_expense_title = False
     except _AgentToolRunError as exc:
         return AgentRunResult(error_code=exc.error_code)
 
@@ -400,6 +418,8 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
         "ai.interaction.completed",
         drafts_created=drafts_created,
     )
+    if needs_expense_title:
+        message_text = expense_title_reply(interaction.prompt)
     if message_text is not None:
         message_text = decode_unicode_escapes(message_text)
     return AgentRunResult(

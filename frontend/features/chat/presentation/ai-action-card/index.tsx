@@ -122,6 +122,10 @@ export function AIActionCard({ tripId, draft: remote, onDraftChanged }: CardProp
         void refresh({ background: true });
       } else if (status === 403 || status === 401 || status === 404) {
         setBlocked("You no longer have permission for this action. Refresh to check access.");
+      } else if (code === "AI_DRAFT_NOT_READY" && operation === "confirm" &&
+        (draft.action_type === "expense.create" || draft.action_type === "expense.update") &&
+        response && typeof response === "object" && "detail" in response && typeof response.detail === "string") {
+        setBlocked(response.detail);
       } else if (code === "TRANSFER_NOT_SENT") {
         setBlocked("The payer must mark the transfer as sent first. Refresh after they do.");
       } else if (status === 409 || code === "AI_DRAFT_PATCH_FIELD_NOT_ALLOWED") {

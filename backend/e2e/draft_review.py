@@ -45,7 +45,7 @@ def review_actions(context):
         text=None,
         tool_calls=[
             ToolCallParsed("visit", "create_timeline_activity", json.dumps(activity)),
-            ToolCallParsed("taxi", "create_expense", '{"title":"Museum taxi"}'),
+            ToolCallParsed("taxi", "create_expense", json.dumps({"title": "ế" * 121, "total_amount": "50000"})),
             ToolCallParsed("reply", "respond_to_user", '{"message":"Review the details."}'),
         ],
         usage=DeepSeekUsage(10, 5, 15),

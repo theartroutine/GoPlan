@@ -7,6 +7,9 @@ from django.db import models
 from django.db.models import Q
 
 
+EXPENSE_TITLE_MAX_LENGTH = 120
+
+
 class ExpenseLedgerEventType(models.TextChoices):
     EXPENSE_CREATED = "EXPENSE_CREATED", "Expense created"
     EXPENSE_UPDATED = "EXPENSE_UPDATED", "Expense updated"
@@ -33,7 +36,7 @@ class SplitMode(models.TextChoices):
 class Expense(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE, related_name="expenses")
-    title = models.CharField(max_length=120)
+    title = models.CharField(max_length=EXPENSE_TITLE_MAX_LENGTH)
     description = models.TextField(blank=True, default="")
     total_amount = models.DecimalField(max_digits=14, decimal_places=2)
     split_mode = models.CharField(max_length=10, choices=SplitMode.choices, default=SplitMode.EQUAL)
@@ -228,7 +231,7 @@ class ExpenseProposal(models.Model):
     trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE, related_name="expense_proposals")
     proposer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     request_id = models.UUIDField()
-    title = models.CharField(max_length=120)
+    title = models.CharField(max_length=EXPENSE_TITLE_MAX_LENGTH)
     description = models.TextField(blank=True, default="")
     total_amount = models.DecimalField(max_digits=14, decimal_places=2)
     currency_code = models.CharField(max_length=3)

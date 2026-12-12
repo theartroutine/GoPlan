@@ -76,7 +76,10 @@ export function FieldEditor({ fields, pending, tripTimezone, currency, onDirty, 
   const formError = Object.entries(fieldErrors).find(
     ([name, error]) => !allowedPayloadNames.has(name) && error,
   )?.[1];
-  const hasInlineError = !!rangeError || Object.entries(fieldErrors).some(
+  const titleLimit = fields.find((field) => field.name === "title")?.constraints?.max_length;
+  const titleTooLong = typeof titleLimit === "number" &&
+    Array.from(String(values.title ?? "").trim()).length > titleLimit;
+  const hasInlineError = titleTooLong || !!rangeError || Object.entries(fieldErrors).some(
     ([name, error]) => allowedPayloadNames.has(name) && Boolean(error),
   );
 
@@ -234,6 +237,9 @@ export function FieldEditor({ fields, pending, tripTimezone, currency, onDirty, 
       );
     }
 
+    const error = field.name === "title" && titleTooLong
+      ? `Use up to ${titleLimit} characters for the title.`
+      : fieldErrors[field.name];
     const isTime = field.type === "time" || ["start_time", "end_time"].includes(field.name);
     const type = isTime ? "time" : field.type === "date" ? "date" : "text";
     return (
@@ -242,18 +248,16 @@ export function FieldEditor({ fields, pending, tripTimezone, currency, onDirty, 
           {field.label}{field.type === "money" && currency ? " · " + currency : ""}
         </span>
         <Input
-          aria-invalid={!!fieldErrors[field.name]}
+          aria-invalid={!!error}
           aria-label={field.label}
           type={type}
           inputMode={field.type === "money" ? "decimal" : undefined}
           disabled={pending}
           value={String(values[field.name] ?? "")}
           onChange={(e) => setField(field.name, e.target.value)}
-          className={fieldErrors[field.name] ? "border-destructive" : undefined}
+          className={error ? "border-destructive" : undefined}
         />
-        {fieldErrors[field.name] ? (
-          <span role="alert" className="text-xs text-destructive">{fieldErrors[field.name]}</span>
-        ) : null}
+        {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
       </label>
     );
   }

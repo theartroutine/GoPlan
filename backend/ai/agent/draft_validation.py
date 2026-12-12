@@ -13,6 +13,7 @@ from ai.agent.payload_validation import (
     EXPENSE_CONTRIBUTION_AMOUNT_FIELDS,
     TIMELINE_ACTIVITY_DATA_FIELDS,
     currency_amount_validation_error,
+    invalid_expense_title,
 )
 from ai.agent.schemas import (
     ConfirmTransferReceivedArgs,
@@ -29,6 +30,7 @@ from ai.agent.schemas import (
     UpdateTimelineActivityStatusArgs,
 )
 from ai.models import AIActionDraft
+from expenses.models import EXPENSE_TITLE_MAX_LENGTH
 from trips.services import normalize_timeline_activity_input
 
 SCHEMA_BY_ACTION = {
@@ -61,6 +63,11 @@ class AIActionDraftFieldValidationError(Exception):
     def __init__(self, field_errors: dict[str, str]) -> None:
         self.field_errors = field_errors
         super().__init__("Field validation failed.")
+
+
+class InvalidExpenseTitleError(AIActionDraftFieldValidationError):
+    def __init__(self):
+        super().__init__({"title": f"Enter an expense name of 1 to {EXPENSE_TITLE_MAX_LENGTH} characters."})
 
 
 def validate_action_draft_patch_shape(
@@ -236,6 +243,9 @@ def validate_action_draft_patch_payload(
     schema = SCHEMA_BY_ACTION.get(draft.action_type)
     if schema is None or not patch_payload:
         return
+
+    if "title" in patch_payload and invalid_expense_title(draft.action_type, patch_payload):
+        raise InvalidExpenseTitleError()
 
     non_blank_patch = {
         key: value

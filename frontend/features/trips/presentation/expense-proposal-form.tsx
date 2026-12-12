@@ -3,6 +3,7 @@
 import { type FormEvent, useState } from "react";
 
 import type { ExpenseProposal } from "@/features/trips/domain/expense-proposals";
+import { expenseTitleError } from "@/features/trips/domain/expense-title";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
 import { initialSplit, previewSplit, splitLabel } from "@/features/trips/domain/expense-split";
 import { normalizeExpenseMoneyInput } from "@/features/trips/domain/expenses-money";
@@ -60,8 +61,9 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
     const form = new FormData(event.currentTarget);
     const title = String(form.get("title")).trim();
     const amount = normalizeExpenseMoneyInput(total, currencyCode);
-    if (!title) {
-      setError("Enter an expense name.");
+    const nameError = expenseTitleError(title);
+    if (nameError) {
+      setError(nameError);
       document.getElementById("proposal-title")?.focus();
       return;
     }
@@ -98,7 +100,7 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
           <fieldset className="min-w-0 space-y-3" disabled={saving}>
             <div className="space-y-2">
               <Label htmlFor="proposal-title">Expense name</Label>
-              <Input id="proposal-title" name="title" maxLength={120} required />
+              <Input id="proposal-title" name="title" required />
             </div>
             <div className="space-y-2">
               <Label htmlFor="proposal-amount">Amount you paid ({currencyCode})</Label>
