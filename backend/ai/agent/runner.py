@@ -6,6 +6,7 @@ import time
 import uuid
 from dataclasses import dataclass
 
+from django.conf import settings
 from django.db import transaction
 from pydantic import ValidationError as PydanticValidationError
 
@@ -29,10 +30,11 @@ from ai.agent.tools import openai_tool_params, resolve_tool
 from ai.deepseek import (
     DeepSeekProviderError,
     DeepSeekToolResult,
+    DeepSeekUsage,
     ToolCallParsed,
     complete_with_tools,
 )
-from ai.models import AIInteractionErrorCode
+from ai.models import AIInteraction, AIInteractionErrorCode
 
 
 @dataclass
@@ -114,10 +116,10 @@ def _v2_system_prompt() -> str:
 _v2_logger = logging.getLogger(__name__)
 
 
-def _v2_log(event: str, *, interaction_id: str, **kwargs) -> None:
+def _v2_log(event: str, **kwargs) -> None:
     _v2_logger.info(
         event,
-        extra={"event": event, "interaction_id": interaction_id, **kwargs},
+        extra={"event": event, **kwargs},
     )
 
 
@@ -231,21 +233,30 @@ def _ensure_tool_call_result(result: DeepSeekToolResult) -> DeepSeekToolResult:
     )
 
 
-def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
-    interaction_id = str(interaction.id)
-    _v2_log(
-        "ai.interaction.started",
-        interaction_id=interaction_id,
-        trip_id=str(interaction.trip_id),
-        user_id=str(interaction.requested_by_id),
+def _record_provider_sample(
+    interaction, latency_ms: int, usage: DeepSeekUsage | None, tool_calls: int = 0
+) -> None:
+    # Replace the whole snapshot, including missing counters on a failed retry.
+    # An expired worker must not overwrite a newer claim's measurements.
+    AIInteraction.objects.filter(pk=interaction.pk, attempt_count=interaction.attempt_count).update(
+        latency_ms=latency_ms,
+        input_tokens=usage.input_tokens if usage else None,
+        output_tokens=usage.output_tokens if usage else None,
+        total_tokens=usage.total_tokens if usage else None,
+        tool_calls_count=tool_calls,
+        model=settings.DEEPSEEK_MODEL,
     )
+
+
+def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
+    _v2_log("ai.interaction.started")
 
     local = itinerary_reply(interaction)
     if local is not None:
         if not local.message:
             return AgentRunResult(error_code=AIInteractionErrorCode.INTERNAL_ERROR)
         count = int(local.draft is not None)
-        _v2_log("ai.interaction.completed", interaction_id=interaction_id, drafts_created=count)
+        _v2_log("ai.interaction.completed", drafts_created=count)
         return AgentRunResult(message_text=local.message, drafts_created=count)
 
     try:
@@ -258,17 +269,14 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
         target_versions = bundle.target_versions
         _v2_log(
             "ai.context.built",
-            interaction_id=interaction_id,
             sections=len(context.get("sections", [])),
             active_drafts=len(context.get("active_drafts", [])),
             recent_chat=len(context.get("recent_chat", [])),
         )
-    except Exception as exc:
+    except Exception:
         _v2_log(
             "ai.interaction.failed",
-            interaction_id=interaction_id,
             error_code=AIInteractionErrorCode.INTERNAL_ERROR,
-            reason=str(exc),
         )
         return AgentRunResult(error_code=AIInteractionErrorCode.INTERNAL_ERROR)
 
@@ -288,42 +296,36 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
             messages=messages,
             tools=tools,
         )
+    except DeepSeekProviderError as exc:
+        if exc.error_code != AIInteractionErrorCode.CONFIG_MISSING:
+            latency_ms = int((time.monotonic() - start) * 1000)
+            _record_provider_sample(interaction, latency_ms, exc.usage)
+        _v2_log("ai.provider.error", error_code=exc.error_code)
+        return AgentRunResult(error_code=exc.error_code)
+    except Exception:
+        # Leave soft timeouts and unexpected errors to the task's existing policy.
+        _record_provider_sample(interaction, int((time.monotonic() - start) * 1000), None)
+        raise
+
+    latency_ms = int((time.monotonic() - start) * 1000)
+    try:
         provider_result = _maybe_repair_provider_result(
             interaction=interaction,
             context=context,
             provider_result=provider_result,
         )
         provider_result = _ensure_tool_call_result(provider_result)
-    except DeepSeekProviderError as exc:
-        _v2_log(
-            "ai.provider.error",
-            interaction_id=interaction_id,
-            error_code=exc.error_code,
+    finally:
+        _record_provider_sample(
+            interaction, latency_ms, provider_result.usage, len(provider_result.tool_calls)
         )
-        return AgentRunResult(error_code=exc.error_code)
-
-    latency_ms = int((time.monotonic() - start) * 1000)
     _v2_log(
         "ai.provider.response",
-        interaction_id=interaction_id,
         latency_ms=latency_ms,
         input_tokens=provider_result.usage.input_tokens,
         output_tokens=provider_result.usage.output_tokens,
         tool_calls=len(provider_result.tool_calls),
     )
-
-    interaction.input_tokens = provider_result.usage.input_tokens
-    interaction.output_tokens = provider_result.usage.output_tokens
-    interaction.total_tokens = provider_result.usage.total_tokens
-    interaction.latency_ms = latency_ms
-    interaction.tool_calls_count = len(provider_result.tool_calls)
-    save_fields = [
-        "input_tokens",
-        "output_tokens",
-        "total_tokens",
-        "latency_ms",
-        "tool_calls_count",
-    ]
 
     drafts_created = 0
     message_text: str | None = provider_result.text
@@ -336,21 +338,17 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                 except KeyError:
                     _v2_log(
                         "ai.tool_call.rejected",
-                        interaction_id=interaction_id,
-                        tool_name=tc.name,
                         error_code=AIInteractionErrorCode.TOOL_UNKNOWN,
                     )
                     raise _AgentToolRunError(AIInteractionErrorCode.TOOL_UNKNOWN)
 
                 try:
                     args = tool.schema.model_validate_json(tc.arguments_json)
-                except PydanticValidationError as exc:
+                except PydanticValidationError:
                     _v2_log(
                         "ai.tool_call.rejected",
-                        interaction_id=interaction_id,
-                        tool_name=tc.name,
+                        tool_name=tool.name,
                         error_code=AIInteractionErrorCode.TOOL_VALIDATION_FAILED,
-                        errors=exc.errors(include_url=False),
                     )
                     raise _AgentToolRunError(
                         AIInteractionErrorCode.TOOL_VALIDATION_FAILED
@@ -377,12 +375,10 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                         args=args,
                         target_versions=target_versions,
                     )
-                except Exception as exc:
+                except Exception:
                     _v2_log(
                         "ai.tool_call.failed",
-                        interaction_id=interaction_id,
-                        tool_name=tc.name,
-                        reason=str(exc),
+                        tool_name=tool.name,
                     )
                     raise _AgentToolRunError(AIInteractionErrorCode.INTERNAL_ERROR)
 
@@ -390,9 +386,7 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                     drafts_created += 1
                     _v2_log(
                         "ai.tool_call.applied",
-                        interaction_id=interaction_id,
-                        tool_name=tc.name,
-                        draft_id=str(handler_result.draft.id),
+                        tool_name=tool.name,
                     )
                 if handler_result.message is not None:
                     message_text = handler_result.message
@@ -400,13 +394,10 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
         drafts_created = 0
         message_text = unavailable_target_reply(interaction.prompt)
     except _AgentToolRunError as exc:
-        interaction.save(update_fields=save_fields)
         return AgentRunResult(error_code=exc.error_code)
 
-    interaction.save(update_fields=save_fields)
     _v2_log(
         "ai.interaction.completed",
-        interaction_id=interaction_id,
         drafts_created=drafts_created,
     )
     if message_text is not None:

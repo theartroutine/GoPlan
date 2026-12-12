@@ -16,9 +16,10 @@ class DeepSeekUsage:
 
 
 class DeepSeekProviderError(Exception):
-    def __init__(self, error_code: str):
+    def __init__(self, error_code: str, *, usage: DeepSeekUsage | None = None):
         super().__init__(error_code)
         self.error_code = error_code
+        self.usage = usage
 
 
 def _map_status_error(exc: APIStatusError) -> str:
@@ -44,6 +45,11 @@ class DeepSeekToolResult:
     tool_calls: list[ToolCallParsed]
     usage: DeepSeekUsage
     finish_reason: str | None
+
+
+def _token_count(value: object) -> int | None:
+    # Only persist counts that fit the interaction's PositiveIntegerFields.
+    return value if type(value) is int and 0 <= value <= 2_147_483_647 else None
 
 
 def complete_with_tools(
@@ -75,11 +81,15 @@ def complete_with_tools(
     except APIConnectionError as exc:
         raise DeepSeekProviderError(AIInteractionErrorCode.PROVIDER_UNAVAILABLE) from exc
 
+    usage = getattr(response, "usage", None)
+    reported = DeepSeekUsage(
+        input_tokens=_token_count(getattr(usage, "prompt_tokens", None)),
+        output_tokens=_token_count(getattr(usage, "completion_tokens", None)),
+        total_tokens=_token_count(getattr(usage, "total_tokens", None)),
+    )
     choice = response.choices[0] if response.choices else None
-    if choice is None:
-        raise DeepSeekProviderError(AIInteractionErrorCode.PROVIDER_BAD_RESPONSE)
-    if choice.finish_reason in {"content_filter", "insufficient_system_resource"}:
-        raise DeepSeekProviderError(AIInteractionErrorCode.PROVIDER_BAD_RESPONSE)
+    if choice is None or choice.finish_reason in {"content_filter", "insufficient_system_resource"}:
+        raise DeepSeekProviderError(AIInteractionErrorCode.PROVIDER_BAD_RESPONSE, usage=reported)
     msg = choice.message
     tool_calls = []
     for tc in msg.tool_calls or []:
@@ -90,14 +100,9 @@ def complete_with_tools(
                 arguments_json=tc.function.arguments,
             )
         )
-    usage = getattr(response, "usage", None)
     return DeepSeekToolResult(
         text=(msg.content or None),
         tool_calls=tool_calls,
-        usage=DeepSeekUsage(
-            input_tokens=getattr(usage, "prompt_tokens", None),
-            output_tokens=getattr(usage, "completion_tokens", None),
-            total_tokens=getattr(usage, "total_tokens", None),
-        ),
+        usage=reported,
         finish_reason=choice.finish_reason,
     )

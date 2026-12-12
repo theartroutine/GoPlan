@@ -63,13 +63,13 @@ def claim_interaction_for_run(interaction_id):
             interaction.status == AIInteractionStatus.RUNNING
             and interaction.lock_expires_at > now
         ):
-            raise InteractionAlreadyRunningError(str(interaction.id))
+            raise InteractionAlreadyRunningError()
         if has_active_ai_interaction(
             trip_id=interaction.trip_id,
             now=now,
             exclude_interaction_id=interaction.id,
         ):
-            raise InteractionAlreadyRunningError(str(interaction.id))
+            raise InteractionAlreadyRunningError()
 
         interaction.status = AIInteractionStatus.RUNNING
         interaction.started_at = interaction.started_at or now

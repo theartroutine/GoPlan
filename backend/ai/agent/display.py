@@ -495,6 +495,6 @@ DISPLAY_BUILDERS: dict[str, Callable[[dict, dict], dict]] = {
 def build_display(*, action_type: str, payload: dict, trip_context: dict) -> dict:
     builder = DISPLAY_BUILDERS.get(action_type)
     if builder is None:
-        logger.warning("ai.display.unknown_action", extra={"action_type": action_type})
+        logger.warning("ai.display.unknown_action")
         return _build_generic(payload, trip_context)
     return builder(payload, trip_context)

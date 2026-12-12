@@ -45,8 +45,4 @@ def _push_ai_typing(interaction, handler_type: str, data: dict) -> None:
             {"type": handler_type, "data": data},
         )
     except Exception:
-        logger.error(
-            "Failed to push AI typing event for interaction %s",
-            interaction.id,
-            exc_info=True,
-        )
+        logger.error("ai.typing.failed")
