@@ -14,7 +14,7 @@ from expenses.services import create_expense, delete_expense, finalize_settlemen
 from expenses.tests.test_expense_api import _auth, _make_trip
 from test_helpers import create_completed_user
 from trips.models import MemberStatus, TripMember, TripRole, TripStatus
-from trips.services import complete_trip
+from trips.services import complete_trip, leave_trip
 
 
 class ProposalFixtures:
@@ -153,6 +153,19 @@ class ProposalTests(ProposalFixtures, APITestCase):
         self.assertEqual(self.decide(proposal_id, "REJECTED").status_code, 200)
         self.assertFalse(ExpenseLedgerEntry.objects.exists())
         self.assertFalse(Expense.objects.exists())
+
+    def test_rejoining_cannot_change_who_absorbs_the_remainder(self):
+        # Exclude the captain so the payer gets the extra unit in the reviewed split.
+        proposal = self.submit(
+            participant_ids=[str(self.payer.id), str(self.third.id)], total_amount="101",
+        ).data
+        self.assertEqual(proposal["participants"][0]["share_amount"], "51")
+        leave_trip(self.trip.pk, self.payer)
+        self.assertEqual(self.client.get(self.url, **_auth(self.payer)).status_code, 404)
+        TripMember.objects.create(trip=self.trip, user=self.payer, role=TripRole.MEMBER)
+        self.assertEqual(self.decide(proposal["id"]).status_code, 409)
+        self.assertFalse(Expense.objects.exists())
+        self.assertEqual(ExpenseProposal.objects.get().status, "PENDING")
 
     def test_close_ignores_pending_and_freezes_writes(self):
         proposal_id = self.submit().data["id"]
