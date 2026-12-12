@@ -38,7 +38,13 @@ export function TopNavbar() {
     pathname.startsWith("/trips/") && pathname.split("/").length > 2;
 
   return (
-    <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur-sm lg:px-6">
+    <header
+      className={`sticky top-0 z-10 flex shrink-0 items-center border-b border-border bg-background/80 backdrop-blur-sm lg:px-6 ${
+        isTripPage && pathname !== "/trips/create"
+          ? "min-h-14 px-1 md:gap-3 md:px-4"
+          : "h-14 gap-3 px-4"
+      }`}
+    >
       {/* Hamburger — mobile only */}
       <Dialog.Trigger asChild>
         <Button
@@ -76,7 +82,7 @@ export function TopNavbar() {
         {pathname === "/" ? (
           <DashboardNavbar />
         ) : isTripPage ? (
-          <div id="trip-nav-portal" className="flex h-full w-full items-center" />
+          <div id="trip-nav-portal" className="@container w-full" />
         ) : (
           <h1 className="text-sm font-semibold">
             {PAGE_TITLES[pathname] ?? ""}
