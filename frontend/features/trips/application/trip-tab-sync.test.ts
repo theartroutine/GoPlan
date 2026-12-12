@@ -21,7 +21,8 @@ describe("trip tab synchronization", () => {
     const on = vi.spyOn(wsManager, "on");
     const refresh = vi.fn();
     const deny = vi.fn();
-    const stop = subscribeTripTabs("one", refresh, deny);
+    const joined = vi.fn();
+    const stop = subscribeTripTabs("one", refresh, deny, joined);
     const emit = (type: string, trip_id: string, domain?: string) => {
       const listener = on.mock.calls.find(([event]) => type === event)?.[1];
       if (!listener) throw Error("Missing listener");
@@ -36,6 +37,8 @@ describe("trip tab synchronization", () => {
     expect(refresh).not.toHaveBeenCalled();
     emit("trip.invalidated", "one", "expenses");
     expect(refresh.mock.calls).toEqual([["expenses"]]);
+    emit("trip.subscribed", "one");
+    expect(joined).toHaveBeenCalledOnce();
     status.mock.calls[0][0]("connected");
     expect(send).toHaveBeenCalledTimes(2);
     emit("trip.subscribed", "one");
@@ -49,6 +52,28 @@ describe("trip tab synchronization", () => {
     expect(send).toHaveBeenCalledTimes(3);
   });
 
+  it("preserves first-load errors during the handshake and keeps forms active on the initial check", async () => {
+    const first = Promise.withResolvers<string>();
+    const fetch = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue("new");
+    const read = new TripTabRead<string>(fetch, () => "retry");
+    const viewer = subscriber();
+    const leave = read.subscribe(viewer);
+    read.joined();
+    first.reject(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(viewer.failed).toHaveBeenCalledWith("retry");
+    expect(fetch).toHaveBeenCalledOnce();
+    await read.reload(viewer.result);
+    viewer.refreshing.mockClear();
+    read.joined();
+    expect(viewer.refreshing).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(viewer.result).toHaveBeenCalledTimes(2);
+    leave();
+    read.clear();
+  });
+
   it("shares a single foreground read with Today without rejoining the socket", async () => {
     const send = vi.spyOn(wsManager, "send").mockReturnValue(true);
     const fetch = vi.fn().mockResolvedValue("itinerary");
@@ -60,7 +85,7 @@ describe("trip tab synchronization", () => {
     document.addEventListener("visibilitychange", foreground);
     const stop = subscribeTripTabs("one", (tab) => {
       if (tab === "timeline") read.invalidate();
-    }, vi.fn());
+    }, vi.fn(), vi.fn());
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(500);
     expect(fetch).toHaveBeenCalledTimes(2);

@@ -51,7 +51,10 @@ export function TripTabDataProvider({ children }: { children: ReactNode }) {
     return subscribeTripTabs(tripId, (tab) => {
       initialTab?.[tab].clear();
       reads[tab].invalidate();
-    }, loseAccess);
+    }, loseAccess, () => {
+      reads.timeline.joined();
+      reads.expenses.joined();
+    });
   }, [initialTab, loseAccess, reads, tripId]);
 
   useEffect(() => () => {

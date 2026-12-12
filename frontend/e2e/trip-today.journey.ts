@@ -5,6 +5,10 @@ test("Today follows Tokyo time, shares the Overview read and returns from the ri
   const activate = (target: Locator) => phone ? target.tap() : target.press("Enter");
   await page.setExtraHTTPHeaders({ "X-Real-IP": phone ? "192.0.2.62" : "192.0.2.61" });
   await page.clock.setFixedTime(new Date("2030-06-01T14:59:00Z"));
+  const joined = Promise.withResolvers<void>();
+  page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => {
+    if (String(payload).includes('"trip.subscribed"')) joined.resolve();
+  }));
   await page.goto("/login");
   await page.getByLabel("Email", { exact: true }).fill(`today-${phone ? "member" : "lead"}-${info.project.name}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill("testpass123!");
@@ -14,7 +18,11 @@ test("Today follows Tokyo time, shares the Overview read and returns from the ri
   let reads = 0;
   await page.route(timeline, async (route) => {
     reads++;
-    if (reads === 1) return route.fulfill({ status: 503, json: { detail: "Please retry" } });
+    if (reads === 1) {
+      // Exercise a failed initial read spanning the real subscription handshake.
+      await joined.promise;
+      return route.fulfill({ status: 503, json: { detail: "Please retry" } });
+    }
     await route.continue();
   });
   const heading = page.getByRole("heading", { name: "Kyoto mornings", exact: true });

@@ -18,6 +18,7 @@ type Subscriber<T> = {
 export class TripTabRead<T> {
   private cached: { data: T; expires: number } | null = null;
   private controller: AbortController | null = null;
+  private checkAfterRead = false;
   private readonly listeners = new Set<Subscriber<T>>();
   private pending?: ReturnType<typeof setTimeout>;
   private timer?: ReturnType<typeof setTimeout>;
@@ -46,10 +47,24 @@ export class TripTabRead<T> {
   clear() {
     this.controller?.abort();
     this.controller = null;
+    this.checkAfterRead = false;
     clearTimeout(this.timer);
     clearTimeout(this.pending);
     this.pending = undefined;
     this.cached = null;
+  }
+
+  // The first subscription is not a write. Close the pre-subscription gap
+  // without dismissing a failed initial read or interrupting a mounted form.
+  joined() {
+    if (this.pending) return;
+    if (!this.listeners.size) return this.clear();
+    if (this.controller) {
+      this.checkAfterRead = true;
+    } else if (this.cached) {
+      this.clear();
+      void this.load(true);
+    }
   }
 
   // Forget stale previews and retire pre-commit responses immediately. Coalesce
@@ -71,16 +86,23 @@ export class TripTabRead<T> {
     await this.load();
   }
 
-  private async load() {
+  private async load(background = false): Promise<void> {
     const controller = new AbortController();
     this.controller = controller;
     try {
       const data = await this.read(controller.signal);
       if (controller.signal.aborted) return;
+      if (this.checkAfterRead) {
+        this.checkAfterRead = false;
+        return this.load(background);
+      }
       clearTimeout(this.timer);
       this.cached = { data, expires: Date.now() + PREVIEW_TTL_MS };
       this.timer = setTimeout(() => { this.cached = null; }, PREVIEW_TTL_MS);
-      for (const listener of this.listeners) listener.result({ data, loading: false, preview: false, error: null });
+      for (const listener of this.listeners) {
+        if (background) listener.refreshing(true);
+        listener.result({ data, loading: false, preview: false, error: null });
+      }
     } catch (error) {
       if (controller.signal.aborted) return;
       this.clear();
