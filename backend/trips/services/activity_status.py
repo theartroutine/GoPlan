@@ -3,6 +3,7 @@ from __future__ import annotations
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
+from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import (
     MemberStatus,
     TimelineActivity,
@@ -155,4 +156,5 @@ def update_timeline_activity_status(trip_id, activity_id, *, actor, status: str)
         activity.status = status
         activity.updated_by = actor
         activity.save(update_fields=["status", "updated_by", "updated_at"])
+        invalidate_trip_tab(trip.id, "timeline")
     return activity

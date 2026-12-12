@@ -20,7 +20,8 @@ import {
   acceptInvite, changeInviteLink, getInviteLink, previewInvite, type InvitePreview,
 } from "@/features/trips/infrastructure/invite-link-api";
 import {
-  bffCompleteTrip, bffGetTrip, bffLeaveTrip, bffListTrips, bffStartTrip,
+  bffCompleteTrip, bffCreateTimelineActivity, bffGetTimeline, bffGetTrip, bffLeaveTrip, bffListTrips,
+  bffStartTrip, bffUpdateTimelineActivityStatus,
 } from "@/features/trips/infrastructure/trips-api";
 import { bff } from "@/shared/http/bff-client";
 
@@ -88,6 +89,29 @@ test("filtered trips expose reusable cursors without DRF URLs", async () => {
   expect(last.results[0]).toMatchObject({
     status: "PLANNING", my_role: "CAPTAIN", member_count: 1, budget_estimate: null,
   });
+});
+
+test("timeline revalidation returns the current viewer's permissions and committed status", async () => {
+  await login("captain");
+  const id = await tripId("Group split");
+  const { sections } = await bffGetTimeline(id);
+  const { activity } = await bffCreateTimelineActivity(id, sections[0].id, {
+    title: "Catch the bus", system_type: "TRANSPORTATION", time_mode: "AT_TIME",
+    start_time: "09:00", assignee_scope: "EVERYONE", reminder_offsets_minutes: [30],
+  });
+  await login("member");
+  const memberView = await bffGetTimeline(id);
+  expect(memberView.permissions.can_edit_timeline).toBe(false);
+  expect(memberView.sections[0].activities[0]).toMatchObject({
+    id: activity.id, status: "UPCOMING", reminder_offsets_minutes: [30],
+    capabilities: { can_edit: false, can_update_status: true },
+  });
+  expect(await bffUpdateTimelineActivityStatus(id, activity.id, { status: "IN_PROGRESS" }))
+    .toEqual({ activity_id: activity.id, status: "IN_PROGRESS" });
+  await login("captain");
+  const captainView = await bffGetTimeline(id);
+  expect(captainView.permissions.can_edit_timeline).toBe(true);
+  expect(captainView.sections[0].activities[0].status).toBe("IN_PROGRESS");
 });
 
 test("omitted participants split across all members, explicit ids select only those riders", async () => {

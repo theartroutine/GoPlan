@@ -15,6 +15,7 @@ import { UnsavedChangesDialog } from "@/shared/ui/unsaved-changes-dialog";
 
 export type TimelineCustomTypesModalProps = {
   open: boolean;
+  readOnly?: boolean;
   tripId: string;
   customTypes: TimelineCustomTypeMeta[];
   onOpenChange: (open: boolean) => void;
@@ -24,6 +25,7 @@ export type TimelineCustomTypesModalProps = {
 export function TimelineCustomTypesModal({
   open,
   tripId,
+  readOnly,
   customTypes,
   onOpenChange,
   onChanged,
@@ -84,6 +86,7 @@ export function TimelineCustomTypesModal({
           </DialogHeader>
           <TimelineCustomTypeManager
             tripId={tripId}
+            readOnly={readOnly}
             customTypes={customTypes}
             onDirtyChange={handleDirtyChange}
             onChanged={onChanged}

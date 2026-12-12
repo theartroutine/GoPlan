@@ -36,6 +36,8 @@ type ExpenseFormDialogProps = {
   tripId: string;
   currencyCode: string;
   open: boolean;
+  readOnly?: boolean;
+  changed?: boolean;
   onOpenChange: (open: boolean) => void;
   mode?: "create" | "edit";
   expense?: ExpenseDetailResponse | null;
@@ -61,6 +63,8 @@ function ExpenseForm({
   tripId,
   currencyCode,
   onOpenChange,
+  readOnly,
+  changed,
   mode = "create",
   expense = null,
   members,
@@ -98,7 +102,7 @@ function ExpenseForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting || split.error) return;
+    if (readOnly || submitting || split.error) return;
     const cleanTitle = title.trim();
     const cleanDescription = description.trim();
     const normalizedAmount = normalizeExpenseMoneyInput(totalAmount, currencyCode);
@@ -185,6 +189,9 @@ function ExpenseForm({
       </DialogHeader>
 
       <form className="space-y-3" onSubmit={handleSubmit}>
+        {changed && !submitting && (
+          <FormErrorBanner>This expense changed. Copy your draft and reopen the expense to review it.</FormErrorBanner>
+        )}
         <div className="space-y-2">
           <Label htmlFor={titleId}>Expense name</Label>
           <Input
@@ -316,7 +323,7 @@ function ExpenseForm({
           <Button type="button" className="min-h-11" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="submit" className="min-h-11" disabled={submitting || Boolean(split.error)}>
+          <Button type="submit" className="min-h-11" disabled={readOnly || submitting || Boolean(split.error)}>
             {submitting ? (
               <Loader2 className="size-4 animate-spin" />
             ) : isEditMode ? (

@@ -34,6 +34,7 @@ import { Button } from "@/shared/ui/button";
 type SettlementPanelProps = {
   tripId: string;
   settlement: TripSettlement | null;
+  refreshing?: boolean;
   currentUserId: string | null;
   currencyCode: string;
   onChanged: () => void | Promise<void>;
@@ -44,6 +45,7 @@ type PendingAction = "sent" | "received";
 export function SettlementPanel({
   tripId,
   settlement,
+  refreshing,
   currentUserId,
   currencyCode,
   onChanged,
@@ -107,7 +109,7 @@ export function SettlementPanel({
             <h2 className="text-base font-semibold">Transfer list</h2>
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
-            Track each transfer. Realtime notifications will come in a later step.
+            Track each transfer as the payer and recipient confirm it.
           </p>
         </div>
         <span className="rounded-full border border-border bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
@@ -174,7 +176,7 @@ export function SettlementPanel({
                 {canMarkSent && (
                   <TransferActionDialog
                     action="sent"
-                    disabled={isPending}
+                    disabled={isPending || !!refreshing}
                     transfer={transfer}
                     onConfirm={() => void handleTransferAction(transfer, "sent")}
                   />
@@ -183,7 +185,7 @@ export function SettlementPanel({
                 {canConfirmReceived && (
                   <TransferActionDialog
                     action="received"
-                    disabled={isPending}
+                    disabled={isPending || !!refreshing}
                     transfer={transfer}
                     onConfirm={() => void handleTransferAction(transfer, "received")}
                   />

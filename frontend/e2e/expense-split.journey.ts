@@ -72,16 +72,24 @@ test("a captain splits a taxi among three riders and a member sees their shares"
   await activate(member.getByRole("button", { name: "Open Taxi" }));
   await expect(member.getByText(/Participants \(3\)/)).toBeVisible();
   await expect(member.getByRole("button", { name: "Edit expense" })).toHaveCount(0);
-  await member.close();
 
   await activate(button("Edit expense"));
   await expect(checkbox(/Kai West/)).not.toBeChecked();
   await activate(checkbox(/Sam Bay/));
   await activate(button("Save expense"));
   await expect(page.getByRole("dialog", { name: "Edit expense" })).toHaveCount(0);
+  await expect(member.getByText(/Participants \(2\)/)).toBeVisible();
   await page.reload();
   await activate(button("Open Taxi"));
   await expect(details).toContainText("Participants (2)");
   await expect(details).not.toContainText("Sam Bay");
   await expect(details.getByText("Share", { exact: true }).locator("..").filter({ hasText: /50[.,]000/ })).toHaveCount(2);
+
+  await activate(button("Close expense details"));
+  await page.getByRole("link", { name: "Member", exact: true }).click();
+  await activate(button("Remove Mai Lake"));
+  await activate(button("Remove"));
+  await expect(member.getByText(/Trip access lost|Trip not found/)).toBeVisible();
+  await expect(member.getByText(/Participants \(2\)/)).toHaveCount(0);
+  await member.close();
 });

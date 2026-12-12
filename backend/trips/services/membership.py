@@ -6,6 +6,7 @@ from django.utils import timezone
 from checklists import services as checklist_services
 from notifications.models import NotificationType
 from notifications.services import create_notification
+from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import (
     MemberStatus,
     TimelineActivity,
@@ -129,3 +130,4 @@ def _clear_activity_assignees_for_user(*, trip: Trip, user_id, updated_by) -> No
         updated_by_id=updated_by.id,
         updated_at=timezone.now(),
     )
+    invalidate_trip_tab(trip.id, "timeline")

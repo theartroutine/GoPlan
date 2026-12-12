@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { WsMessage } from "@/features/realtime/domain/types";
-import { bffWsTicket } from "@/features/realtime/infrastructure/realtime-api";
+import { bffRefreshWsTicket, bffWsTicket } from "@/features/realtime/infrastructure/realtime-api";
 import {
   WebSocketManager,
   resolveWebSocketBaseUrl,
@@ -99,6 +99,37 @@ describe("WebSocketManager", () => {
       vi.unstubAllGlobals();
     },
   );
+
+  it("ignores a late expired-ticket failure after switching accounts", async () => {
+    const sockets: FakeSocket[] = [];
+    class FakeSocket {
+      static CONNECTING = 0;
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onclose: ((event: { code: number }) => void) | null = null;
+      close = vi.fn();
+      send = vi.fn();
+      constructor() { sockets.push(this); }
+    }
+    vi.stubGlobal("WebSocket", FakeSocket);
+    const refresh = Promise.withResolvers<{ ticket: string }>();
+    vi.mocked(bffWsTicket).mockResolvedValueOnce({ ticket: "first" }).mockResolvedValueOnce({ ticket: "second" });
+    vi.mocked(bffRefreshWsTicket).mockReturnValueOnce(refresh.promise);
+    const manager = new WebSocketManager();
+    manager.connect();
+    await vi.waitFor(() => expect(sockets).toHaveLength(1));
+    sockets[0].onclose?.({ code: 4002 });
+    manager.disconnect();
+    manager.connect();
+    await vi.waitFor(() => expect(sockets).toHaveLength(2));
+    sockets[1].onopen?.();
+    refresh.reject({ isAxiosError: true, response: { status: 403 } });
+    await Promise.resolve();
+    expect(manager.getStatus()).toBe("connected");
+    expect(manager.send({ type: "trip.subscribe", trip_id: "new" })).toBe(true);
+    manager.disconnect();
+  });
 
   describe("throttled ticket fetch", () => {
     beforeEach(() => {

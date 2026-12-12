@@ -1,0 +1,56 @@
+import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
+
+type Tab = "timeline" | "expenses";
+
+// The keyed trip layout owns this one subscription, even when Chat is closed.
+export function subscribeTripTabs(
+  tripId: string,
+  invalidate: (tab: Tab) => void,
+  loseAccess: () => void,
+  onFirstJoin: () => void,
+) {
+  const subscribe = () => wsManager.send({ type: "trip.subscribe", trip_id: tripId });
+  const reconcile = () => {
+    invalidate("timeline");
+    invalidate("expenses");
+  };
+  const offStatus = wsManager.onStatusChange((status) => {
+    if (status === "connected") subscribe();
+  });
+  // Re-read after joining to close the gap between the first GET and group_add.
+  let joined = false;
+  const offReady = wsManager.on("trip.subscribed", (event) => {
+    if (event.trip_id !== tripId) return;
+    if (joined) reconcile();
+    else onFirstJoin();
+    joined = true;
+  });
+  const offHint = wsManager.on("trip.invalidated", ({ trip_id, domain }) => {
+    if (trip_id === tripId && (domain === "timeline" || domain === "expenses")) {
+      invalidate(domain);
+    }
+  });
+  const offDenied = wsManager.on("trip.denied", (event) => {
+    if (event.trip_id === tripId) loseAccess();
+  });
+  const resume = () => {
+    if (!document.hidden) reconcile();
+  };
+  subscribe();
+  // Queue first so Today's immediate foreground reload can consume the same
+  // invalidation. Waiting for another socket acknowledgment would fetch twice.
+  document.addEventListener("visibilitychange", resume, true);
+  // Recover silently dropped hints and renew long-lived Channels memberships.
+  const renewal = setInterval(() => {
+    if (!document.hidden && !subscribe()) reconcile();
+  }, 5 * 60_000);
+  return () => {
+    clearInterval(renewal);
+    document.removeEventListener("visibilitychange", resume, true);
+    offReady();
+    offHint();
+    offDenied();
+    offStatus();
+    wsManager.send({ type: "trip.unsubscribe", trip_id: tripId });
+  };
+}

@@ -20,6 +20,7 @@ import { Textarea } from "@/shared/ui/textarea";
 type Props = {
   tripId: string;
   userId: string;
+  readOnly?: boolean;
   members: TripMemberItem[];
   currencyCode: string;
   onClose: () => void;
@@ -35,7 +36,7 @@ function newRequestId() {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function ExpenseProposalForm({ tripId, userId, members, currencyCode: initialCurrency, onClose, onSent }: Props) {
+export function ExpenseProposalForm({ tripId, userId, members, currencyCode: initialCurrency, readOnly, onClose, onSent }: Props) {
   const checkAccess = useTripWriteAccessCheck();
   // Keep the amount in the unit the payer saw. The server rejects stale currency.
   const [currencyCode] = useState(initialCurrency);
@@ -46,7 +47,7 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || readOnly) return;
     const form = new FormData(event.currentTarget);
     const title = String(form.get("title")).trim();
     const amount = normalizeExpenseMoneyInput(String(form.get("amount")), currencyCode);
@@ -121,7 +122,7 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
             {error && <FormErrorBanner>{error}</FormErrorBanner>}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-              <Button type="submit">{saving ? "Sending..." : "Send proposal"}</Button>
+              <Button type="submit" disabled={readOnly}>{saving ? "Sending..." : "Send proposal"}</Button>
             </DialogFooter>
           </fieldset>
         </form>

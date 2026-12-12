@@ -24,6 +24,7 @@ import {
 
 type Props = {
   tripId: string;
+  readOnly?: boolean;
   customTypes: TimelineCustomTypeMeta[];
   onDirtyChange?: (dirty: boolean) => void;
   onChanged: () => void;
@@ -34,7 +35,7 @@ function extractErrorMessage(err: unknown, fallback: string): string {
   return data?.detail ?? fallback;
 }
 
-export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, onChanged }: Props) {
+export function TimelineCustomTypeManager({ tripId, readOnly, customTypes, onDirtyChange, onChanged }: Props) {
   const checkWriteAccess = useTripWriteAccessCheck();
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -101,7 +102,7 @@ export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, 
             onChange={(e) => updateNewName(e.target.value)}
             placeholder="New custom type name"
           />
-          <Button type="submit" disabled={creating || !newName.trim()}>
+          <Button type="submit" disabled={readOnly || creating || !newName.trim()}>
             Add
           </Button>
         </form>
@@ -116,10 +117,10 @@ export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, 
                   {ct.name}
                 </span>
                 <div className="flex gap-1">
-                  <Button type="button" size="sm" variant="outline" onClick={() => handleToggleActive(ct)}>
+                  <Button type="button" size="sm" variant="outline" disabled={readOnly} onClick={() => handleToggleActive(ct)}>
                     {ct.is_active ? "Deactivate" : "Activate"}
                   </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => setDeleteTarget(ct)}>
+                  <Button type="button" size="sm" variant="outline" disabled={readOnly} onClick={() => setDeleteTarget(ct)}>
                     Delete
                   </Button>
                 </div>
@@ -148,7 +149,7 @@ export function TimelineCustomTypeManager({ tripId, customTypes, onDirtyChange, 
             <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              disabled={deleting}
+              disabled={readOnly || deleting}
               onClick={(event) => {
                 event.preventDefault();
                 void handleConfirmDelete();
