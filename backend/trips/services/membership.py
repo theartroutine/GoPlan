@@ -3,6 +3,7 @@ from __future__ import annotations
 from django.db import transaction
 from django.utils import timezone
 
+from checklists import services as checklist_services
 from notifications.models import NotificationType
 from notifications.services import create_notification
 from trips.models import (
@@ -55,6 +56,7 @@ def remove_member(trip_id, target_user_id, actor) -> TripMember:
         membership.status = MemberStatus.REMOVED
         membership.left_at = timezone.now()
         membership.save(update_fields=["status", "left_at"])
+        checklist_services.clear_assignments(membership)
         from chat.services import notify_trip_chat_member_removed
 
         notify_trip_chat_member_removed(
@@ -100,6 +102,7 @@ def leave_trip(trip_id, actor) -> TripMember:
         membership.status = MemberStatus.LEFT
         membership.left_at = timezone.now()
         membership.save(update_fields=["status", "left_at"])
+        checklist_services.clear_assignments(membership)
         from chat.services import notify_trip_chat_member_removed
 
         notify_trip_chat_member_removed(
