@@ -389,6 +389,7 @@ REST_FRAMEWORK = {
         'trips_decline_invitation': '30/hour',
         'trips_start': '20/hour',
         'trips_complete': '20/hour',
+        'trips_close_out': '120/hour',
         'trips_cancel': '20/hour',
         'trips_remove_member': '30/hour',
         'trips_transfer_captaincy': '30/hour',

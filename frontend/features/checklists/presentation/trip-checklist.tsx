@@ -113,8 +113,12 @@ function ChecklistPanel({ tripId }: { tripId: string }) {
   );
 }
 
-export function TripChecklist({ tripId, blocked }: { tripId: string; blocked: boolean }) {
-  const [open, setOpen] = useState(false);
+export function TripChecklist({ tripId, blocked, initiallyOpen = false }: {
+  tripId: string;
+  blocked: boolean;
+  initiallyOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(initiallyOpen);
   return (
     <section aria-label="Trip checklist" className="min-w-0 rounded-lg border bg-background">
       <Button variant="ghost" className="h-12 w-full justify-start" aria-expanded={open && !blocked}

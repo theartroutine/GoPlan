@@ -123,6 +123,26 @@ def _validate_trip_cover_image_url(value: str) -> str:
     return normalized
 
 
+class CompleteTripSerializer(serializers.Serializer):
+    # Existing clients can still complete a trip with an empty request.
+    expected_revision = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
+
+    def validate(self, attrs):
+        if self.initial_data.keys() - self.fields.keys():
+            raise serializers.ValidationError("Unexpected completion fields.")
+        return attrs
+
+
+def serialize_close_out(review):
+    from expenses.serializers import format_decimal
+
+    return {
+        **review,
+        "total_amount": format_decimal(review["total_amount"], review["currency_code"]),
+        "missing_amount": format_decimal(review["missing_amount"], review["currency_code"]),
+    }
+
+
 class CreateTripSerializer(serializers.Serializer):
     name            = serializers.CharField(max_length=120)
     destination     = serializers.CharField(max_length=200)

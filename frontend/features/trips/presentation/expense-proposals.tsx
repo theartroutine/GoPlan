@@ -117,7 +117,7 @@ export function ExpenseProposals({
   }
 
   return (
-    <section aria-label="Expense proposals" className="space-y-2 rounded-xl border bg-card p-4 text-sm">
+    <section id="proposals" aria-label="Expense proposals" className="scroll-mt-28 space-y-2 rounded-xl border bg-card p-4 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto font-semibold">{captain ? "Expense proposals" : "My proposals"}</h2>
         <Button

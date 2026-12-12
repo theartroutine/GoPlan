@@ -4,12 +4,13 @@ import { ArrowRight, ChevronDown, Images, MapPin, Route, Wallet, type LucideIcon
 import { useEffect, type ReactNode } from "react";
 
 import { formatDateOnly } from "@/features/trips/domain/date-only";
+import { formatExpenseMoney } from "@/features/trips/domain/expenses-money";
 import type { TimelineResponse, TripStatus } from "@/features/trips/domain/types";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import { nextOverviewActivity } from "@/features/trips/presentation/overview-next-activity";
 import { buildActivityHref } from "@/features/trips/presentation/timeline-url-state";
-import { useTimelineData } from "@/features/trips/presentation/trip-tab-data";
+import { useExpensesData, useTimelineData } from "@/features/trips/presentation/trip-tab-data";
 import { TripToday } from "./trip-today";
 import { activityTime } from "./trip-today-model";
 
@@ -121,6 +122,43 @@ function OngoingStep({ href, now }: { href: string; now: Date }) {
   );
 }
 
+function CompletedStep({ tripId }: { tripId: string }) {
+  const { data, loading, preview, error } = useExpensesData();
+  const expenses = `/trips/${tripId}/expenses`;
+  let detail = "Checking final expenses…";
+  if (!loading && !preview) {
+    if (error || !data) detail = "Open Expenses to review the final amounts.";
+    else if (!data.expenses.length) detail = "No expenses recorded.";
+    else {
+      const cost = formatExpenseMoney(data.summary.total_amount, data.currency_code);
+      const transfers = data.settlement?.transfers ?? [];
+      const received = transfers.filter((row) => row.recipient_confirmed_at).length;
+      const progress = !data.settlement ? "Settlement not finalized"
+        : transfers.length ? `${received} of ${transfers.length} transfer${transfers.length === 1 ? "" : "s"} received`
+          : "No transfers needed";
+      detail = `${cost} spent · ${progress}`;
+    }
+  }
+  return (
+    <Step
+      icon={Wallet}
+      title="Trip summary"
+      detail={detail}
+      href={expenses}
+      action="View expenses"
+      secondary={{
+        href: `/trips/${tripId}/memories`,
+        text: <><Images aria-hidden="true" className="size-4" /> Open Memories</>,
+      }}
+    >
+      <Link href={`${expenses}/report`} prefetch={false}
+        className="inline-flex min-h-11 items-center text-sm font-medium underline-offset-4 hover:underline">
+        Expense report
+      </Link>
+    </Step>
+  );
+}
+
 export function OverviewNextStep({ tripId, status, canEdit, now }: {
   tripId: string;
   status: TripStatus;
@@ -143,19 +181,7 @@ export function OverviewNextStep({ tripId, status, canEdit, now }: {
     case "ONGOING":
       return <OngoingStep href={timeline} now={now} />;
     case "COMPLETED":
-      return (
-        <Step
-          icon={Wallet}
-          title="Review the settlement"
-          detail="Check your share and confirm any transfers."
-          href={expenses}
-          action="View expenses"
-          secondary={{
-            href: `/trips/${tripId}/memories`,
-            text: <><Images aria-hidden="true" className="size-4" /> Open Memories</>,
-          }}
-        />
-      );
+      return <CompletedStep tripId={tripId} />;
     case "CANCELLED":
       return (
         <Step

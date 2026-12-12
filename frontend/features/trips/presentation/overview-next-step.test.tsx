@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { OverviewNextStep } from "./overview-next-step";
 import { buildTimelineActivity, buildTimelineResponse, buildTimelineSection } from "./timeline-test-helpers";
-import { useTimelineData } from "./trip-tab-data";
+import { buildExpenseDashboardResponse, buildTripSettlement } from "./expenses-test-helpers";
+import { useExpensesData, useTimelineData } from "./trip-tab-data";
 
-vi.mock("./trip-tab-data", () => ({ useTimelineData: vi.fn() }));
+vi.mock("./trip-tab-data", () => ({ useTimelineData: vi.fn(), useExpensesData: vi.fn() }));
 
 const now = new Date("2026-06-01T14:59:00Z");
 const props = { tripId: "kyoto", canEdit: false, now };
@@ -59,6 +60,9 @@ describe("Overview next step", () => {
   });
 
   it("drops the activity on completion and keeps transfer and memory destinations without further reads", () => {
+    vi.mocked(useExpensesData).mockReturnValue({ ...ready, data: buildExpenseDashboardResponse({
+      settlement: buildTripSettlement(),
+    }) });
     const read = vi.mocked(useTimelineData).mockReturnValue(ready);
     const { rerender } = render(<OverviewNextStep {...props} status="ONGOING" />);
     expect(screen.getByText("Walk")).toBeVisible();
@@ -66,6 +70,8 @@ describe("Overview next step", () => {
     rerender(<OverviewNextStep {...props} status="COMPLETED" />);
     expect(screen.queryByText("Walk")).toBeNull();
     expect(screen.getByRole("link", { name: "Open Memories" })).toHaveAttribute("href", "/trips/kyoto/memories");
+    expect(screen.getByRole("link", { name: "Expense report" })).toHaveAttribute("href", "/trips/kyoto/expenses/report");
+    expect(screen.getByText(/0 of 1 transfer received/)).toBeVisible();
     expect(screen.getByRole("link", { name: "View expenses" })).toHaveAttribute("href", "/trips/kyoto/expenses");
     rerender(<OverviewNextStep {...props} status="CANCELLED" />);
     expect(screen.getByRole("link", { name: "View itinerary" })).toHaveAttribute("href", "/trips/kyoto/timeline");

@@ -20,7 +20,7 @@ import {
   acceptInvite, changeInviteLink, getInviteLink, previewInvite, type InvitePreview,
 } from "@/features/trips/infrastructure/invite-link-api";
 import {
-  bffCompleteTrip, bffCreateTimelineActivity, bffGetTimeline, bffGetTrip, bffLeaveTrip, bffListTrips,
+  bffCompleteTrip, bffCreateTimelineActivity, bffGetTimeline, bffGetTrip, bffGetTripCloseOut, bffLeaveTrip, bffListTrips,
   bffStartTrip, bffUpdateTimelineActivityStatus, bffUpdateTrip,
 } from "@/features/trips/infrastructure/trips-api";
 import { bff } from "@/shared/http/bff-client";
@@ -213,8 +213,12 @@ test("settlement uses net balances and preserves only the departed payer's payme
   const payer = await login("member");
   const captain = await login("captain");
   const id = await tripId("Settlement");
+  const review = () => bffGetTripCloseOut(id, new AbortController().signal);
+  await expectError(review(), 409, "INVALID_STATUS_TRANSITION");
   await expectError(bffCompleteTrip(id), 409, "INVALID_STATUS_TRANSITION");
   await bffStartTrip(id);
+  const before = await review();
+  expect(before).toMatchObject({ expense_count: 0, total_amount: "0.00", settlement_finalized: false });
   await bffUpdateTrip(id, { budget_estimate: "11.20" });
   const expense = await createExpense(id, {
     title: "Cab", total_amount: "10.20", participant_ids: [captain, payer],
@@ -230,6 +234,8 @@ test("settlement uses net balances and preserves only the departed payer's payme
   expect(summarizeExpenseDashboard(dashboard, captain).balance?.net).toBe("You would receive $5.10");
   await expectError(bffCompleteTrip(id), 409, "SETTLEMENT_REQUIRED");
   const settlement = await finalizeSettlement(id);
+  await expectError(bffCompleteTrip(id, before.revision), 409, "CLOSE_OUT_CHANGED");
+  expect(await review()).toMatchObject({ expense_count: 1, unsent: 1, awaiting_receipt: 0, settlement_finalized: true });
   expect(compareTripBudget(await getExpensesDashboard(id), 3)).toMatchObject({
     spent: "$10.20", budget: { status: "Remaining", difference: "$1.00" },
   });
@@ -250,7 +256,9 @@ test("settlement uses net balances and preserves only the departed payer's payme
   const payments = () => getMyPayments(0, 10, new AbortController().signal);
   expect(await payments()).toEqual({ count: 0, results: [] });
   await login("member");
+  await expectError(review(), 403, "PERMISSION_DENIED");
   await bffLeaveTrip(id);
+  await expectError(review(), 404, "TRIP_NOT_FOUND");
   await expectError(getExpensesDashboard(id), 404, "TRIP_NOT_FOUND");
   await expectError(getExpenseReport(id), 404, "TRIP_NOT_FOUND");
   const page = await payments();
@@ -263,6 +271,10 @@ test("settlement uses net balances and preserves only the departed payer's payme
   expect(sent.recipient_confirmed_at).toBeNull();
   await login("captain");
   const incoming = (await payments()).results[0];
+  const current = await review();
+  expect(current).toMatchObject({ unsent: 0, awaiting_receipt: 1 });
+  await bffCompleteTrip(id, current.revision);
+  expect((await bffGetTrip(id)).trip.status).toBe("COMPLETED");
   expect(getSettlementTransferRoleState(incoming, captain)).toMatchObject({
     canMarkSent: false, canConfirmReceived: true,
   });

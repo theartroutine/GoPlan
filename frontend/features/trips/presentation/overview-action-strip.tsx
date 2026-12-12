@@ -8,7 +8,8 @@ import { toast } from "sonner";
 
 import { canManageTrip } from "@/features/trips/domain/trip-permissions";
 import type { TripRole, TripStatus } from "@/features/trips/domain/types";
-import { bffCancelTrip, bffCompleteTrip, bffStartTrip } from "@/features/trips/infrastructure/trips-api";
+import { bffCancelTrip, bffStartTrip } from "@/features/trips/infrastructure/trips-api";
+import { TripCompletionAction } from "./trip-completion-action";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,12 +29,6 @@ const actions = {
     pending: "Starting…",
     description: "The trip will be ongoing immediately. You cannot move it back to planning.",
     submit: bffStartTrip,
-  },
-  complete: {
-    verb: "Complete",
-    pending: "Completing…",
-    description: "This locks trip details, the timeline and expenses, and cancels pending invitations. Members can still confirm transfers. This cannot be undone.",
-    submit: bffCompleteTrip,
   },
   cancel: {
     verb: "Cancel",
@@ -55,26 +50,21 @@ function TripAction({
 }: Pick<Props, "tripId" | "refresh"> & { action: keyof typeof actions }) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<"settlement" | "retry" | null>(null);
+  const [failed, setFailed] = useState(false);
   const { verb, pending, description, submit } = actions[action];
   const cancelling = action === "cancel";
 
   async function handleConfirm() {
     if (loading) return;
     setLoading(true);
-    setError(null);
+    setFailed(false);
     try {
       await submit(tripId);
     } catch (err) {
       const response = axios.isAxiosError<{ error_code?: string }>(err) ? err.response : undefined;
       const status = response?.status;
-      if (action === "complete" && status === 409 && response?.data?.error_code === "SETTLEMENT_REQUIRED") {
-        setError("settlement");
-        setLoading(false);
-        return;
-      }
       if (status !== 403 && status !== 404 && status !== 409) {
-        setError("retry");
+        setFailed(true);
         setLoading(false);
         return;
       }
@@ -91,7 +81,7 @@ function TripAction({
       onOpenChange={(next) => {
         if (loading) return;
         setOpen(next);
-        setError(null);
+        setFailed(false);
       }}
     >
       <AlertDialogTrigger asChild>
@@ -108,34 +98,26 @@ function TripAction({
           <AlertDialogTitle>{verb} this trip?</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
-        {error && (
+        {failed && (
           <p role="alert" className="text-center text-sm text-destructive">
-            {error === "settlement"
-              ? "Finalize the settlement in Expenses before completing this trip."
-              : `Could not ${action} the trip. Please try again.`}
+            Could not {action} the trip. Please try again.
           </p>
         )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={loading} className="min-h-11 px-2 text-xs sm:min-h-9">
             {cancelling ? "Keep trip" : "Not now"}
           </AlertDialogCancel>
-          {error === "settlement" ? (
-            <Button asChild className="min-h-11 px-2 text-xs sm:min-h-9">
-              <Link href={`/trips/${tripId}/expenses`}>Go to Expenses</Link>
-            </Button>
-          ) : (
-            <AlertDialogAction
-              className="min-h-11 px-2 text-xs sm:min-h-9"
-              variant={cancelling ? "destructive" : "default"}
-              disabled={loading}
-              onClick={(event) => {
-                event.preventDefault();
-                void handleConfirm();
-              }}
-            >
-              {loading ? pending : `Yes, ${action}`}
-            </AlertDialogAction>
-          )}
+          <AlertDialogAction
+            className="min-h-11 px-2 text-xs sm:min-h-9"
+            variant={cancelling ? "destructive" : "default"}
+            disabled={loading}
+            onClick={(event) => {
+              event.preventDefault();
+              void handleConfirm();
+            }}
+          >
+            {loading ? pending : `Yes, ${action}`}
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -154,7 +136,11 @@ export function OverviewActionStrip({ tripId, role, status, refresh }: Props) {
         <PencilLine aria-hidden="true" className="size-3" />
         Edit trip
       </Link>
-      <TripAction action={status === "PLANNING" ? "start" : "complete"} tripId={tripId} refresh={refresh} />
+      {status === "PLANNING" ? (
+        <TripAction action="start" tripId={tripId} refresh={refresh} />
+      ) : (
+        <TripCompletionAction tripId={tripId} refresh={refresh} />
+      )}
       <TripAction action="cancel" tripId={tripId} refresh={refresh} />
     </div>
   );

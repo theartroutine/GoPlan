@@ -109,6 +109,21 @@ export type TripDetailResponse = {
   members: (TripMemberItem & { can_receive_captaincy: boolean })[];
 };
 
+export type TripCloseOut = {
+  revision: string;
+  currency_code: string;
+  expense_count: number;
+  total_amount: string;
+  missing_amount: string;
+  settlement_finalized: boolean;
+  unsent: number;
+  awaiting_receipt: number;
+  pending_proposals: number;
+  pending_invitations: number;
+  activities: { total: number; done: number };
+  tasks: { total: number; done: number };
+};
+
 export type UpdateTripPayload = Partial<{
   name: string;
   destination: string;

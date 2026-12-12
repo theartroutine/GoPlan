@@ -15,6 +15,7 @@ import type {
   TimelineSection,
   UpdateActivityStatusPayload,
   TripDetail,
+  TripCloseOut,
   TripDetailResponse,
   TripInvitation,
   TripListResponse,
@@ -87,8 +88,13 @@ export async function bffStartTrip(tripId: string): Promise<void> {
   await bff.post(`/api/trips/${tripId}/start`);
 }
 
-export async function bffCompleteTrip(tripId: string): Promise<void> {
-  await bff.post(`/api/trips/${tripId}/complete`);
+export async function bffGetTripCloseOut(tripId: string, signal: AbortSignal): Promise<TripCloseOut> {
+  const { data } = await bff.get<TripCloseOut>(`/api/trips/${tripId}/close-out`, { signal });
+  return data;
+}
+
+export async function bffCompleteTrip(tripId: string, revision?: string): Promise<void> {
+  await bff.post(`/api/trips/${tripId}/complete`, revision === undefined ? undefined : { expected_revision: revision });
 }
 
 export async function bffCancelTrip(tripId: string): Promise<void> {
