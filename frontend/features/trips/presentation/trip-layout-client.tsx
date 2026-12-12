@@ -14,7 +14,20 @@ import { OverviewHero } from "@/features/trips/presentation/overview-hero";
 import { OverviewActionStrip } from "@/features/trips/presentation/overview-action-strip";
 
 function TripShell({ children }: { children: React.ReactNode }) {
-  const { data, loading, error, notFound, refresh } = useTripContext();
+  const { tripId, data, loading, error, notFound, refresh } = useTripContext();
+
+  useEffect(() => wsManager.on("notification", ({ event, notification }) => {
+    if (
+      event !== "created" || !notification || typeof notification !== "object" ||
+      !("notification_type" in notification) || notification.notification_type !== "TRIP_MEMBER_REMOVED" ||
+      !("payload" in notification)
+    ) return;
+    const { payload } = notification;
+    if (payload && typeof payload === "object" && "trip_id" in payload && payload.trip_id === tripId) {
+      // Unmount private previews and recheck membership with the server.
+      void refresh();
+    }
+  }), [refresh, tripId]);
 
   if (loading) {
     return (
@@ -58,19 +71,6 @@ function TripContent({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setMounted(true); // eslint-disable-line react-hooks/set-state-in-effect
   }, []);
-
-  useEffect(() => wsManager.on("notification", ({ event, notification }) => {
-    if (
-      event !== "created" || !notification || typeof notification !== "object" ||
-      !("notification_type" in notification) || notification.notification_type !== "TRIP_MEMBER_REMOVED" ||
-      !("payload" in notification)
-    ) return;
-    const { payload } = notification;
-    if (payload && typeof payload === "object" && "trip_id" in payload && payload.trip_id === tripId) {
-      // Unmount private previews and recheck membership with the server.
-      void refresh();
-    }
-  }), [refresh, tripId]);
 
   if (!data) return null;
   const isOverview = pathname.endsWith("/overview");

@@ -1,0 +1,176 @@
+import { StrictMode } from "react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { TripLayoutClient } from "./trip-layout-client";
+import { TimelineTab } from "./timeline-tab";
+import { ExpensesTab } from "./expenses-tab";
+import { buildTimelineResponse, buildTimelineSection } from "./timeline-test-helpers";
+import { buildExpenseDashboardResponse } from "./expenses-test-helpers";
+
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  on: vi.fn(),
+  viewer: "alice",
+  path: "",
+}));
+vi.mock("@/shared/http/bff-client", () => ({ bff: { get: mocks.get } }));
+vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({ wsManager: { on: mocks.on } }));
+vi.mock("@/features/auth/application/auth-context", () => ({
+  useAuth: () => ({ user: { id: mocks.viewer } }),
+}));
+vi.mock("next/navigation", () => ({
+  usePathname: () => mocks.path,
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+function page(tab: string, tripId = "one") {
+  mocks.path = `/trips/${tripId}/${tab}`;
+  return (
+    <StrictMode>
+      <TripLayoutClient tripId={tripId}>
+        {tab === "timeline" ? <TimelineTab /> : tab === "expenses" ? <ExpensesTab /> : null}
+      </TripLayoutClient>
+    </StrictMode>
+  );
+}
+
+const detail = { trip: { status: "PLANNING" }, my_membership: { role: "MEMBER" }, members: [] };
+const timeline = buildTimelineResponse({ sections: [buildTimelineSection({ label: "Private day" })] });
+const expenses = buildExpenseDashboardResponse({ expenses: [] });
+
+function requests() {
+  const pending: {
+    path: string;
+    signal: AbortSignal;
+    respond: (data: unknown) => void;
+    fail: (status: number) => void;
+  }[] = [];
+  mocks.get.mockImplementation((path: string, { signal }: { signal: AbortSignal }) =>
+    new Promise((resolve, reject) => {
+      pending.push({
+        path, signal,
+        respond: (data) => resolve({ data }),
+        fail: (status) => reject({ response: { status } }),
+      });
+    }),
+  );
+  return pending;
+}
+
+describe("authenticated trip entry", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.viewer = "alice";
+  });
+
+  it.each([
+    ["timeline", timeline, "Private day"],
+    ["expenses", expenses, "No expenses yet"],
+  ] as const)("starts only %s with detail and consumes the early response once", async (tab, data, text) => {
+    const pending = requests();
+    render(page(tab));
+    await waitFor(() => expect(pending.map((r) => r.path)).toEqual([
+      "/api/trips/one", `/api/trips/one/${tab}`,
+    ]));
+    await act(async () => pending[1].respond(data));
+    expect(screen.queryByText(text)).toBeNull();
+    await act(async () => pending[0].respond(detail));
+    expect(await screen.findByText(text)).toBeVisible();
+    expect(pending).toHaveLength(2);
+  });
+
+  it("replaces only the requested GET during navigation and aborts it on exit", async () => {
+    const pending = requests();
+    const view = render(page("timeline"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    view.rerender(page("expenses"));
+    await waitFor(() => expect(pending).toHaveLength(3));
+    expect(pending[1].signal.aborted).toBe(true);
+    expect(pending[2].path).toBe("/api/trips/one/expenses");
+    await act(async () => pending[0].respond(detail));
+    expect(pending).toHaveLength(3);
+    view.rerender(page("members"));
+    expect(pending[2].signal.aborted).toBe(true);
+    view.rerender(page("timeline"));
+    await waitFor(() => expect(pending).toHaveLength(4));
+    expect(pending[3].path).toBe("/api/trips/one/timeline");
+    await act(async () => pending[1].respond(timeline));
+    expect(screen.queryByText("Private day")).toBeNull();
+    await act(async () => pending[3].respond(timeline));
+    expect(await screen.findByText("Private day")).toBeVisible();
+  });
+
+  it.each([403, 404])("discards early data on a %i detail response", async (status) => {
+    const pending = requests();
+    render(page("timeline"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => pending[1].respond(timeline));
+    await act(async () => pending[0].fail(status));
+    expect(screen.getByText(/not a member/)).toBeVisible();
+    expect(pending[1].signal.aborted).toBe(true);
+    expect(screen.queryByText("Private day")).toBeNull();
+    expect(pending).toHaveLength(2);
+  });
+
+  it("delivers an early tab failure once and fetches again on retry", async () => {
+    const pending = requests();
+    render(page("expenses"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => pending[1].fail(500));
+    await act(async () => pending[0].respond(detail));
+    expect(pending).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(pending).toHaveLength(3));
+    expect(pending[2].path).toBe("/api/trips/one/expenses");
+    await act(async () => pending[2].respond(expenses));
+    expect(await screen.findByText("No expenses yet")).toBeVisible();
+  });
+
+  it("isolates viewer and trip changes even when old requests resolve late", async () => {
+    const pending = requests();
+    const view = render(page("timeline"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    mocks.viewer = "bob";
+    view.rerender(page("timeline"));
+    await waitFor(() => expect(pending).toHaveLength(4));
+    view.rerender(page("timeline", "two"));
+    await waitFor(() => expect(pending).toHaveLength(6));
+    expect(pending.slice(0, 4).every((r) => r.signal.aborted)).toBe(true);
+    expect(pending[5].path).toBe("/api/trips/two/timeline");
+    await act(async () => {
+      pending[0].respond(detail);
+      pending[1].respond(timeline);
+      pending[2].respond(detail);
+      pending[3].respond(timeline);
+      pending[4].respond(detail);
+    });
+    expect(screen.queryByText("Private day")).toBeNull();
+    expect(pending).toHaveLength(6);
+    await act(async () => pending[5].respond(timeline));
+    expect(await screen.findByText("Private day")).toBeVisible();
+  });
+
+  it("rechecks removal during entry without reviving the earlier successful requests", async () => {
+    const pending = requests();
+    render(page("timeline"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    const notify = mocks.on.mock.lastCall?.[1];
+    await act(async () => notify({
+      event: "created",
+      notification: { notification_type: "TRIP_MEMBER_REMOVED", payload: { trip_id: "one" } },
+    }));
+    expect(pending.map((r) => r.path)).toEqual([
+      "/api/trips/one", "/api/trips/one/timeline", "/api/trips/one",
+    ]);
+    expect(pending[0].signal.aborted && pending[1].signal.aborted).toBe(true);
+    await act(async () => pending[2].fail(404));
+    await act(async () => {
+      pending[0].respond(detail);
+      pending[1].respond(timeline);
+    });
+    expect(screen.getByText(/not a member/)).toBeVisible();
+    expect(screen.queryByText("Private day")).toBeNull();
+  });
+});
