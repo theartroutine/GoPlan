@@ -1,6 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+
+import type { PreviewKind } from "@/features/trips/application/preview-queue";
+import { useInView } from "@/shared/hooks/use-in-view";
+import { useTripPreviews } from "@/features/trips/presentation/trip-previews";
 
 type AssetBlobState = {
   assetKey: string;
@@ -9,44 +13,54 @@ type AssetBlobState = {
   url: string | null;
 };
 
-type AssetBlobMapEntry = {
-  itemId: string;
-  url: string;
-};
-
 type UseAssetBlobUrlOptions = {
   assetKey: string | null;
   fetchBlob: (signal: AbortSignal) => Promise<Blob>;
+  preview?: PreviewKind;
 };
 
-type UseAssetBlobUrlMapOptions<T> = {
-  fetchBlob: (item: T, signal: AbortSignal) => Promise<Blob>;
-  getId: (item: T) => string;
-  items: T[];
-  resetKey: string;
-};
+export function useNearViewport() {
+  const { ref, inView } = useInView<HTMLSpanElement>({ once: false, rootMargin: "160px 0px" });
+  return { ref, near: inView || typeof IntersectionObserver === "undefined" };
+}
 
 export function useAssetBlobUrl({
   assetKey,
   fetchBlob,
+  preview,
 }: UseAssetBlobUrlOptions) {
+  const previews = useTripPreviews();
   const [asset, setAsset] = useState<AssetBlobState | null>(null);
+  if (asset && asset.assetKey !== assetKey) setAsset(null);
 
   useEffect(() => {
-    if (!assetKey) return undefined;
+    if (!assetKey) return;
+
+    let objectUrl: string | null = null;
+    const ready = (blob: Blob) => {
+      objectUrl = URL.createObjectURL(blob);
+      setAsset({ assetKey, error: null, status: "ready", url: objectUrl });
+    };
+    const failed = (error: unknown) => {
+      setAsset({ assetKey, error, status: "error", url: null });
+    };
+    if (preview && previews) {
+      const unsubscribe = previews.subscribe(assetKey, fetchBlob, { ready, failed }, preview);
+      return () => {
+        unsubscribe();
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+      };
+    }
 
     const controller = new AbortController();
-    let objectUrl: string | null = null;
-
     void fetchBlob(controller.signal)
       .then((blob) => {
-        if (controller.signal.aborted) return;
-        objectUrl = URL.createObjectURL(blob);
-        setAsset({ assetKey, error: null, status: "ready", url: objectUrl });
+        if (!controller.signal.aborted) ready(blob);
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) {
-          setAsset({ assetKey, error, status: "error", url: null });
+          previews?.checkAccess(error);
+          failed(error);
         }
       });
 
@@ -54,7 +68,7 @@ export function useAssetBlobUrl({
       controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [assetKey, fetchBlob]);
+  }, [assetKey, fetchBlob, preview, previews]);
 
   const currentAsset = asset?.assetKey === assetKey ? asset : null;
   return {
@@ -63,132 +77,4 @@ export function useAssetBlobUrl({
     loading: Boolean(assetKey) && !currentAsset,
     url: currentAsset?.url ?? null,
   };
-}
-
-export function useAssetBlobUrlMap<T>({
-  fetchBlob,
-  getId,
-  items,
-  resetKey,
-}: UseAssetBlobUrlMapOptions<T>) {
-  const [urls, setUrls] = useState<Record<string, string>>({});
-  const [errors, setErrors] = useState<Set<string>>(() => new Set());
-  const urlsRef = useRef<Map<string, AssetBlobMapEntry>>(new Map());
-  const errorsRef = useRef<Map<string, string>>(new Map());
-  const requestsRef = useRef<Map<string, AbortController>>(new Map());
-  const visibleIdsRef = useRef<Set<string>>(new Set());
-  const mountedRef = useRef(false);
-
-  const syncUrls = useCallback(() => {
-    setUrls(
-      Object.fromEntries(
-        Array.from(urlsRef.current.values()).map((entry) => [
-          entry.itemId,
-          entry.url,
-        ]),
-      ),
-    );
-  }, []);
-
-  const syncErrors = useCallback(() => {
-    setErrors(new Set(errorsRef.current.values()));
-  }, []);
-
-  const clearAllRefs = useCallback(() => {
-    for (const controller of requestsRef.current.values()) {
-      controller.abort();
-    }
-    requestsRef.current.clear();
-    for (const entry of urlsRef.current.values()) {
-      URL.revokeObjectURL(entry.url);
-    }
-    urlsRef.current.clear();
-    errorsRef.current.clear();
-    visibleIdsRef.current = new Set();
-  }, []);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      clearAllRefs();
-    };
-  }, [clearAllRefs]);
-
-  useEffect(() => {
-    const itemEntries = items.map((item) => {
-      const itemId = getId(item);
-      return { assetKey: `${resetKey}:${itemId}`, item, itemId };
-    });
-    const visibleAssetKeys = new Set(itemEntries.map((entry) => entry.assetKey));
-    visibleIdsRef.current = visibleAssetKeys;
-
-    let urlsChanged = false;
-    let errorsChanged = false;
-    for (const [assetKey, entry] of urlsRef.current.entries()) {
-      if (!visibleAssetKeys.has(assetKey)) {
-        URL.revokeObjectURL(entry.url);
-        urlsRef.current.delete(assetKey);
-        urlsChanged = true;
-      }
-    }
-    for (const [assetKey, controller] of requestsRef.current.entries()) {
-      if (!visibleAssetKeys.has(assetKey)) {
-        controller.abort();
-        requestsRef.current.delete(assetKey);
-      }
-    }
-    for (const assetKey of errorsRef.current.keys()) {
-      if (!visibleAssetKeys.has(assetKey)) {
-        errorsRef.current.delete(assetKey);
-        errorsChanged = true;
-      }
-    }
-    if (urlsChanged) syncUrls();
-    if (errorsChanged) syncErrors();
-
-    for (const { assetKey, item, itemId } of itemEntries) {
-      if (
-        urlsRef.current.has(assetKey) ||
-        requestsRef.current.has(assetKey) ||
-        errorsRef.current.has(assetKey)
-      ) {
-        continue;
-      }
-
-      const controller = new AbortController();
-      requestsRef.current.set(assetKey, controller);
-      void fetchBlob(item, controller.signal)
-        .then((blob) => {
-          if (
-            controller.signal.aborted ||
-            !mountedRef.current ||
-            !visibleIdsRef.current.has(assetKey)
-          ) {
-            return;
-          }
-
-          const objectUrl = URL.createObjectURL(blob);
-          const previousUrl = urlsRef.current.get(assetKey)?.url;
-          if (previousUrl) URL.revokeObjectURL(previousUrl);
-          urlsRef.current.set(assetKey, { itemId, url: objectUrl });
-          syncUrls();
-        })
-        .catch(() => {
-          if (
-            !controller.signal.aborted &&
-            mountedRef.current &&
-            visibleIdsRef.current.has(assetKey)
-          ) {
-            errorsRef.current.set(assetKey, itemId);
-            syncErrors();
-          }
-        })
-        .finally(() => {
-          requestsRef.current.delete(assetKey);
-        });
-    }
-  }, [fetchBlob, getId, items, resetKey, syncErrors, syncUrls]);
-
-  return { errors, urls };
 }

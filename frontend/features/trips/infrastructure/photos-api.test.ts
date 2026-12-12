@@ -104,6 +104,7 @@ describe("photos-api", () => {
       "/api/trips/trip%201/photos/photo%2F1/thumbnail",
       {
         responseType: "blob",
+        suppressThrottleToast: true,
         signal,
       },
     );

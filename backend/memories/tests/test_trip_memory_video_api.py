@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 from tempfile import TemporaryDirectory
+from time import time
 from unittest.mock import patch
+from uuid import uuid4
 
+from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.db import connection
 from django.test import override_settings
@@ -121,6 +124,66 @@ class TripMemoryVideoAPITests(APITestCase):
         memory.video_file.save("video.mp4", ContentFile(b"video"), save=False)
         memory.poster_file.save("poster.webp", ContentFile(b"poster"), save=True)
         return memory
+
+    def test_browsing_private_assets_does_not_throttle_trip_or_chat(self):
+        photos = self._photos(70)
+        for photo in photos:
+            photo.thumbnail.save("thumb.webp", ContentFile(b"image"))
+        memory = self._save_ready_files(TripMemoryVideo.objects.create(
+            trip=self.trip,
+            created_by=self.member,
+            status=TripMemoryVideoStatus.READY,
+            source_mode=TripMemoryVideoSourceMode.MANUAL,
+            source_photo_ids=[],
+            music_key=MUSIC_KEY,
+        ))
+        self.client.credentials(**_auth(self.member))
+        base = f"/api/trips/{self.trip.id}"
+        first = f"{base}/photos?page_size=35"
+        page = self.client.get(first)
+        self.assertEqual(page.status_code, 200)
+        second = self.client.get(page.data["next"])
+        self.assertEqual(second.status_code, 200)
+        for result in (page, second, page):
+            self.assertEqual(len(result.data["results"]), 35)
+            for item in result.data["results"]:
+                response = self.client.get(f"{base}/photos/{item['id']}/thumbnail")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["Cache-Control"], "private, no-store")
+                self.assertTrue(b"".join(response.streaming_content))
+
+        video = f"{base}/memories/{memory.id}/video"
+        for _ in range(12):
+            response = self.client.get(video, HTTP_RANGE="bytes=0-1")
+            self.assertEqual(response.status_code, 206)
+            self.assertEqual(response["Content-Range"], "bytes 0-1/5")
+            self.assertTrue(b"".join(response.streaming_content))
+        self.assertEqual(self.client.get(base).status_code, 200)
+        self.assertEqual(self.client.get(f"{base}/chat/messages").status_code, 200)
+
+    def test_private_media_enforces_burst_and_hourly_limits_separately(self):
+        base = f"/api/trips/{self.trip.id}"
+        missing_id = uuid4()
+        self.client.credentials(**_auth(self.member))
+        for scope, count, path in (
+            ("trip_photo_burst", 180, f"photos/{missing_id}/thumbnail"),
+            ("trip_photo_assets", 600, f"photos/{missing_id}/medium"),
+            ("trip_memory_burst", 60, f"memories/{missing_id}/video"),
+            ("trip_memory_assets", 600, f"memories/{missing_id}/poster"),
+        ):
+            with self.subTest(scope=scope):
+                key = f"throttle_{scope}_{self.member.pk}"
+                cache.set(key, [time()] * (count - 1))
+                self.assertEqual(self.client.get(f"{base}/{path}").status_code, 404)
+                response = self.client.get(f"{base}/{path}")
+                self.assertEqual(response.status_code, 429)
+                self.assertGreater(int(response["Retry-After"]), 0)
+                cache.delete(key)
+                self.assertEqual(self.client.get(base).status_code, 200)
+
+        cache.set(f"throttle_user_{self.member.pk}", [time()] * 60)
+        for path in (f"photos/{missing_id}/download", f"memories/{missing_id}/download"):
+            self.assertEqual(self.client.get(f"{base}/{path}").status_code, 429)
 
     def test_member_lists_empty_memories(self):
         response = self.client.get(_memories_url(self.trip.id), **_auth(self.member))

@@ -11,6 +11,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import IsProfileCompleted
+from accounts.throttling import (
+    DevBypassScopedRateThrottle,
+    TripMemoryBurstThrottle,
+    TripPhotoBurstThrottle,
+)
 from memories.memory_video_services import (
     MemoryVideoDeleteBlockedError,
     MemoryVideoNotFoundError,
@@ -282,11 +287,11 @@ class TripPhotoAssetAPIView(APIView):
     throttle_scope = "trip_photo_assets"
 
     def get_throttles(self):
-        self.throttle_scope = (
-            "trip_photos_download"
-            if self.kwargs.get("variant") == "download"
-            else "trip_photo_assets"
-        )
+        variant = self.kwargs.get("variant")
+        if self.request.method in ("GET", "HEAD") and variant in ("thumbnail", "medium"):
+            return [TripPhotoBurstThrottle(), DevBypassScopedRateThrottle()]
+        if variant == "download":
+            self.throttle_scope = "trip_photos_download"
         return super().get_throttles()
 
     def get(self, request, trip_id, photo_id, variant: str):
@@ -562,6 +567,12 @@ class TripMemoryVideoDetailAPIView(APIView):
 class TripMemoryVideoAssetAPIView(APIView):
     permission_classes = TRIP_MEMORY_PERMISSIONS
     throttle_scope = "trip_memory_assets"
+
+    def get_throttles(self):
+        variant = self.kwargs.get("variant")
+        if self.request.method in ("GET", "HEAD") and variant in ("video", "poster"):
+            return [TripMemoryBurstThrottle(), DevBypassScopedRateThrottle()]
+        return super().get_throttles()
 
     def get(self, request, trip_id, memory_id, variant: str):
         try:

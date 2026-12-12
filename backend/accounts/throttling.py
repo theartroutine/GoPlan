@@ -79,5 +79,13 @@ class DevBypassUserRateThrottle(DevThrottleBypassMixin, UserRateThrottle):
     pass
 
 
+class TripPhotoBurstThrottle(DevBypassUserRateThrottle):
+    scope = "trip_photo_burst"
+
+
+class TripMemoryBurstThrottle(DevBypassUserRateThrottle):
+    scope = "trip_memory_burst"
+
+
 class DevBypassScopedRateThrottle(DevThrottleBypassMixin, ScopedRateThrottle):
     pass

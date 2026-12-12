@@ -17,6 +17,7 @@ import { CreateMemoryDialog } from "@/features/trips/presentation/create-memory-
 import { MemoryVideoCard } from "@/features/trips/presentation/memory-video-card";
 import { MemoryVideoViewer } from "@/features/trips/presentation/memory-video-viewer";
 import { ShareMemoryDialog } from "@/features/trips/presentation/share-memory-dialog";
+import { useTripPreviews } from "@/features/trips/presentation/trip-previews";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import {
   AlertDialog,
@@ -90,6 +91,7 @@ function MemoryLoadingSkeleton() {
 
 export function MemoriesTab() {
   const { tripId } = useTripContext();
+  const previews = useTripPreviews();
   const [memories, setMemories] = useState<TripMemoryVideo[]>([]);
   const [loadedCursors, setLoadedCursors] = useState<(string | null)[]>([null]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -147,6 +149,7 @@ export function MemoriesTab() {
       setNextCursor(pages.at(-1)?.nextCursor ?? null);
     } catch (err) {
       if (!options.signal?.aborted) {
+        previews?.checkAccess(err);
         setError(getTripMemoryErrorMessage(err, LOAD_ERROR));
         if (options.showLoading) setMemories([]);
       }
@@ -156,7 +159,7 @@ export function MemoriesTab() {
         if (options.showRefreshing ?? !options.showLoading) setRefreshing(false);
       }
     }
-  }, [tripId]);
+  }, [previews, tripId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -236,7 +239,8 @@ export function MemoriesTab() {
             current.map((memory) => updates.get(memory.id) ?? memory),
           );
         })
-        .catch(() => {
+        .catch((error: unknown) => {
+          if (!stopped) previews?.checkAccess(error);
           // Background polling is best-effort. Keep the current list visible on
           // transient network errors or throttles; the next tick can recover.
         })
@@ -251,7 +255,7 @@ export function MemoriesTab() {
       pollInFlightRef.current = false;
       window.clearInterval(interval);
     };
-  }, [hasActiveMemory, tripId]);
+  }, [hasActiveMemory, previews, tripId]);
 
   async function handleLoadMore() {
     if (!nextCursor || loadingMore) return;
@@ -277,6 +281,7 @@ export function MemoriesTab() {
       setLoadedCursors(nextLoadedCursors);
       setNextCursor(page.nextCursor);
     } catch (err) {
+      previews?.checkAccess(err);
       setError(getTripMemoryErrorMessage(err, LOAD_ERROR));
     } finally {
       setLoadingMore(false);

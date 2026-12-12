@@ -4,6 +4,9 @@ import { createPortal } from "react-dom";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 
+import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
+import { useAuth } from "@/features/auth/application/auth-context";
+import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 import { Spinner } from "@/shared/ui/spinner";
 import { TripProvider, useTripContext } from "@/features/trips/presentation/trip-context";
 import { TripTabBar } from "@/features/trips/presentation/trip-tab-bar";
@@ -11,13 +14,7 @@ import { OverviewHero } from "@/features/trips/presentation/overview-hero";
 import { OverviewActionStrip } from "@/features/trips/presentation/overview-action-strip";
 
 function TripShell({ children }: { children: React.ReactNode }) {
-  const { tripId, data, loading, error, notFound, refresh } = useTripContext();
-  const [mounted, setMounted] = useState(false);
-  const pathname = usePathname();
-
-  useEffect(() => {
-    setMounted(true); // eslint-disable-line react-hooks/set-state-in-effect
-  }, []);
+  const { data, loading, error, notFound, refresh } = useTripContext();
 
   if (loading) {
     return (
@@ -46,6 +43,36 @@ function TripShell({ children }: { children: React.ReactNode }) {
     );
   }
 
+  return (
+    <TripPreviewProvider>
+      <TripContent>{children}</TripContent>
+    </TripPreviewProvider>
+  );
+}
+
+function TripContent({ children }: { children: React.ReactNode }) {
+  const { tripId, data, refresh } = useTripContext();
+  const [mounted, setMounted] = useState(false);
+  const pathname = usePathname();
+
+  useEffect(() => {
+    setMounted(true); // eslint-disable-line react-hooks/set-state-in-effect
+  }, []);
+
+  useEffect(() => wsManager.on("notification", ({ event, notification }) => {
+    if (
+      event !== "created" || !notification || typeof notification !== "object" ||
+      !("notification_type" in notification) || notification.notification_type !== "TRIP_MEMBER_REMOVED" ||
+      !("payload" in notification)
+    ) return;
+    const { payload } = notification;
+    if (payload && typeof payload === "object" && "trip_id" in payload && payload.trip_id === tripId) {
+      // Unmount private previews and recheck membership with the server.
+      void refresh();
+    }
+  }), [refresh, tripId]);
+
+  if (!data) return null;
   const isOverview = pathname.endsWith("/overview");
   const isChat = pathname.endsWith("/chat");
   const portalTarget = mounted ? document.getElementById("trip-nav-portal") : null;
@@ -116,8 +143,9 @@ export function TripLayoutClient({
   tripId: string;
   children: React.ReactNode;
 }) {
+  const { user } = useAuth();
   return (
-    <TripProvider tripId={tripId}>
+    <TripProvider key={`${user?.id}:${tripId}`} tripId={tripId}>
       <TripShell>{children}</TripShell>
     </TripProvider>
   );

@@ -70,6 +70,7 @@ function renderDialog(onCreated = vi.fn()) {
 
 describe("CreateMemoryDialog", () => {
   beforeEach(() => {
+    vi.stubGlobal("IntersectionObserver", undefined);
     vi.resetAllMocks();
     let objectUrlIndex = 0;
     Object.defineProperty(URL, "createObjectURL", {
@@ -101,6 +102,7 @@ describe("CreateMemoryDialog", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
