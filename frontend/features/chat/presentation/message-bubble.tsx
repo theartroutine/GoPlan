@@ -220,7 +220,13 @@ export function MessageBubble({
   const selectTriggerBtn = canSelect ? (
     <button
       type="button"
-      onClick={() => onToggleSelected?.(message.id)}
+      onClick={() => {
+        if (keyboardActive) {
+          setKeyboardActive(false);
+          onHoverEnd(message.id);
+        }
+        onToggleSelected?.(message.id);
+      }}
       aria-label="Select message"
       className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
     >
@@ -362,7 +368,7 @@ export function MessageBubble({
     onBlur: (event: FocusEvent<HTMLDivElement>) => {
       if (!event.currentTarget.contains(event.relatedTarget) && !deleteDialogOpen) {
         setKeyboardActive(false);
-        if (isReactionPickerOpen) handleReactionPickerOpenChange(false);
+        if (keyboardActive) onHoverEnd(message.id);
       }
     },
     "data-chat-message-hover-region": message.id,

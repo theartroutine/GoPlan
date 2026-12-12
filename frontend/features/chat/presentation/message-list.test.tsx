@@ -359,6 +359,9 @@ describe("MessageList", () => {
     fireEvent.keyDown(screen.getByRole("dialog", { name: "Pick a reaction" }), { key: "Escape" });
     expect(trigger).toHaveFocus();
     expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => trigger.blur());
+    expect(queryReactionTriggerForMessage("one")).toBeNull();
+    act(() => message.focus());
 
     const select = screen.getByRole("button", { name: "Select message" });
     act(() => select.focus());

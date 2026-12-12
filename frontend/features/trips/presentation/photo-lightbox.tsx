@@ -3,7 +3,7 @@
 /* eslint-disable @next/next/no-img-element -- Blob object URLs cannot be optimized by next/image. */
 
 import { ChevronLeft, ChevronRight, Download, Loader2, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import type { TripPhoto } from "@/features/trips/domain/photo-types";
 import { Button } from "@/shared/ui/button";
@@ -57,6 +57,9 @@ export function PhotoLightbox({
   onNavigateNext,
 }: PhotoLightboxProps) {
   const closeButton = useRef<HTMLButtonElement>(null);
+  const previousButton = useRef<HTMLButtonElement>(null);
+  const nextButton = useRef<HTMLButtonElement>(null);
+  const lastFocus = useRef<EventTarget | null>(null);
   const [controlsVisible, setControlsVisible] = useState(false);
 
   const showControls = useCallback(() => {
@@ -72,6 +75,13 @@ export function PhotoLightbox({
       setControlsVisible(false); // eslint-disable-line react-hooks/set-state-in-effect
     }
   }, [photo]);
+
+  // Disabling a focused arrow otherwise sends focus to the page body.
+  useLayoutEffect(() => {
+    if (!lastFocus.current) return;
+    if (!canNavigateNext && lastFocus.current === nextButton.current) previousButton.current?.focus();
+    else if (!canNavigatePrevious && lastFocus.current === previousButton.current) nextButton.current?.focus();
+  }, [canNavigateNext, canNavigatePrevious]);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
@@ -106,6 +116,7 @@ export function PhotoLightbox({
       <DialogContent
         className="h-[100dvh] max-h-[100dvh] w-screen max-w-none overflow-hidden rounded-none border-none bg-black p-0 shadow-none sm:max-w-none"
         showCloseButton={false}
+        onFocusCapture={(event) => { lastFocus.current = event.target; }}
         onKeyDown={handleKeyDown}
       >
         <DialogHeader className="sr-only">
@@ -177,6 +188,7 @@ export function PhotoLightbox({
                   type="button"
                   variant="ghost"
                   size="icon-lg"
+                  ref={previousButton}
                   aria-label="Previous photo"
                   tabIndex={controlsVisible ? 0 : -1}
                   disabled={!canNavigatePrevious}
@@ -195,6 +207,7 @@ export function PhotoLightbox({
                   type="button"
                   variant="ghost"
                   size="icon-lg"
+                  ref={nextButton}
                   aria-label="Next photo"
                   tabIndex={controlsVisible ? 0 : -1}
                   disabled={!canNavigateNext}

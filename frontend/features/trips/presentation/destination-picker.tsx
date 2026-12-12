@@ -233,6 +233,12 @@ export function DestinationPicker({
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      if (!isOpen && suggestions.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+        e.preventDefault();
+        setShowSuggestions(true);
+        setActiveIndex(e.key === "ArrowDown" ? 0 : suggestions.length - 1);
+        return;
+      }
       if (!isOpen) return;
       if (e.key === "ArrowDown") {
         e.preventDefault();
