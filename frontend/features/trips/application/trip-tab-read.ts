@@ -83,10 +83,10 @@ export class TripTabRead<T> {
     this.clear();
     if (!this.listeners.size) return;
     for (const listener of this.listeners) listener.refreshing(source !== listener.result);
-    await this.load();
+    return this.load();
   }
 
-  private async load(background = false): Promise<void> {
+  private async load(background = false): Promise<T | undefined> {
     const controller = new AbortController();
     this.controller = controller;
     try {
@@ -103,6 +103,7 @@ export class TripTabRead<T> {
         if (background) listener.refreshing(true);
         listener.result({ data, loading: false, preview: false, error: null });
       }
+      return data;
     } catch (error) {
       if (controller.signal.aborted) return;
       this.clear();

@@ -5,12 +5,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TripLayoutClient } from "./trip-layout-client";
 import { TimelineTab } from "./timeline-tab";
 import { ExpensesTab } from "./expenses-tab";
+import { ExpenseReportPage } from "./expense-report-page";
 import { OverviewBudgetCard } from "./overview-budget-card";
 import { buildTimelineResponse, buildTimelineSection } from "./timeline-test-helpers";
 import { buildExpenseDashboardResponse } from "./expenses-test-helpers";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
+  download: vi.fn(),
   send: vi.fn(),
   on: vi.fn().mockReturnValue(() => {}),
   getStatus: () => mocks.socket,
@@ -24,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   path: "",
 }));
 vi.mock("@/shared/http/bff-client", () => ({ bff: { get: mocks.get } }));
+vi.mock("../infrastructure/download-file", () => ({ triggerBrowserDownload: mocks.download }));
 vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({ wsManager: mocks }));
 vi.mock("@/features/auth/application/auth-context", () => ({
   useAuth: () => ({ user: { id: mocks.viewer } }),
@@ -46,6 +49,7 @@ function page(tab: string, tripId = "one") {
       <TripLayoutClient tripId={tripId}>
         {tab === "timeline" ? <TimelineTab /> : tab === "expenses" ? <ExpensesTab /> : null}
         {tab === "overview" && <OverviewBudgetCard tripId={tripId} memberCount={2} canEdit={false} />}
+        {tab === "expenses/report" && <ExpenseReportPage />}
       </TripLayoutClient>
     </StrictMode>
   );
@@ -84,6 +88,7 @@ describe("authenticated trip entry", () => {
   it.each([
     ["timeline", timeline, "Private day"],
     ["expenses", expenses, "No expenses yet"],
+    ["expenses/report", { ...expenses, people: [] }, /No expenses to report/],
   ] as const)("starts only %s with detail and consumes the early response once", async (tab, data, text) => {
     const pending = requests();
     render(page(tab));
@@ -99,6 +104,32 @@ describe("authenticated trip entry", () => {
       "/api/trips/one", `/api/trips/one/${tab}`,
       ...(tab === "expenses" ? ["/api/trips/one/expense-proposals"] : []),
     ]);
+  });
+
+  it("exports only a freshly authorized report, never a preview or a superseded response", async () => {
+    const pending = requests();
+    const report = { ...buildExpenseDashboardResponse(), people: [] };
+    const view = render(page("expenses/report"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => {
+      pending[0].respond(detail);
+      pending[1].respond(report);
+    });
+    const download = () => screen.getByRole("button", { name: "Download CSV" });
+    expect(download()).toBeEnabled();
+    view.rerender(page("members"));
+    view.rerender(page("expenses/report"));
+    await waitFor(() => expect(pending).toHaveLength(3));
+    expect(download()).toBeDisabled();
+    expect(screen.queryByText("By traveler")).toBeNull();
+    await act(async () => pending[2].respond(report));
+    fireEvent.click(download());
+    await waitFor(() => expect(pending).toHaveLength(4));
+    expect(mocks.download).not.toHaveBeenCalled();
+    view.rerender(page("members"));
+    expect(pending[3].signal.aborted).toBe(true);
+    await act(async () => pending[3].respond(report));
+    expect(mocks.download).not.toHaveBeenCalled();
   });
 
   it("starts Overview spending with detail but shares the result only after membership is confirmed", async () => {

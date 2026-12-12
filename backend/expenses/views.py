@@ -17,6 +17,7 @@ from expenses.serializers import (
     UpdateExpenseSerializer,
     serialize_dashboard_response,
     serialize_expense_detail_response,
+    serialize_report_response,
 )
 from expenses.services import (
     CollectorNotParticipantError,
@@ -34,6 +35,7 @@ from expenses.services import (
     TransferNotFoundError,
     build_expense_dashboard,
     build_expense_detail,
+    build_expense_report,
     confirm_transfer_received,
     create_expense,
     delete_expense,
@@ -110,6 +112,21 @@ class ExpenseListCreateAPIView(APIView):
             return _service_error_response(exc, status_code=status.HTTP_400_BAD_REQUEST)
 
         return Response(ExpenseResponseSerializer(expense).data, status=status.HTTP_201_CREATED)
+
+
+class ExpenseReportAPIView(APIView):
+    permission_classes = EXPENSE_PERMISSIONS
+    throttle_scope = "expense_report"
+
+    def get(self, request, trip_id):
+        try:
+            report = build_expense_report(trip_id=trip_id, actor=request.user)
+        except TripNotFoundError:
+            return _trip_not_visible_response()
+        return Response(
+            serialize_report_response(report, request_user=request.user),
+            headers={"Cache-Control": "private, no-store"},
+        )
 
 
 class ExpenseDetailAPIView(APIView):

@@ -89,6 +89,14 @@ export type ExpenseDashboardResponse = {
   settlement: TripSettlement | null;
 };
 
+export type ExpenseReport = Pick<ExpenseDashboardResponse, "currency_code" | "summary" | "expenses" | "settlement"> & {
+  people: (Pick<ExpenseParticipantContribution, "user_id" | "display_name" | "identify_tag" | "share_amount" | "contributed_amount"> & {
+    former: boolean;
+    surplus_held: string;
+    net_amount: string;
+  })[];
+};
+
 export type CreateExpensePayload = SplitPayload & {
   title: string;
   currency_code?: string;

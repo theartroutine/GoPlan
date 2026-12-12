@@ -79,6 +79,7 @@ def seed():
     from e2e.captaincy import seed_captaincy
     from e2e.chat_history import seed_chat_history
     from e2e.checklist import seed_checklist
+    from e2e.expense_report import seed_expense_report
     from e2e.expense_split import seed_expense_group
     from e2e.poll_fixtures import seed_poll_trip
     from e2e.proposal_fixtures import seed_proposal_trip
@@ -99,6 +100,7 @@ def seed():
         seed_chat_history(index, device)
         seed_checklist(index, device)
         seed_expense_group(index, device)
+        seed_expense_report(index, device)
         seed_poll_trip(index, device)
         seed_proposal_trip(index, device)
         seed_today(index, device)

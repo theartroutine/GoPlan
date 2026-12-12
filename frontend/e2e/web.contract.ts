@@ -14,7 +14,7 @@ import type { ExpenseResponse, MyPaymentsPage, SettlementTransfer } from "@/feat
 import { decideProposal, listProposals, submitProposal } from "@/features/trips/infrastructure/expense-proposals-api";
 import {
   confirmSettlementTransferReceived, createExpense, finalizeSettlement, getExpenseDetail,
-  getExpensesDashboard, getMyPayments, markSettlementTransferSent, setExpenseContribution, updateExpense,
+  getExpenseReport, getExpensesDashboard, getMyPayments, markSettlementTransferSent, setExpenseContribution, updateExpense,
 } from "@/features/trips/infrastructure/expenses-api";
 import {
   acceptInvite, changeInviteLink, getInviteLink, previewInvite, type InvitePreview,
@@ -185,6 +185,7 @@ test("a private proposal becomes one paid expense only after captain approval", 
   await login("captain");
   expect(await list()).toEqual([pending]);
   expect(await getExpensesDashboard(id)).toMatchObject({ budget_estimate: null, expenses: [], summary: { total_amount: "0.00" } });
+  expect(await getExpenseReport(id)).toMatchObject({ expenses: [], people: [], summary: { total_amount: "0.00" } });
   await bffUpdateTrip(id, { budget_estimate: "5.00" });
   const approved = await decideProposal(id, pending.id, "APPROVED");
   expect(approved).toMatchObject({
@@ -200,6 +201,12 @@ test("a private proposal becomes one paid expense only after captain approval", 
   expect(dashboard.expenses).toMatchObject([{
     id: approved.expense_id, collector: { id: payer }, paid_amount: "5.01", status: "FUNDED",
   }]);
+  const report = await getExpenseReport(id);
+  expect(report.summary).toEqual(dashboard.summary);
+  expect(report.people).toMatchObject([
+    { user_id: captain, share_amount: "2.51", contributed_amount: "0.00", net_amount: "-2.51" },
+    { user_id: payer, share_amount: "2.50", contributed_amount: "5.01", net_amount: "2.51" },
+  ]);
 });
 
 test("settlement uses net balances and preserves only the departed payer's payment access", async () => {
@@ -245,6 +252,7 @@ test("settlement uses net balances and preserves only the departed payer's payme
   await login("member");
   await bffLeaveTrip(id);
   await expectError(getExpensesDashboard(id), 404, "TRIP_NOT_FOUND");
+  await expectError(getExpenseReport(id), 404, "TRIP_NOT_FOUND");
   const page = await payments();
   expect(page).toEqual({
     count: 1, results: [{ ...transfer, trip_id: id, trip_name: "Settlement", currency_code: "USD" }],
@@ -261,6 +269,13 @@ test("settlement uses net balances and preserves only the departed payer's payme
   const received = await confirmSettlementTransferReceived(id, transfer.id);
   expect(received.recipient_confirmed_at).toEqual(expect.any(String));
   expect(getSettlementTransferRoleState(received, captain).canConfirmReceived).toBe(false);
+  const report = await getExpenseReport(id);
+  expect(report.summary).toEqual(dashboard.summary);
+  expect(report.settlement?.transfers).toEqual([received]);
+  expect(report.people.find((row) => row.user_id === payer)).toMatchObject({ former: true, net_amount: "-5.10" });
+  expect(report.people.find((row) => row.user_id === captain)).toMatchObject({
+    contributed_amount: "12.20", surplus_held: "2.00", net_amount: "5.10",
+  });
 });
 
 test("invite preview stays private and a revoked credential no longer grants membership", async () => {
