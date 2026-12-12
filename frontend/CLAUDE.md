@@ -6,19 +6,22 @@ This file applies to `frontend/` and overrides root `CLAUDE.md` for frontend-spe
 
 ## 2. Stack
 
-- Next.js 16, React 19, TypeScript 5, Tailwind CSS 4, shadcn/ui
-- HTTP: Axios → BFF (Next.js Route Handlers → Django)
-- WebSocket transport is governed by the root architecture decision; do not infer it from the HTTP rule alone
-- This is a web frontend — no React Native or Expo assumptions.
+- Node 22, pnpm 11.9.0, Next.js 16, React 19, TypeScript 5, Tailwind CSS 4, shadcn/ui.
+- Browser HTTP uses explicit Next.js Route Handlers. Keep the [BFF contract](README.md#choose-the-route-contract) aligned with Django and the web client.
+- The browser obtains a one-use ticket through the BFF, then connects to ASGI at `/ws/realtime`. [Trip updates](README.md#realtime-and-trip-reads) trigger authorized reads. Preview data cannot authorize writes.
 
 ## 3. Commands
 
-```bash
-# Run from frontend/
-pnpm dev
+Run from `frontend/` after [local setup](../README.md#local-development). Start the development server with `pnpm dev`. For the [web checks](README.md#local-checks), run the following.
+
+```sh
 pnpm lint
+pnpm exec tsc --noEmit
+pnpm test --maxWorkers=2 --minWorkers=1
 pnpm build
 ```
+
+Follow the [browser guide](e2e/README.md) before `pnpm test:e2e`. It runs the real web HTTP contracts and Chromium journeys on desktop and 375 px touch.
 
 ## 4. Code Conventions
 
@@ -32,7 +35,7 @@ pnpm build
 
 ## 5. Skill Usage
 
-Available skills in `.agents/skills/` (project root):
+Check the session's available skills and the project-root `.agents/skills/` directory when present.
 
 ### vercel-react-best-practices (default)
 - **When**: any React/Next.js implementation, review, or refactor work — components, server/client boundaries, route handlers, data fetching, hydration, rendering performance, bundle optimization.
