@@ -148,10 +148,36 @@ class ItineraryAdviceTests(TestCase):
             self.assertNotIn("Walk", message)
         self.provider.assert_not_called()
 
+    def test_part_of_day_is_not_consent_to_reschedule_the_whole_day(self):
+        self.conflict()
+        with patch("django.utils.timezone.now", return_value=timezone.datetime.fromisoformat(
+                "2035-06-02T08:00:00+07:00")):
+            self.assertIn("Walk", self.ask("Tối ưu lịch cho mai").message_text)
+            self.assertIn("?", self.ask("Áp dụng tối ưu sáng mai").message_text)
+        with patch("django.utils.timezone.now", return_value=timezone.datetime.fromisoformat(
+                "2035-06-03T08:00:00+07:00")):
+            self.assertIn("?", self.ask("Apply optimization for tonight").message_text)
+        self.assertFalse(AIActionDraft.objects.exists())
+        self.provider.assert_not_called()
+
+    def test_calendar_date_gives_advice_before_explicit_apply(self):
+        self.conflict()
+        result = self.ask("Tối ưu lịch ngày 3/6")
+        self.assertIn("2035-06-03", result.message_text)
+        self.assertIn("Walk", result.message_text)
+        self.assertFalse(AIActionDraft.objects.exists())
+        self.ask("Áp dụng tối ưu ngày 3 tháng 6")
+        draft = AIActionDraft.objects.get()
+        self.assertEqual(draft.payload["activity_id"], str(self.walk.id))
+        self.walk.refresh_from_db()
+        self.assertEqual(self.walk.start_time, time(9, 45))
+        self.provider.assert_not_called()
+
     def test_unclear_requests_never_guess_constraints_or_consent(self):
         self.conflict()
         for prompt in ("Optimize the itinerary", "Optimize day 0", "Optimize day 4",
-                       "Optimize day 1 and day 3", "Tối ưu lịch ngày 3/6",
+                       "Optimize day 1 and day 3", "Tối ưu lịch 3/6",
+                       "Áp dụng tối ưu ngày 3/7", "Áp dụng tối ưu ngày 3/6 hoặc ngày thứ 2",
                        "Optimize day 3 but keep Walk fixed", "Apply optimization for day 3 after 19:00",
                        "Do not apply optimization for day 3", "Optimize day 3 with a 45 min buffer"):
             with self.subTest(prompt=prompt):

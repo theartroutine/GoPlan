@@ -213,6 +213,11 @@ class RequestedDateTests(SimpleTestCase):
             ("Ngày 3", {date(2026, 12, 16)}),
             ("Day 1 and day 5", {start, fifth}),
             ("Day 1 through 5", {start, fourth, fifth}),
+            ("Từ ngày 14/12 đến 18/12", {start, fourth, fifth}),
+            ("Ngày 14 tháng 12 đến ngày 18 tháng 12", {start, fourth, fifth}),
+            ("Ngày 14/12 đến 19/12", set()),
+            ("Từ ngày 1 đến 18/12", set()),
+            ("Ngày 14/12 và 18/12", set()),
             ("Day 5 to day 0", set()),
             ("2026-12-14 to 9999-12-31", set()),
         ):

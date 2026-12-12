@@ -391,6 +391,8 @@ class RunnerTests(TestCase):
         self,
         mock_complete,
     ):
+        self.trip.end_date = date(2026, 7, 4)
+        self.trip.save(update_fields=["end_date"])
         self.interaction.prompt = (
             'Tạo activity "Sunset walk" ngày 4 lúc 17:00 ở biển Mỹ Khê.'
         )

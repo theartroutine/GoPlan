@@ -2,7 +2,9 @@
 
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
+
+from .itinerary_priority import single_day
 
 
 _INTENT = re.compile(
@@ -13,9 +15,6 @@ _INTENT = re.compile(
 _SCOPE = re.compile(
     r"\b(?:itinerary|plan|schedule|route|stops?|activities|day|today|tomorrow|"
     r"lịch(?: trình)?|lộ trình|ngày|hôm nay|mai|hoạt động|\d{4}-\d{2}-\d{2})\b"
-)
-_DATE = re.compile(
-    r"\b(?:\d{4}-\d{2}-\d{2}|(?:day|ngày)\s*(\d{1,3})|today|tomorrow|hôm nay|ngày mai|mai)\b"
 )
 # Any residue (including a second number, named stop or negation) needs clarification.
 _WORDS = re.compile(
@@ -63,25 +62,13 @@ def is_ambiguous_apply(prompt: str) -> bool:
 def parse_request(prompt: str, trip, today: date) -> Request:
     text = " ".join(prompt.casefold().split()).strip(" .!?")
     vi = bool(re.search(r"\b(?:lịch|ngày|mai|hôm|tối ưu|bớt|tránh|lộ trình|áp dụng)\b", text))
-    if re.search(r"\b\d{1,2}[/.-]\d{1,2}\b", re.sub(r"\b\d{4}-\d{2}-\d{2}\b", "", text)):
+    # In general chat "cho Mai" could name a person. Keep this shorthand local.
+    text = re.sub(r"\bcho mai\b", "cho ngày mai", text)
+    day, template = single_day(prompt=text, start=trip.start_date, end=trip.end_date, today=today)
+    if not day:
         return Request(vi, None)
-    matches = list(_DATE.finditer(text))
-    if len(matches) != 1:
-        return Request(vi, None)
-    match = matches[0]
-    token = match[0]
-    try:
-        if match[1]:
-            day = trip.start_date + timedelta(days=int(match[1]) - 1)
-        elif token in {"today", "hôm nay", "tomorrow", "ngày mai", "mai"}:
-            day = today + timedelta(days=int(token in {"tomorrow", "ngày mai", "mai"}))
-        else:
-            day = date.fromisoformat(token)
-    except (ValueError, OverflowError):
-        return Request(vi, None)
-    if not trip.start_date <= day <= trip.end_date:
-        return Request(vi, None)
-    template = _DATE.sub("DATE", text)
+    if re.search(r"\b(?:tonight|(?:sáng|trưa|chiều|tối) (?:nay|mai))\b", text):
+        return Request(vi, day, unclear=True)
     apply = bool(_APPLY.fullmatch(template)) and "?" not in prompt
     rest = template.replace("DATE", " ").replace("’s", "").replace("'s", "")
     for pattern in (_INTENT, _SCOPE, _WORDS):
