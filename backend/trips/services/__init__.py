@@ -22,6 +22,7 @@ from .activity_status import (
     can_update_timeline_activity_status,
     update_timeline_activity_status,
 )
+from .captaincy import CaptaincyChangedError, transfer_captaincy
 from .custom_types import create_custom_type, delete_custom_type, patch_custom_type
 from .dashboard import get_dashboard_action
 from .errors import (
@@ -93,6 +94,7 @@ __all__ = [
     "AlreadyMemberError",
     "CannotRemoveSelfError",
     "CaptainCannotLeaveError",
+    "CaptaincyChangedError",
     "DEFAULT_REMINDER_BATCH_SIZE",
     "DEFAULT_REMINDER_MAX_BATCHES",
     "InvitationError",
@@ -159,6 +161,7 @@ __all__ = [
     "start_trip",
     "timeline_json_value",
     "update_timeline_activity_status",
+    "transfer_captaincy",
     "update_trip",
     "use_invite_link",
 ]

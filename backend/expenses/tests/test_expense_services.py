@@ -706,7 +706,7 @@ class TripCurrencyLockServiceTests(TestCase):
         )
 
     def test_currency_can_be_changed_when_no_expense_exists(self):
-        update_trip(self.trip, currency_code="USD")
+        update_trip(self.trip, actor=self.captain, currency_code="USD")
 
         self.trip.refresh_from_db()
         self.assertEqual(self.trip.currency_code, "USD")
@@ -720,7 +720,7 @@ class TripCurrencyLockServiceTests(TestCase):
         )
 
         with self.assertRaises(TripCurrencyLockedError):
-            update_trip(self.trip, currency_code="USD")
+            update_trip(self.trip, actor=self.captain, currency_code="USD")
 
         self.trip.refresh_from_db()
         self.assertEqual(self.trip.currency_code, "VND")
@@ -733,7 +733,7 @@ class TripCurrencyLockServiceTests(TestCase):
             total_amount=Decimal("600000"),
         )
 
-        update_trip(self.trip, currency_code="VND")
+        update_trip(self.trip, actor=self.captain, currency_code="VND")
 
         self.trip.refresh_from_db()
         self.assertEqual(self.trip.currency_code, "VND")

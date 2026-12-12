@@ -13,6 +13,9 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
+import { toast } from "sonner";
+
+import { getApiErrorCode } from "@/shared/http/api-errors";
 
 import { bffLeaveTrip } from "@/features/trips/infrastructure/trips-api";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
@@ -47,7 +50,7 @@ function revealItem(item: Element | null) {
 }
 
 export function TripTabBar() {
-  const { tripId, data } = useTripContext();
+  const { tripId, data, refresh } = useTripContext();
   const pathname = usePathname();
   const router = useRouter();
   const [confirmLeave, setConfirmLeave] = useState(false);
@@ -68,7 +71,13 @@ export function TripTabBar() {
     try {
       await bffLeaveTrip(tripId);
       router.push("/");
-    } catch {
+    } catch (error) {
+      if (getApiErrorCode(error) === "CAPTAIN_CANNOT_LEAVE") {
+        toast.error("You’re the captain. Transfer captaincy in Members before leaving.");
+        router.push(`/trips/${tripId}/members`);
+        await refresh();
+        return;
+      }
       setLeaveError("Could not leave trip.");
       setLeaving(false);
     }

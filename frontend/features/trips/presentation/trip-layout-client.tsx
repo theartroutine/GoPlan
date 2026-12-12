@@ -17,6 +17,19 @@ import { OverviewActionStrip } from "@/features/trips/presentation/overview-acti
 function TripShell({ children }: { children: React.ReactNode }) {
   const { tripId, data, loading, error, notFound, refresh } = useTripContext();
 
+  // Drop captain controls immediately. Other members can keep typing while
+  // the roster refreshes. A role change remounts the private providers below.
+  const ready = !!data && !loading && !error && !notFound;
+  const isCaptain = data?.my_membership.role === "CAPTAIN";
+  useEffect(() => wsManager.on("trip.captain_changed", (event) => {
+    if (event.trip_id === tripId) void refresh({ background: ready && !isCaptain });
+  }), [isCaptain, ready, refresh, tripId]);
+
+  // A connection after entry means a reconnect or a late first connection.
+  useEffect(() => wsManager.onStatusChange((status) => {
+    if (status === "connected") void refresh({ background: ready });
+  }), [ready, refresh]);
+
   useEffect(() => wsManager.on("notification", ({ event, notification }) => {
     if (
       event !== "created" || !notification || typeof notification !== "object" ||
@@ -30,13 +43,7 @@ function TripShell({ children }: { children: React.ReactNode }) {
     }
   }), [refresh, tripId]);
 
-  if (loading) {
-    return (
-      <div className="flex justify-center py-20">
-        <Spinner />
-      </div>
-    );
-  }
+  if (loading) return <TripLoading />;
   if (notFound) {
     return (
       <div className="p-6 text-center">
@@ -58,7 +65,7 @@ function TripShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <TripPreviewProvider>
+    <TripPreviewProvider key={data.my_membership.role} onRoleDenied={refresh}>
       <TripTabDataProvider>
         <TripContent>{children}</TripContent>
       </TripTabDataProvider>
@@ -141,6 +148,10 @@ function TripContent({ children }: { children: React.ReactNode }) {
   );
 }
 
+function TripLoading() {
+  return <div className="flex justify-center py-20"><Spinner /></div>;
+}
+
 export function TripLayoutClient({
   tripId,
   children,
@@ -149,6 +160,24 @@ export function TripLayoutClient({
   children: React.ReactNode;
 }) {
   const { user } = useAuth();
+  // Start the parallel detail and tab reads after subscription, without
+  // making access to the trip depend on a healthy realtime connection.
+  const [started, setStarted] = useState(() => wsManager.getStatus() === "connected");
+  useEffect(() => {
+    if (started) return;
+    const start = () => setStarted(true);
+    const timeout = window.setTimeout(start, 1200);
+    const unsubscribe = wsManager.onStatusChange((status) => {
+      if (status === "connected") start();
+    });
+    if (wsManager.getStatus() === "connected") queueMicrotask(start);
+    return () => {
+      window.clearTimeout(timeout);
+      unsubscribe();
+    };
+  }, [started]);
+
+  if (!started) return <TripLoading />;
   return (
     <TripProvider key={`${user?.id}:${tripId}`} tripId={tripId}>
       <TripShell>{children}</TripShell>

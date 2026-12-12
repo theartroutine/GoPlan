@@ -391,6 +391,7 @@ REST_FRAMEWORK = {
         'trips_complete': '20/hour',
         'trips_cancel': '20/hour',
         'trips_remove_member': '30/hour',
+        'trips_transfer_captaincy': '30/hour',
         'trips_leave': '30/hour',
         'trips_timeline_detail': '240/hour',
         'checklist_read': '240/hour',

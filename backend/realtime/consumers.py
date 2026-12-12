@@ -87,21 +87,23 @@ class RealtimeConsumer(BaseConsumer):
     async def connect(self):
         self._chat_groups = set()
         self._trip_id = None
-        await super().connect()
-
-        if self.scope["user"].is_anonymous:
+        user = self.scope["user"]
+        if user.is_anonymous:
+            await super().connect()
             return
 
-        self.notification_group = f"notifications_{self.user.id}"
+        # A trip read started on socket open must not miss a concurrent handoff.
+        self.notification_group = f"notifications_{user.id}"
         try:
             await self.channel_layer.group_add(
                 self.notification_group, self.channel_name
             )
         except Exception:
             logger.exception(
-                "Failed to join notification group for user %s", self.user.id
+                "Failed to join notification group for user %s", user.id
             )
             self.notification_group = None
+        await super().connect()
 
     async def disconnect(self, close_code):
         await self._leave_trip()

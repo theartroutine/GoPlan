@@ -25,7 +25,7 @@ class TimelineDaySeedTests(TestCase):
         )
 
         update_trip(
-            trip,
+            trip, actor=self.captain,
             start_date=date(2026, 5, 31),
             end_date=date(2026, 6, 3),
         )
@@ -60,7 +60,7 @@ class TimelineDaySeedTests(TestCase):
         day_with_activity = TimelineSection.objects.get(trip=trip, section_date=date(2026, 6, 1))
         make_timeline_activity(trip=trip, section=day_with_activity, title="Existing booking")
 
-        update_trip(trip, start_date=date(2026, 6, 2), end_date=date(2026, 6, 2))
+        update_trip(trip, actor=self.captain, start_date=date(2026, 6, 2), end_date=date(2026, 6, 2))
 
         day_with_activity.refresh_from_db()
         self.assertEqual(day_with_activity.section_date, date(2026, 6, 1))
@@ -82,7 +82,7 @@ class TimelineDaySeedTests(TestCase):
         custom_day.is_label_custom = True
         custom_day.save(update_fields=["label", "is_label_custom"])
 
-        update_trip(trip, start_date=date(2026, 6, 1), end_date=date(2026, 6, 1))
+        update_trip(trip, actor=self.captain, start_date=date(2026, 6, 1), end_date=date(2026, 6, 1))
 
         custom_day.refresh_from_db()
         self.assertEqual(custom_day.label, "Festival day")
@@ -103,7 +103,7 @@ class TimelineDaySeedTests(TestCase):
         )
         make_timeline_activity(trip=trip, section=extra_day, title="Pick up supplies")
 
-        update_trip(trip, start_date=date(2026, 5, 31))
+        update_trip(trip, actor=self.captain, start_date=date(2026, 5, 31))
 
         extra_day.refresh_from_db()
         self.assertEqual(extra_day.label, "Arrival buffer")

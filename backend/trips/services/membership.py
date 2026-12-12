@@ -85,7 +85,7 @@ def remove_member(trip_id, target_user_id, actor) -> TripMember:
 
 def leave_trip(trip_id, actor) -> TripMember:
     """Actor voluntarily leaves the trip. Sets membership status to LEFT, records left_at.
-    Captain cannot leave (no transfer mechanism in Phase 1).
+    Captains must hand off their role before leaving.
     Only allowed when trip is PLANNING or ONGOING.
     Actor must be an ACTIVE member.
     """
@@ -98,7 +98,7 @@ def leave_trip(trip_id, actor) -> TripMember:
 
         # Captain cannot leave
         if membership.role == TripRole.CAPTAIN:
-            raise CaptainCannotLeaveError("Captain cannot leave the trip. Transfer captaincy first (not available in Phase 1).")
+            raise CaptainCannotLeaveError("Transfer captaincy to another member in Members before leaving the trip.")
 
         membership.status = MemberStatus.LEFT
         membership.left_at = timezone.now()

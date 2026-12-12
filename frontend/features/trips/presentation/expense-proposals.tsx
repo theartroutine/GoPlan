@@ -189,7 +189,7 @@ function ProposalDetails({ proposal, tripId, canReview, onClose, onDecided }: {
     try {
       onDecided(await decideProposal(tripId, proposal.id, decision));
     } catch (err) {
-      checkAccess(err);
+      checkAccess(err, "role");
       setError(getExpenseErrorMessage(err, "Could not confirm the decision. Refresh proposals or try again."));
       setSaving(null);
     }

@@ -14,7 +14,7 @@ from expenses.services import create_expense, delete_expense, finalize_settlemen
 from expenses.tests.test_expense_api import _auth, _make_trip
 from test_helpers import create_completed_user
 from trips.models import MemberStatus, TripMember, TripRole, TripStatus
-from trips.services import complete_trip, leave_trip
+from trips.services import complete_trip, leave_trip, transfer_captaincy
 
 
 class ProposalFixtures:
@@ -148,9 +148,12 @@ class ProposalTests(ProposalFixtures, APITestCase):
             membership.update(status=MemberStatus.REMOVED)
             self.assertEqual(self.decide(proposal_id).status_code, 409)
             membership.update(status=MemberStatus.ACTIVE)
-        self.trip.memberships.filter(user=self.payer).update(role=TripRole.CAPTAIN)
-        self.assertEqual(self.decide(proposal_id).status_code, 409)
-        self.assertEqual(self.decide(proposal_id, "REJECTED").status_code, 200)
+        transfer_captaincy(
+            self.trip.pk, self.captain, captain_membership_id=self.trip.memberships.get(user=self.captain).pk,
+            target_membership_id=self.trip.memberships.get(user=self.payer).pk, trip_updated_at=self.trip.updated_at,
+        )
+        self.assertEqual(self.decide(proposal_id, actor=self.payer).status_code, 409)
+        self.assertEqual(self.decide(proposal_id, "REJECTED", actor=self.payer).status_code, 200)
         self.assertFalse(ExpenseLedgerEntry.objects.exists())
         self.assertFalse(Expense.objects.exists())
 

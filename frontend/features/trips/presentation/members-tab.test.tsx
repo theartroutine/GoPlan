@@ -5,6 +5,7 @@ import type { TripDetailResponse } from "@/features/trips/domain/types";
 
 const tripsApiMock = vi.hoisted(() => ({
   bffGetInvitations: vi.fn(),
+  transfer: vi.fn(),
   bffRemoveMember: vi.fn(),
 }));
 
@@ -12,6 +13,7 @@ const tripContextMock = vi.hoisted(() => ({
   useTripContext: vi.fn(),
 }));
 
+vi.mock("@/features/trips/infrastructure/captaincy-api", () => ({ transferCaptaincy: tripsApiMock.transfer }));
 vi.mock("@/features/trips/infrastructure/trips-api", () => tripsApiMock);
 vi.mock("@/features/trips/presentation/trip-context", () => tripContextMock);
 
@@ -37,6 +39,7 @@ function makeTripDetailResponse(): TripDetailResponse {
       timezone: "Asia/Ho_Chi_Minh",
       budget_estimate: null,
       cancelled_at: null,
+      updated_at: "2026-05-01T00:00:00Z",
       created_at: "2026-05-01T00:00:00Z",
     },
     my_membership: {
@@ -47,6 +50,7 @@ function makeTripDetailResponse(): TripDetailResponse {
     members: [
       {
         membership_id: "member-1",
+        can_receive_captaincy: false,
         role: "CAPTAIN",
         joined_at: "2026-05-01T00:00:00Z",
         user: {
@@ -71,6 +75,38 @@ describe("MembersTab", () => {
       notFound: false,
       refresh: vi.fn(),
     });
+  });
+
+  it("invalidates a selection when the member rejoins and closes on loss of authority", async () => {
+    const data = makeTripDetailResponse();
+    const user = { ...data.members[0].user, id: "other", display_name: "Sam", identify_tag: "sam#1234" };
+    data.members.push({ ...data.members[0], membership_id: "first", user, role: "MEMBER", can_receive_captaincy: true });
+    const refresh = vi.fn();
+    tripContextMock.useTripContext.mockReturnValue({ tripId: data.trip.id, data, refresh });
+    tripsApiMock.bffGetInvitations.mockResolvedValue({ invitations: [] });
+    const { rerender } = render(<MembersTab />);
+    fireEvent.click(screen.getByRole("button", { name: "Transfer captaincy" }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "first" } });
+    const confirm = screen.getByRole("button", { name: "Confirm transfer" });
+    expect(confirm).toBeEnabled();
+    data.members[1].membership_id = "rejoined";
+    rerender(<MembersTab />);
+    expect(confirm).toBeDisabled();
+    data.my_membership.role = "MEMBER";
+    rerender(<MembersTab />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByText("Invite by link")).toBeNull();
+    expect(tripsApiMock.transfer).not.toHaveBeenCalled();
+  });
+
+  it("does not request pending invitations after completion cancels them", () => {
+    const data = makeTripDetailResponse();
+    data.trip.status = "COMPLETED";
+    tripContextMock.useTripContext.mockReturnValue({ tripId: data.trip.id, data, refresh: vi.fn() });
+    tripsApiMock.bffGetInvitations.mockResolvedValue({ invitations: [] });
+    render(<MembersTab />);
+    expect(tripsApiMock.bffGetInvitations).not.toHaveBeenCalled();
+    expect(screen.queryByText("Loading pending invitations...")).toBeNull();
   });
 
   it("shows a scoped error when pending invitation loading is throttled", async () => {

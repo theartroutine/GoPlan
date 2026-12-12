@@ -16,6 +16,7 @@ from ai.action_types import (
     AI_CONFIRMATION_TRANSFER_RECIPIENT,
 )
 from ai.agent.executor import (
+    AIActionDraftForbiddenError,
     AIActionDraftNotReadyError,
     AIActionDraftStaleError,
     _check_preconditions,
@@ -44,7 +45,7 @@ from trips.models import (
     TripRole,
     TripStatus,
 )
-from trips.services import create_trip
+from trips.services import create_trip, transfer_captaincy
 
 
 class ActionExecutorTests(TestCase):
@@ -152,6 +153,22 @@ class ActionExecutorTests(TestCase):
                 self.assertEqual(self.response.change_sequence, response_sequence)
                 self.assertEqual(callbacks, [])
                 push_chat_message.assert_not_called()
+
+    def test_pending_expense_draft_follows_the_current_captain(self):
+        draft = self._expense_create_draft()
+        captain = self.trip.memberships.get()
+        member = create_completed_user("new@example.test", "new", "NEW001")
+        target = self.trip.memberships.create(user=member, role=TripRole.MEMBER)
+        transfer_captaincy(
+            self.trip.id, self.captain, captain_membership_id=captain.id,
+            target_membership_id=target.id, trip_updated_at=self.trip.updated_at,
+        )
+        with self.assertRaises(AIActionDraftForbiddenError):
+            confirm_action_draft(draft_id=draft.id, trip_id=self.trip.id, actor=self.captain)
+        confirmed = confirm_action_draft(draft_id=draft.id, trip_id=self.trip.id, actor=member)
+        self.assertEqual(confirmed.confirmed_by, member)
+        self.assertEqual(confirmed.requested_by, self.captain)
+        self.assertEqual(Expense.objects.get().collector, self.captain)
 
     def test_confirm_expense_create_executes_once(self):
         member = create_completed_user("exec-rider@example.test", "execrider", "EXE999")

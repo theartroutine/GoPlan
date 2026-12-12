@@ -96,7 +96,10 @@ def use_invite_link(actor, *, credential, action, user_id):
         )
         TripMember.objects.create(trip=trip, user=actor, role=TripRole.MEMBER)
         create_notification(
-            recipient=trip.created_by, notification_type=NotificationType.TRIP_INVITATION_ACCEPTED,
+            recipient=trip.memberships.select_related("user").get(
+                role=TripRole.CAPTAIN, status=MemberStatus.ACTIVE,
+            ).user,
+            notification_type=NotificationType.TRIP_INVITATION_ACCEPTED,
             actor=actor, payload={
                 "trip_id": str(trip.pk), "trip_name": trip.name,
                 "accepted_by_name": actor.display_name,

@@ -214,10 +214,14 @@ class TripResponseSerializer(serializers.ModelSerializer):
 class TripMemberSerializer(serializers.ModelSerializer):
     membership_id = serializers.UUIDField(source="id", read_only=True)
     user = serializers.SerializerMethodField()
+    can_receive_captaincy = serializers.SerializerMethodField()
 
     class Meta:
         model = TripMember
-        fields = ["membership_id", "user", "role", "joined_at"]
+        fields = ["membership_id", "user", "role", "joined_at", "can_receive_captaincy"]
+
+    def get_can_receive_captaincy(self, obj):
+        return self.context.get("can_transfer", False) and obj.eligible_for_captaincy
 
     def get_user(self, obj):
         return {
@@ -226,6 +230,12 @@ class TripMemberSerializer(serializers.ModelSerializer):
             "identify_tag": obj.user.identify_tag,
             "avatar_url": resolve_avatar_url(obj.user),
         }
+
+
+class TransferCaptaincySerializer(serializers.Serializer):
+    captain_membership_id = serializers.UUIDField()
+    target_membership_id = serializers.UUIDField()
+    trip_updated_at = serializers.DateTimeField()
 
 
 class TripDetailSerializer(serializers.ModelSerializer):
@@ -237,7 +247,7 @@ class TripDetailSerializer(serializers.ModelSerializer):
             "destination_country_code", "cover_image_url",
             "start_date", "end_date",
             "description", "status", "currency_code", "timezone", "budget_estimate",
-            "cancelled_at", "created_at",
+            "cancelled_at", "created_at", "updated_at",
         ]
 
 

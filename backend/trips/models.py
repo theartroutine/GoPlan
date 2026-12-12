@@ -160,12 +160,24 @@ class TripMember(models.Model):
                 fields=["trip", "user"],
                 condition=Q(status="ACTIVE"),
                 name="tripmember_unique_active_per_trip",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["trip"],
+                condition=Q(status="ACTIVE", role="CAPTAIN"),
+                name="tripmember_one_active_captain",
+            ),
         ]
         indexes = [
             models.Index(fields=["trip", "status"]),
             models.Index(fields=["user", "status"]),
         ]
+
+    @property
+    def eligible_for_captaincy(self) -> bool:
+        return (
+            self.status == MemberStatus.ACTIVE and self.role == TripRole.MEMBER
+            and self.user.is_active and self.user.email_verified and self.user.is_profile_completed
+        )
 
     def __str__(self) -> str:
         return f"{self.user_id} in {self.trip_id} ({self.role}/{self.status})"

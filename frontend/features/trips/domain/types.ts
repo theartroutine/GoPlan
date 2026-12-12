@@ -100,12 +100,13 @@ export type TripDetail = {
   budget_estimate: string | null;
   cancelled_at: string | null;
   created_at: string;
+  updated_at: string;
 };
 
 export type TripDetailResponse = {
   trip: TripDetail;
   my_membership: { role: TripRole; status: string; joined_at: string };
-  members: TripMemberItem[];
+  members: (TripMemberItem & { can_receive_captaincy: boolean })[];
 };
 
 export type UpdateTripPayload = Partial<{

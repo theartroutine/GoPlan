@@ -9,6 +9,7 @@ import { PreviewQueue } from "@/features/trips/application/preview-queue";
 
 const PreviewContext = createContext<PreviewQueue | null>(null);
 
+const RoleDeniedContext = createContext<(() => void) | undefined>(undefined);
 const AccessLostContext = createContext<(() => void) | null>(null);
 
 export function useTripAccessLost() {
@@ -22,8 +23,14 @@ export function useTripPreviews() {
 // A denied write may only mean the viewer is no longer assigned or allowed to pay.
 export function useTripWriteAccessCheck() {
   const previews = useTripPreviews();
-  return (error: unknown) => {
-    if (getApiErrorStatus(error) === 401 || getApiErrorCode(error) === "TRIP_NOT_FOUND") {
+  const onRoleDenied = useContext(RoleDeniedContext);
+  return (error: unknown, permission?: "role") => {
+    const code = getApiErrorCode(error);
+    const status = getApiErrorStatus(error);
+    const roleDenied = code === "NOT_CAPTAIN" || (permission === "role" && code === "PERMISSION_DENIED");
+    if (status === 403 && roleDenied) {
+      onRoleDenied?.();
+    } else if (status === 401 || code === "TRIP_NOT_FOUND") {
       previews?.checkAccess(error);
     }
   };
@@ -31,7 +38,10 @@ export function useTripWriteAccessCheck() {
 
 // The authenticated layout owns this instance. A fresh list must authorize
 // each tab's items before their previews can mount and reuse a Blob.
-export function TripPreviewProvider({ children }: { children: ReactNode }) {
+export function TripPreviewProvider({ children, onRoleDenied }: {
+  children: ReactNode;
+  onRoleDenied?: () => void;
+}) {
   const [accessError, setAccessError] = useState<"temporary" | "denied" | null>(null);
   const [queue] = useState(() => new PreviewQueue(
     (seconds) => toast.error(`Preview loading paused. Retrying in ${seconds}s.`, {
@@ -70,7 +80,9 @@ export function TripPreviewProvider({ children }: { children: ReactNode }) {
   }
   return (
     <AccessLostContext.Provider value={loseAccess}>
-      <PreviewContext.Provider value={queue}>{children}</PreviewContext.Provider>
+      <RoleDeniedContext.Provider value={onRoleDenied}>
+        <PreviewContext.Provider value={queue}>{children}</PreviewContext.Provider>
+      </RoleDeniedContext.Provider>
     </AccessLostContext.Provider>
   );
 }
