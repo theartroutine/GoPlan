@@ -1,8 +1,9 @@
 "use client";
 
 import {
+  Fragment,
+  memo,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -15,6 +16,7 @@ import type {
 } from "@/features/chat/domain/types";
 import { AITypingIndicator } from "@/features/chat/presentation/ai-typing-indicator";
 import { MessageBubble } from "@/features/chat/presentation/message-bubble";
+import { useMessageWindow } from "@/features/chat/presentation/message-window";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 
@@ -35,7 +37,7 @@ type Props = {
   isAITyping?: boolean;
 };
 
-const SCROLL_STICK_THRESHOLD_PX = 80;
+const MemoBubble = memo(MessageBubble);
 const SCROLL_LOAD_TRIGGER_PX = 200;
 const GROUP_GAP_MS = 5 * 60 * 1000;
 
@@ -51,7 +53,11 @@ function sameGroup(a: ChatMessage, b: ChatMessage): boolean {
   return Math.abs(tB - tA) <= GROUP_GAP_MS;
 }
 
-export function MessageList({
+export function MessageList(props: Props) {
+  return <RoomMessages key={props.tripId} {...props} />;
+}
+
+function RoomMessages({
   tripId,
   messages,
   currentUserId,
@@ -67,18 +73,12 @@ export function MessageList({
   onHideMessagesForMe,
   isAITyping = false,
 }: Props) {
-  const scrollerRef = useRef<HTMLDivElement>(null);
+  const { scroller, list, rows, offsets, start, end, focusRow, pinDraft, showRow } =
+    useMessageWindow(messages);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
   const [openReactionPickerMessageId, setOpenReactionPickerMessageId] =
     useState<string | null>(null);
-  const wasNearBottomRef = useRef(true);
-  const lastMessageIdRef = useRef<string | null>(null);
-  const firstMessageIdRef = useRef<string | null>(null);
-  // Captured before kicking off `onLoadOlder` so we can anchor scroll position
-  // after the new (older) page is prepended — prevents the user from being
-  // jerked back to the top.
-  const prevScrollHeightRef = useRef<number | null>(null);
   // Only auto-load older when the user has actually interacted with the
   // scroller. Keeps the initial render (which can have scrollTop ≈ 0 if there
   // are few messages) from triggering a load immediately on mount.
@@ -149,7 +149,7 @@ export function MessageList({
     if (!isSelectionMode) selectionRow.current = null;
   }, [isSelectionMode]);
 
-  const toggleSelected = (messageId: string) => {
+  const toggleSelected = useCallback((messageId: string) => {
     if (document.activeElement?.matches(":focus-visible")) {
       selectionRow.current = document.activeElement.closest("[data-message-id]");
     }
@@ -162,7 +162,7 @@ export function MessageList({
       }
       return next;
     });
-  };
+  }, []);
 
   const clearSelection = () => setSelectedIds(new Set());
 
@@ -173,113 +173,76 @@ export function MessageList({
     clearSelection();
   };
 
-  // Mark scroller as user-interacted on real input gestures.
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const mark = () => {
-      userInteractedRef.current = true;
-    };
-    el.addEventListener("wheel", mark, { passive: true });
-    el.addEventListener("touchmove", mark, { passive: true });
-    el.addEventListener("keydown", mark);
-    return () => {
-      el.removeEventListener("wheel", mark);
-      el.removeEventListener("touchmove", mark);
-      el.removeEventListener("keydown", mark);
-    };
-  }, []);
+  const markInput = () => {
+    userInteractedRef.current = true;
+  };
 
-  // Scroll handler: track stickiness AND trigger auto-load near top.
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const handler = () => {
-      const distanceFromBottom =
-        el.scrollHeight - el.scrollTop - el.clientHeight;
-      wasNearBottomRef.current = distanceFromBottom < SCROLL_STICK_THRESHOLD_PX;
+  const loadEarlier = () => {
+    userInteractedRef.current = false;
+    if (hasMoreOlder && !isLoadingOlder) onLoadOlder();
+  };
 
-      if (
-        userInteractedRef.current &&
-        hasMoreOlder &&
-        !isLoadingOlder &&
-        prevScrollHeightRef.current === null &&
-        el.scrollTop < SCROLL_LOAD_TRIGGER_PX
-      ) {
-        prevScrollHeightRef.current = el.scrollHeight;
-        onLoadOlder();
-      }
-    };
-    el.addEventListener("scroll", handler, { passive: true });
-    return () => el.removeEventListener("scroll", handler);
-  }, [hasMoreOlder, isLoadingOlder, onLoadOlder]);
+  function gap(from: number, to: number) {
+    if (from >= to) return null;
+    return <div aria-hidden="true" style={{ height: offsets[to] - offsets[from] }} />;
+  }
 
-  // Auto-scroll to bottom when a new message arrives if user is near bottom.
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const last = messages[messages.length - 1];
-    const lastId = last?.id ?? null;
-    const isNewMessage = lastId !== lastMessageIdRef.current;
-    lastMessageIdRef.current = lastId;
-    if (isNewMessage && wasNearBottomRef.current) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [messages]);
-
-  // Auto-scroll to bottom when the AI typing indicator appears so the user
-  // can see it — the indicator is not a message so the effect above won't fire.
-  useEffect(() => {
-    if (!isAITyping) return;
-    const el = scrollerRef.current;
-    if (!el || !wasNearBottomRef.current) return;
-    el.scrollTop = el.scrollHeight;
-  }, [isAITyping]);
-
-  // After older messages are prepended, anchor scroll position so the user's
-  // current view doesn't jump.
-  useLayoutEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const first = messages[0];
-    const firstId = first?.id ?? null;
-    const prevFirstId = firstMessageIdRef.current;
-    if (
-      prevFirstId !== null &&
-      firstId !== prevFirstId &&
-      prevScrollHeightRef.current !== null
-    ) {
-      const delta = el.scrollHeight - prevScrollHeightRef.current;
-      if (delta > 0) {
-        el.scrollTop = el.scrollTop + delta;
-      }
-    }
-    firstMessageIdRef.current = firstId;
-    // Always reset so a stalled load (e.g. empty page) doesn't block future
-    // anchoring once another load fires.
-    prevScrollHeightRef.current = null;
-  }, [messages]);
+  // Keep keyboard paging outside the moving spacers so Tab cannot unmount its target.
+  function pageButton(earlier: boolean) {
+    return (
+      <div className={`sticky z-20 h-0 shrink-0 ${earlier ? "top-0" : "bottom-0"}`}>
+        <button
+          type="button"
+          className={`sr-only focus:not-sr-only focus:absolute focus:bg-background ${earlier ? "top-0" : "bottom-0"}`}
+          onClick={() => showRow(earlier ? start - 1 : end)}
+        >
+          {earlier ? "Show previous messages" : "Show next messages"}
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div
-      ref={scrollerRef}
+      ref={scroller}
+      role="region"
+      aria-label="Chat history"
+      tabIndex={0}
+      onWheel={markInput}
+      onTouchMove={markInput}
+      onKeyDown={(event) => {
+        if (["ArrowUp", "Home", "PageUp"].includes(event.key) || (event.shiftKey && event.key === " ")) {
+          markInput();
+        }
+        // Measuring newly mounted rows interrupts native smooth Home/End scrolling.
+        if (event.target === event.currentTarget && (event.key === "Home" || event.key === "End")) {
+          event.preventDefault();
+          event.currentTarget.scrollTop = event.key === "Home" ? 0 : event.currentTarget.scrollHeight;
+        }
+      }}
+      onScroll={(event) => {
+        if (userInteractedRef.current && event.currentTarget.scrollTop < SCROLL_LOAD_TRIGGER_PX) {
+          loadEarlier();
+        }
+      }}
       onMouseMove={clearActiveMessageFromBlankSpace}
       onMouseLeave={clearActiveMessage}
-      className="flex flex-1 min-h-0 flex-col overflow-y-auto px-3 py-3 sm:px-4"
+      className="flex flex-1 min-h-0 flex-col overflow-y-auto [overflow-anchor:none] px-3 py-3 sm:px-4"
     >
       {hasMoreOlder && (
-        <div className="flex justify-center py-1.5">
-          {isLoadingOlder ? (
-            <Spinner />
-          ) : (
-            <button
-              type="button"
-              onClick={onLoadOlder}
-              className="rounded-full border border-border bg-background px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              Load earlier
-            </button>
-          )}
+        <div className="relative flex shrink-0 items-center justify-center py-1.5">
+          <button
+            type="button"
+            disabled={isLoadingOlder}
+            onClick={() => {
+              scroller.current?.focus({ preventScroll: true });
+              loadEarlier();
+            }}
+            className="rounded-full border border-border bg-background px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:invisible"
+          >
+            Load earlier
+          </button>
+          {isLoadingOlder && <Spinner className="absolute" />}
         </div>
       )}
       {isSelectionMode && (
@@ -308,52 +271,72 @@ export function MessageList({
           </div>
         </div>
       )}
+      {start > 0 && pageButton(true)}
       {messages.length === 0 ? (
         <div className="flex flex-1 items-center justify-center py-12 text-center text-sm text-muted-foreground">
           No messages yet. Say hello to your trip mates.
         </div>
       ) : (
-        messages.map((message, idx) => {
-          const cid = message.client_message_id;
-          const isPending = cid !== null && pendingClientIds.has(cid);
-          const isFailed = cid !== null && failedClientIds.has(cid);
-          const isOwn = message.sender.id === currentUserId;
-          const isCaptainSender =
-            message.sender.id !== null && message.sender.id === captainUserId;
-          const prev = idx > 0 ? messages[idx - 1] : null;
-          const next =
-            idx < messages.length - 1 ? messages[idx + 1] : null;
-          const continuesPrev = prev !== null && sameGroup(prev, message);
-          const continuesNext = next !== null && sameGroup(message, next);
-          return (
-            <MessageBubble
-              key={message.id}
-              tripId={tripId ?? message.trip_id}
-              message={message}
-              isOwn={isOwn}
-              isPending={isPending}
-              isFailed={isFailed}
-              isCaptainSender={isCaptainSender}
-              showSenderName={!continuesPrev && !isOwn}
-              showAvatar={!continuesNext && !isOwn}
-              showMeta={!continuesNext}
-              isGroupContinuation={continuesPrev}
-              currentUserId={currentUserId}
-              isSelected={selectedIds.has(message.id)}
-              isSelectionMode={isSelectionMode}
-              isHovered={activeMessageId === message.id}
-              isReactionPickerOpen={openReactionPickerMessageId === message.id}
-              onRetry={cid ? () => onRetry(cid) : undefined}
-              onHoverStart={activateMessage}
-              onHoverEnd={deactivateMessage}
-              onToggleReaction={onToggleReaction}
-              onReactionPickerOpenChange={setReactionPickerOpen}
-              onDeleteMessage={onDeleteMessage}
-              onToggleSelected={onHideMessagesForMe ? toggleSelected : undefined}
-            />
-          );
-        })
+        <div ref={list} role="list" aria-label="Messages" className="shrink-0">
+          {rows.map((idx, position) => {
+            const message = messages[idx];
+            const cid = message.client_message_id;
+            const isPending = cid !== null && pendingClientIds.has(cid);
+            const isFailed = cid !== null && failedClientIds.has(cid);
+            const isOwn = message.sender.id === currentUserId;
+            const isCaptainSender =
+              message.sender.id !== null && message.sender.id === captainUserId;
+            const prev = idx > 0 ? messages[idx - 1] : null;
+            const next =
+              idx < messages.length - 1 ? messages[idx + 1] : null;
+            const continuesPrev = prev !== null && sameGroup(prev, message);
+            const continuesNext = next !== null && sameGroup(message, next);
+            return (
+              <Fragment key={message.id}>
+                {gap(position === 0 ? 0 : rows[position - 1] + 1, idx)}
+                <div
+                  role="listitem"
+                  aria-posinset={idx + 1}
+                  aria-setsize={messages.length}
+                  tabIndex={-1}
+                  data-chat-row={message.id}
+                  className="flow-root"
+                  onFocusCapture={(event) => focusRow(message.id, event.target)}
+                  onClickCapture={message.action_drafts.length ? () => pinDraft(message.id) : undefined}
+                  onChangeCapture={message.action_drafts.length ? () => pinDraft(message.id) : undefined}
+                >
+                  <MemoBubble
+                    tripId={tripId ?? message.trip_id}
+                    message={message}
+                    isOwn={isOwn}
+                    isPending={isPending}
+                    isFailed={isFailed}
+                    isCaptainSender={isCaptainSender}
+                    showSenderName={!continuesPrev && !isOwn}
+                    showAvatar={!continuesNext && !isOwn}
+                    showMeta={!continuesNext}
+                    isGroupContinuation={continuesPrev}
+                    currentUserId={currentUserId}
+                    isSelected={selectedIds.has(message.id)}
+                    isSelectionMode={isSelectionMode}
+                    isHovered={activeMessageId === message.id}
+                    isReactionPickerOpen={openReactionPickerMessageId === message.id}
+                    onRetry={isFailed && cid ? () => onRetry(cid) : undefined}
+                    onHoverStart={activateMessage}
+                    onHoverEnd={deactivateMessage}
+                    onToggleReaction={onToggleReaction}
+                    onReactionPickerOpenChange={setReactionPickerOpen}
+                    onDeleteMessage={onDeleteMessage}
+                    onToggleSelected={onHideMessagesForMe ? toggleSelected : undefined}
+                  />
+                </div>
+              </Fragment>
+            );
+          })}
+          {gap(rows[rows.length - 1] + 1, messages.length)}
+        </div>
       )}
+      {end < messages.length && pageButton(false)}
       {isAITyping && <AITypingIndicator />}
     </div>
   );

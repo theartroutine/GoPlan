@@ -75,6 +75,7 @@ def seed():
     sys.path.insert(0, str(BACKEND))
     django.setup()
     from django.utils import timezone
+    from e2e.chat_history import seed_chat_history
     from e2e.expense_split import seed_expense_group
     from e2e.proposal_fixtures import seed_proposal_trip
     from e2e.web_contracts import seed_web_contracts
@@ -85,6 +86,7 @@ def seed():
 
     seed_web_contracts()
     for index, device in enumerate(("desktop", "phone")):
+        seed_chat_history(index, device)
         seed_expense_group(index, device)
         seed_proposal_trip(index, device)
         users = [
