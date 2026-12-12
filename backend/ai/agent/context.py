@@ -5,11 +5,12 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.utils import timezone
 
 from ai.agent.context_reads import read_context_dashboard, read_context_timeline
 from ai.agent.coverage import timeline_coverage
 from ai.models import AIActionDraft, AIActionDraftStatus
-from chat.models import ChatMessage
+from chat.models import ChatMessage, ChatMessageSenderKind
 from expenses.serializers import serialize_dashboard_response
 from trips.models import MemberStatus, TripRole, TripStatus
 from trips.serializers import build_timeline_response
@@ -76,13 +77,18 @@ def _sections_payload(*, trip_sections) -> list[dict]:
     ]
 
 
-def _active_drafts_payload(*, trip) -> list[dict]:
+def _active_drafts_payload(*, trip, actor) -> list[dict]:
     drafts = (
         AIActionDraft.objects
         .filter(
             trip=trip,
             status__in=[AIActionDraftStatus.NEEDS_INFO, AIActionDraftStatus.READY],
+            expires_at__gt=timezone.now(),
+            interaction__prompt_message__deleted_for_everyone_at__isnull=True,
+            response_message__deleted_for_everyone_at__isnull=True,
         )
+        .exclude(interaction__prompt_message__hidden_for_users__user=actor)
+        .exclude(response_message__hidden_for_users__user=actor)
         .order_by("-created_at")[:20]
     )
     return [
@@ -111,9 +117,8 @@ def _now_in_trip_tz(trip) -> datetime:
 def _recent_chat_payload(*, trip, actor, limit: int) -> tuple[list[dict], bool]:
     messages = list(
         ChatMessage.objects
-        .filter(trip=trip)
+        .filter(trip=trip, sender_kind=ChatMessageSenderKind.USER, ai_prompt_interaction__isnull=True)
         .exclude(hidden_for_users__user=actor)
-        .select_related("sender")
         .order_by("-created_at", "-id")[:limit + 1]
     )
     return [
@@ -192,7 +197,7 @@ def build_agent_context_bundle(*, trip, actor, prompt: str = "") -> AgentContext
         "timeline": timeline,
         "expenses": expenses,
         "sections": _sections_payload(trip_sections=sections),
-        "active_drafts": _active_drafts_payload(trip=trip),
+        "active_drafts": _active_drafts_payload(trip=trip, actor=actor),
         "now": now.isoformat(),
         "recent_chat": recent_chat,
     }

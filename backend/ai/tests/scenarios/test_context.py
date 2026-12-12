@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.utils import timezone
 
 from ai.agent import runner
+from ai.agent.context import build_agent_context_bundle
 from chat.models import ChatMessageHiddenForUser
 from expenses.services import create_expense
 
@@ -70,11 +71,16 @@ class Context(ScenarioCase):
         context = self.replay(
             "Có tin gì mới?", actor=self.member, expected_tools=["respond_to_user"],
         )
-        chat = {row["id"]: row["content"] for row in context["recent_chat"]}
+        internal = build_agent_context_bundle(trip=self.trip, actor=self.member).context
+        chat = {row["id"]: row["content"] for row in internal["recent_chat"]}
         self.assertEqual(chat[str(visible.pk)], "Visible")
         self.assertNotIn(str(hidden.pk), chat)
         self.assertFalse(chat.get(str(deleted.pk)))
-        for marker in ("Hidden marker", "Deleted marker"):
+        self.assertEqual(context["recent_chat"], [
+            {"sender_display_name": self.captain.display_name, "content": "Visible"},
+            {"content": ""},
+        ])
+        for marker in ("Hidden marker", "Deleted marker", str(visible.pk), str(hidden.pk), str(deleted.pk)):
             self.assertFalse(marker in str(context))
 
     def test_busy_trip_visible_facts_and_version_scope(self):
