@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.utils import timezone
+
+from friends.models import Friendship
+from notifications.models import NotificationType
+from notifications.services import create_notification
+from shared.utils.identity import canonical_pair
+from trips.models import (
+    InvitationStatus,
+    MemberStatus,
+    Trip,
+    TripInvitation,
+    TripMember,
+    TripRole,
+    TripStatus,
+)
+
+from .errors import (
+    AlreadyActiveTripMemberError,
+    AlreadyInvitedError,
+    AlreadyMemberError,
+    InvitationError,
+    InviteError,
+    NotFriendError,
+    TripNotFoundError,
+)
+
+User = get_user_model()
+
+
+def _are_friends(user_a, user_b) -> bool:
+    """Check if two users are friends (canonical pair order)."""
+    low, high = canonical_pair(user_a, user_b)
+    return Friendship.objects.filter(user_low=low, user_high=high).exists()
+
+
+def get_invitable_friends(trip, captain):
+    """Return friends of captain who are not ACTIVE members and have no PENDING invitation."""
+    active_member_ids = trip.memberships.filter(
+        status=MemberStatus.ACTIVE
+    ).values_list("user_id", flat=True)
+
+    pending_invitee_ids = trip.invitations.filter(
+        status=InvitationStatus.PENDING
+    ).values_list("invitee_id", flat=True)
+
+    excluded_ids = set(list(active_member_ids) + list(pending_invitee_ids))
+
+    friend_ids = Friendship.objects.filter(
+        Q(user_low=captain) | Q(user_high=captain)
+    ).values_list("user_low_id", "user_high_id")
+
+    eligible = []
+    for low_id, high_id in friend_ids:
+        fid = high_id if low_id == captain.pk else low_id
+        if fid not in excluded_ids:
+            eligible.append(fid)
+
+    return User.objects.filter(pk__in=eligible, is_profile_completed=True)
+
+
+def get_pending_invitations(trip):
+    """Return PENDING invitations for a trip."""
+    return trip.invitations.filter(status=InvitationStatus.PENDING).select_related("invitee")
+
+
+def send_trip_invitations(trip, captain, invitee_ids: list) -> list:
+    """Send invitations to a list of user IDs. Validates each and sends realtime notification."""
+    if not invitee_ids:
+        raise InviteError("No invitee IDs provided.")
+
+    invitees = list(User.objects.filter(pk__in=invitee_ids, is_profile_completed=True))
+    if len(invitees) != len(invitee_ids):
+        raise InviteError("One or more users not found.")
+
+    created = []
+    with transaction.atomic():
+        try:
+            locked_trip = Trip.objects.select_for_update().get(pk=trip.pk)
+        except Trip.DoesNotExist:
+            raise TripNotFoundError("Trip not found.")
+
+        if locked_trip.status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
+            raise InviteError("Cannot invite members to a trip that is completed or cancelled.")
+
+        for invitee in invitees:
+            if invitee == captain:
+                raise InviteError("Cannot invite yourself.")
+
+            if not _are_friends(captain, invitee):
+                raise NotFriendError("Cannot invite this user.")
+
+            if locked_trip.memberships.filter(user=invitee, status=MemberStatus.ACTIVE).exists():
+                raise AlreadyMemberError("Cannot invite this user.")
+
+            if locked_trip.invitations.filter(invitee=invitee, status=InvitationStatus.PENDING).exists():
+                raise AlreadyInvitedError("Cannot invite this user.")
+
+            try:
+                inv = TripInvitation.objects.create(
+                    trip=locked_trip,
+                    inviter=captain,
+                    invitee=invitee,
+                    status=InvitationStatus.PENDING,
+                )
+            except IntegrityError as exc:
+                raise AlreadyInvitedError("Cannot invite this user.") from exc
+            created.append(inv)
+
+            create_notification(
+                recipient=invitee,
+                notification_type=NotificationType.TRIP_INVITATION,
+                actor=captain,
+                payload={
+                    "trip_id": str(locked_trip.id),
+                    "trip_name": locked_trip.name,
+                    "destination": locked_trip.destination,
+                    "start_date": str(locked_trip.start_date),
+                    "end_date": str(locked_trip.end_date),
+                    "invitation_id": str(inv.id),
+                },
+            )
+
+    return created
+
+
+def accept_invitation(invitation_id, actor) -> TripMember:
+    """Accept a PENDING invitation. Creates ACTIVE TripMember for invitee."""
+    with transaction.atomic():
+        invitation_reference = (
+            TripInvitation.objects.filter(pk=invitation_id, invitee=actor)
+            .values("trip_id")
+            .first()
+        )
+        if invitation_reference is None:
+            raise TripNotFoundError("Invitation not found.")
+
+        try:
+            trip = Trip.objects.select_for_update().get(
+                pk=invitation_reference["trip_id"]
+            )
+        except Trip.DoesNotExist:
+            raise TripNotFoundError("Trip not found.")
+
+        try:
+            invitation = (
+                TripInvitation.objects
+                .select_related("inviter")
+                .select_for_update()
+                .get(pk=invitation_id, invitee=actor, trip=trip)
+            )
+        except TripInvitation.DoesNotExist:
+            raise TripNotFoundError("Invitation not found.")
+
+        if invitation.status != InvitationStatus.PENDING:
+            raise InvitationError("This invitation is no longer pending.")
+
+        if trip.status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
+            raise InvitationError("This trip is no longer open to new members.")
+
+        if TripMember.objects.filter(trip=trip, user=actor, status=MemberStatus.ACTIVE).exists():
+            raise AlreadyActiveTripMemberError("You are already an active member of this trip.")
+
+        invitation.status = InvitationStatus.ACCEPTED
+        invitation.responded_at = timezone.now()
+        invitation.save(update_fields=["status", "responded_at"])
+
+        try:
+            membership = TripMember.objects.create(
+                trip=trip,
+                user=actor,
+                role=TripRole.MEMBER,
+                status=MemberStatus.ACTIVE,
+            )
+        except IntegrityError as exc:
+            raise AlreadyActiveTripMemberError(
+                "You are already an active member of this trip."
+            ) from exc
+
+        create_notification(
+            recipient=invitation.inviter,
+            notification_type=NotificationType.TRIP_INVITATION_ACCEPTED,
+            actor=actor,
+            payload={
+                "trip_id": str(trip.id),
+                "trip_name": trip.name,
+                "accepted_by_name": actor.display_name,
+            },
+        )
+
+    return membership
+
+
+def decline_invitation(invitation_id, actor) -> TripInvitation:
+    """Decline a PENDING invitation."""
+    with transaction.atomic():
+        try:
+            invitation = (
+                TripInvitation.objects
+                .select_related("inviter")
+                .select_for_update()
+                .get(pk=invitation_id, invitee=actor)
+            )
+        except TripInvitation.DoesNotExist:
+            raise TripNotFoundError("Invitation not found.")
+
+        if invitation.status != InvitationStatus.PENDING:
+            raise InvitationError("This invitation is no longer pending.")
+
+        invitation.status = InvitationStatus.DECLINED
+        invitation.responded_at = timezone.now()
+        invitation.save(update_fields=["status", "responded_at"])
+
+        create_notification(
+            recipient=invitation.inviter,
+            notification_type=NotificationType.TRIP_INVITATION_DECLINED,
+            actor=actor,
+            payload={
+                "trip_id": str(invitation.trip_id),
+                "trip_name": invitation.trip.name,
+                "declined_by_name": actor.display_name,
+            },
+        )
+
+    return invitation

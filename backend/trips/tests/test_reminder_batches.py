@@ -60,8 +60,10 @@ class ReminderBatchTests(TransactionTestCase):
 
         leave_trip(self.trip.pk, self.member)
         output = StringIO()
-        with patch("trips.services.timezone.now", return_value=NOW):
+        with patch("trips.services.reminder_dispatch.timezone") as clock:
+            clock.now.return_value = NOW
             call_command("dispatch_timeline_reminders", "--batch-size=50", "--max-batches=9", stdout=output)
+        clock.now.assert_called_once_with()
         self.assertEqual(output.getvalue(), "Dispatched 403 timeline reminder notification(s).\n")
         self.assertEqual(dispatch_due_timeline_reminders(now=NOW), 0)
         self.assertEqual(TimelineActivityReminder.objects.get(sent_at=None), future)
@@ -83,7 +85,7 @@ class ReminderBatchTests(TransactionTestCase):
             return notification
 
         with patch("notifications.services.get_channel_layer", wraps=get_channel_layer) as pushes:
-            with patch("trips.services.create_notification", side_effect=fail_fourth):
+            with patch("trips.services.reminder_dispatch.create_notification", side_effect=fail_fourth):
                 with self.assertRaisesRegex(RuntimeError, "interrupted"):
                     dispatch_due_timeline_reminders(now=NOW, batch_size=1)
             self.assertEqual(pushes.call_count, 2)
