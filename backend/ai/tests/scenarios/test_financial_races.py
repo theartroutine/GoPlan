@@ -9,7 +9,7 @@ from django.test import TransactionTestCase
 from ai.agent import handlers, schemas
 from ai.agent.executor import AIActionDraftStaleError, confirm_action_draft
 from ai.tests.test_change_sequences import _create_interaction
-from expenses.services import create_expense, set_contribution
+from expenses.services import create_expense, finalize_settlement, reopen_settlement, set_contribution
 from expenses.tests.test_participant_selection import make_group
 
 
@@ -64,3 +64,22 @@ class FinancialDraftRaces(TransactionTestCase):
 
         self.assert_stale_after_commit(draft, pay)
         self.assertEqual(bill.contributions.get().amount, Decimal("150000"))
+
+    def test_reopen_waits_for_refinalization_then_rechecks_target(self):
+        captain = {"trip_id": self.trip.pk, "actor": self.captain}
+        bill = create_expense(**captain, title="Taxi", total_amount=Decimal("200000"))
+        set_contribution(**captain, expense_id=bill.pk, target_user_id=self.captain.pk, amount=bill.total_amount)
+        original = finalize_settlement(**captain)
+        draft = handlers.reopen_settlement(
+            trip=self.trip, actor=self.captain, interaction=self.interaction,
+            args=schemas.ReopenSettlementArgs(settlement_id=original.pk),
+        ).draft
+
+        def replace():
+            reopen_settlement(**captain)
+            finalize_settlement(**captain)
+
+        self.assert_stale_after_commit(draft, replace)
+        bill.refresh_from_db()
+        self.assertIsNotNone(bill.locked_at)
+        self.assertNotEqual(self.trip.settlements.get(status="FINALIZED").pk, original.pk)
