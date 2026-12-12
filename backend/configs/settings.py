@@ -153,6 +153,7 @@ INSTALLED_APPS = [
 
 # -------- Middleware Chain --------
 MIDDLEWARE = [
+    'configs.request_logging.request_logging',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -544,15 +545,20 @@ LOGGING = {
         },
     },
     "handlers": {
-        "ai_agent_console": {
+        "json_console": {
             "class": "logging.StreamHandler",
             "formatter": "json",
             "level": "INFO",
         },
     },
     "loggers": {
+        "goplan.http": {
+            "handlers": ["json_console"],
+            "level": "ERROR" if TESTING else "INFO",
+            "propagate": False,
+        },
         "ai.agent": {
-            "handlers": ["ai_agent_console"],
+            "handlers": ["json_console"],
             "level": "INFO",
             "propagate": False,
         },
