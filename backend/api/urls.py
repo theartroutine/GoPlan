@@ -11,6 +11,7 @@ urlpatterns = [
     path("friends/", include("friends.urls")),
     path("location-search/", include("location_search.urls")),
     path("trips/", include("trips.urls")),
+    path("trips/", include("checklists.urls")),
     path("trips/", include("expenses.urls")),
     path("trips/", include("polls.urls")),
     path("payments/", MyPaymentsAPIView.as_view(), name="my-payments"),

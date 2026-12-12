@@ -2,6 +2,7 @@
 
 import { Plus, Settings } from "lucide-react";
 
+import { TripChecklist } from "@/features/checklists/presentation/trip-checklist";
 import { Button } from "@/shared/ui/button";
 import { TooltipProvider } from "@/shared/ui/tooltip";
 import { TimelineDay } from "@/features/trips/presentation/timeline-day";
@@ -79,6 +80,7 @@ export function TimelineTab() {
         {preview && (
           <p role="status" className="text-sm text-muted-foreground">Checking for timeline updates...</p>
         )}
+        <TripChecklist tripId={tripId} blocked={preview || !!error} />
         {!selectedSection && (canCreateSections || canManageCustomTypes) && (
           <div className="flex flex-wrap items-center gap-2">
             {canCreateSections && (
