@@ -6,6 +6,9 @@ async function activate(target: Locator) {
 }
 
 async function openExpenses(page: Page, traveler: number) {
+  // Each traveler keeps a separate refresh budget on the shared loopback stack.
+  const device = test.info().project.use.hasTouch ? 40 : 30;
+  await page.setExtraHTTPHeaders({ "X-Real-IP": `192.0.2.${device + traveler}` });
   await page.goto("/login");
   await page.getByLabel("Email", { exact: true }).fill(`taxi${traveler}-${test.info().project.name}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill("testpass123!");
