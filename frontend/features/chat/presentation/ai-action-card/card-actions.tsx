@@ -7,7 +7,7 @@ import { Button } from "@/shared/ui/button";
 
 type Props = {
   draft: AIActionDraft;
-  pending: "confirm" | "cancel" | "patch" | null;
+  pending: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 };
@@ -16,25 +16,27 @@ export function CardActions({ draft, pending, onConfirm, onCancel }: Props) {
   if (draft.status !== "READY" && draft.status !== "NEEDS_INFO") return null;
   if (!draft.can_confirm && !draft.can_cancel) return null;
   return (
-    <div className="mt-3 flex justify-end gap-2">
+    <div className="mt-3 flex flex-wrap justify-end gap-2">
       {draft.can_cancel ? (
         <Button
           type="button"
           variant="outline"
+          className="any-pointer-coarse:min-h-10"
           size="sm"
-          disabled={pending !== null}
+          disabled={pending}
           onClick={onCancel}
         >
           <X className="size-3.5" /> Cancel
         </Button>
       ) : null}
-      {draft.can_confirm ? (
+      {draft.status === "READY" && draft.can_confirm ? (
         <Button
           type="button"
           size="sm"
-          disabled={pending !== null}
+          disabled={pending}
           onClick={onConfirm}
-          className="bg-emerald-600 ring-2 ring-emerald-200 hover:bg-emerald-700"
+          variant={draft.display.tone === "destroy" ? "destructive" : "default"}
+          className="any-pointer-coarse:min-h-10"
         >
           <Check className="size-3.5" /> Confirm
         </Button>

@@ -1,54 +1,57 @@
 "use client";
 
 import type { ReactNode } from "react";
-
-import type {
-  AIActionDisplay,
-  AIActionDraft,
-} from "@/features/chat/domain/ai-action-drafts";
+import type { AIActionDraft } from "@/features/chat/domain/ai-action-drafts";
+import { useTripContext } from "@/features/trips/presentation/trip-context";
 
 import { ActionIcon } from "./action-icon";
+import { Chip } from "./chip";
 import { StatusPill } from "./status-pill";
+import { activityDisplay } from "./renderers/timeline-activity-card";
+import { actionNames, expenseRows } from "./review";
 
-type Props = {
-  display: AIActionDisplay;
-  status: AIActionDraft["status"];
-  error?: string | null;
-  helper?: string | null;
-  editorSlot?: ReactNode;
-  actionsSlot?: ReactNode;
-  children?: ReactNode;
-};
-
-export function CardShell({
-  display,
-  status,
-  error,
-  helper,
-  editorSlot,
-  actionsSlot,
-  children,
-}: Props) {
+export function CardShell({ draft, children }: { draft: AIActionDraft; children: ReactNode }) {
+  const { data } = useTripContext();
+  const timeline = draft.action_type.startsWith("timeline.");
+  const display = timeline ? activityDisplay(draft) : draft.display;
+  const meta = draft.action_type.startsWith("expense.") ? expenseRows(draft, data) : display.meta;
+  const action = actionNames[draft.action_type] ?? "Review action";
+  const hero = display.hero;
   return (
-    <div className="mt-2 rounded-lg border border-border bg-background p-3 text-sm text-foreground shadow-sm">
-      <div className="mb-2 flex items-start gap-3">
+    <div role="group" aria-label={action} className="mt-2 min-w-0 wrap-anywhere rounded-lg border border-border bg-background p-3 text-sm text-foreground shadow-sm">
+      <div className="flex flex-wrap items-center gap-2">
         <ActionIcon icon={display.icon} />
-        <div className="min-w-0 flex-1">
-          <div className="break-words font-semibold leading-snug">
-            {display.title}
-          </div>
-        </div>
-        <StatusPill status={status} />
+        <span className={display.tone === "destroy" ? "flex-1 text-xs font-medium text-destructive" : "flex-1 text-xs font-medium text-muted-foreground"}>
+          {action}
+        </span>
+        <StatusPill status={draft.status} />
       </div>
-      {children}
-      {editorSlot}
-      {helper ? (
-        <p className="mt-3 border-t border-border pt-2 text-xs text-emerald-700">
-          {helper}
-        </p>
+      {display.title && <div className="mt-2 font-semibold leading-snug">{display.title}</div>}
+      {hero?.kind === "amount" && (
+        <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
+          <span className="text-xl font-semibold tabular-nums">{hero.value}</span>
+          <span className="text-xs text-muted-foreground">{hero.currency}</span>
+        </div>
+      )}
+      {display.chips?.length ? (
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+          {display.chips.map((chip, index) => <Chip key={index} {...chip} />)}
+        </div>
       ) : null}
-      {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}
-      {actionsSlot}
+      {meta?.length ? (
+        <dl className="mt-2 grid grid-cols-[fit-content(42%)_1fr] gap-x-3 gap-y-1 text-xs">
+          {meta.map(({ label, value }, index) => (
+            <div className="contents" key={index}>
+              <dt className="text-muted-foreground">{label === "Target" ? "Original activity" : label}</dt>
+              <dd className="min-w-0 whitespace-pre-wrap">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {timeline && data?.trip.timezone && (
+        <p className="mt-2 text-xs text-muted-foreground">Trip time · {data.trip.timezone}</p>
+      )}
+      {children}
     </div>
   );
 }

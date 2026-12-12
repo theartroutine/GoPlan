@@ -63,10 +63,10 @@ export function StatusPill({ status }: { status: AIActionDraft["status"] }) {
       role="img"
       aria-label={label}
       title={label}
-      className={`inline-flex size-7 shrink-0 items-center justify-center rounded-full ring-1 ${className}`}
+      className={`inline-flex min-h-6 shrink-0 items-center gap-1 rounded-full px-2 text-xs font-medium ring-1 ${className}`}
     >
       <Icon className="size-3.5" aria-hidden />
-      <span className="sr-only">{label}</span>
+      <span>{label}</span>
     </span>
   );
 }

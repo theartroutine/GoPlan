@@ -3,25 +3,9 @@
 import type { AIActionDisplay } from "@/features/chat/domain/ai-action-drafts";
 
 import type { CardProps } from "../display-types";
-import { CardShell } from "../card-shell";
-import { Chip } from "../chip";
 
 type ActivityChip = NonNullable<AIActionDisplay["chips"]>[number];
 type ActivityMeta = NonNullable<AIActionDisplay["meta"]>[number];
-
-const SYSTEM_TYPE_LABELS: Record<string, string> = {
-  TRANSPORTATION: "Transportation",
-  FOOD: "Food",
-  CHECKIN_OUT: "Check-in / Check-out",
-  FREE_TIME: "Free Time",
-  SIGHTSEEING: "Sightseeing",
-  SHOPPING: "Shopping",
-  ACCOMMODATION: "Accommodation",
-  OTHER: "Other",
-  DINING: "Food",
-  NIGHTLIFE: "Nightlife",
-  TRANSPORT: "Transportation",
-};
 
 const ASSIGNEE_LABELS: Record<string, string> = {
   GROUP: "Whole group",
@@ -63,11 +47,6 @@ function timeLabel(preview: Record<string, unknown>): string | null {
   if (timeMode === "ALL_DAY") return "All day";
   if (timeMode === "FLEXIBLE") return "Flexible";
   return null;
-}
-
-function systemTypeLabel(preview: Record<string, unknown>): string | null {
-  const systemType = stringValue(preview, "system_type");
-  return systemType ? SYSTEM_TYPE_LABELS[systemType] ?? null : null;
 }
 
 function locationLabel(preview: Record<string, unknown>): string | null {
@@ -123,73 +102,31 @@ function buildPreviewMeta(preview: Record<string, unknown>): ActivityMeta[] {
   return meta;
 }
 
-function activityDisplay(draft: CardProps["draft"]): AIActionDisplay {
+export function activityDisplay(draft: CardProps["draft"]): AIActionDisplay {
   const preview = draft.preview;
   const display = draft.display;
   const previewTitle = stringValue(preview, "title");
-  const systemLabel = systemTypeLabel(preview);
   const chips = Array.isArray(display.chips) ? [...display.chips] : [];
   const meta = Array.isArray(display.meta) ? [...display.meta] : [];
 
-  for (const chip of buildPreviewChips(preview)) appendChip(chips, chip);
+  for (const chip of buildPreviewChips(preview)) {
+    if (!chips.some((item) => item.icon === chip.icon)) appendChip(chips, chip);
+  }
   for (const item of buildPreviewMeta(preview)) {
     appendMeta(meta, item.label, item.value);
   }
 
   const displayTitle = trimmedText(display.title);
-  const displayKicker = trimmedText(display.kicker);
-  const isGenericActivityKicker = displayKicker === "Activity · Activity";
-
   return {
     ...display,
     icon: display.icon ?? "activity",
     tone: display.tone ?? "neutral",
     title: displayTitle || previewTitle || "Activity",
-    kicker:
-      (!displayKicker || isGenericActivityKicker) && systemLabel
-        ? `Activity · ${systemLabel}`
-        : displayKicker || "Activity",
-    chips: chips.length ? chips : undefined,
+    chips: chips.filter((chip) => !meta.some((row) =>
+      (chip.icon === "clock" && row.label === "Time") ||
+      (chip.icon === "users" && row.label === "Assignee") ||
+      (chip.icon === "map-pin" && row.label === "Location"),
+    )),
     meta: meta.length ? meta : undefined,
   };
-}
-
-export function TimelineActivityCard({
-  draft,
-  editorSlot,
-  actionsSlot,
-  helperOverride,
-  errorOverride,
-}: CardProps) {
-  const display = activityDisplay(draft);
-  const chips = display.chips ?? [];
-  const meta = display.meta ?? [];
-  return (
-    <CardShell
-      display={display}
-      status={draft.status}
-      editorSlot={editorSlot}
-      actionsSlot={actionsSlot}
-      helper={helperOverride}
-      error={errorOverride}
-    >
-      {chips.length ? (
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          {chips.map((c, i) => (
-            <Chip key={`${c.label}-${i}`} icon={c.icon} label={c.label} />
-          ))}
-        </div>
-      ) : null}
-      {meta.length ? (
-        <dl className="mt-2 space-y-1 text-xs">
-          {meta.map((item) => (
-            <div key={item.label} className="flex gap-2">
-              <dt className="shrink-0 text-muted-foreground">{item.label}:</dt>
-              <dd className="min-w-0 break-words">{item.value}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
-    </CardShell>
-  );
 }

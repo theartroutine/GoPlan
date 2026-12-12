@@ -93,7 +93,7 @@ def _fmt_clock(value, tz: str) -> str | None:
         return text[:5] if len(text) >= 5 else text
 
 
-def _fmt_time_range(start, end, tz: str, time_mode: str | None = None) -> str | None:
+def format_time_range(start, end, tz: str, time_mode: str | None = None) -> str | None:
     if not start:
         if time_mode == "ALL_DAY":
             return "All day"
@@ -204,12 +204,15 @@ def _timeline_review_meta(
     elif section_date or section_label:
         meta.append({"label": "Date", "value": section_date or section_label})
 
-    time_label = _fmt_time_range(
+    time_label = format_time_range(
         activity_payload.get("start_time"),
         activity_payload.get("end_time"),
         trip_context.get("timezone", "UTC"),
         activity_payload.get("time_mode"),
     )
+    previous_time = _non_empty_string(payload, "previous_time")
+    if tone == "update" and previous_time and previous_time != time_label:
+        meta.append({"label": "Previous time", "value": previous_time})
     meta.append({"label": "Time", "value": time_label or "Not set"})
 
     location_label = _location_label(activity_payload)
@@ -282,7 +285,7 @@ def _build_timeline_activity(
         "Activity",
     )
     chips = []
-    time_label = _fmt_time_range(
+    time_label = format_time_range(
         activity_payload.get("start_time"),
         activity_payload.get("end_time"),
         tz,
@@ -382,8 +385,8 @@ def _build_expense_update(payload: dict, trip_context: dict) -> dict:
     currency = payload.get("currency_code") or trip_context.get("currency_code", "USD")
     meta = [{"label": "Split", "value": "Keep the saved split"}]
     description = _non_empty_string(payload, "description")
-    if description:
-        meta.append({"label": "Description", "value": description})
+    if isinstance(payload.get("description"), str):
+        meta.append({"label": "Description", "value": description or "Cleared"})
     collector_name = _non_empty_string(payload, "collector_name")
     if collector_name:
         meta.append({"label": "Collector", "value": collector_name})
@@ -402,7 +405,8 @@ def _build_expense_update(payload: dict, trip_context: dict) -> dict:
 
 def _build_expense_contribution(payload: dict, trip_context: dict) -> dict:
     scope = str(payload.get("scope", "")).lower()
-    is_all_paid = scope in {
+    explicit = payload.get("contributions") or payload.get("member_contributions")
+    is_all_paid = not explicit and scope in {
         "all_participants_paid",
         "all_participants",
         "everyone_paid",
@@ -492,9 +496,28 @@ DISPLAY_BUILDERS: dict[str, Callable[[dict, dict], dict]] = {
 }
 
 
-def build_display(*, action_type: str, payload: dict, trip_context: dict) -> dict:
+def build_display(
+    *, action_type: str, payload: dict, trip_context: dict, target: dict | None = None,
+) -> dict:
     builder = DISPLAY_BUILDERS.get(action_type)
     if builder is None:
         logger.warning("ai.display.unknown_action")
         return _build_generic(payload, trip_context)
-    return builder(payload, trip_context)
+    display = builder(payload, trip_context)
+    # Read only the human-facing values from the same snapshot as the stale guard.
+    if not isinstance(target, dict):
+        return display
+    if action_type == "expense.update" and display.get("hero"):
+        if _has_positive_amount(target.get("total_amount")):
+            currency = display["hero"]["currency"]
+            before = _fmt_amount(target["total_amount"], currency)
+            display["meta"].append({
+                "label": "Previous amount", "value": f"{before['value']} {currency}",
+            })
+    if action_type == "expense.contribution.set" and target.get("title"):
+        display["meta"].insert(0, {"label": "Expense", "value": target["title"]})
+    if action_type == "timeline.activity.status.update":
+        previous = STATUS_LABELS.get(target.get("status"))
+        if previous:
+            display["meta"].insert(0, {"label": "Previous status", "value": previous})
+    return display

@@ -23,7 +23,7 @@ const ICON_TONE: Record<ChipIcon, string> = {
 export function Chip({ icon, label }: { icon?: ChipIcon; label: string }) {
   if (!icon) {
     return (
-      <span className="inline-flex min-h-7 items-center gap-1.5 text-xs font-medium text-foreground">
+      <span className="inline-flex min-w-0 max-w-full min-h-7 items-center gap-1.5 text-xs font-medium text-foreground">
         {label}
       </span>
     );
@@ -31,9 +31,9 @@ export function Chip({ icon, label }: { icon?: ChipIcon; label: string }) {
 
   const Icon = ICONS[icon];
   return (
-    <span className="inline-flex min-h-7 items-center gap-1.5 text-xs font-medium text-foreground">
+    <span className="inline-flex min-w-0 max-w-full min-h-7 items-center gap-1.5 text-xs font-medium text-foreground">
       <span
-        className={`inline-flex size-5 items-center justify-center rounded-md ${ICON_TONE[icon]}`}
+        className={`inline-flex shrink-0 size-5 items-center justify-center rounded-md ${ICON_TONE[icon]}`}
       >
         <Icon className="size-3" aria-hidden />
       </span>
