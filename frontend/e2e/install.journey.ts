@@ -13,7 +13,7 @@ test("anonymous browsers can install from a stable root even on a public link", 
   expect(favicon.headers()["content-type"]).toContain("image/x-icon");
   const lookalike = await request.get("/favicon.ico.bak", { maxRedirects: 0 });
   expect(lookalike.status()).toBe(307);
-  expect(new URL(lookalike.headers().location).pathname).toBe("/login");
+  expect(new URL(lookalike.headers().location, lookalike.url()).href).toBe(new URL("/login", page.url()).href);
   const manifest = await request.get("/manifest.webmanifest", { maxRedirects: 0 });
   expect(manifest.status()).toBe(200);
   expect(manifest.headers()["content-type"]).toContain("application/manifest+json");
