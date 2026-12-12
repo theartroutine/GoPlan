@@ -9,7 +9,7 @@ from ai.action_types import (
     AI_ACTION_TIMELINE_ACTIVITY_CREATE,
     AI_ACTION_TIMELINE_ACTIVITY_UPDATE,
 )
-from ai.agent.display import build_display
+from ai.agent.display import build_display, format_time_range
 from trips.models import (
     MemberStatus,
     TimelineActivity,
@@ -415,6 +415,9 @@ def _update_context(
     )
     return {
         "target_title": activity.title,
+        "previous_time": format_time_range(
+            activity.start_time, activity.end_time, trip.timezone, activity.time_mode,
+        ),
         "section_label": activity.section.label,
         "section_date": activity.section.section_date.isoformat(),
         "resolved_data": resolved_data,
@@ -430,6 +433,7 @@ def build_action_draft_presentation(
     action_type: str,
     payload: dict,
     trip: Trip,
+    target: dict | None = None,
     preview_base: dict | None = None,
     timeline_plan: TimelineActivityPatchPlan | None = None,
     timeline_create_plan: TimelineActivityCreatePlan | None = None,
@@ -473,6 +477,7 @@ def build_action_draft_presentation(
                 payload=payload,
                 timeline_plan=timeline_plan,
             )
+            display_payload["previous_time"] = context.pop("previous_time", None)
 
         preview.update(context)
         display_payload.update(context)
@@ -485,5 +490,6 @@ def build_action_draft_presentation(
         action_type=action_type,
         payload=display_payload,
         trip_context=trip_context,
+        target=target,
     )
     return preview, display

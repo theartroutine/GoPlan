@@ -277,11 +277,6 @@ def patch_action_draft(
             if not patch_payload:
                 return draft
 
-            expense_currency_changed = (
-                draft.action_type == AI_ACTION_EXPENSE_CREATE
-                and next_payload.get("currency_code")
-                != locked_trip.currency_code
-            )
             if draft.action_type == AI_ACTION_EXPENSE_CREATE:
                 # Expense persistence is trip-currency-only. A draft can wait
                 # for input while the trip currency changes, so restamp the
@@ -375,13 +370,13 @@ def patch_action_draft(
                     action_type=draft.action_type,
                     payload=next_payload,
                 ),
+                target=next_preconditions.get("target"),
                 timeline_plan=timeline_result.plan,
                 timeline_create_plan=timeline_create_result.plan,
             )
             draft.payload = next_payload
             draft.preview = next_preview
-            if not still_missing or expense_currency_changed:
-                draft.display = next_display
+            draft.display = next_display
             draft.missing_fields = still_missing
             draft.preconditions = next_preconditions
             if not still_missing:

@@ -13,10 +13,13 @@ django.setup()
 from ai.agent import runner
 from ai.deepseek import DeepSeekToolResult, DeepSeekUsage, ToolCallParsed
 from configs.celery import app
+from e2e.draft_review import TRIP_NAME, review_actions
 
 
 def suggest_walk(*, messages, **kwargs):
     context = json.loads(messages[1]["content"].removeprefix("CONTEXT:\n"))
+    if context["trip"]["name"] == TRIP_NAME:
+        return review_actions(context)
     activity = {
         "section_id": context["sections"][0]["section_id"],
         "title": "Riverside walk",

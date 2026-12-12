@@ -168,6 +168,7 @@ def create_action_draft(
             action_type=action_type,
             payload=payload,
             trip=locked_trip,
+            target=(preconditions or {}).get("target"),
             timeline_plan=timeline_result.plan,
             timeline_create_plan=timeline_create_result.plan,
         )
