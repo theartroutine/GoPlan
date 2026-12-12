@@ -299,7 +299,8 @@ class ItineraryAdviceTests(TestCase):
 
     def test_common_booking_times_in_titles_cannot_move(self):
         self.conflict()
-        for title in ("Ăn sáng 9h45", "Café 9h", "Museum tour 10am", "Gallery 10 pm"):
+        for title in ("Ăn sáng 9h45", "Café 9h", "Museum tour 10am", "Gallery 10 pm",
+                      "Museum tour 10 a.m.", "Café 9h45p"):
             self.walk.title = title
             self.walk.save()
             with self.subTest(title=title):
@@ -309,3 +310,15 @@ class ItineraryAdviceTests(TestCase):
     def test_question_is_not_an_apply_command(self):
         self.conflict()
         self.assertEqual(self.ask("Apply optimization for day 3?!").drafts_created, 0)
+
+    def test_repeated_apply_on_unrelated_chat_stays_in_general_chat(self):
+        from ai.lifecycle import finish_interaction_success
+
+        for prompt in ("Show the trip budget", "Apply it", "Apply it"):
+            result = self.ask(prompt)
+            self.assertEqual(result.message_text, "Hello")
+            finish_interaction_success(
+                interaction=AIInteraction.objects.get(response_message=None),
+                message_text=result.message_text,
+            )
+        self.assertEqual(self.provider.call_count, 3)

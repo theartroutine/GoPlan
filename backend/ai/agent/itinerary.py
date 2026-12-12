@@ -18,6 +18,10 @@ from .itinerary_planner import plan_day
 from .itinerary_request import Request, is_ambiguous_apply, is_itinerary_request, parse_request
 
 
+_ASK_DAY_EN = "Which upcoming trip day should I check?"
+_ASK_DAY_VI = "Bạn muốn kiểm tra ngày nào trong chuyến đi?"
+
+
 def _day_items(trip, day):
     limit = max(0, min(120, settings.GOPLAN_AI_CONTEXT_TIMELINE_ACTIVITY_LIMIT))
     rows = list(
@@ -87,9 +91,13 @@ def itinerary_reply(interaction):
                 .exclude(prompt_message__hidden_for_users__user=interaction.requested_by)
                 .exclude(response_message__hidden_for_users__user=interaction.requested_by)
                 .order_by("-response_message__created_at", "-id")
-                .values_list("prompt", flat=True).first()
+                .annotate(asked_day=(
+                    Q(response_message__content__startswith=_ASK_DAY_EN)
+                    | Q(response_message__content__startswith=_ASK_DAY_VI)
+                ))
+                .values_list("prompt", "asked_day").first()
             )
-            if not previous or not (is_itinerary_request(previous) or is_ambiguous_apply(previous)):
+            if not previous or not (is_itinerary_request(previous[0]) or previous[1]):
                 return None
         try:
             now = timezone.now().astimezone(ZoneInfo(trip.timezone))
@@ -105,8 +113,8 @@ def itinerary_reply(interaction):
         if not day or day < now.date():
             number = max(1, (now.date() - trip.start_date).days + 1)
             return HandlerResult(message=say(
-                f'Which upcoming trip day should I check? Try “Optimize day {number}”.',
-                f'Bạn muốn kiểm tra ngày nào trong chuyến đi? Hãy nhắn “Tối ưu ngày {number}”.',
+                f'{_ASK_DAY_EN} Try “Optimize day {number}”.',
+                f'{_ASK_DAY_VI} Hãy nhắn “Tối ưu ngày {number}”.',
             ))
         # A wall-clock buffer is unreliable on days with an offset transition.
         if (datetime.combine(day, time.min, now.tzinfo).utcoffset()
