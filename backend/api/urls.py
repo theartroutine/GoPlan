@@ -12,6 +12,7 @@ urlpatterns = [
     path("location-search/", include("location_search.urls")),
     path("trips/", include("trips.urls")),
     path("trips/", include("expenses.urls")),
+    path("trips/", include("polls.urls")),
     path("payments/", MyPaymentsAPIView.as_view(), name="my-payments"),
     path("trips/", include("memories.urls")),
     path("public/memories/", include((memory_public_urlpatterns, "public_memories"))),

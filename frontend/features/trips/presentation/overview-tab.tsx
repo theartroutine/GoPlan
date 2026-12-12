@@ -7,6 +7,7 @@ import { OverviewBudgetCard } from "@/features/trips/presentation/overview-budge
 import { OverviewDatesCard } from "@/features/trips/presentation/overview-dates-card";
 import { OverviewDescriptionCard } from "@/features/trips/presentation/overview-description-card";
 import { OverviewMembersCard } from "@/features/trips/presentation/overview-members-card";
+import { OverviewPolls } from "@/features/trips/presentation/overview-polls";
 import { OverviewNextStep } from "@/features/trips/presentation/overview-next-step";
 import { getTodayDateOnly } from "@/features/trips/domain/date-only";
 import { useMinuteClock } from "./timeline-now";
@@ -97,6 +98,11 @@ export function OverviewTab() {
           </StaggerCard>
         ))}
       </div>
+      <OverviewPolls
+        key={`${tripId}:${data.my_membership.role}:${trip.status}`}
+        tripId={tripId}
+        terminal={trip.status === "COMPLETED" || trip.status === "CANCELLED"}
+      />
     </div>
   );
 }

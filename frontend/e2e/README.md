@@ -73,6 +73,9 @@ WebSocket ticket flow to Django ASGI.
   The captain rejects that fare, then reviews a new one with exact shares and
   verifies the member's full contribution. A third proposal stays pending
   and locked outside the settlement. Both accounts reload to check permissions.
+- A captain creates a poll, retries after a lost response, votes and closes it.
+  A second account votes, breaks a tie, reconnects and loses access after removal.
+  A separate HTTP contract checks the tallies and denies a nonmember.
 - A separate user uploads five generated JPEGs and creates a video. An
   anonymous visitor opens its public page and reads an MP4 byte range through
   the BFF. Disabling the link must revoke that access.
