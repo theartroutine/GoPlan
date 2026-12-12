@@ -6,13 +6,32 @@ import { localDateParts } from "@/features/trips/presentation/timeline-view-mode
 
 export type TimelineNow = ReturnType<typeof useTimelineNow>;
 
-export function useTimelineNow(timeZone: string) {
+export function useMinuteClock() {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 60_000);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setTimeout>;
+    function schedule() {
+      timer = setTimeout(tick, 60_000 - Date.now() % 60_000);
+    }
+    function tick() {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      setNow(new Date());
+      schedule();
+    }
+    schedule();
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, []);
+  return now;
+}
+
+export function useTimelineNow(timeZone: string) {
+  const now = useMinuteClock();
 
   return useMemo(() => ({ instant: now, ...localDateParts(timeZone, now) }), [now, timeZone]);
 }

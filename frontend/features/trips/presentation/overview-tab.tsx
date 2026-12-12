@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { canManageTrip } from "@/features/trips/domain/trip-permissions";
 import { OverviewBudgetCard } from "@/features/trips/presentation/overview-budget-card";
@@ -9,6 +9,7 @@ import { OverviewDescriptionCard } from "@/features/trips/presentation/overview-
 import { OverviewMembersCard } from "@/features/trips/presentation/overview-members-card";
 import { OverviewNextStep } from "@/features/trips/presentation/overview-next-step";
 import { getTodayDateOnly } from "@/features/trips/domain/date-only";
+import { useMinuteClock } from "./timeline-now";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import { useInView } from "@/shared/hooks/use-in-view";
 
@@ -53,11 +54,7 @@ const cardOrder = {
 
 export function OverviewTab() {
   const { tripId, data } = useTripContext();
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useMinuteClock();
   if (!data) return null;
 
   const { trip, members } = data;
