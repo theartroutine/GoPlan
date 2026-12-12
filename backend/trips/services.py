@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from decimal import Decimal
@@ -1072,42 +1073,73 @@ def _timeline_reminder_payload(reminder: TimelineActivityReminder) -> dict[str, 
     }
 
 
-def dispatch_due_timeline_reminders(*, now=None) -> int:
-    """Send due timeline reminders to active trip members and mark rows sent."""
+DEFAULT_REMINDER_BATCH_SIZE = 25
+DEFAULT_REMINDER_MAX_BATCHES = 4
+
+
+def dispatch_due_timeline_reminders(
+    *,
+    now=None,
+    batch_size: int = DEFAULT_REMINDER_BATCH_SIZE,
+    max_batches: int = DEFAULT_REMINDER_MAX_BATCHES,
+) -> int:
+    """Commit bounded batches of due reminders and return the notification count."""
+    if batch_size < 1 or max_batches < 1:
+        raise ValueError("batch_size and max_batches must be positive.")
     now = now or timezone.now()
+    due = TimelineActivityReminder.objects.filter(
+        sent_at__isnull=True,
+        due_at_utc__lte=now,
+        activity__status__in=[
+            TimelineActivityStatus.UPCOMING,
+            TimelineActivityStatus.IN_PROGRESS,
+        ],
+        activity__trip__status__in=_TIMELINE_REMINDER_DISPATCH_TRIP_STATUSES,
+    ).order_by("due_at_utc", "created_at", "pk")
+
     dispatched = 0
-    with transaction.atomic():
-        reminders = list(
-            TimelineActivityReminder.objects
-            .select_for_update()
-            .select_related("activity", "activity__trip", "activity__section")
-            .filter(
-                sent_at__isnull=True,
-                due_at_utc__lte=now,
-                activity__status__in=[
-                    TimelineActivityStatus.UPCOMING,
-                    TimelineActivityStatus.IN_PROGRESS,
-                ],
-                activity__trip__status__in=_TIMELINE_REMINDER_DISPATCH_TRIP_STATUSES,
+    for _ in range(max_batches):
+        with transaction.atomic():
+            # Trip edits, cancellations and membership changes lock the trip first.
+            # Skip busy trips before taking any locks on their reminders.
+            candidates = list(
+                due.select_related("activity__trip")
+                .only("activity__trip__id")
+                .select_for_update(of=("activity__trip",), skip_locked=True)[:batch_size]
             )
-            .order_by("due_at_utc", "created_at")
-        )
-        for reminder in reminders:
-            recipients = (
-                reminder.activity.trip.memberships
-                .filter(status=MemberStatus.ACTIVE)
-                .select_related("user")
+            if not candidates:
+                break
+
+            # A concurrent edit or dispatch may have committed since the first
+            # query took its snapshot. Recheck eligibility under the trip locks.
+            reminders = list(
+                due.filter(pk__in=[row.pk for row in candidates])
+                .select_related("activity__trip", "activity__section")
+                .select_for_update(of=("self",), skip_locked=True)
             )
-            payload = _timeline_reminder_payload(reminder)
-            for membership in recipients:
-                create_notification(
-                    recipient=membership.user,
-                    notification_type=NotificationType.TRIP_TIMELINE_REMINDER,
-                    payload=payload,
-                )
-                dispatched += 1
-            reminder.sent_at = now
-            reminder.save(update_fields=["sent_at"])
+            recipients = defaultdict(list)
+            memberships = TripMember.objects.filter(
+                trip_id__in={row.activity.trip_id for row in reminders},
+                status=MemberStatus.ACTIVE,
+            ).select_related("user")
+            for membership in memberships:
+                recipients[membership.trip_id].append(membership.user)
+
+            for reminder in reminders:
+                payload = _timeline_reminder_payload(reminder)
+                for recipient in recipients[reminder.activity.trip_id]:
+                    create_notification(
+                        recipient=recipient,
+                        notification_type=NotificationType.TRIP_TIMELINE_REMINDER,
+                        payload=payload,
+                    )
+                    dispatched += 1
+            TimelineActivityReminder.objects.filter(
+                pk__in=[row.pk for row in reminders]
+            ).update(sent_at=now)
+
+        if len(candidates) < batch_size:
+            break
     return dispatched
 
 
