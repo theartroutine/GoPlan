@@ -300,7 +300,7 @@ export function MessageBubble({
     ) : (
       <div
         {...bubbleSurfaceProps}
-        className={`min-w-0 rounded-2xl px-3 py-2 text-sm shadow-sm ${isAIActionMessage ? "w-full" : ""} ${
+        className={`min-w-0 max-w-full rounded-2xl px-3 py-2 text-sm shadow-sm ${isAIActionMessage ? "w-full" : ""} ${
           isOwn
             ? `bg-primary text-primary-foreground${isPending ? " opacity-70" : ""}`
             : "bg-muted text-foreground"
@@ -536,7 +536,7 @@ export function MessageBubble({
                   max width when icons appear on hover. */}
               <div
                 {...bubbleInteractionProps}
-                className={`relative flex ${keyboardActive ? "flex-col items-start" : "items-center"} ${isAIActionMessage ? "w-full" : ""}`}
+                className={`relative flex min-w-0 ${keyboardActive ? "flex-col items-start" : "items-center"} ${isAIActionMessage ? "w-full" : ""}`}
               >
                 {bubbleEl}
                 {hoverOverlayEl}

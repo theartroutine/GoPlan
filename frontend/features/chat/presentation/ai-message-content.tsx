@@ -63,7 +63,7 @@ const markdownComponents: Components = {
       const props = child.props as Record<string, unknown>;
       const className = typeof props.className === "string" ? props.className : "";
       const code = props.children;
-      const language = /language-(\w+)/.exec(className)?.[1] ?? "";
+      const language = /language-(\S+)/.exec(className)?.[1] ?? "";
       return (
         <CodeBlock language={language} code={String(code ?? "").trimEnd()} />
       );
