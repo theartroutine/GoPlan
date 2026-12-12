@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from random import Random
 
 from django.test import SimpleTestCase
 
@@ -96,6 +97,68 @@ class MoneyHelperTests(SimpleTestCase):
 
         self.assertEqual(transfers, [])
 
+    def test_ties_prefer_the_first_group_by_user_id_even_over_a_pair(self):
+        balances = dict(zip("ABCDE", map(Decimal, [-1, -2, 3, 1, -1])))
+
+        self.assertEqual(
+            build_settlement_transfers(dict(reversed(balances.items()))),
+            [
+                {"payer": "A", "recipient": "C", "amount": Decimal("1")},
+                {"payer": "B", "recipient": "C", "amount": Decimal("2")},
+                {"payer": "E", "recipient": "D", "amount": Decimal("1")},
+            ],
+        )
+
+    def test_small_decimal_plans_match_exhaustive_minimum(self):
+        def minimum_moves(amounts):
+            if not amounts:
+                return 0
+            # Settle the first balance against each possible opposite sign.
+            best = len(amounts)
+            for i, other in enumerate(amounts[1:], 1):
+                if amounts[0] * other < 0:
+                    rest = amounts[1:i] + amounts[i + 1:]
+                    if amounts[0] + other:
+                        rest.append(amounts[0] + other)
+                    best = min(best, 1 + minimum_moves(rest))
+            return best
+
+        rng = Random(77)
+        for size in range(2, 9):
+            for _ in range(10):
+                amounts = [rng.randint(-9, 9) for _ in range(size - 1)]
+                amounts.append(-sum(amounts))
+                balances = {str(i): Decimal(value) / 100 for i, value in enumerate(amounts)}
+                with self.subTest(amounts=amounts):
+                    transfers = build_settlement_transfers(balances)
+                    self.assertEqual(len(transfers), minimum_moves([v for v in amounts if v]))
+                    reversed_balances = dict(reversed(balances.items()))
+                    self.assertEqual(transfers, build_settlement_transfers(reversed_balances))
+                    remaining = balances.copy()
+                    for row in transfers:
+                        self.assertIsInstance(row["amount"], Decimal)
+                        self.assertGreater(row["amount"], 0)
+                        remaining[row["payer"]] += row["amount"]
+                        remaining[row["recipient"]] -= row["amount"]
+                    self.assertFalse(any(remaining.values()))
+
+    def test_exact_limit_excludes_zero_balances_and_optimizes_non_pair_groups(self):
+        amounts = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 5, -15, -8, -6, -4, -2, 0]
+        balances = {f"user-{i:02}": Decimal(value) for i, value in enumerate(amounts)}
+
+        # The five debtors can each fund a separate group of creditors.
+        self.assertEqual(len(build_settlement_transfers(balances)), 11)
+
+    def test_large_group_keeps_greedy_split_when_a_pair_would_overflow(self):
+        half = 500_000_000_000
+        amounts = [2 * half, half, half] + [1] * 6 + [-half, -half, -2 * half] + [-1] * 6
+        balances = {f"user-{i:02}": Decimal(value) for i, value in enumerate(amounts)}
+
+        transfers = build_settlement_transfers(balances)
+
+        self.assertEqual(max(row["amount"] for row in transfers), Decimal(half))
+        self.assertEqual(len(transfers), 10)
+
     def test_build_settlement_transfers_falls_back_for_more_than_safe_optimization_cap(self):
         balances = {
             **{
@@ -104,9 +167,9 @@ class MoneyHelperTests(SimpleTestCase):
             },
             **{
                 f"creditor-{index}": Decimal("1")
-                for index in range(MAX_OPTIMAL_SETTLEMENT_PARTICIPANTS // 2)
+                for index in range(MAX_OPTIMAL_SETTLEMENT_PARTICIPANTS // 2 - 1)
             },
-            "large-creditor": Decimal("1"),
+            "large-creditor": Decimal("2"),
         }
 
         transfers = build_settlement_transfers(balances)

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+from collections import defaultdict, deque
 from collections.abc import Sequence, Sized
 from decimal import Decimal, InvalidOperation
-from functools import lru_cache
 
 from django.db import IntegrityError, transaction
 from django.db.models import Prefetch, Q
@@ -339,63 +339,73 @@ def split_amount_evenly(
     ]
 
 
-def _partition_signature(
-    partition: tuple[tuple[int, ...], ...],
-    key_strings: Sequence[str],
-) -> tuple[tuple[str, ...], ...]:
-    return tuple(
-        sorted(tuple(key_strings[index] for index in group) for group in partition)
-    )
-
-
 def _max_zero_sum_partition(items: Sequence[tuple[object, Decimal]]) -> tuple[tuple[int, ...], ...]:
-    item_count = len(items)
-    key_strings = [str(user_key) for user_key, _balance in items]
-    subset_sums: dict[int, Decimal] = {0: Decimal("0")}
+    """Partition nonzero balances sorted by user ID, breaking ties by group IDs."""
+    sums = [Decimal("0")]
+    for _, balance in items:
+        # Adding the next bit doubles the table, in mask order.
+        sums += [total + balance for total in sums]
 
-    for mask in range(1, 1 << item_count):
-        lowest_bit = mask & -mask
-        lowest_bit_index = lowest_bit.bit_length() - 1
-        subset_sums[mask] = subset_sums[mask ^ lowest_bit] + items[lowest_bit_index][1]
+    def indices(mask: int) -> tuple[int, ...]:
+        return tuple(i for i in range(len(items)) if mask & (1 << i))
 
-    @lru_cache(maxsize=None)
-    def best_partition(mask: int) -> tuple[tuple[int, ...], ...]:
-        if mask == 0:
-            return ()
+    full = len(sums) - 1
+    balanced = [mask for mask in range(1, full) if sums[mask] == 0]
+    # Proper zero-sum subsets come in complementary pairs. With at most
+    # one possible split, there is no choice to optimize.
+    if not balanced:
+        return (indices(full),)
+    if len(balanced) == 2:
+        return tuple(sorted(indices(mask) for mask in balanced))
 
-        first_bit = mask & -mask
-        submask = mask
-        best: tuple[tuple[int, ...], ...] | None = None
+    # Each return to zero in an ordering closes a group. Conversely, any
+    # partition can be ordered group by group. Try each possible last item
+    # per subset, counting only completed groups, in O(n * 2**n) time.
+    counts = [0] * len(sums)
+    for mask in range(1, full + 1):
+        bits = mask
+        best = 0
+        while bits:
+            bit = bits & -bits
+            previous = counts[mask ^ bit]
+            if previous > best:
+                best = previous
+            bits ^= bit
+        counts[mask] = best + (sums[mask] == 0)
 
-        while submask:
-            if submask & first_bit and subset_sums[submask] == 0:
-                group = tuple(index for index in range(item_count) if submask & (1 << index))
-                remainder_partition = best_partition(mask ^ submask)
-                candidate = (group, *remainder_partition)
-
-                if best is None or len(candidate) > len(best):
-                    best = candidate
-                elif len(candidate) == len(best) and _partition_signature(
-                    candidate,
-                    key_strings,
-                ) < _partition_signature(best, key_strings):
-                    best = candidate
-
-            submask = (submask - 1) & mask
-
-        if best is None:
-            return (tuple(index for index in range(item_count) if mask & (1 << index)),)
-
-        return best
-
-    full_mask = (1 << item_count) - 1
-    partition = best_partition(full_mask)
-    return tuple(
-        sorted(
-            partition,
-            key=lambda group: tuple(key_strings[index] for index in group),
+    # The first group contains the lowest remaining ID. Choose its smallest
+    # index tuple that leaves enough groups, then apply the same tie-break
+    # to the remainder.
+    groups = []
+    mask = full
+    while mask:
+        first = mask & -mask
+        chosen = min(
+            (
+                group
+                for group in balanced
+                if group & first
+                and group & mask == group
+                and counts[mask ^ group] == counts[mask] - 1
+            ),
+            key=indices,
         )
-    )
+        groups.append(indices(chosen))
+        mask ^= chosen
+    return tuple(groups)
+
+
+def _opposite_pairs(items: Sequence[tuple[object, Decimal]]) -> list[tuple[int, int]]:
+    # Only a complete pairing guarantees both the minimum and the old tie-break.
+    # Match the earliest available ID first for each repeated amount.
+    waiting: dict[Decimal, deque[int]] = defaultdict(deque)
+    pairs = []
+    for index, (_, balance) in enumerate(items):
+        if waiting[-balance]:
+            pairs.append((waiting[-balance].popleft(), index))
+        else:
+            waiting[balance].append(index)
+    return sorted(pairs) if len(pairs) * 2 == len(items) else []
 
 
 def _build_group_transfers(group_items: Sequence[tuple[object, Decimal]]) -> list[dict[str, object]]:
@@ -436,7 +446,11 @@ def _build_group_transfers(group_items: Sequence[tuple[object, Decimal]]) -> lis
 
 
 def build_settlement_transfers(balances: dict[str, Decimal]) -> list[dict[str, object]]:
-    """Build settlement transfers for balances keyed by unique user ID strings."""
+    """Minimize transfers for up to 16 nonzero balances keyed by user ID.
+
+    Larger groups use exact pairs if all pairs fit the transfer field. The
+    greedy fallback conserves balances but may use more than the minimum.
+    """
     if sum(balances.values(), Decimal("0")) != 0:
         raise ExpenseServiceError("Settlement balances must net to zero.")
 
@@ -446,11 +460,22 @@ def build_settlement_transfers(balances: dict[str, Decimal]) -> list[dict[str, o
     )
     if not items:
         return []
-    if len(items) > MAX_OPTIMAL_SETTLEMENT_PARTICIPANTS:
+    # With a single payer or recipient every other person needs one transfer.
+    creditors = sum(balance > 0 for _, balance in items)
+    if creditors == 1 or creditors == len(items) - 1:
         return _build_group_transfers(items)
 
+    groups: Sequence[tuple[int, ...]] = _opposite_pairs(items)
+    if len(items) > MAX_OPTIMAL_SETTLEMENT_PARTICIPANTS:
+        # Balances aggregated across expenses can exceed a single transfer's
+        # precision. Preserve the existing greedy split in that case.
+        if not groups or any(abs(balance) > EXPENSE_AMOUNT_MAX_VALUE for _, balance in items):
+            return _build_group_transfers(items)
+    elif not groups:
+        groups = _max_zero_sum_partition(items)
+
     transfers: list[dict[str, object]] = []
-    for group in _max_zero_sum_partition(items):
+    for group in groups:
         group_items = [items[index] for index in group]
         transfers.extend(_build_group_transfers(group_items))
 

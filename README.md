@@ -39,7 +39,7 @@ The production environment sends real verification emails too, so creating your 
 - **Friends** — identity-tag search, friend requests, realtime accept/decline.
 - **Trip Workspace** — trip creation, cover images, member invitations, captain/member roles, lifecycle status (planning → ongoing → completed/cancelled).
 - **Timeline** — per-day itinerary, custom activity types, structured location search (HERE Maps), assignees, activity status, and scheduled reminders.
-- **Expenses & Settlement** — expense tracking, per-member contributions, automatic minimum-transfer settlement calculation, and a sent/received confirmation flow for payouts.
+- **Expenses & Settlement** tracks expenses, contributions and payout confirmations. It minimizes transfers for up to 16 nonzero balances. Larger groups use exact pairs when every balance has a match within the transfer limit and a greedy plan otherwise.
 - **Realtime Chat** — WebSocket-based trip chat with reactions, per-user/for-everyone deletion, and bulk message management.
 - **GoPlanAI** — an in-chat assistant (`@GoPlanAI`) that answers questions about live trip data and can *propose* timeline activities, expenses, or settlement actions — every proposal is a draft the trip captain must explicitly confirm before it touches real data.
 - **Photos & Memory Videos** — batch photo upload with client-side WebP optimization, a shareable gallery, and background-rendered highlight videos (Ken Burns + crossfade) with public share links.
@@ -78,7 +78,7 @@ The production environment sends real verification emails too, so creating your 
 | | |
 |---|---|
 | ![Settlement](.github/assets/readme/screenshots/expenses-settlement.webp) | ![Transfers](.github/assets/readme/screenshots/expenses-transfers.webp) |
-| Finalizing settlement across trip expenses | Minimum peer-to-peer transfer breakdown |
+| Finalizing settlement across trip expenses | Peer-to-peer transfer breakdown |
 
 </details>
 

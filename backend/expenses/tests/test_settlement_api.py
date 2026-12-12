@@ -619,7 +619,7 @@ class SettlementAPITests(APITestCase):
         self.assertIsNotNone(snapshot[0]["payer_marked_sent_at"])
         self.assertIsNone(snapshot[0]["recipient_confirmed_at"])
 
-    def test_finalize_over_optimal_cap_uses_greedy_fallback(self):
+    def test_finalize_pairs_reversed_balances_above_the_optimal_cap(self):
         for index in range(17):
             member = create_completed_user(
                 f"settlement-extra-{index}@example.com",
@@ -641,21 +641,28 @@ class SettlementAPITests(APITestCase):
             total_amount=Decimal("1800000"),
         )
         expense = Expense.objects.get()
-        for participant in expense.participants.all():
+        participants = sorted(expense.participants.all(), key=lambda row: str(row.user_id))
+        balances = [*range(1, 10), *range(-9, 0), 0, 0]
+        for participant, balance in zip(participants, balances, strict=True):
             set_contribution(
                 trip_id=self.trip.id,
                 expense_id=expense.id,
                 target_user_id=participant.user_id,
                 actor=self.captain,
-                amount=participant.share_amount,
+                amount=participant.share_amount + balance,
             )
 
-        response = self.client.post(
-            self._finalize_url(),
-            {},
-            format="json",
-            **_auth(self.captain),
-        )
+        response = self._finalize()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["status"], "FINALIZED")
+        self.assertEqual(len(response.data["transfers"]), 9)
+        self.assertCountEqual(
+            SettlementTransfer.objects.values_list("payer_id", "recipient_id", "amount"),
+            [
+                (participants[17 - i].user_id, participants[i].user_id, Decimal(i + 1))
+                for i in range(9)
+            ],
+        )
+        event = ExpenseLedgerEntry.objects.get(event_type=ExpenseLedgerEventType.SETTLEMENT_FINALIZED)
+        self.assertEqual(event.payload["transfer_count"], 9)
