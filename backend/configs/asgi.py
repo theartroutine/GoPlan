@@ -12,13 +12,14 @@ from channels.routing import ProtocolTypeRouter, URLRouter  # noqa: E402
 from channels.security.websocket import OriginValidator  # noqa: E402
 from django.conf import settings  # noqa: E402
 
+from configs.media_flow import with_media_flow_control  # noqa: E402
 from realtime.middleware import WebSocketAuthMiddleware  # noqa: E402
 from realtime.routing import websocket_urlpatterns  # noqa: E402
 
 
 def build_asgi_application() -> ProtocolTypeRouter:
     return ProtocolTypeRouter({
-        "http": django_asgi_app,
+        "http": with_media_flow_control(django_asgi_app),
         "websocket": OriginValidator(
             WebSocketAuthMiddleware(
                 URLRouter(websocket_urlpatterns)

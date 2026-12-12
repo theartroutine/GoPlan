@@ -166,4 +166,59 @@ describe("proxyTripPhotoAsset", () => {
       error_code: "TRIP_NOT_FOUND",
     });
   });
+
+  it.each([206, 416])("preserves photo range responses (%i)", async (status) => {
+    const { proxyTripPhotoDownload } = await import("./photo-asset-proxy");
+    const request = new Request("https://app.example.com", {
+      headers: { Authorization: "Bearer test", Range: "bytes=5-" },
+    });
+    const range = status === 206 ? "bytes 5-6/7" : "bytes */4";
+    const upstream = new Response(status === 206 ? "ab" : null, {
+      status,
+      headers: {
+        "Accept-Ranges": "bytes",
+        "Content-Range": range,
+        "Content-Length": status === 206 ? "2" : "0",
+      },
+    });
+    vi.mocked(fetch).mockResolvedValue(upstream);
+
+    const response = await proxyTripPhotoDownload({
+      request,
+      tripId: TRIP_ID,
+      photoId: PHOTO_ID,
+    });
+
+    expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      headers: { Authorization: "Bearer test", Range: "bytes=5-" },
+      cache: "no-store",
+      signal: request.signal,
+    }));
+    expect(response.status).toBe(status);
+    expect(response.headers.get("Content-Range")).toBe(range);
+    expect(response.headers.get("Accept-Ranges")).toBe("bytes");
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(response.body).toBe(upstream.body);
+  });
+
+  it("passes ZIP cancellation through without reading the upstream body", async () => {
+    const { proxyTripPhotosBulkDownload } = await import("./photo-asset-proxy");
+    const request = new Request("https://app.example.com", {
+      method: "POST",
+      headers: { Authorization: "Bearer test" },
+    });
+    const cancel = vi.fn();
+    const upstream = new Response(new ReadableStream({ cancel }));
+    vi.mocked(fetch).mockResolvedValue(upstream);
+    const response = await proxyTripPhotosBulkDownload({
+      request,
+      tripId: TRIP_ID,
+      body: "{}",
+    });
+    expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      method: "POST", signal: request.signal, cache: "no-store",
+    }));
+    await response.body?.cancel();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
 });

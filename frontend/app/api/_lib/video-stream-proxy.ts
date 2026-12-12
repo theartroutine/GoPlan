@@ -2,22 +2,23 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
 import {
+  type AssetRequest,
+  buildProtectedRangeHeaders,
   extractRangeHeader,
+  fetchAsset,
   jsonErrorResponse,
   proxyProtectedAsset,
 } from "@/app/api/_lib/protected-asset-proxy";
-import { mergeHeadersWithTrustedClient } from "@/app/api/_lib/upstream-headers";
 import { setNoStoreHeaders } from "@/app/api/auth/_lib/session-state";
-import { API_BASE_URL } from "@/shared/http/config";
 
 type ProxyProtectedVideoStreamOptions = {
-  request: Pick<NextRequest, "headers">;
+  request: AssetRequest;
   upstreamPath: string;
   fallbackDetail: string;
 };
 
 type ProxyPublicVideoStreamOptions = {
-  request: Pick<NextRequest, "headers">;
+  request: AssetRequest;
   upstreamPath: string;
   fallbackDetail: string;
 };
@@ -31,34 +32,11 @@ const STREAM_HEADER_NAMES = [
   "Cache-Control",
 ] as const;
 
-function buildProtectedUpstreamHeaders(
-  request: Pick<NextRequest, "headers">,
-  bearer: string,
-) {
-  const headers: Record<string, string> = { Authorization: bearer };
-  const range = extractRangeHeader(request);
-  if (range) headers.Range = range;
-  return headers;
-}
-
 function buildPublicUpstreamHeaders(request: Pick<NextRequest, "headers">) {
   const headers: Record<string, string> = {};
   const range = extractRangeHeader(request);
   if (range) headers.Range = range;
   return headers;
-}
-
-async function fetchPublicStream(
-  request: Pick<NextRequest, "headers">,
-  upstreamPath: string,
-): Promise<Response> {
-  return fetch(`${API_BASE_URL}${upstreamPath}`, {
-    method: "GET",
-    headers: mergeHeadersWithTrustedClient(
-      buildPublicUpstreamHeaders(request),
-      request.headers,
-    ),
-  });
 }
 
 function isStreamableMediaResponse(upstream: Response): boolean {
@@ -140,7 +118,7 @@ export async function proxyProtectedVideoStream({
     upstreamPath,
     fallbackDetail,
     serviceUnavailableDetail: "Video stream service unavailable.",
-    buildUpstreamHeaders: buildProtectedUpstreamHeaders,
+    buildUpstreamHeaders: buildProtectedRangeHeaders,
     finalizeResponse: finalizeStreamResponse,
   });
 }
@@ -152,7 +130,10 @@ export async function proxyPublicVideoStream({
 }: ProxyPublicVideoStreamOptions): Promise<NextResponse> {
   let upstream: Response;
   try {
-    upstream = await fetchPublicStream(request, upstreamPath);
+    upstream = await fetchAsset(request, upstreamPath, {
+      method: "GET",
+      headers: buildPublicUpstreamHeaders(request),
+    });
   } catch {
     return NextResponse.json(
       { detail: "Memory asset service unavailable." },
