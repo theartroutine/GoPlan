@@ -7,7 +7,8 @@ test("all trip sections and Leave stay in view when switching to Chat", async ({
   await page.getByLabel("Email", { exact: true }).fill(`taxi2-${info.project.name}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill("testpass123!");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("link", { name: /Taxi weekend/ }).click();
+  const heading = page.getByRole("heading", { name: "Taxi weekend", exact: true });
+  await page.getByRole("link").filter({ has: heading }).click();
 
   const nav = page.getByRole("navigation", { name: "Trip", exact: true });
   const links = nav.getByRole("link");

@@ -372,6 +372,7 @@ REST_FRAMEWORK = {
         'trip_memory_share_link': '60/hour',
         'public_memory_detail': '600/hour',
         'public_memory_assets': '600/hour',
+        'trips_next_action': '120/hour',
         'trips_list_create': '60/hour',
         'trips_detail_update': '120/hour',
         'trips_invitations_list': '240/hour',

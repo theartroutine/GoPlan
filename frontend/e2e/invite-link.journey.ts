@@ -43,7 +43,8 @@ test("non-friends review a private invitation, decline, join and handle revocati
   await page.setExtraHTTPHeaders({ "X-Real-IP": `192.0.2.${device}` });
   await page.goto("/login");
   await signIn(page, "host");
-  await page.getByText("Island weekend", { exact: true }).click();
+  const heading = page.getByRole("heading", { name: "Island weekend", exact: true });
+  await page.getByRole("link").filter({ has: heading }).click();
   await page.getByRole("link", { name: "Member", exact: true }).click();
   const open = button(page, "Invite by link");
   await activate(open);

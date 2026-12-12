@@ -4,31 +4,39 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 
-import { useDashboardTrips } from "@/features/trips/application/use-dashboard-trips";
+import { useAuth } from "@/features/auth/application/auth-context";
+import { useDashboardTrips, useLastDashboardJoin } from "@/features/trips/application/use-dashboard-trips";
 import type { TripStatus } from "@/features/trips/domain/types";
 import {
   DASHBOARD_FILTER_TABS,
   dashboardHref,
   getDashboardFilterStatus,
 } from "@/features/trips/presentation/dashboard-trip-filters";
+import { DashboardNextAction } from "@/features/trips/presentation/dashboard-next-action";
 import { TripCard } from "@/features/trips/presentation/trip-card";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 
 export function DashboardContent() {
+  const { user } = useAuth();
+  const lastJoin = useLastDashboardJoin();
   const searchParams = useSearchParams();
   const status = getDashboardFilterStatus(searchParams.get("status"));
   const query = searchParams.get("q")?.trim() ?? "";
 
+  if (!user) return null;
+
   return (
-    <div className="p-4 sm:p-6">
+    <div key={user.id} className="p-4 sm:p-6">
       <div className="mb-4 flex items-center justify-between">
         <h1 className="text-xl font-bold">My Trips</h1>
         <Button asChild size="sm">
           <Link href="/trips/create">+ New trip</Link>
         </Button>
       </div>
+
+      {!status && !query && <DashboardNextAction />}
 
       <nav aria-label="Trip status" className="mb-4 flex flex-wrap items-center gap-1">
         {DASHBOARD_FILTER_TABS.map((tab) => (
@@ -53,7 +61,7 @@ export function DashboardContent() {
         )}
       </nav>
 
-      <TripResults key={dashboardHref(status, query)} status={status} query={query} />
+      <TripResults key={lastJoin + dashboardHref(status, query)} status={status} query={query} />
     </div>
   );
 }

@@ -23,6 +23,7 @@ from .activity_status import (
     update_timeline_activity_status,
 )
 from .custom_types import create_custom_type, delete_custom_type, patch_custom_type
+from .dashboard import get_dashboard_action
 from .errors import (
     AlreadyActiveTripMemberError,
     AlreadyInvitedError,
@@ -133,6 +134,7 @@ __all__ = [
     "delete_section",
     "delete_timeline_activity",
     "dispatch_due_timeline_reminders",
+    "get_dashboard_action",
     "get_invitable_friends",
     "get_pending_invitations",
     "get_trip_detail",

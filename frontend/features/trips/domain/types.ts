@@ -15,6 +15,14 @@ export type TripListItem = {
   my_role: TripRole;
 };
 
+export type DashboardAction = { trip_name: string } & (
+  | { kind: "activity"; trip_id: string; day_id: string; activity_id: string; title: string; starts_at: string; timezone: string }
+  | { kind: "ongoing"; trip_id: string; day_id: string | null }
+  | { kind: "invitation"; invitation_id: string }
+  | { kind: "send" | "receipt" }
+  | { kind: "planning"; trip_id: string; start_date: string }
+);
+
 export type TripListResponse = {
   next: string | null;
   previous: string | null;

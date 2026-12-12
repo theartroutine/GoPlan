@@ -13,7 +13,8 @@ async function openExpenses(page: Page, traveler: number) {
   await page.getByLabel("Email", { exact: true }).fill(`taxi${traveler}-${test.info().project.name}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill("testpass123!");
   await activate(page.getByRole("button", { name: "Sign in", exact: true }));
-  await page.getByRole("link", { name: /Taxi weekend/ }).click();
+  const heading = page.getByRole("heading", { name: "Taxi weekend", exact: true });
+  await page.getByRole("link").filter({ has: heading }).click();
   await page.getByRole("link", { name: "Expenses", exact: true }).click();
 }
 
