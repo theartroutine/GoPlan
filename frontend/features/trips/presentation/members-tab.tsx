@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Crown, UserMinus, UserPlus } from "lucide-react";
+import dynamic from "next/dynamic";
+import { Crown, QrCode, UserMinus, UserPlus } from "lucide-react";
 
 import type { TripInvitation, TripMemberItem } from "@/features/trips/domain/types";
 import {
@@ -121,6 +122,10 @@ function PendingInvitationRow({ inv }: { inv: TripInvitation }) {
   );
 }
 
+const InviteLinkDialog = dynamic(() =>
+  import("@/features/trips/presentation/invite-link-dialog").then(module => module.InviteLinkDialog),
+);
+
 export function MembersTab() {
   const { tripId, data, refresh } = useTripContext();
   const [pendingInvitations, setPendingInvitations] = useState<TripInvitation[]>([]);
@@ -128,6 +133,7 @@ export function MembersTab() {
   const [invitationRequest, setInvitationRequest] = useState(0);
   const [loadingInvitations, setLoadingInvitations] = useState(true);
   const checkAccess = useTripListAccessCheck();
+  const [showLink, setShowLink] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -201,14 +207,15 @@ export function MembersTab() {
           </p>
         </div>
         {isCaptain && !isTerminal && (
-          <Button
-            size="sm"
-            onClick={() => setShowInvite(true)}
-            className="gap-1.5 shadow-sm any-pointer-coarse:min-h-11"
-          >
-            <UserPlus className="size-3.5" />
-            Invite
-          </Button>
+          <div className="flex gap-2 any-pointer-coarse:[&>button]:min-h-11">
+            <Button size="sm" variant="outline" onClick={() => setShowLink(true)}>
+              <QrCode /> Invite by link
+            </Button>
+            <Button size="sm" onClick={() => setShowInvite(true)} className="gap-1.5 shadow-sm">
+              <UserPlus className="size-3.5" />
+              Invite
+            </Button>
+          </div>
         )}
       </header>
 
@@ -269,6 +276,9 @@ export function MembersTab() {
         )}
       </div>
 
+      {showLink && isCaptain && !isTerminal && (
+        <InviteLinkDialog key={trip.id} tripId={trip.id} onClose={() => setShowLink(false)} />
+      )}
       {showInvite && (
         <InviteMembersModal
           tripId={trip.id}

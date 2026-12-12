@@ -25,7 +25,7 @@ traces, screenshots and videos are excluded from CI output.
 
 ## What passes through the browser
 
-Playwright runs all three journeys in Chromium at 1280 × 800 and in a 375 × 812
+Playwright runs all journeys in Chromium at 1280 × 800 and in a 375 × 812
 touch context. HTTP goes through the Next.js BFF. Realtime uses the app's
 WebSocket ticket flow to Django ASGI.
 
@@ -42,21 +42,27 @@ WebSocket ticket flow to Django ASGI.
   person must split evenly.
   Completion must direct the captain to settlement first. Both sides confirm
   the transfer before the captain completes the trip.
+- A captain replaces an expired link and shares a locally decoded QR with a non-friend.
+  The visitor signs in, retries a failed preview, declines, then confirms membership.
+  A second account sets up a profile before the captain revokes its invitation.
+  These browser contexts use separate documentation IPs via the trusted BFF
+  headers so they retain independent refresh limits. Only the isolated servers
+  receive the ephemeral proxy secret.
 - A separate user uploads five generated JPEGs and creates a video. An
   anonymous visitor opens its public page and reads an MP4 byte range through
   the BFF. Disabling the link must revoke that access.
 
-The fixtures seed completed accounts and friendships. Mail stays in memory.
+The fixtures seed verified accounts, completed profiles and friendships. Mail stays in memory.
 A single Celery worker replaces only the model completion with deterministic
 tool calls and runs the real video renderer at 320 × 180 and 10 fps.
 The suite covers reminder configuration. Coverage excludes
-scheduled delivery, onboarding, external AI or mail, full-resolution rendering,
+scheduled delivery, email verification, external AI or mail, full-resolution rendering,
 codec playback or browsers other than Chromium.
 
 ## CI evidence
 
 On a pull request to main, open **Web and Django** and inspect **Browser
-journeys**. The final step must list six passing tests with one worker and
+journeys**. The final step must list all passing tests with one worker and
 no retries. Failures identify the project, test and failing assertion.
 The job has a 15-minute limit. The separate Web and Django jobs still run
 their own checks. Keep browser tests named `*.journey.ts` so Vitest and

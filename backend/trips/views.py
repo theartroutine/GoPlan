@@ -12,6 +12,7 @@ from trips.serializers import (
     CreateSpecialSectionSerializer,
     CreateTimelineActivitySerializer,
     CreateTripSerializer,
+    ManageInviteLinkSerializer,
     PatchCustomTypeSerializer,
     PatchSectionSerializer,
     PatchTimelineActivitySerializer,
@@ -24,6 +25,7 @@ from trips.serializers import (
     TripResponseSerializer,
     UpdateTimelineActivityStatusSerializer,
     UpdateTripSerializer,
+    UseInviteLinkSerializer,
     build_timeline_response,
     serialize_activity,
     serialize_custom_type,
@@ -34,6 +36,8 @@ from trips.services import (
     CaptainCannotLeaveError,
     InvitationError,
     InviteError,
+    LinkChanged,
+    LinkUnavailable,
     NotTripMemberError,
     StatusTransitionError,
     TimelineActivityNotFoundError,
@@ -66,6 +70,7 @@ from trips.services import (
     get_trip_timeline,
     get_user_trips,
     leave_trip,
+    manage_invite_link,
     patch_custom_type,
     patch_section,
     patch_timeline_activity,
@@ -74,6 +79,7 @@ from trips.services import (
     start_trip,
     update_timeline_activity_status,
     update_trip,
+    use_invite_link,
 )
 
 TRIP_PERMISSIONS = [permissions.IsAuthenticated, IsProfileCompleted]
@@ -687,3 +693,43 @@ class TimelineCustomTypeDetailAPIView(APIView):
                 return mapped
             raise
         return Response({}, status=status.HTTP_200_OK)
+
+
+class TripInviteLinkAPIView(APIView):
+    permission_classes = TRIP_PERMISSIONS
+    throttle_scope = "trips_manage_link"
+
+    def get(self, request, trip_id):
+        return self._manage(request, trip_id)
+
+    def post(self, request, trip_id):
+        serializer = ManageInviteLinkSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self._manage(request, trip_id, **serializer.validated_data)
+
+    def _manage(self, request, trip_id, **options):
+        try:
+            result = manage_invite_link(trip_id, request.user, **options)
+        except TripNotFoundError:
+            return _trip_not_found_response()
+        except (TripPermissionError, TripTerminalError, LinkChanged) as exc:
+            code = 403 if isinstance(exc, TripPermissionError) else 409
+            return Response({"detail": str(exc), "error_code": exc.error_code}, status=code)
+        return Response(result, headers={"Cache-Control": "private, no-store"})
+
+
+class UseInviteLinkAPIView(APIView):
+    permission_classes = TRIP_PERMISSIONS
+    throttle_scope = "trips_use_link"
+
+    def post(self, request):
+        serializer = UseInviteLinkSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            result = use_invite_link(request.user, **serializer.validated_data)
+        except LinkUnavailable as exc:
+            return Response(
+                {"detail": "This invitation is unavailable.", "error_code": exc.error_code},
+                status=404,
+            )
+        return Response(result, headers={"Cache-Control": "private, no-store"})

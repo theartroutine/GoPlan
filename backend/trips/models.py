@@ -171,6 +171,14 @@ class TripMember(models.Model):
         return f"{self.user_id} in {self.trip_id} ({self.role}/{self.status})"
 
 
+class TripInviteLink(models.Model):
+    trip = models.OneToOneField(Trip, on_delete=models.CASCADE, primary_key=True)
+    version = models.UUIDField(unique=True, default=uuid.uuid4)
+    issued_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True)
+
+
 class TripInvitation(models.Model):
     id           = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     trip         = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="invitations")
