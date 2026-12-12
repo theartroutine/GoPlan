@@ -23,6 +23,7 @@ export default defineConfig({
     screenshot: "off",
   },
   projects: [
+    { name: "contracts", testMatch: "*.contract.ts" },
     { name: "desktop", use: { viewport: { width: 1280, height: 800 } } },
     { name: "phone", use: { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true } },
   ],

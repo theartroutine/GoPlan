@@ -77,11 +77,13 @@ def seed():
     from django.utils import timezone
     from e2e.expense_split import seed_expense_group
     from e2e.proposal_fixtures import seed_proposal_trip
+    from e2e.web_contracts import seed_web_contracts
     from friends.models import Friendship
     from test_helpers import create_completed_user, create_verified_user
     from trips.models import TripInviteLink
     from trips.services import create_trip
 
+    seed_web_contracts()
     for index, device in enumerate(("desktop", "phone")):
         seed_expense_group(index, device)
         seed_proposal_trip(index, device)

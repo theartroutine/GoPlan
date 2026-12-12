@@ -23,6 +23,21 @@ targets the two newly returned container IDs, child processes and private
 temporary directory, including media and Playwright failure context. Server logs,
 traces, screenshots and videos are excluded from CI output.
 
+## HTTP contracts
+
+The same `pnpm test:e2e` command runs `*.contract.ts` once in the Playwright
+`contracts` project. The Node worker gives the web Axios client the disposable
+Next.js origin. Requests use the real BFF routes and Django responses. Logins
+and invitation credentials exist only for that run. Browser journeys cover
+cookie handling and the user interface separately.
+
+The inputs in `backend/e2e/web_contracts.py` include 21 matching trips, filter
+decoys and separate trips for splits, proposals, settlement, invitations and chat. Tests
+check the resulting values against known shares, balances, roles and state
+changes, including the web money helpers and chat parsers. When changing an
+endpoint, check both the client and the expected outcome before updating a
+contract. Never save an authenticated response as a fixture.
+
 ## What passes through the browser
 
 Playwright runs all journeys in Chromium at 1280 × 800 and in a 375 × 812
@@ -73,5 +88,5 @@ On a pull request to main, open **Web and Django** and inspect **Browser
 journeys**. The final step must list all passing tests with one worker and
 no retries. Failures identify the project, test and failing assertion.
 The job has a 15-minute limit. The separate Web and Django jobs still run
-their own checks. Keep browser tests named `*.journey.ts` so Vitest and
-Playwright collect different files.
+their own checks. Use `*.journey.ts` for browser tests and `*.contract.ts`
+for HTTP contracts so Vitest and Playwright collect different files.
