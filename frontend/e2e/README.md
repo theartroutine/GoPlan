@@ -44,6 +44,8 @@ Playwright runs all journeys in Chromium at 1280 × 800 and in a 375 × 812
 touch context. HTTP goes through the Next.js BFF. Realtime uses the app's
 WebSocket ticket flow to Django ASGI.
 
+- A reader pages through 120 mixed-height chat messages, checks the reading position
+  after loading earlier messages and returns to the latest message.
 - A keyboard user skips navigation, checks the desktop tooltip or mobile drawer,
   dismisses notifications, searches and recovers from missing trip dates.
 - Two verified friends sign in separately. The captain creates a trip, invites
