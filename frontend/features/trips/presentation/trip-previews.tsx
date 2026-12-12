@@ -20,6 +20,8 @@ export function TripPreviewProvider({ children }: { children: ReactNode }) {
   const [queue] = useState(() => new PreviewQueue(
     (seconds) => toast.error(`Preview loading paused. Retrying in ${seconds}s.`, {
       id: "trip-preview-throttle",
+      position: "bottom-center",
+      closeButton: true,
     }),
     (error) => {
       const status = getApiErrorStatus(error);
