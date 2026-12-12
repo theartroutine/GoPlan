@@ -228,7 +228,11 @@ class ItineraryAdviceTests(TestCase):
         self.conflict()
         first = self.ask("Optimize day 3")
         finish_interaction_success(interaction=AIInteraction.objects.get(), message_text=first.message_text)
-        self.assertIn("Which upcoming", self.ask("Apply it").message_text)
+        second = self.ask("Apply it")
+        self.assertIn("Which upcoming", second.message_text)
+        finish_interaction_success(
+            interaction=AIInteraction.objects.get(response_message=None), message_text=second.message_text,
+        )
         self.assertIn("ngày nào", self.ask("Áp dụng đi").message_text)
         self.provider.assert_not_called()
         self.assertFalse(AIActionDraft.objects.exists())
@@ -285,3 +289,23 @@ class ItineraryAdviceTests(TestCase):
         self.train.save()
         with self.assertRaises(AIActionDraftStaleError):
             self.confirm(draft)
+
+    def test_clarification_offers_a_complete_actionable_example(self):
+        message = self.ask("Optimize the itinerary").message_text
+        self.assertIn("Optimize day 1", message)
+        self.assertIn("2035-06-01", self.ask("Optimize day 1").message_text)
+        self.assertIn("Tối ưu ngày 1", self.ask("Tối ưu lịch").message_text)
+        self.provider.assert_not_called()
+
+    def test_common_booking_times_in_titles_cannot_move(self):
+        self.conflict()
+        for title in ("Ăn sáng 9h45", "Café 9h", "Museum tour 10am", "Gallery 10 pm"):
+            self.walk.title = title
+            self.walk.save()
+            with self.subTest(title=title):
+                self.assertEqual(self.ask("Apply day 3 optimization").drafts_created, 0)
+        self.assertFalse(AIActionDraft.objects.exists())
+
+    def test_question_is_not_an_apply_command(self):
+        self.conflict()
+        self.assertEqual(self.ask("Apply optimization for day 3?!").drafts_created, 0)

@@ -89,7 +89,7 @@ def itinerary_reply(interaction):
                 .order_by("-response_message__created_at", "-id")
                 .values_list("prompt", flat=True).first()
             )
-            if not previous or not is_itinerary_request(previous):
+            if not previous or not (is_itinerary_request(previous) or is_ambiguous_apply(previous)):
                 return None
         try:
             now = timezone.now().astimezone(ZoneInfo(trip.timezone))
@@ -97,10 +97,16 @@ def itinerary_reply(interaction):
             return HandlerResult(message="Check the trip timezone. Hãy kiểm tra múi giờ chuyến đi.")
         request = parse_request(interaction.prompt, trip, now.date())
         day, say = request.day, request.say
-        if not day or day < now.date() or trip.status in {TripStatus.COMPLETED, TripStatus.CANCELLED}:
+        if trip.status in {TripStatus.COMPLETED, TripStatus.CANCELLED} or now.date() > trip.end_date:
             return HandlerResult(message=say(
-                "Which upcoming trip day should I check? Use one day number or YYYY-MM-DD.",
-                "Bạn muốn kiểm tra ngày nào sắp tới trong chuyến đi? Nhập một số ngày hoặc YYYY-MM-DD.",
+                "There are no upcoming days to adjust on this trip.",
+                "Chuyến đi này không còn ngày sắp tới để điều chỉnh.",
+            ))
+        if not day or day < now.date():
+            number = max(1, (now.date() - trip.start_date).days + 1)
+            return HandlerResult(message=say(
+                f'Which upcoming trip day should I check? Try “Optimize day {number}”.',
+                f'Bạn muốn kiểm tra ngày nào trong chuyến đi? Hãy nhắn “Tối ưu ngày {number}”.',
             ))
         # A wall-clock buffer is unreliable on days with an offset transition.
         if (datetime.combine(day, time.min, now.tzinfo).utcoffset()

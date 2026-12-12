@@ -30,7 +30,8 @@ def _movable(item):
         and item.system_type in {"FOOD", "SIGHTSEEING", "FREE_TIME", "SHOPPING"}
         and not item.constrained
         and not re.search(
-            r"\b(booked|booking|reserved|reservation|tickets?|fixed|flight|train|đặt|vé|cố định|chuyến bay)\b|\d+:\d+",
+            r"\b(booked|booking|reserved|reservation|tickets?|fixed|flight|train|đặt|vé|cố định|chuyến bay)\b"
+            r"|\d+:\d+|\b\d{1,2}\s*(?:h\d{0,2}|[ap]m|giờ)\b",
             item.title, re.I,
         )
     )

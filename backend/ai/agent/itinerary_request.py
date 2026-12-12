@@ -82,7 +82,7 @@ def parse_request(prompt: str, trip, today: date) -> Request:
     if not trip.start_date <= day <= trip.end_date:
         return Request(vi, None)
     template = _DATE.sub("DATE", text)
-    apply = bool(_APPLY.fullmatch(template)) and not prompt.rstrip().endswith("?")
+    apply = bool(_APPLY.fullmatch(template)) and "?" not in prompt
     rest = template.replace("DATE", " ").replace("’s", "").replace("'s", "")
     for pattern in (_INTENT, _SCOPE, _WORDS):
         rest = pattern.sub(" ", rest)
