@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from collections.abc import Sequence, Sized
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
@@ -540,6 +541,16 @@ def build_settlement_transfers(balances: dict[str, Decimal]) -> list[dict[str, o
     return transfers
 
 
+def _save_expense_change(expense: Expense, changed_fields: Sequence[str] = ()) -> None:
+    # Split editors and AI drafts share this version. Keep it increasing under
+    # the expense lock even when auto_now repeats or the clock moves back.
+    previous = expense.updated_at
+    expense.save(update_fields=[*changed_fields, "updated_at"])
+    if expense.updated_at <= previous:
+        expense.updated_at = previous + timedelta(microseconds=1)
+        Expense.objects.filter(pk=expense.pk).update(updated_at=expense.updated_at)
+
+
 @transaction.atomic
 def set_contribution(
     *,
@@ -563,7 +574,7 @@ def set_contribution(
             "Contribution user must be in the expense participant snapshot."
         )
 
-    contribution, _created = ExpenseContribution.objects.update_or_create(
+    contribution, created = ExpenseContribution.objects.select_for_update().get_or_create(
         expense=expense,
         user_id=target_user_id,
         defaults={
@@ -571,6 +582,14 @@ def set_contribution(
             "updated_by": actor,
         },
     )
+    previous_amount = Decimal("0") if created else contribution.amount
+    if not created:
+        contribution.amount = normalized_amount
+        contribution.updated_by = actor
+        contribution.save(update_fields=["amount", "updated_by", "updated_at"])
+
+    if normalized_amount != previous_amount:
+        _save_expense_change(expense)
 
     ExpenseLedgerEntry.objects.create(
         trip=trip,
@@ -978,7 +997,7 @@ def update_expense(
         ledger_payload["split"] = _write_snapshot(expense, members if group_changed else None, saved, split_values)
 
     if changed_fields or group_changed:
-        expense.save(update_fields=[*changed_fields, "updated_at"])
+        _save_expense_change(expense, changed_fields)
         ExpenseLedgerEntry.objects.create(
             trip=trip,
             expense=expense,

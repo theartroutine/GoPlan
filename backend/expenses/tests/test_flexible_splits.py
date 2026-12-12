@@ -64,6 +64,8 @@ class FlexibleSplitTests(APITestCase):
         self.assertEqual([p["share_amount"] for p in detail["participants"]], ["0.00", "2.09", "7.92"])
         set_contribution(trip_id=self.trip.id, actor=self.captain, expense_id=expense.id,
                          target_user_id=self.payer.id, amount=Decimal("10.01"))
+        self.assertEqual(self.edit(expected_updated_at=detail["updated_at"], split_mode="EQUAL").status_code, 409)
+        detail = self.client.get(self.detail_url).json()
         self.assertEqual(self.edit(total_amount="11.00").status_code, 409)
         self.assertEqual(self.edit(participant_ids=self.ids[::2], expected_updated_at=detail["updated_at"],
                                    **split("AMOUNT", self.ids[::2], ["1", "9.01"])).status_code, 409)
