@@ -7,7 +7,8 @@ test("read earlier chat pages and return to the latest message", async ({ page }
   await page.getByLabel("Email", { exact: true }).fill(`reader-${info.project.name}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill("testpass123!");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("link", { name: /Lake walk/ }).click();
+  const heading = page.getByRole("heading", { name: "Lake walk", exact: true });
+  await page.getByRole("link").filter({ has: heading }).click();
   const chat = page.getByRole("link", { name: "Chat", exact: true });
   if (phone) await chat.tap();
   else await chat.press("Enter");
