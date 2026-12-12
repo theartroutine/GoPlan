@@ -2,6 +2,7 @@ from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
+from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import MemberStatus, TripMember, TripRole, TripStatus
 from trips.services.access import _assert_not_terminal, _get_active_trip_membership_for_update
 from trips.services.errors import TripPermissionError, TripServiceError
@@ -76,6 +77,7 @@ def create_task(trip_id, actor, *, request_id, title, assignee_id):
     if tasks.filter(deleted=False).count() >= MAX_TASKS:
         raise TaskConflict(f"This trip already has {MAX_TASKS} tasks.")
     tasks.create(trip=trip, request_id=request_id, title=title, assignee_id=assignee_id)
+    invalidate_trip_tab(trip.pk, "checklist")
     return _snapshot(trip, viewer)
 
 
@@ -111,4 +113,5 @@ def change_task(trip_id, actor, task_id, *, version, delete=False, **changes):
         task.title = changes.get("title", task.title)
     task.version += 1
     task.save()
+    invalidate_trip_tab(trip.pk, "checklist")
     return _snapshot(trip, viewer)

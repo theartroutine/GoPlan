@@ -10,13 +10,24 @@ import { useChecklist } from "./use-checklist";
 
 const filters = ["All", "Mine", "Outstanding"] as const;
 
-function ChecklistPanel({ tripId, myTasks }: { tripId: string; myTasks: boolean }) {
-  const { data, error, loading, saving, reload, editor, edit, save } = useChecklist(tripId);
+function ChecklistPanel({ tripId, terminal, myTasks }: { tripId: string; terminal: boolean; myTasks: boolean }) {
+  const { data: snapshot, error, loading, saving, reload, editor, edit, save, stale } = useChecklist(tripId);
+  const data = snapshot && terminal ? { ...snapshot, writable: false, can_manage: false } : snapshot;
   const [filter, setFilter] = useState<typeof filters[number]>(myTasks ? "Mine" : "All");
   const dialogButton = useRef<HTMLButtonElement>(null);
   const activeFilter = useRef<HTMLButtonElement>(null);
   const busy = loading || saving;
-  const feedback = !editor && error && <p className="text-sm text-destructive" role="alert">{error}</p>;
+  const feedback = (!editor || terminal) && error && <p className="text-sm text-destructive" role="alert">{error}</p>;
+
+  const dialog = !terminal && editor && (!data || data.can_manage) && (
+    <TaskDialog editor={editor} members={data?.members ?? []} saving={saving || loading} error={error}
+      stale={stale} retry={!data ? () => void reload() : undefined}
+      restoreFocus={() => {
+        const opener = dialogButton.current;
+        (opener?.isConnected ? opener : activeFilter.current)?.focus();
+      }}
+      close={() => edit(null)} save={save} />
+  );
 
   const ready = !!data;
   useEffect(() => {
@@ -28,10 +39,11 @@ function ChecklistPanel({ tripId, myTasks }: { tripId: string; myTasks: boolean 
   if (!data) {
     return (
       <div className="space-y-2 text-sm">
+        {dialog}
         {feedback}
-        {loading ? <p role="status">Loading checklist...</p> : (
+        {(!editor || terminal) && (loading ? <p role="status">Loading checklist...</p> : (
           <Button variant="outline" onClick={() => void reload()}>Retry checklist</Button>
-        )}
+        ))}
       </div>
     );
   }
@@ -50,6 +62,7 @@ function ChecklistPanel({ tripId, myTasks }: { tripId: string; myTasks: boolean 
 
   return (
     <div className="space-y-2">
+      {dialog}
       <div className="flex flex-wrap items-center gap-2">
         <p role="status" className="mr-auto text-sm font-medium">
           {done} of {data.tasks.length} done
@@ -110,21 +123,14 @@ function ChecklistPanel({ tripId, myTasks }: { tripId: string; myTasks: boolean 
           </li>
         ))}
       </ul>
-      {editor && data.can_manage && (
-        <TaskDialog editor={editor} members={data.members} saving={saving} error={error}
-          restoreFocus={() => {
-            const opener = dialogButton.current;
-            (opener?.isConnected ? opener : activeFilter.current)?.focus();
-          }}
-          close={() => edit(null)} save={save} />
-      )}
     </div>
   );
 }
 
-export function TripChecklist({ tripId, blocked, initiallyOpen = false, myTasks = false }: {
+export function TripChecklist({ tripId, blocked, terminal = false, initiallyOpen = false, myTasks = false }: {
   tripId: string;
   blocked: boolean;
+  terminal?: boolean;
   initiallyOpen?: boolean;
   myTasks?: boolean;
 }) {
@@ -138,7 +144,7 @@ export function TripChecklist({ tripId, blocked, initiallyOpen = false, myTasks 
       </Button>
       {open && !blocked && (
         <div className="border-t px-3 py-2 sm:px-4">
-          <ChecklistPanel key={tripId} tripId={tripId} myTasks={myTasks} />
+          <ChecklistPanel key={tripId} tripId={tripId} terminal={terminal} myTasks={myTasks} />
         </div>
       )}
     </section>

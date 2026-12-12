@@ -1,19 +1,16 @@
 import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 
-type Tab = "timeline" | "expenses";
+export type TripInvalidation = "timeline" | "expenses" | "trip" | "polls" | "checklist" | "all";
 
 // The keyed trip layout owns this one subscription, even when Chat is closed.
 export function subscribeTripTabs(
   tripId: string,
-  invalidate: (tab: Tab) => void,
+  invalidate: (tab: TripInvalidation) => void,
   loseAccess: () => void,
   onFirstJoin: () => void,
 ) {
   const subscribe = () => wsManager.send({ type: "trip.subscribe", trip_id: tripId });
-  const reconcile = () => {
-    invalidate("timeline");
-    invalidate("expenses");
-  };
+  const reconcile = () => invalidate("all");
   const offStatus = wsManager.onStatusChange((status) => {
     if (status === "connected") subscribe();
   });
@@ -26,7 +23,9 @@ export function subscribeTripTabs(
     joined = true;
   });
   const offHint = wsManager.on("trip.invalidated", ({ trip_id, domain }) => {
-    if (trip_id === tripId && (domain === "timeline" || domain === "expenses")) {
+    if (trip_id !== tripId) return;
+    if (domain === "timeline" || domain === "expenses" || domain === "trip" ||
+      domain === "polls" || domain === "checklist") {
       invalidate(domain);
     }
   });

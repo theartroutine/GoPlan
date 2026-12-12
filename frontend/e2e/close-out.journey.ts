@@ -84,8 +84,6 @@ test("a captain can defer, review a concurrent task change and complete without 
     await expect(page.getByText("Proposals are locked.", { exact: false })).toBeVisible();
     await expect(page.getByText("Tea", { exact: true })).toBeVisible();
     await expect(button(page, "Finalize settlement")).toHaveCount(0);
-    await guest.reload();
-    await activate(button(guest, "Trip checklist"));
     await expect(box).toBeDisabled();
     await guest.close();
   });
@@ -115,7 +113,6 @@ test("completion allows outstanding transfers, live confirmation and the final r
   await expect(dialog).toContainText("Transfers can still be confirmed");
   await activate(button(page, "Yes, complete"));
   await expect(page.getByText(/0 of 1 transfer received/)).toBeVisible();
-  await guest.reload();
   await expect(guest.getByText(/0 of 1 transfer received/)).toBeVisible();
   // Observe the sent transition on the recipient's open dashboard. Navigating
   // mid-payment can put a refresh between the enabled check and the key press.

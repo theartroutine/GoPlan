@@ -12,7 +12,7 @@ from chat.services import (
     ensure_user_can_access_trip_chat,
 )
 from realtime.services import is_ws_user_session_valid
-from realtime.trip_tabs import trip_group
+from realtime.trip_tabs import TRIP_DOMAINS, trip_group
 from trips.services import TripNotFoundError, get_trip_detail
 
 logger = logging.getLogger(__name__)
@@ -195,7 +195,7 @@ class RealtimeConsumer(BaseConsumer):
 
     async def trip_tab_push(self, event):
         trip_id, domain = event.get("trip_id"), event.get("domain")
-        if not trip_id or trip_id != self._trip_id or domain not in ("timeline", "expenses"):
+        if not trip_id or trip_id != self._trip_id or domain not in TRIP_DOMAINS:
             return
         if await self._ensure_current_session() and await self._can_read_trip(trip_id):
             await self.send_json({"type": "trip.invalidated", "trip_id": trip_id, "domain": domain})

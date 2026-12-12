@@ -3,13 +3,15 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 import { getTripAttention } from "@/features/trips/infrastructure/trip-attention-api";
+import { TripTabDataProvider } from "./trip-tab-data";
+import { TripPreviewProvider } from "./trip-previews";
 import { OverviewAttention, TripAttentionProvider } from "./trip-attention";
 
 vi.mock("@/features/trips/infrastructure/trip-attention-api", () => ({ getTripAttention: vi.fn() }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/trips/t/overview", useSearchParams: () => null }));
 vi.mock("./trip-context", () => ({
   useTripContext: () => ({
-    tripId: "t", data: { trip: { status: "PLANNING" }, my_membership: { status: "ACTIVE", role: "MEMBER" } },
+    tripId: "t", invalidateTrip: vi.fn(), data: { trip: { status: "PLANNING" }, my_membership: { status: "ACTIVE", role: "MEMBER" } },
   }),
 }));
 
@@ -23,7 +25,13 @@ it("recovers missed assignments when the socket rejoins after the preview expire
   const on = vi.spyOn(wsManager, "on");
   const counts = { status: "PLANNING", role: "MEMBER", unvoted_polls: 0, assigned_tasks: 2, review_proposals: null } as const;
   vi.mocked(getTripAttention).mockResolvedValue(counts);
-  render(<TripAttentionProvider><OverviewAttention tripId="t" /></TripAttentionProvider>);
+  render(
+    <TripPreviewProvider>
+      <TripTabDataProvider>
+        <TripAttentionProvider><OverviewAttention tripId="t" /></TripAttentionProvider>
+      </TripTabDataProvider>
+    </TripPreviewProvider>,
+  );
   const join = on.mock.calls.find(([event]) => event === "trip.subscribed")?.[1];
   if (!join) throw Error("Missing subscription listener");
   const event = { type: "trip.subscribed", trip_id: "t" };

@@ -13,6 +13,7 @@ import {
   AlertDialogFooter, AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
+import { TripInvalidations, type TripListener } from "./trip-invalidation";
 import { useTripContext } from "./trip-context";
 import { useTripAccessLost, useTripListAccessCheck } from "./trip-previews";
 
@@ -25,7 +26,8 @@ const Context = createContext<Reads | null>(null);
 
 // Mount inside the viewer/trip key and both membership and media access gates.
 export function TripTabDataProvider({ children }: { children: ReactNode }) {
-  const { tripId, initialTab } = useTripContext();
+  const { tripId, initialTab, invalidateTrip } = useTripContext();
+  const [listeners] = useState(() => new Set<TripListener>());
   const loseAccess = useTripAccessLost();
   const checkAccess = useTripListAccessCheck();
   const [reads] = useState(() => {
@@ -56,19 +58,30 @@ export function TripTabDataProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!loseAccess) return;
-    return subscribeTripTabs(tripId, (tab) => {
-      initialTab?.[tab].clear();
-      reads[tab].invalidate();
-      if (tab === "expenses") {
+    const notify: TripListener = (domain) => {
+      if (domain === "trip" || domain === "all") invalidateTrip();
+      for (const listener of listeners) listener(domain);
+    };
+    return subscribeTripTabs(tripId, (domain) => {
+      const shared = domain === "trip" || domain === "all";
+      if (shared || domain === "timeline") {
+        initialTab?.timeline.clear();
+        reads.timeline.invalidate();
+      }
+      if (shared || domain === "expenses") {
+        initialTab?.expenses.clear();
         initialTab?.report.clear();
+        reads.expenses.invalidate();
         reads.report.invalidate();
       }
+      notify(domain);
     }, loseAccess, () => {
       reads.timeline.joined();
       reads.expenses.joined();
       reads.report.joined();
+      notify("all");
     });
-  }, [initialTab, loseAccess, reads, tripId]);
+  }, [initialTab, invalidateTrip, listeners, loseAccess, reads, tripId]);
 
   useEffect(() => () => {
     reads.timeline.clear();
@@ -76,7 +89,11 @@ export function TripTabDataProvider({ children }: { children: ReactNode }) {
     reads.report.clear();
   }, [reads]);
 
-  return <Context.Provider value={reads}>{children}</Context.Provider>;
+  return (
+    <Context.Provider value={reads}>
+      <TripInvalidations.Provider value={listeners}>{children}</TripInvalidations.Provider>
+    </Context.Provider>
+  );
 }
 
 export function useInvalidateTripTab() {

@@ -242,6 +242,30 @@ describe("authenticated trip entry", () => {
     }
   });
 
+  it("keeps a mounted editor through a transient trip refresh and clears it on denial", async () => {
+    const pending = requests();
+    mocks.path = "/trips/one/edit";
+    render(<TripLayoutClient tripId="one"><input aria-label="Draft" /></TripLayoutClient>);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending[0].respond(detail));
+    fireEvent.change(screen.getByLabelText("Draft"), { target: { value: "Unsent" } });
+    const hint = mocks.on.mock.calls.find(([event]) => event === "trip.invalidated")?.[1];
+    act(() => {
+      for (let i = 0; i < 20; i++) hint({ trip_id: "one", domain: "trip" });
+    });
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => pending[1].fail(503));
+    fireEvent.click(await screen.findByText("Try again"));
+    expect(screen.getByRole("alertdialog")).toBeVisible();
+    await act(async () => pending[2].respond(detail));
+    expect(screen.getByLabelText("Draft")).toHaveValue("Unsent");
+    act(() => hint({ trip_id: "one", domain: "trip" }));
+    await waitFor(() => expect(pending).toHaveLength(4));
+    await act(async () => pending[3].fail(404));
+    expect(screen.queryByDisplayValue("Unsent")).toBeNull();
+    expect(screen.getByText(/not a member/)).toBeVisible();
+  });
+
   it("clears privileged tab data when a reconnect reveals a missed handoff", async () => {
     const pending = requests();
     render(page("timeline"));

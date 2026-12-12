@@ -42,7 +42,15 @@ describe("trip tab synchronization", () => {
     status.mock.calls[0][0]("connected");
     expect(send).toHaveBeenCalledTimes(2);
     emit("trip.subscribed", "one");
-    expect(refresh.mock.calls).toEqual([["expenses"], ["timeline"], ["expenses"]]);
+    expect(refresh.mock.calls).toEqual([["expenses"], ["all"]]);
+    for (const domain of ["timeline", "trip", "polls", "checklist"]) {
+      emit("trip.invalidated", "one", domain);
+      expect(refresh).toHaveBeenLastCalledWith(domain);
+      emit("trip.invalidated", "two", domain);
+    }
+    expect(refresh).toHaveBeenCalledTimes(6);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(refresh).toHaveBeenLastCalledWith("all");
     emit("trip.denied", "one");
     expect(deny).toHaveBeenCalledOnce();
     stop();
@@ -84,7 +92,7 @@ describe("trip tab synchronization", () => {
     const foreground = () => void read.reload(today.result);
     document.addEventListener("visibilitychange", foreground);
     const stop = subscribeTripTabs("one", (tab) => {
-      if (tab === "timeline") read.invalidate();
+      if (tab === "timeline" || tab === "all") read.invalidate();
     }, vi.fn(), vi.fn());
     document.dispatchEvent(new Event("visibilitychange"));
     await vi.advanceTimersByTimeAsync(500);

@@ -184,6 +184,7 @@ def accept_invitation(invitation_id, actor) -> TripMember:
                 "You are already an active member of this trip."
             ) from exc
 
+        invalidate_trip_tab(trip.id, "trip")
         invalidate_trip_tab(trip.id, "expenses")
         create_notification(
             recipient=invitation.inviter,

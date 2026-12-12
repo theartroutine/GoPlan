@@ -96,6 +96,7 @@ def use_invite_link(actor, *, credential, action, user_id):
             status=InvitationStatus.ACCEPTED, responded_at=now,
         )
         TripMember.objects.create(trip=trip, user=actor, role=TripRole.MEMBER)
+        invalidate_trip_tab(trip.id, "trip")
         if latest:
             invalidate_trip_tab(trip.id, "expenses")
         create_notification(

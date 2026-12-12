@@ -97,7 +97,7 @@ export function OverviewTab() {
         ))}
       </div>
       <OverviewPolls
-        key={`${tripId}:${data.my_membership.role}:${trip.status}`}
+        key={`${tripId}:${data.my_membership.role}`}
         tripId={tripId}
         terminal={trip.status === "COMPLETED" || trip.status === "CANCELLED"}
       />
