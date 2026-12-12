@@ -26,6 +26,12 @@ test("read earlier chat pages and return to the latest message", async ({ page }
   await expect(history.getByRole("listitem").first()).toHaveAttribute("aria-setsize", "60");
   await expect.poll(async () => Math.abs((await y()) - before)).toBeLessThan(2);
 
+  // Emulate a late layout change above the reader, after the page has settled.
+  await history.getByRole("listitem").first().evaluate((row) => {
+    row.style.paddingBottom = "125px";
+  });
+  await expect.poll(async () => Math.abs((await y()) - before)).toBeLessThan(2);
+
   for (const total of [90, 120]) {
     await history.press("Home");
     await expect(history.getByRole("listitem").first()).toHaveAttribute("aria-setsize", String(total));

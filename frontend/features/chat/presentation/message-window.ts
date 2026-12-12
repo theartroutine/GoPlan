@@ -175,7 +175,7 @@ export function useMessageWindow(messages: ChatMessage[]) {
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
-    for (const row of elements) observer.observe(row);
+    for (const row of elements) observer.observe(row, { box: "border-box" });
     el.addEventListener("scroll", remember, { passive: true });
     return () => {
       active = false;
