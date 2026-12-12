@@ -117,11 +117,18 @@ test("completion allows outstanding transfers, live confirmation and the final r
   await expect(page.getByText(/0 of 1 transfer received/)).toBeVisible();
   await guest.reload();
   await expect(guest.getByText(/0 of 1 transfer received/)).toBeVisible();
+  // Observe the sent transition on the recipient's open dashboard. Navigating
+  // mid-payment can put a refresh between the enabled check and the key press.
+  await activate(link(page, "View expenses"));
+  await expect(page.getByText("Not sent", { exact: true })).toBeVisible();
+  await expect(button(page, "I received it")).toHaveCount(0);
   await activate(link(guest, "View expenses"));
   await activate(button(guest, "I sent it"));
   await activate(button(guest, "Confirm"));
-  await activate(link(page, "View expenses"));
+  await expect(guest.getByText("Sent", { exact: true })).toBeVisible();
+  await expect(page.getByText("Sent", { exact: true })).toBeVisible();
   await activate(button(page, "I received it"));
+  await expect(dialog).toContainText("Confirm transfer received?");
   await activate(button(page, "Confirm"));
   await expect(page.getByText("Received", { exact: true })).toBeVisible();
   await activate(link(page, "Overview"));
