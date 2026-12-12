@@ -96,6 +96,8 @@ test("a captain and member decide together without changing the itinerary", asyn
   await activate(button(member, /^Lake/));
   await expect(polls(member)).toContainText("2 votes · Tie");
   await expect(page.locator("article")).toContainText("2 votes · Tie");
+  // This member has no other actions. Loading and failed reads keep the region mounted.
+  await expect(member.getByRole("region", { name: "Your pending actions" })).toHaveCount(0);
   await expect(pendingVote).toHaveCount(0);
   await expect(draft).toHaveValue("Keep this draft");
   await expect(draft).toBeFocused();
