@@ -19,6 +19,7 @@ const api = vi.hoisted(() => ({
   bffUpdateTimelineActivityStatus: vi.fn(),
   createExpense: vi.fn(),
   getExpensesDashboard: vi.fn(),
+  listProposals: vi.fn(),
   getExpenseDetail: vi.fn(),
   replace: vi.fn(),
   on: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock("@/features/realtime/application/ws-context", () => ({
 vi.mock("./overview-action-strip", () => ({ OverviewActionStrip: () => null }));
 vi.mock("@/features/trips/infrastructure/trips-api", () => api);
 vi.mock("@/features/trips/infrastructure/expenses-api", () => api);
+vi.mock("@/features/trips/infrastructure/expense-proposals-api", () => api);
 vi.mock("@/features/auth/application/auth-context", () => ({ useAuth: () => ({ user: api.user }) }));
 vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({ wsManager: api }));
 vi.mock("next/navigation", () => ({
@@ -74,6 +76,7 @@ describe("trip tab revisits", () => {
     api.bffGetTrip.mockResolvedValue({ trip: { status: "PLANNING" }, members: [], my_membership: { role: "CAPTAIN" } });
     api.bffGetTimeline.mockResolvedValue(timeline);
     api.getExpensesDashboard.mockResolvedValue(expenses);
+    api.listProposals.mockResolvedValue([]);
     api.getExpenseDetail.mockResolvedValue(buildExpenseDetailResponse());
   });
 
@@ -110,6 +113,8 @@ describe("trip tab revisits", () => {
     expect(screen.queryByTestId("expenses-loading")).toBeNull();
     expect(screen.getByText("Dinner in Da Nang")).toBeVisible();
     expect(screen.queryByText("Total expenses")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Expense proposals" })).toBeNull();
+    expect(api.listProposals).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Reopen settlement")).toBeNull();
     expect(screen.queryByText("I sent it")).toBeNull();
     expect(api.replace).not.toHaveBeenCalled();

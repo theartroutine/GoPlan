@@ -208,3 +208,43 @@ class ExpenseLedgerEntry(models.Model):
 
     def __str__(self) -> str:
         return f"{self.event_type} on {self.trip_id}"
+
+
+class ExpenseProposal(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE, related_name="expense_proposals")
+    proposer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    request_id = models.UUIDField()
+    title = models.CharField(max_length=120)
+    description = models.TextField(blank=True, default="")
+    total_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    currency_code = models.CharField(max_length=3)
+    participants = models.JSONField()
+    status = models.CharField(max_length=8, choices=Status.choices, default=Status.PENDING)
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+",
+    )
+    decided_at = models.DateTimeField(null=True)
+    # Keep the approval trace even if the captain later deletes the expense.
+    expense_id = models.UUIDField(null=True, unique=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["trip", "status", "created_at"])]
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "proposer", "request_id"], name="proposal_unique_request"),
+            models.CheckConstraint(condition=Q(total_amount__gt=0), name="proposal_positive_amount"),
+            models.CheckConstraint(
+                condition=(
+                    Q(status="PENDING", decided_by=None, decided_at=None, expense_id=None)
+                    | Q(status="REJECTED", decided_by__isnull=False, decided_at__isnull=False, expense_id=None)
+                    | Q(status="APPROVED", decided_by__isnull=False, decided_at__isnull=False, expense_id__isnull=False)
+                ),
+                name="proposal_consistent_decision",
+            ),
+        ]

@@ -1,0 +1,234 @@
+"use client";
+
+import { ChevronRight, RefreshCcw } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import type { ExpenseProposal, ProposalDecision } from "@/features/trips/domain/expense-proposals";
+import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
+import { formatExpenseMoney } from "@/features/trips/domain/expenses-money";
+import type { TripMemberItem } from "@/features/trips/domain/types";
+import { decideProposal, listProposals } from "@/features/trips/infrastructure/expense-proposals-api";
+import { ExpenseProposalForm } from "@/features/trips/presentation/expense-proposal-form";
+import { useTripListAccessCheck, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
+import { Button } from "@/shared/ui/button";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+} from "@/shared/ui/dialog";
+import { FormErrorBanner } from "@/shared/ui/form-error-banner";
+
+type Props = {
+  tripId: string;
+  userId: string;
+  members: TripMemberItem[];
+  currencyCode: string;
+  captain: boolean;
+  locked: boolean;
+  reloadDashboard: () => Promise<void>;
+};
+
+const statusLabels = { PENDING: "Pending", APPROVED: "Approved", REJECTED: "Rejected" };
+
+export function ExpenseProposals({ tripId, userId, members, currencyCode, captain, locked, reloadDashboard }: Props) {
+  const checkAccess = useTripListAccessCheck();
+  const request = useRef<AbortController | null>(null);
+  const [items, setItems] = useState<ExpenseProposal[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [selected, setSelected] = useState<ExpenseProposal | "new" | null>(null);
+  const [feedback, setFeedback] = useState("");
+  const pending = items.filter((item) => item.status === "PENDING");
+  const history = items.filter((item) => item.status !== "PENDING");
+
+  const load = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setLoading(true);
+    setFailed(false);
+    try {
+      const result = await listProposals(tripId, controller.signal);
+      if (!controller.signal.aborted) setItems(result);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      checkAccess(error);
+      setFailed(true);
+      setItems([]);
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }, [checkAccess, tripId]);
+
+  useEffect(() => {
+    // Wait for Strict Mode to replay effects before starting the authorized read.
+    let disposed = false;
+    queueMicrotask(() => {
+      if (!disposed) void load();
+    });
+    return () => {
+      disposed = true;
+      request.current?.abort();
+    };
+  }, [load]);
+
+  function saved(proposal: ExpenseProposal) {
+    setSelected(null);
+    setItems((current) => [proposal, ...current.filter((row) => row.id !== proposal.id)]);
+    setFeedback(proposal.status === "PENDING" ? "Sent for captain review."
+      : proposal.status === "APPROVED" ? "Approved. Payment recorded." : "Rejected. Balances unchanged.");
+    if (proposal.status === "APPROVED") void reloadDashboard();
+  }
+
+  function row(proposal: ExpenseProposal) {
+    return (
+      <li key={proposal.id}>
+        <button
+          className="flex min-h-14 w-full items-center gap-2 rounded-md py-2 text-left hover:bg-muted focus-visible:ring-2"
+          type="button"
+          onClick={() => setSelected(proposal)}
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{proposal.title}</span>
+            <span className="block truncate text-xs text-muted-foreground">
+              {captain && `${proposal.proposer.display_name} · `}{statusLabels[proposal.status]}
+            </span>
+          </span>
+          <span className="max-w-1/2 text-right font-medium tabular-nums [overflow-wrap:anywhere]">
+            {formatExpenseMoney(proposal.total_amount, proposal.currency_code)}
+          </span>
+          <ChevronRight className="size-4 shrink-0" />
+        </button>
+      </li>
+    );
+  }
+
+  return (
+    <section aria-label="Expense proposals" className="space-y-2 rounded-xl border bg-card p-4 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="mr-auto font-semibold">{captain ? "Expense proposals" : "My proposals"}</h2>
+        <Button
+          variant="ghost" size="icon-lg" aria-label="Refresh proposals" disabled={loading}
+          onClick={() => { setFeedback(""); void load(); void reloadDashboard(); }}
+        >
+          <RefreshCcw className={loading ? "animate-spin" : ""} />
+        </Button>
+        {!captain && !locked && (
+          <Button disabled={loading || failed} onClick={() => setSelected("new")}>Propose expense</Button>
+        )}
+      </div>
+      {feedback && <p role="status">{feedback}</p>}
+      {locked && <p className="text-muted-foreground">Proposals are locked. Pending amounts are excluded.</p>}
+      {loading ? <p role="status">Loading proposals...</p> : failed ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p role="alert">Could not load proposals.</p>
+          <Button variant="outline" onClick={() => void load()}>Retry proposals</Button>
+        </div>
+      ) : (
+        <>
+          <p className="text-muted-foreground">
+            {pending.length ? `${pending.length} pending · Excluded from settlement until approved.` : "No pending proposals."}
+          </p>
+          {pending.length > 0 && <ul className="divide-y">{pending.map(row)}</ul>}
+          {history.length > 0 && (
+            <details>
+              <summary className="cursor-pointer py-3 font-medium">Decisions ({history.length})</summary>
+              <ul className="divide-y">{history.map(row)}</ul>
+            </details>
+          )}
+        </>
+      )}
+      {selected === "new" && !locked && !captain && (
+        <ExpenseProposalForm tripId={tripId} userId={userId} currencyCode={currencyCode}
+          members={members} onClose={() => setSelected(null)} onSent={saved} />
+      )}
+      {selected && selected !== "new" && (
+        <ProposalDetails proposal={selected} tripId={tripId} canReview={captain && !locked}
+          onClose={() => setSelected(null)} onDecided={saved} />
+      )}
+    </section>
+  );
+}
+
+function ProposalDetails({ proposal, tripId, canReview, onClose, onDecided }: {
+  proposal: ExpenseProposal;
+  tripId: string;
+  canReview: boolean;
+  onClose: () => void;
+  onDecided: (result: ExpenseProposal) => void;
+}) {
+  const [saving, setSaving] = useState<ProposalDecision | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const checkAccess = useTripWriteAccessCheck();
+  const amount = formatExpenseMoney(proposal.total_amount, proposal.currency_code);
+  const pending = proposal.status === "PENDING";
+  const payer = proposal.proposer;
+
+  async function decide(decision: ProposalDecision) {
+    if (saving) return;
+    setSaving(decision);
+    setError(null);
+    try {
+      onDecided(await decideProposal(tripId, proposal.id, decision));
+    } catch (err) {
+      checkAccess(err);
+      setError(getExpenseErrorMessage(err, "Could not confirm the decision. Refresh proposals or try again."));
+      setSaving(null);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
+      <DialogContent showCloseButton={!saving} className="text-sm [overflow-wrap:anywhere]">
+        <DialogHeader className="min-w-0 pr-6">
+          <DialogTitle>{proposal.title}</DialogTitle>
+          <DialogDescription>
+            {statusLabels[proposal.status]} · Submitted by {payer.display_name} {payer.identify_tag}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="min-w-0 space-y-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <span className="text-muted-foreground">Reported payment ({proposal.currency_code})</span>
+            <span className="text-xl font-semibold tabular-nums">{amount}</span>
+          </div>
+          {proposal.description && <p className="whitespace-pre-wrap">{proposal.description}</p>}
+          <h3 className="pt-2 font-medium">Equal split ({proposal.participants.length})</h3>
+          <ul className="divide-y">
+            {proposal.participants.map((person) => (
+              <li key={person.id} className="flex flex-wrap justify-between gap-2 py-2">
+                <span>
+                  {person.display_name}{person.id === payer.id && " (payer)"}
+                  <span className="block text-xs text-muted-foreground">{person.identify_tag}</span>
+                </span>
+                <span className="font-medium tabular-nums">{formatExpenseMoney(person.share_amount, proposal.currency_code)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        {pending ? (
+          <p className="rounded-lg bg-muted p-3">
+            Approval creates one expense and verifies that {payer.display_name} paid {amount} in full.
+            This records one contribution. As collector, {payer.display_name} also holds any surplus.
+            Rejection leaves balances unchanged.
+          </p>
+        ) : (
+          <p>
+            {statusLabels[proposal.status]} by {proposal.decided_by?.display_name}
+            {proposal.decided_at && ` on ${new Date(proposal.decided_at).toLocaleString()}`}.
+            {proposal.expense_id ? " Payment recorded at approval." : " No payment recorded."}
+          </p>
+        )}
+        {error && <FormErrorBanner>{error}</FormErrorBanner>}
+        {pending && canReview && (
+          <DialogFooter>
+            <Button variant="ghost" disabled={!!saving} onClick={onClose}>Cancel</Button>
+            <Button variant="outline" disabled={!!saving} onClick={() => void decide("REJECTED")}>
+              {saving === "REJECTED" ? "Rejecting..." : "Reject proposal"}
+            </Button>
+            <Button disabled={!!saving} onClick={() => void decide("APPROVED")}>
+              {saving === "APPROVED" ? "Approving..." : "Approve and record payment"}
+            </Button>
+          </DialogFooter>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
