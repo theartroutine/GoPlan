@@ -13,7 +13,8 @@ async function openExpenses(page: Page, role: "payer" | "lead") {
   await page.getByLabel("Email", { exact: true }).fill(`proposal-${role}-${test.info().project.name}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill("testpass123!");
   await activate(button(page, "Sign in"));
-  await activate(page.getByRole("link", { name: /Harbor weekend/ }));
+  const heading = page.getByRole("heading", { name: "Harbor weekend", exact: true });
+  await activate(page.getByRole("link").filter({ has: heading }));
   await activate(page.getByRole("link", { name: "Expenses", exact: true }));
   await expect(proposals(page)).toBeVisible();
 }
