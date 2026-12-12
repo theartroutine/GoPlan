@@ -4,6 +4,7 @@ import type {
   CreateSectionPayload,
   CreateTripPayload,
   CreateTripResponse,
+  DashboardAction,
   InvitableFriend,
   PatchActivityPayload,
   PatchCustomTypePayload,
@@ -23,6 +24,14 @@ import type {
 import axios from "axios";
 
 import { bff } from "@/shared/http/bff-client";
+
+export async function bffDashboardAction(signal: AbortSignal) {
+  const { data } = await bff.get<{ action: DashboardAction | null }>("/api/trips/next-action", {
+    signal,
+    suppressThrottleToast: true,
+  });
+  return data.action;
+}
 
 export async function bffListTrips(
   params: { cursor?: string; q?: string; status?: TripStatus } = {},

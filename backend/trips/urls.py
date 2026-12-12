@@ -5,6 +5,7 @@ from django.urls import path
 from trips.views import (
     CancelTripAPIView,
     CompleteTripAPIView,
+    DashboardActionAPIView,
     InvitableFriendsAPIView,
     LeaveTripAPIView,
     RemoveMemberAPIView,
@@ -28,6 +29,7 @@ app_name = "trips"
 urlpatterns = [
     path("<uuid:trip_id>/invite-link", TripInviteLinkAPIView.as_view(), name="invite-link"),
     path("", TripListCreateAPIView.as_view(), name="list-create"),
+    path("next-action", DashboardActionAPIView.as_view(), name="next-action"),
     path("<uuid:trip_id>", TripDetailUpdateAPIView.as_view(), name="detail-update"),
     path("<uuid:trip_id>/invitations", TripInvitationsAPIView.as_view(), name="invitations"),
     path("<uuid:trip_id>/invitations/invitable-friends", InvitableFriendsAPIView.as_view(), name="invitable-friends"),

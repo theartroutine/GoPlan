@@ -64,6 +64,7 @@ from trips.services import (
     delete_custom_type,
     delete_section,
     delete_timeline_activity,
+    get_dashboard_action,
     get_invitable_friends,
     get_pending_invitations,
     get_trip_detail,
@@ -114,6 +115,17 @@ def _trip_not_found_response():
         {"detail": "Trip not found.", "error_code": TripNotFoundError.error_code},
         status=status.HTTP_404_NOT_FOUND,
     )
+
+
+class DashboardActionAPIView(APIView):
+    permission_classes = TRIP_PERMISSIONS
+    throttle_scope = "trips_next_action"
+
+    def get(self, request):
+        return Response(
+            {"action": get_dashboard_action(request.user)},
+            headers={"Cache-Control": "private, no-store"},
+        )
 
 
 class TripListCreateAPIView(APIView):

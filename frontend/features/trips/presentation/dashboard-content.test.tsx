@@ -9,6 +9,9 @@ const tripsApiMock = vi.hoisted(() => ({
   query: "",
 }));
 
+vi.mock("@/features/auth/application/auth-context", () => ({ useAuth: () => ({ user: { id: "viewer" } }) }));
+vi.mock("./dashboard-next-action", () => ({ DashboardNextAction: () => null }));
+
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(tripsApiMock.query),
   useRouter: () => ({ push: tripsApiMock.push }),
