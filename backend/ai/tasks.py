@@ -101,10 +101,7 @@ def run_goplan_ai_interaction(self, interaction_id: str) -> None:
     except SoftTimeLimitExceeded:
         resolved_error_code = AIInteractionErrorCode.TIMEOUT
     except Exception:
-        logger.exception(
-            "GoPlanAI task failed for interaction %s",
-            interaction_id,
-        )
+        logger.error("ai.task.failed")
         finish_interaction_failure(
             interaction=interaction,
             error_code=AIInteractionErrorCode.TASK_ERROR,

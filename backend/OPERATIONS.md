@@ -42,3 +42,35 @@ Filter backend JSON logs on `message=http_request`. Group by route and method,
 track 4xx and 5xx separately, and compare `duration_ms` percentiles over time.
 This measures Django response creation and excludes streamed body transfer.
 Keep service logs private.
+
+## GoPlanAI usage
+
+Run from the backend shell with operator database access. Keep reports private.
+The command reads aggregate inputs only and never contacts a provider.
+
+```sh
+python manage.py ai_usage --start 2026-03-01 --end 2026-04-01
+python manage.py ai_usage --start 2026-03-01 --end 2026-04-01 --format json \
+  --rate "$provider" "$model" "$currency" "$input_per_million" "$output_per_million"
+```
+
+- Choose 1 to 31 UTC days by interaction creation time, including the start
+  and excluding the end. Groups use the recorded provider and model. Status
+  and errors reflect the current row, so pending work can change a later report.
+- Worker claims include recovery runs and failures before AI was called.
+  Retries count claims after the first per interaction. Provider latency covers
+  one wrapper call including any SDK retries. Earlier records may include local
+  repairs or omit failed calls. End-to-end spans creation to completion including
+  queue time and retry delays. Both use nearest-rank percentiles in milliseconds.
+- Each interaction keeps at most one provider snapshot. A later call replaces
+  earlier counts, even if it fails with no usage. Tool counts include local
+  repairs and rejected calls. Each token field has its own sample count.
+  Unknown values appear as `null` in JSON. A measured zero counts as a sample.
+- Supply the exact provider and model labels, uppercase currency code and
+  non-negative decimal rates per million tokens (up to 12 digits on each side
+  of the decimal point). Repeat `--rate` for each priced group. Cost is a decimal
+  string using only rows with both input and output counts. Missing rates or
+  no paired rows yield unknown cost. The total token counter is never charged
+  again. The estimate assumes one flat input price across cache hits and misses.
+  Earlier attempts, cache pricing and historical rate changes cannot be
+  reconstructed. Use the provider's invoice for reconciliation.
