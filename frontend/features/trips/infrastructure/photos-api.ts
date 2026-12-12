@@ -59,6 +59,7 @@ export async function bffListTripPhotos(
   const res = await bff.get<TripPhotoListResponse>(tripPhotosPath(tripId), {
     params: Object.keys(params).length > 0 ? params : undefined,
     signal: options.signal,
+    suppressThrottleToast: true,
   });
   return {
     results: res.data.results,

@@ -21,6 +21,11 @@ import {
   AlertDialogMedia,
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
+import { useTripListAccessCheck } from "@/features/trips/presentation/trip-previews";
+import { getApiErrorCode } from "@/shared/http/api-errors";
+import { readFailure, type ReadFailure } from "@/shared/http/read-failure";
+import { ListReadError } from "@/shared/ui/list-read-state";
+import { Spinner } from "@/shared/ui/spinner";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 
@@ -119,6 +124,10 @@ function PendingInvitationRow({ inv }: { inv: TripInvitation }) {
 export function MembersTab() {
   const { tripId, data, refresh } = useTripContext();
   const [pendingInvitations, setPendingInvitations] = useState<TripInvitation[]>([]);
+  const [invitationError, setInvitationError] = useState<ReadFailure | null>(null);
+  const [invitationRequest, setInvitationRequest] = useState(0);
+  const [loadingInvitations, setLoadingInvitations] = useState(true);
+  const checkAccess = useTripListAccessCheck();
   const [showInvite, setShowInvite] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -129,18 +138,26 @@ export function MembersTab() {
     data?.trip.status === "COMPLETED" || data?.trip.status === "CANCELLED";
 
   useEffect(() => {
-    if (isCaptain && data) {
-      bffGetInvitations(tripId)
-        .then((d) => {
-          setPendingInvitations(d.invitations);
-          setActionError(null);
-        })
-        .catch(() => {
-          setPendingInvitations([]);
-          setActionError("Could not load pending invitations. Please try again.");
-        });
-    }
-  }, [isCaptain, tripId, data]);
+    if (!isCaptain) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    bffGetInvitations(tripId, signal).then(
+      ({ invitations }) => {
+        if (signal.aborted) return;
+        setPendingInvitations(invitations);
+        setLoadingInvitations(false);
+      },
+      (error) => {
+        if (signal.aborted) return;
+        if (getApiErrorCode(error) !== "NOT_CAPTAIN") checkAccess(error);
+        const reason = readFailure(error);
+        if (reason === "unavailable") setPendingInvitations([]);
+        setInvitationError(reason);
+        setLoadingInvitations(false);
+      },
+    );
+    return () => controller.abort();
+  }, [checkAccess, invitationRequest, isCaptain, tripId]);
 
   if (!data) return null;
 
@@ -169,14 +186,9 @@ export function MembersTab() {
   }
 
   function refreshInvitations() {
-    bffGetInvitations(tripId)
-      .then((d) => {
-        setPendingInvitations(d.invitations);
-        setActionError(null);
-      })
-      .catch(() => {
-        setActionError("Could not load pending invitations. Please try again.");
-      });
+    setInvitationError(null);
+    setLoadingInvitations(true);
+    setInvitationRequest((current) => current + 1);
   }
 
   return (
@@ -225,6 +237,18 @@ export function MembersTab() {
           </div>
         )}
 
+        {isCaptain && loadingInvitations && (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Spinner /> Loading pending invitations...
+          </div>
+        )}
+        {isCaptain && invitationError && (
+          <ListReadError
+            failure={invitationError}
+            message="Could not load pending invitations."
+            retry={refreshInvitations}
+          />
+        )}
         {isCaptain && pendingInvitations.length > 0 && (
           <section>
             <div className="mb-2.5 flex items-center gap-3">

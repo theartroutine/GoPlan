@@ -6,7 +6,7 @@ import { ChatRoom } from "@/features/chat/presentation/chat-room";
 
 const chatMock = vi.hoisted(() => ({
   state: {
-    status: "ready" as const,
+    status: "ready" as "ready" | "error",
     errorCode: null as string | null,
     messages: [] as ChatMessage[],
     pendingClientIds: new Set<string>(),
@@ -80,6 +80,17 @@ describe("ChatRoom", () => {
     chatMock.state.sendLockReason = null;
     chatMock.state.isSending = false;
     chatMock.state.isAITyping = false;
+  });
+
+  it("lets the user reopen failed initial history without retrying a message", () => {
+    chatMock.state.status = "error";
+    chatMock.state.errorCode = "INIT_FAILED";
+    render(<ChatRoom tripId="trip-1" isTerminal={false} currentUser={CURRENT_USER} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load chat.");
+    chatMock.state.status = "ready";
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByLabelText("Message")).toBeVisible();
+    expect(chatMock.state.retryPending).not.toHaveBeenCalled();
   });
 
   it("keeps REST sending available while websocket is disconnected", () => {

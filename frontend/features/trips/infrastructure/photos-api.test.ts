@@ -65,6 +65,7 @@ describe("photos-api", () => {
     expect(bffMock.get).toHaveBeenCalledWith("/api/trips/trip_1/photos", {
       params: { cursor: "current-page", page_size: 28 },
       signal,
+      suppressThrottleToast: true,
     });
   });
 

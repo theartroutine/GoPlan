@@ -95,6 +95,42 @@ describe("PhotosTab", () => {
     vi.restoreAllMocks();
   });
 
+  it("only shows an empty album after a successful retry", async () => {
+    photosApiMock.bffListTripPhotos
+      .mockRejectedValueOnce({ response: { status: 503, data: { detail: "internal" } } })
+      .mockResolvedValueOnce({ results: [], nextCursor: null });
+    render(<PhotosTab />);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByText("No photos yet.")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load trip photos.");
+    fireEvent.click(retry);
+    expect(await screen.findByText("No photos yet.")).toBeVisible();
+  });
+
+  it("keeps previews while retrying one page and aborts the retry on exit", async () => {
+    const late = Promise.withResolvers<never>();
+    photosApiMock.bffListTripPhotos
+      .mockResolvedValueOnce({ results: [PHOTO], nextCursor: "older" })
+      .mockRejectedValueOnce(new Error())
+      .mockReturnValueOnce(late.promise);
+    const view = render(<TripPreviewProvider><PhotosTab /></TripPreviewProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more photos" }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(photosApiMock.bffListTripPhotos).toHaveBeenCalledTimes(3);
+    const options = photosApiMock.bffListTripPhotos.mock.calls[2][1];
+    expect(options.cursor).toBe("older");
+    const more = screen.getByRole("button", { name: "Load more photos" });
+    expect(more).toBeDisabled();
+    expect(more).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: /Open photo/ })).toBeVisible();
+    view.rerender(<TripPreviewProvider>New tab</TripPreviewProvider>);
+    expect(options.signal.aborted).toBe(true);
+    await act(async () => late.reject({ response: { status: 403 } }));
+    expect(screen.getByText("New tab")).toBeVisible();
+  });
+
   it("shows an empty state when the trip has no photos", async () => {
     photosApiMock.bffListTripPhotos.mockResolvedValueOnce({
       results: [],

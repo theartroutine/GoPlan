@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { useTripAccessLost } from "@/features/trips/presentation/trip-previews";
+import { ListReadError } from "@/shared/ui/list-read-state";
 import { Spinner } from "@/shared/ui/spinner";
 
 import { useTripChat } from "@/features/chat/application/use-trip-chat";
@@ -69,12 +70,18 @@ function getChatWarning(errorCode: string | null): string | null {
   return null;
 }
 
-export function ChatRoom({
+export function ChatRoom(props: Props) {
+  const [attempt, setAttempt] = useState(0);
+  return <RoomSession key={attempt} {...props} retry={() => setAttempt(attempt + 1)} />;
+}
+
+function RoomSession({
   tripId,
   isTerminal,
   captainUserId = null,
   currentUser,
-}: Props) {
+  retry,
+}: Props & { retry: () => void }) {
   const { status: wsStatus } = useWebSocket();
   const chat = useTripChat(tripId, currentUser);
   const loseAccess = useTripAccessLost();
@@ -99,11 +106,15 @@ export function ChatRoom({
   if (chat.status === "error") {
     return (
       <div className="flex flex-1 items-center justify-center p-6 text-center">
-        <p className="text-sm text-destructive">
-          {chat.errorCode === "TRIP_NOT_FOUND"
-            ? "This trip is not available."
-            : "Could not load chat. Please try again."}
-        </p>
+        {chat.errorCode === "TRIP_NOT_FOUND" || chat.errorCode === "FORBIDDEN" || chat.errorCode === "INVALID_TRIP_ID" ? (
+          <p role="alert" className="text-sm text-destructive">This trip is not available.</p>
+        ) : (
+          <ListReadError
+            failure={chat.errorCode === "THROTTLED" ? "throttled" : "temporary"}
+            message="Could not load chat."
+            retry={retry}
+          />
+        )}
       </div>
     );
   }

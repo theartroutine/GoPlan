@@ -89,6 +89,7 @@ export async function bffListTripMemories(
   const res = await bff.get<TripMemoryListResponse>(tripMemoriesPath(tripId), {
     params: Object.keys(params).length > 0 ? params : undefined,
     signal: options.signal,
+    suppressThrottleToast: true,
   });
 
   return {

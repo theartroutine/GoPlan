@@ -3,7 +3,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
 import { TripTabRead } from "@/features/trips/application/trip-tab-read";
-import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
 import type { ExpenseDashboardResponse } from "@/features/trips/domain/expenses-types";
 import type { TimelineResponse } from "@/features/trips/domain/types";
 import { getExpensesDashboard } from "@/features/trips/infrastructure/expenses-api";
@@ -13,9 +12,8 @@ import {
   AlertDialogFooter, AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
-import { getApiErrorStatus } from "@/shared/http/api-errors";
 import { useTripContext } from "./trip-context";
-import { useTripAccessLost, useTripPreviews } from "./trip-previews";
+import { useTripListAccessCheck } from "./trip-previews";
 
 type Reads = {
   timeline: TripTabRead<TimelineResponse>;
@@ -26,17 +24,8 @@ const Context = createContext<Reads | null>(null);
 // Mount inside the viewer/trip key and both membership and media access gates.
 export function TripTabDataProvider({ children }: { children: ReactNode }) {
   const { tripId, initialTab } = useTripContext();
-  const previews = useTripPreviews();
-  const loseAccess = useTripAccessLost();
+  const checkAccess = useTripListAccessCheck();
   const [reads] = useState(() => {
-    function checkAccess(error: unknown) {
-      if (getApiErrorStatus(error) === 404) {
-        loseAccess?.();
-      } else {
-        previews?.checkAccess(error);
-      }
-    }
-
     return {
       timeline: new TripTabRead(
         (signal) => initialTab?.timeline.read(signal) ?? bffGetTimeline(tripId, signal),
@@ -49,7 +38,7 @@ export function TripTabDataProvider({ children }: { children: ReactNode }) {
         (signal) => initialTab?.expenses.read(signal) ?? getExpensesDashboard(tripId, { signal }),
         (error) => {
           checkAccess(error);
-          return getExpenseErrorMessage(error, "Could not load the expenses dashboard.");
+          return "Could not load the expenses dashboard.";
         },
       ),
     };

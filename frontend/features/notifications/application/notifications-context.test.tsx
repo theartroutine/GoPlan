@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -20,11 +20,13 @@ const wsManagerMock = vi.hoisted(() => ({
   on: vi.fn(),
 }));
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/features/notifications/infrastructure/notifications-api", () => notificationsApiMock);
 vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({
   wsManager: wsManagerMock,
 }));
 
+import { NotificationDropdown } from "@/features/notifications/presentation/notification-dropdown";
 import {
   NotificationsProvider,
   useNotifications,
@@ -164,6 +166,81 @@ afterEach(() => {
 });
 
 describe("NotificationsProvider", () => {
+  it("does not restore notifications from late events or a mark-all snapshot after denial", async () => {
+    const stale = Promise.withResolvers<NotificationListResponse>();
+    notificationsApiMock.bffUnreadCount.mockResolvedValue({ unread_count: 2 });
+    notificationsApiMock.bffNotificationsList
+      .mockResolvedValueOnce(makeListResponse([makeNotification("n1")]))
+      .mockReturnValueOnce(stale.promise)
+      .mockRejectedValueOnce({ response: { status: 403 } });
+    notificationsApiMock.bffMarkAllRead.mockRejectedValueOnce(new Error());
+    renderNotifications();
+    await act(async () => { fireEvent.click(screen.getByText("fetch")); });
+    await act(async () => { fireEvent.click(screen.getByText("mark all")); });
+    await act(async () => { fireEvent.click(screen.getByText("fetch")); });
+    expect(screen.getByTestId("notification-states")).toBeEmptyDOMElement();
+    await act(async () => {
+      wsManagerMock.on.mock.calls[0][1]({ event: "created", notification: makeNotification("n2") });
+      stale.resolve(makeListResponse([makeNotification("n1")]));
+    });
+    expect(screen.getByTestId("notification-states")).toBeEmptyDOMElement();
+    expect(screen.getByTestId("unread-count")).toHaveTextContent("0");
+  });
+
+  it("refreshes a throttled count on open and keeps the tail cursor across a refresh", async () => {
+    notificationsApiMock.bffUnreadCount
+      .mockRejectedValueOnce({ response: { status: 429 } })
+      .mockResolvedValueOnce({ unread_count: 3 });
+    const first = makeListResponse([makeNotification("n1")], "second");
+    notificationsApiMock.bffNotificationsList
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(makeListResponse([makeNotification("n2")], "third"))
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(makeListResponse([makeNotification("n3")]))
+      .mockResolvedValueOnce(first);
+    renderNotifications();
+    const click = (name: string) => act(async () => { fireEvent.click(screen.getByText(name)); });
+    await act(async () => {});
+    expect(notificationsApiMock.bffUnreadCount).toHaveBeenCalledOnce();
+    await click("fetch");
+    await click("load more");
+    await click("fetch");
+    await click("load more");
+    await click("fetch");
+    expect(notificationsApiMock.bffNotificationsList.mock.calls.map(([cursor]) => cursor))
+      .toEqual([undefined, "second", undefined, "third", undefined]);
+    expect(screen.getByTestId("has-more")).toHaveTextContent("false");
+    expect(screen.getByTestId("unread-count")).toHaveTextContent("3");
+    expect(notificationsApiMock.bffUnreadCount).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports failed reads and retries only the missing notification page", async () => {
+    notificationsApiMock.bffUnreadCount.mockResolvedValue({ unread_count: 0 });
+    notificationsApiMock.bffNotificationsList
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValueOnce(makeListResponse([makeNotification("n1")], "older"))
+      .mockRejectedValueOnce({ response: { status: 401, data: { code: "refresh_auth_soft_failed" } } })
+      .mockResolvedValueOnce(makeListResponse([makeNotification("n2")]));
+    render(
+      <NotificationsProvider>
+        <NotificationsHarness />
+        <NotificationDropdown />
+      </NotificationsProvider>,
+    );
+    fireEvent.click(screen.getByText("fetch"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load notifications.");
+    expect(screen.queryByText("No notifications yet")).toBeNull();
+    fireEvent.click(screen.getByText("Retry"));
+    fireEvent.click(await screen.findByText("Load more"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load more notifications.");
+    expect(screen.getByTestId("notification-states")).toHaveTextContent("n1:unread");
+    fireEvent.click(screen.getByText("Retry"));
+    await waitFor(() => expect(screen.getByTestId("notification-states")).toHaveTextContent("n2:unread"));
+    expect(notificationsApiMock.bffNotificationsList.mock.calls.map(([cursor]) => cursor))
+      .toEqual([undefined, undefined, "older", "older"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("keeps a confirmed terminal invitation status through row remounts and stale fetches", async () => {
     let notificationHandler: ((data: WsMessage) => void) | undefined;
     wsManagerMock.on.mockImplementation(

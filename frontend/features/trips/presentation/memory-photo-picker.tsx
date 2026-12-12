@@ -1,17 +1,14 @@
 "use client";
 
-import { RefreshCcw } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import type { TripPhoto } from "@/features/trips/domain/photo-types";
-import { getTripPhotoErrorMessage } from "@/features/trips/domain/photo-errors";
-import {
-  bffListTripPhotos,
-} from "@/features/trips/infrastructure/photos-api";
+import { bffListTripPhotos } from "@/features/trips/infrastructure/photos-api";
 import { PhotoThumbnail } from "@/features/trips/presentation/photo-thumbnail";
-import { useTripPreviews } from "@/features/trips/presentation/trip-previews";
+import { useTripListAccessCheck } from "@/features/trips/presentation/trip-previews";
+import { useCursorList } from "@/shared/hooks/use-cursor-list";
 import { cn } from "@/shared/lib/utils";
-import { Button } from "@/shared/ui/button";
+import { ListReadError, LoadMore } from "@/shared/ui/list-read-state";
 import { Spinner } from "@/shared/ui/spinner";
 
 type MemoryPhotoPickerProps = {
@@ -45,77 +42,16 @@ export function MemoryPhotoPicker({
   tripId,
   onSelectionChange,
 }: MemoryPhotoPickerProps) {
-  const [photos, setPhotos] = useState<TripPhoto[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { items: photos, empty, failure, loading, hasMore, loadingMore, loadPage } = useCursorList(
+    (cursor, signal) => bffListTripPhotos(tripId, { cursor, signal, pageSize: 50 }),
+    (photo) => photo.id,
+    { onError: useTripListAccessCheck() },
+  );
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedOrderById = useMemo(
     () => new Map(selectedIds.map((id, index) => [id, index + 1])),
     [selectedIds],
   );
-
-  const previews = useTripPreviews();
-  const loadPhotos = useCallback(async (
-    options: {
-      append?: boolean;
-      cursor?: string | null;
-      signal?: AbortSignal;
-    } = {},
-  ) => {
-    if (options.append) {
-      setLoadingMore(true);
-    } else {
-      setLoading(true);
-    }
-    setError(null);
-
-    try {
-      const page = await bffListTripPhotos(tripId, {
-        cursor: options.cursor ?? undefined,
-        pageSize: 50,
-        signal: options.signal,
-      });
-      if (options.signal?.aborted) return;
-      setPhotos((current) => {
-        if (!options.append) return page.results;
-
-        const seen = new Set(current.map((photo) => photo.id));
-        return [
-          ...current,
-          ...page.results.filter((photo) => {
-            if (seen.has(photo.id)) return false;
-            seen.add(photo.id);
-            return true;
-          }),
-        ];
-      });
-      setNextCursor(page.nextCursor);
-    } catch (err) {
-      if (!options.signal?.aborted) {
-        previews?.checkAccess(err);
-        setError(getTripPhotoErrorMessage(err, LOAD_ERROR));
-        if (!options.append) setPhotos([]);
-      }
-    } finally {
-      if (!options.signal?.aborted) {
-        if (options.append) {
-          setLoadingMore(false);
-        } else {
-          setLoading(false);
-        }
-      }
-    }
-  }, [previews, tripId]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadPhotos({ signal: controller.signal });
-    return () => {
-      controller.abort();
-    };
-  }, [loadPhotos]);
 
   function togglePhoto(photoId: string) {
     if (disabled) return;
@@ -127,11 +63,6 @@ export function MemoryPhotoPicker({
     onSelectionChange([...selectedIds, photoId]);
   }
 
-  function handleLoadMore() {
-    if (!nextCursor || loadingMore) return;
-    void loadPhotos({ append: true, cursor: nextCursor });
-  }
-
   if (loading) {
     return (
       <div className="flex justify-center py-8">
@@ -140,21 +71,9 @@ export function MemoryPhotoPicker({
     );
   }
 
-  if (error) {
+  if (empty) {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-        <span>{error}</span>
-        <Button type="button" variant="ghost" size="sm" onClick={() => void loadPhotos()}>
-          <RefreshCcw />
-          Retry
-        </Button>
-      </div>
-    );
-  }
-
-  if (photos.length === 0) {
-    return (
-      <div className="rounded-md border border-dashed bg-muted/20 px-4 py-6 text-center text-sm text-muted-foreground">
+      <div role="status" className="rounded-md border border-dashed bg-muted/20 px-4 py-6 text-center text-sm text-muted-foreground">
         No photos available.
       </div>
     );
@@ -162,7 +81,7 @@ export function MemoryPhotoPicker({
 
   return (
     <div className="space-y-3">
-      <div className="grid max-h-72 grid-cols-2 gap-2 overflow-y-auto rounded-md border bg-muted/20 p-2 sm:max-h-[26rem] sm:grid-cols-3 md:grid-cols-4">
+      <div className="grid max-h-72 empty:hidden grid-cols-2 gap-2 overflow-y-auto rounded-md border bg-muted/20 p-2 sm:max-h-[26rem] sm:grid-cols-3 md:grid-cols-4">
         {photos.map((photo) => {
           const checked = selectedIdSet.has(photo.id);
           const selectedOrder = selectedOrderById.get(photo.id);
@@ -223,18 +142,15 @@ export function MemoryPhotoPicker({
           );
         })}
       </div>
-      {nextCursor ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={disabled || loadingMore}
-          onClick={handleLoadMore}
-        >
-          {loadingMore ? null : <RefreshCcw />}
-          {loadingMore ? "Loading photos" : "Load more photos"}
-        </Button>
-      ) : null}
+      {failure ? (
+        <ListReadError
+          failure={failure}
+          message={hasMore ? "Could not load more photos." : LOAD_ERROR}
+          retry={loadPage}
+        />
+      ) : hasMore && (
+        <LoadMore disabled={disabled} loading={loadingMore} onClick={loadPage} label="Load more photos" />
+      )}
     </div>
   );
 }
