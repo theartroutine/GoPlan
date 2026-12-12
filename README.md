@@ -205,7 +205,7 @@ The system is modeled with UML use case and sequence diagrams covering every imp
 
 - **1,099 automated backend tests** (Django) across accounts, friends, trips, timeline, expenses, settlement, notifications, realtime, chat, AI, media, and memories — covering service rules, API contracts, permission checks, money calculations, and AI action drafting.
 - **530 automated frontend tests across 96 files** — BFF route handlers, realtime/chat WebSocket behavior, UI components, and domain helpers (money, dates, URL state, and more).
-- Static analysis clean; production build passes.
+- For deployment compatibility checks and rollback decisions, see the [web release preflight](tools/web_release/README.md).
 - The full user journey — onboarding → trip planning → expense settlement → chat → AI-assisted actions → photos → memory videos — is additionally verified through a manual acceptance-test walkthrough on the running system.
 
 ## Tech Stack
