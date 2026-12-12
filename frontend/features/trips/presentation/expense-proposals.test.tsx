@@ -63,6 +63,26 @@ describe("Expense proposals", () => {
     expect(props.reloadDashboard).not.toHaveBeenCalled();
   });
 
+  it("requires review of a changed split without discarding an unsent proposal", async () => {
+    const view = render(<ExpenseProposals {...props} />);
+    await screen.findByText("Taxi");
+    fireEvent.click(button("Propose expense"));
+    fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Bus" } });
+    fireEvent.change(screen.getByLabelText("Amount you paid (USD)"), { target: { value: "15" } });
+    const remaining = members.slice(1);
+    view.rerender(<ExpenseProposals {...props} members={remaining} />);
+    expect(screen.queryByRole("checkbox", { name: /Jo/ })).toBeNull();
+    expect(screen.getByText("Split equally (2 selected)")).toBeVisible();
+    expect(button("Send proposal")).toBeDisabled();
+    fireEvent.click(button("Use updated split"));
+    vi.mocked(submitProposal).mockResolvedValueOnce(pending);
+    fireEvent.click(button("Send proposal"));
+    await screen.findByText("Sent for captain review.");
+    expect(submitProposal).toHaveBeenCalledWith("trip", expect.objectContaining({
+      title: "Bus", total_amount: "15", participant_ids: ["user-1", "user-2"],
+    }));
+  });
+
   it("keeps the original currency when the dashboard refreshes during entry", async () => {
     vi.mocked(submitProposal).mockRejectedValueOnce({
       response: { status: 409, data: { detail: "The trip currency changed." } },

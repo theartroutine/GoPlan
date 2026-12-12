@@ -41,13 +41,16 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
   // Keep the amount in the unit the payer saw. The server rejects stale currency.
   const [currencyCode] = useState(initialCurrency);
   const [requestId] = useState(newRequestId);
-  const [selected, setSelected] = useState(() => members.map(({ user }) => user.id));
+  // A roster refresh can remove a participant or replace a membership after rejoining.
+  const [selected, setSelected] = useState(() => members.map((member) => member.membership_id));
+  const participants = members.filter((member) => selected.includes(member.membership_id));
+  const splitChanged = participants.length !== selected.length;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || readOnly) return;
+    if (saving || readOnly || splitChanged) return;
     const form = new FormData(event.currentTarget);
     const title = String(form.get("title")).trim();
     const amount = normalizeExpenseMoneyInput(String(form.get("amount")), currencyCode);
@@ -66,7 +69,8 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
     try {
       onSent(await submitProposal(tripId, {
         request_id: requestId, title, total_amount: amount.value, currency_code: currencyCode,
-        description: String(form.get("notes")).trim(), participant_ids: selected,
+        description: String(form.get("notes")).trim(),
+        participant_ids: participants.map(({ user }) => user.id),
       }));
     } catch (err) {
       checkAccess(err, "role");
@@ -99,17 +103,17 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
               <Textarea id="proposal-notes" name="notes" maxLength={2000} />
             </div>
             <fieldset>
-              <legend className="mb-1 text-sm font-medium">Split equally ({selected.length} selected)</legend>
+              <legend className="mb-1 text-sm font-medium">Split equally ({participants.length} selected)</legend>
               <div className="max-h-52 divide-y overflow-y-auto rounded-lg border px-3">
-                {members.map(({ user }) => (
-                  <label key={user.id} className="flex min-h-11 items-center gap-3 text-sm">
+                {members.map(({ user, membership_id }) => (
+                  <label key={membership_id} className="flex min-h-11 items-center gap-3 text-sm">
                     <input
                       type="checkbox"
                       className="size-4 shrink-0 accent-primary"
-                      checked={selected.includes(user.id)}
+                      checked={selected.includes(membership_id)}
                       disabled={user.id === userId}
                       onChange={(event) => setSelected(event.target.checked
-                        ? [...selected, user.id] : selected.filter((id) => id !== user.id))}
+                        ? [...selected, membership_id] : selected.filter((id) => id !== membership_id))}
                     />
                     <span className="min-w-0 [overflow-wrap:anywhere]">
                       {user.display_name}{user.id === userId && " (you, payer)"}
@@ -119,10 +123,22 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
                 ))}
               </div>
             </fieldset>
+            {splitChanged && (
+              <div role="alert" className="space-y-2 text-sm">
+                <p>A selected member left. Review who is sharing this expense before sending.</p>
+                <Button type="button" variant="outline" className="min-h-11" onClick={() => {
+                  setSelected(members.filter((m) => m.user.id === userId || selected.includes(m.membership_id))
+                    .map((m) => m.membership_id));
+                  setError(null);
+                }}>
+                  Use updated split
+                </Button>
+              </div>
+            )}
             {error && <FormErrorBanner>{error}</FormErrorBanner>}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-              <Button type="submit" disabled={readOnly}>{saving ? "Sending..." : "Send proposal"}</Button>
+              <Button type="submit" disabled={readOnly || splitChanged}>{saving ? "Sending..." : "Send proposal"}</Button>
             </DialogFooter>
           </fieldset>
         </form>
