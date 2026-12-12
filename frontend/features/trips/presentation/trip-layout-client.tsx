@@ -91,6 +91,7 @@ function TripContent({ children }: { children: React.ReactNode }) {
     return (
       <>
         {portalTarget && createPortal(<TripTabBar />, portalTarget)}
+        <h1 className="sr-only">Chat</h1>
         <div className="flex h-full min-h-0 flex-col">{children}</div>
       </>
     );
@@ -126,6 +127,7 @@ function TripContent({ children }: { children: React.ReactNode }) {
     <>
       {portalTarget && createPortal(<TripTabBar />, portalTarget)}
       <div>
+        {pathname.endsWith("/photos") && <h1 className="sr-only">Photos</h1>}
         {tabTitle && (
           <div className="px-4 pt-5 pb-1 sm:px-6">
             <h1 className="text-xl font-semibold tracking-tight">{tabTitle}</h1>

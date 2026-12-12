@@ -1,5 +1,6 @@
 "use client";
 
+import * as Dialog from "@radix-ui/react-dialog";
 import {
   createContext,
   useCallback,
@@ -15,8 +16,6 @@ const STORAGE_KEY = "goplan:sidebar";
 type SidebarContextValue = {
   isCollapsed: boolean;
   toggle: () => void;
-  isMobileOpen: boolean;
-  openMobile: () => void;
   closeMobile: () => void;
 };
 
@@ -60,22 +59,20 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     setCollapsed(!getSnapshot());
   }, []);
 
-  const openMobile = useCallback(() => {
-    setIsMobileOpen(true);
-  }, []);
-
   const closeMobile = useCallback(() => {
     setIsMobileOpen(false);
   }, []);
 
   const value = useMemo(
-    () => ({ isCollapsed, toggle, isMobileOpen, openMobile, closeMobile }),
-    [isCollapsed, toggle, isMobileOpen, openMobile, closeMobile],
+    () => ({ isCollapsed, toggle, closeMobile }),
+    [isCollapsed, toggle, closeMobile],
   );
 
   return (
     <SidebarContext.Provider value={value}>
-      {children}
+      <Dialog.Root open={isMobileOpen} onOpenChange={setIsMobileOpen}>
+        {children}
+      </Dialog.Root>
     </SidebarContext.Provider>
   );
 }

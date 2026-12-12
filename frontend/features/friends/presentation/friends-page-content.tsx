@@ -81,18 +81,18 @@ export function FriendsPageContent() {
   return (
     <div className="space-y-4 p-4 lg:p-6">
       <div className="flex items-center gap-2">
-        <Link href="/friends/add">
-          <Button variant="outline" size="sm">
+        <Button asChild variant="outline" size="sm">
+          <Link href="/friends/add">
             <UserPlus className="mr-1.5 h-4 w-4" />
             Add Friend
-          </Button>
-        </Link>
-        <Link href="/friends/requests">
-          <Button variant="outline" size="sm">
+          </Link>
+        </Button>
+        <Button asChild variant="outline" size="sm">
+          <Link href="/friends/requests">
             <Users className="mr-1.5 h-4 w-4" />
             Requests
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
       {loading && (

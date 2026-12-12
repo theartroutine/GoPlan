@@ -1,5 +1,6 @@
 "use client";
 
+import * as Dialog from "@radix-ui/react-dialog";
 import { usePathname } from "next/navigation";
 import { ChevronLeft, ChevronRight, Menu } from "lucide-react";
 
@@ -31,7 +32,7 @@ const SIDEBAR_LABELS = {
 
 export function TopNavbar() {
   const pathname = usePathname();
-  const { openMobile, isCollapsed, toggle } = useSidebar();
+  const { isCollapsed, toggle } = useSidebar();
 
   const isTripPage =
     pathname.startsWith("/trips/") && pathname.split("/").length > 2;
@@ -39,15 +40,16 @@ export function TopNavbar() {
   return (
     <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur-sm lg:px-6">
       {/* Hamburger — mobile only */}
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className="lg:hidden shrink-0"
-        onClick={openMobile}
-        aria-label={SIDEBAR_LABELS.open}
-      >
-        <Menu className="h-5 w-5" />
-      </Button>
+      <Dialog.Trigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="lg:hidden shrink-0"
+          aria-label={SIDEBAR_LABELS.open}
+        >
+          <Menu className="h-5 w-5" />
+        </Button>
+      </Dialog.Trigger>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
@@ -55,6 +57,7 @@ export function TopNavbar() {
             size="icon-sm"
             className="hidden shrink-0 rounded-lg border border-border/60 bg-background text-foreground transition-[background-color,border-color,color] duration-200 hover:bg-accent hover:text-accent-foreground lg:inline-flex"
             onClick={toggle}
+            aria-expanded={!isCollapsed}
             aria-label={isCollapsed ? SIDEBAR_LABELS.expand : SIDEBAR_LABELS.collapse}
           >
             {isCollapsed ? (

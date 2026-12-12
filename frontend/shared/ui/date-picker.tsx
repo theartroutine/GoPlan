@@ -17,6 +17,7 @@ interface DatePickerProps {
   disabled?: boolean;
   minDate?: Date;
   disabledDates?: string[];
+  errorId?: string;
 }
 
 export function DatePicker({
@@ -27,6 +28,7 @@ export function DatePicker({
   disabled,
   minDate,
   disabledDates = [],
+  errorId,
 }: DatePickerProps) {
   const [open, setOpen] = React.useState(false);
   const disabledDateSet = React.useMemo(() => new Set(disabledDates), [disabledDates]);
@@ -57,12 +59,14 @@ export function DatePicker({
             !selected && "text-muted-foreground"
           )}
           aria-label={triggerAriaLabel}
+          aria-invalid={errorId ? true : undefined}
+          aria-describedby={errorId}
         >
           <CalendarIcon className="mr-2 size-4" />
           {selected ? format(selected, "PPP") : placeholder}
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto p-0" align="start">
+      <PopoverContent aria-label={placeholder} className="w-auto p-0" align="start">
         <Calendar
           mode="single"
           selected={selected}

@@ -9,6 +9,7 @@ import type {
 } from "@/features/trips/domain/expenses-types";
 import { ExpenseDetailPanel } from "@/features/trips/presentation/expense-detail-panel";
 import { cn } from "@/shared/lib/utils";
+import { useDialogFocus } from "@/shared/ui/use-dialog-focus";
 import { Button } from "@/shared/ui/button";
 
 type ExpenseDetailDrawerProps = {
@@ -38,10 +39,12 @@ export function ExpenseDetailDrawer({
   onEditExpense,
   onDeleteExpense,
 }: ExpenseDetailDrawerProps) {
+  const focus = useDialogFocus();
   return (
     <DialogPrimitive.Root modal={false} open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Content
+          {...focus}
           onInteractOutside={() => onOpenChange(false)}
           className={cn(
             "fixed bottom-0 right-0 top-0 z-50 flex h-dvh w-[min(480px,calc(100vw-16px))] flex-col overflow-hidden border-l border-border bg-background shadow-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",

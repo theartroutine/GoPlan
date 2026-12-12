@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ChatMessage } from "@/features/chat/domain/types";
@@ -331,6 +331,45 @@ describe("MessageList", () => {
     fireEvent.mouseEnter(getBubbleForMessage("two"));
 
     expect(screen.queryByRole("dialog", { name: "Pick a reaction" })).toBeNull();
+  });
+
+  it("reveals message actions from the keyboard and dismisses reactions with Escape", () => {
+    render(
+      <MessageList
+        messages={[makeMessage({ id: "m-1", content: "one" })]}
+        currentUserId={CURRENT_USER_ID}
+        pendingClientIds={new Set()}
+        failedClientIds={new Set()}
+        hasMoreOlder={false}
+        isLoadingOlder={false}
+        onLoadOlder={vi.fn()}
+        onRetry={vi.fn()}
+        onToggleReaction={vi.fn()}
+        onDeleteMessage={vi.fn()}
+        onHideMessagesForMe={vi.fn()}
+      />,
+    );
+
+    const message = screen.getByRole("group", { name: /message from/i });
+    expect(message).toHaveAttribute("tabindex", "0");
+    act(() => message.focus());
+    expect(getInteractionForMessage("one")).toContainElement(screen.getByRole("button", { name: "Remove message" }));
+    const trigger = getReactionTriggerForMessage("one");
+    fireEvent.click(trigger);
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Pick a reaction" }), { key: "Escape" });
+    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    act(() => trigger.blur());
+    expect(queryReactionTriggerForMessage("one")).toBeNull();
+    act(() => message.focus());
+
+    const select = screen.getByRole("button", { name: "Select message" });
+    act(() => select.focus());
+    fireEvent.click(select);
+    const selected = screen.getByRole("button", { name: "Select message", pressed: true });
+    expect(selected).toHaveFocus();
+    fireEvent.click(selected);
+    expect(message).toHaveFocus();
   });
 
   it("mounts hover controls only for the active message", () => {

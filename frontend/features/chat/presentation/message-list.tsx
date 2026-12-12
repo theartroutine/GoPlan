@@ -140,7 +140,19 @@ export function MessageList({
     [],
   );
 
+  // Selection mode replaces the focused action with a checkbox, and vice versa.
+  const selectionRow = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!selectionRow.current) return;
+    const target = isSelectionMode ? "[data-message-select]" : "[data-chat-message-hover-region]";
+    selectionRow.current.querySelector<HTMLElement>(target)?.focus();
+    if (!isSelectionMode) selectionRow.current = null;
+  }, [isSelectionMode]);
+
   const toggleSelected = (messageId: string) => {
+    if (document.activeElement?.matches(":focus-visible")) {
+      selectionRow.current = document.activeElement.closest("[data-message-id]");
+    }
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(messageId)) {

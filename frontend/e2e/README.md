@@ -25,10 +25,12 @@ traces, screenshots and videos are excluded from CI output.
 
 ## What passes through the browser
 
-Playwright runs both journeys in Chromium at 1280 × 800 and in a 375 × 812
+Playwright runs all three journeys in Chromium at 1280 × 800 and in a 375 × 812
 touch context. HTTP goes through the Next.js BFF. Realtime uses the app's
 WebSocket ticket flow to Django ASGI.
 
+- A keyboard user skips navigation, checks the desktop tooltip or mobile drawer,
+  dismisses notifications, searches and recovers from missing trip dates.
 - Two verified friends sign in separately. The captain creates a trip, invites
   the other person, saves a 30-minute reminder and checks it after reload.
   The guest accepts, sees member controls and receives messages before and
@@ -50,7 +52,7 @@ codec playback or browsers other than Chromium.
 ## CI evidence
 
 On a pull request to main, open **Web and Django** and inspect **Browser
-journeys**. The final step must list four passing tests with one worker and
+journeys**. The final step must list six passing tests with one worker and
 no retries. Failures identify the project, test and failing assertion.
 The job has a 15-minute limit. The separate Web and Django jobs still run
 their own checks. Keep browser tests named `*.journey.ts` so Vitest and

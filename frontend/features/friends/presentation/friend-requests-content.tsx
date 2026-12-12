@@ -118,12 +118,12 @@ export function FriendRequestsContent() {
 
   return (
     <div className="space-y-4 p-4 lg:p-6">
-      <Link href="/friends">
-        <Button variant="ghost" size="sm">
+      <Button asChild variant="ghost" size="sm">
+        <Link href="/friends">
           <ArrowLeft className="mr-1.5 h-4 w-4" />
           Back to Friends
-        </Button>
-      </Link>
+        </Link>
+      </Button>
 
       <div className="flex gap-1 rounded-lg bg-muted p-1">
         <button
@@ -133,6 +133,7 @@ export function FriendRequestsContent() {
               ? "bg-background shadow-sm"
               : "text-muted-foreground hover:text-foreground"
           }`}
+          aria-pressed={tab === "incoming"}
           onClick={() => setTab("incoming")}
         >
           Incoming{incomingCount > 0 ? ` (${incomingCount})` : ""}
@@ -144,6 +145,7 @@ export function FriendRequestsContent() {
               ? "bg-background shadow-sm"
               : "text-muted-foreground hover:text-foreground"
           }`}
+          aria-pressed={tab === "outgoing"}
           onClick={() => setTab("outgoing")}
         >
           Outgoing{outgoingCount > 0 ? ` (${outgoingCount})` : ""}

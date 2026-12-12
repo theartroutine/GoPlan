@@ -40,7 +40,7 @@ export function NotificationDropdown() {
   return (
     <div className="flex w-[calc(100vw-2rem)] max-w-96 flex-col">
       <div className="flex items-center justify-between border-b px-4 py-3">
-        <h3 className="text-sm font-semibold">Notifications</h3>
+        <h2 className="text-sm font-semibold">Notifications</h2>
         {canMarkAllRead && (
           <button
             type="button"
