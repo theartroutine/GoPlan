@@ -12,8 +12,13 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   send: vi.fn(),
   on: vi.fn().mockReturnValue(() => {}),
-  getStatus: () => "connecting",
-  onStatusChange: vi.fn<(callback: (status: string) => void) => () => void>(() => () => {}),
+  getStatus: () => mocks.socket,
+  socket: "connected",
+  listeners: new Set<(status: string) => void>(),
+  onStatusChange(callback: (status: string) => void) {
+    mocks.listeners.add(callback);
+    return () => { mocks.listeners.delete(callback); };
+  },
   viewer: "alice",
   path: "",
 }));
@@ -27,6 +32,11 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
+
+function setSocketStatus(status: string) {
+  mocks.socket = status;
+  for (const listener of mocks.listeners) listener(status);
+}
 
 function page(tab: string, tripId = "one") {
   mocks.path = `/trips/${tripId}/${tab}`;
@@ -66,6 +76,7 @@ describe("authenticated trip entry", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.viewer = "alice";
+    mocks.socket = "connected";
   });
 
   it.each([
@@ -159,6 +170,32 @@ describe("authenticated trip entry", () => {
     expect(await screen.findByText("Private day")).toBeVisible();
   });
 
+  it("starts both cold reads once the socket can receive handoffs", async () => {
+    mocks.socket = "connecting";
+    const pending = requests();
+    render(page("timeline"));
+    await act(async () => {});
+    expect(pending).toHaveLength(0);
+    await act(async () => setSocketStatus("connected"));
+    expect(pending.map((r) => r.path)).toEqual(["/api/trips/one", "/api/trips/one/timeline"]);
+  });
+
+  it("opens without a socket, then rechecks the role on a late first connection", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.socket = "connecting";
+      const pending = requests();
+      render(page("members"));
+      await act(async () => vi.advanceTimersByTimeAsync(1200));
+      expect(pending).toHaveLength(1);
+      await act(async () => pending[0].respond(detail));
+      await act(async () => setSocketStatus("connected"));
+      expect(pending[1].path).toBe("/api/trips/one");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("clears privileged tab data when a reconnect reveals a missed handoff", async () => {
     const pending = requests();
     render(page("timeline"));
@@ -168,12 +205,10 @@ describe("authenticated trip entry", () => {
       pending[1].respond(timeline);
     });
     expect(await screen.findByText("Private day")).toBeVisible();
-    const reconnect = mocks.onStatusChange.mock.lastCall?.[0];
-    act(() => reconnect?.("connected"));
     expect(pending).toHaveLength(2);
     act(() => {
-      reconnect?.("connecting");
-      reconnect?.("connected");
+      setSocketStatus("connecting");
+      setSocketStatus("connected");
     });
     await act(async () => pending[2].respond({ ...detail, members: [{ role: "CAPTAIN", membership_id: "new" }] }));
     expect(screen.queryByText("Private day")).toBeNull();

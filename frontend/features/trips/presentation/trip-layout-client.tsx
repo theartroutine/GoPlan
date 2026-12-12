@@ -25,17 +25,10 @@ function TripShell({ children }: { children: React.ReactNode }) {
     if (event.trip_id === tripId) void refresh({ background: ready && !isCaptain });
   }), [isCaptain, ready, refresh, tripId]);
 
-  useEffect(() => {
-    if (!ready) return;
-    // The initial detail GET already authorized entry. Only recheck after
-    // an interruption, including the socket's immediate reconnect path.
-    const initial = wsManager.getStatus();
-    let recheck = initial === "connected" || initial === "reconnecting";
-    return wsManager.onStatusChange((status) => {
-      if (status === "connected" && recheck) void refresh({ background: true });
-      if (status === "connected" || status === "reconnecting") recheck = true;
-    });
-  }, [ready, refresh]);
+  // A connection after entry means a reconnect or a late first connection.
+  useEffect(() => wsManager.onStatusChange((status) => {
+    if (status === "connected") void refresh({ background: ready });
+  }), [ready, refresh]);
 
   useEffect(() => wsManager.on("notification", ({ event, notification }) => {
     if (
@@ -50,13 +43,7 @@ function TripShell({ children }: { children: React.ReactNode }) {
     }
   }), [refresh, tripId]);
 
-  if (loading) {
-    return (
-      <div className="flex justify-center py-20">
-        <Spinner />
-      </div>
-    );
-  }
+  if (loading) return <TripLoading />;
   if (notFound) {
     return (
       <div className="p-6 text-center">
@@ -161,6 +148,10 @@ function TripContent({ children }: { children: React.ReactNode }) {
   );
 }
 
+function TripLoading() {
+  return <div className="flex justify-center py-20"><Spinner /></div>;
+}
+
 export function TripLayoutClient({
   tripId,
   children,
@@ -169,6 +160,24 @@ export function TripLayoutClient({
   children: React.ReactNode;
 }) {
   const { user } = useAuth();
+  // Start the parallel detail and tab reads after subscription, without
+  // making access to the trip depend on a healthy realtime connection.
+  const [started, setStarted] = useState(() => wsManager.getStatus() === "connected");
+  useEffect(() => {
+    if (started) return;
+    const start = () => setStarted(true);
+    const timeout = window.setTimeout(start, 1200);
+    const unsubscribe = wsManager.onStatusChange((status) => {
+      if (status === "connected") start();
+    });
+    if (wsManager.getStatus() === "connected") queueMicrotask(start);
+    return () => {
+      window.clearTimeout(timeout);
+      unsubscribe();
+    };
+  }, [started]);
+
+  if (!started) return <TripLoading />;
   return (
     <TripProvider key={`${user?.id}:${tripId}`} tripId={tripId}>
       <TripShell>{children}</TripShell>
