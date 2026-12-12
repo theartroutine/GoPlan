@@ -1,13 +1,14 @@
 """Coverage of the rows supplied to a single agent turn."""
 
 import re
+from datetime import date, datetime
 
 from ai.agent.intent import (
     prompt_requests_expense_creation,
     prompt_requests_settlement_finalization,
     prompt_requests_timeline_activity_creation,
-    requested_activity_date,
 )
+from ai.agent.itinerary_priority import requested_dates
 
 
 COVERAGE_GUIDANCE = (
@@ -61,16 +62,20 @@ def unavailable_target_reply(prompt: str) -> str:
     return "Mình chưa xác định được mục này trong dữ liệu hiện có. Bạn cho mình biết ngày và tên mục nhé."
 
 
-def incomplete_requested_day(prompt: str, context: dict) -> dict | None:
-    incomplete = context["coverage"]["timeline"]["incomplete_sections"]
-    if not incomplete:
+def requested_sections(prompt: str, context: dict) -> list[dict] | None:
+    """None for an unscoped question, an empty list for a day without a section."""
+    sections = context["timeline"]["sections"]
+    trip = context["trip"]
+    targets = requested_dates(
+        prompt=prompt,
+        start=date.fromisoformat(trip["start_date"]),
+        end=date.fromisoformat(trip["end_date"]),
+        today=datetime.fromisoformat(context["now"]).date(),
+        available={date.fromisoformat(section["section_date"]) for section in sections},
+    )
+    if not targets:
         return None
-    requested = requested_activity_date(prompt=prompt, context=context)
-    if requested:
-        for section in context["timeline"]["sections"]:
-            if section["section_date"] == requested.isoformat() and section["id"] in incomplete:
-                return section
-    return None
+    return [s for s in sections if date.fromisoformat(s["section_date"]) in targets]
 
 
 def coverage_reply(*, prompt: str, context: dict, has_action: bool) -> str | None:
@@ -110,7 +115,7 @@ def coverage_reply(*, prompt: str, context: dict, has_action: bool) -> str | Non
             return f'Mình chỉ xem được {chat["included"]} tin nhắn gần nhất. Bạn trích lại tin cần xem nhé.'
         return None
     schedule = re.search(
-        r"\b(activities|activity|itinerary|schedule|timeline|plans?|planned|free|empty|"
+        r"\b(activities|activity|itinerary|scheduled?|timeline|plans?|planned|free|empty|"
         r"what(?:['’]s| is) on|what are we doing|what do we have|"
         r"hoạt động|lịch trình|lịch|trống|rảnh|có gì|làm gì)\b", prompt, re.I,
     )
@@ -119,16 +124,20 @@ def coverage_reply(*, prompt: str, context: dict, has_action: bool) -> str | Non
     timeline = coverage["timeline"]
     if not timeline["incomplete_sections"]:
         return None
-    day = incomplete_requested_day(prompt, context)
-    if day:
-        scope = timeline["incomplete_sections"][day["id"]]
-    elif (listing or exhaustive or conditional or needs_slot) and not requested_activity_date(
-        prompt=prompt, context=context,
-    ):
-        scope = timeline
+    days = requested_sections(prompt, context)
+    if days is not None:
+        incomplete = timeline["incomplete_sections"]
+        included = sum(len(day["activities"]) for day in days)
+        total = sum(
+            incomplete[day["id"]]["total"] if day["id"] in incomplete else len(day["activities"])
+            for day in days
+        )
+        if included == total:
+            return None
+    elif listing or exhaustive or conditional or needs_slot:
+        included, total = timeline["included"], timeline["total"]
     else:
         return None
-    included, total = scope["included"], scope["total"]
     if not included:
         if english:
             noun = "activity" if total == 1 else "activities"

@@ -2,20 +2,45 @@
 
 from decimal import Decimal
 
-from django.db.models import Count, F, OuterRef, Prefetch, Q, Subquery, Sum
-from django.db.models.functions import Coalesce
+from django.db.models import (
+    Case, Count, F, OuterRef, Prefetch, Q, Subquery, Sum, Value, When, Window,
+    prefetch_related_objects,
+)
+from django.db.models.functions import Coalesce, RowNumber
 
+from ai.agent.itinerary_priority import requested_dates
 from expenses.models import ExpenseContribution, ExpenseParticipant
 from expenses.services import _active_settlement, _get_member_trip
 from trips.models import TimelineActivityReminder, TripRole
 
 
-def read_context_timeline(*, trip, limit):
+def read_context_timeline(*, trip, limit, prompt, today):
+    sections = list(
+        trip.timeline_sections.order_by("section_date", "position", "created_at")
+        .only("trip_id", "section_date", "position", "created_at", "label", "is_label_custom")
+        .annotate(activity_count=Count("activities", filter=Q(activities__trip=trip)))
+    )
+    targets = requested_dates(
+        prompt=prompt, start=trip.start_date, end=trip.end_date, today=today,
+        available={section.section_date for section in sections},
+    )
+    priority_ids = [s.id for s in sections if s.section_date in targets and s.activity_count]
+    activity_order = ("position", "created_at", "id")
+    order = ("section__section_date", *activity_order)
+    if priority_ids:
+        # Give each requested day its first stop before any gets a second.
+        # Unrequested stops sort last and fill the budget in canonical order.
+        rank = Value(0) if len(priority_ids) == 1 else Window(
+            RowNumber(), partition_by="section_id", order_by=activity_order,
+        )
+        priority = Case(When(section_id__in=priority_ids, then=rank))
+        order = (priority.asc(nulls_last=True), *order)
+
     # A sliced Prefetch caps each section separately. Evaluate the global ID
     # slice once so a nested loop cannot repeat the sort for each activity.
     selected = list(
         trip.timeline_activities.filter(section__trip=trip)
-        .order_by("section__section_date", "position", "created_at", "id")
+        .order_by(*order)
         .values_list("id", flat=True)[:limit]
     )
     reminders = TimelineActivityReminder.objects.filter(sent_at=None).only(
@@ -23,17 +48,12 @@ def read_context_timeline(*, trip, limit):
     )
     activities = (
         trip.timeline_activities.filter(pk__in=selected)
-        .order_by("position", "created_at", "id")
+        .order_by(*activity_order)
         .select_related("custom_type", "assignee_user")
         .prefetch_related(Prefetch("reminders", queryset=reminders))
     )
-    sections = (
-        trip.timeline_sections.order_by("section_date", "position", "created_at")
-        .only("trip_id", "section_date", "position", "created_at", "label", "is_label_custom")
-        .annotate(activity_count=Count("activities", filter=Q(activities__trip=trip)))
-        .prefetch_related(Prefetch("activities", queryset=activities))
-    )
-    return list(sections), list(trip.timeline_custom_types.order_by("name", "created_at"))
+    prefetch_related_objects(sections, Prefetch("activities", queryset=activities))
+    return sections, list(trip.timeline_custom_types.order_by("name", "created_at"))
 
 
 def _participant_balances(trip):

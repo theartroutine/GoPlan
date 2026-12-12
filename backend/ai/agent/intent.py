@@ -73,20 +73,26 @@ def _parse_iso_date(prompt: str) -> date | None:
         return None
 
 
+def trip_day_date(start_date: date, day_number: int) -> date | None:
+    if day_number < 1:
+        return None
+    try:
+        return start_date + timedelta(days=day_number - 1)
+    except OverflowError:
+        return None
+
+
 def _parse_trip_day_date(prompt: str, *, trip_start_date: str | None) -> date | None:
     if not trip_start_date:
         return None
     match = TRIP_DAY_RE.search(prompt)
     if not match:
         return None
-    day_number = int(match.group(1))
-    if day_number < 1:
-        return None
     try:
         start_date = date.fromisoformat(trip_start_date)
     except ValueError:
         return None
-    return start_date + timedelta(days=day_number - 1)
+    return trip_day_date(start_date, int(match.group(1)))
 
 
 def requested_activity_date(*, prompt: str, context: dict) -> date | None:

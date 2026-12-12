@@ -13,7 +13,7 @@ from ai.agent.context import build_agent_context_bundle
 from ai.agent.coverage import (
     COVERAGE_GUIDANCE,
     coverage_reply,
-    incomplete_requested_day,
+    requested_sections,
     unavailable_target_reply,
 )
 from ai.agent.intent import (
@@ -252,6 +252,7 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
         bundle = build_agent_context_bundle(
             trip=interaction.trip,
             actor=interaction.requested_by,
+            prompt=interaction.prompt,
         )
         context = bundle.context
         target_versions = bundle.target_versions
@@ -360,9 +361,12 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                     if target_id and str(target_id) not in target_versions[kind]:
                         raise _UnavailableTarget
 
-                if getattr(args, "activity_id", None):
-                    day = incomplete_requested_day(interaction.prompt, context)
-                    if day and not any(row["id"] == str(args.activity_id) for row in day["activities"]):
+                incomplete = context["coverage"]["timeline"]["incomplete_sections"]
+                if getattr(args, "activity_id", None) and incomplete:
+                    days = requested_sections(interaction.prompt, context) or []
+                    if any(day["id"] in incomplete for day in days) and not any(
+                        row["id"] == str(args.activity_id) for day in days for row in day["activities"]
+                    ):
                         raise _UnavailableTarget
 
                 try:
