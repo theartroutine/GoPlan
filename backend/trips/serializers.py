@@ -23,6 +23,7 @@ from trips.models import (
     Trip,
     TripInvitation,
     TripMember,
+    TripStatus,
 )
 
 SUPPORTED_TRIP_CURRENCY_CODES = frozenset(
@@ -159,6 +160,11 @@ class CreateTripSerializer(serializers.Serializer):
         if data["end_date"] < data["start_date"]:
             raise serializers.ValidationError({"end_date": "end_date must be on or after start_date."})
         return data
+
+
+class TripListQuerySerializer(serializers.Serializer):
+    q = serializers.CharField(required=False, allow_blank=True, max_length=200)
+    status = serializers.ChoiceField(choices=TripStatus.choices, required=False, allow_blank=True)
 
 
 class TripListItemSerializer(serializers.ModelSerializer):

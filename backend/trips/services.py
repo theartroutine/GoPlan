@@ -292,19 +292,23 @@ def seed_starter_timeline_days(trip: Trip) -> None:
                 ) from exc
 
 
-def get_user_trips(user):
-    """Return all trips where user has an ACTIVE membership."""
+def get_user_trips(user, *, q: str = "", status: str = ""):
+    """Return matching trips where the user has an ACTIVE membership."""
     active_memberships = TripMember.objects.filter(status=MemberStatus.ACTIVE)
     user_trip_ids = active_memberships.filter(user=user).values("trip_id")
+    trips = Trip.objects.filter(id__in=Subquery(user_trip_ids))
+    if status:
+        trips = trips.filter(status=status)
+    if q:
+        trips = trips.filter(Q(name__icontains=q) | Q(destination__icontains=q))
     return (
-        Trip.objects.filter(id__in=Subquery(user_trip_ids))
-        .prefetch_related(Prefetch("memberships", queryset=active_memberships))
+        trips.prefetch_related(Prefetch("memberships", queryset=active_memberships))
         .annotate(active_member_count=Count(
             "memberships",
             filter=Q(memberships__status=MemberStatus.ACTIVE),
             distinct=True,
         ))
-        .order_by("-created_at")
+        .order_by("-created_at", "-id")
         .distinct()
     )
 

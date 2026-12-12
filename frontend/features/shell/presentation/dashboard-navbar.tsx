@@ -1,59 +1,45 @@
 "use client";
 
-import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { Search } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
 
-import { DASHBOARD_FILTER_TABS, getDashboardFilterStatus } from "@/features/trips/presentation/dashboard-trip-filters";
-import { cn } from "@/shared/lib/utils";
-import { Input } from "@/shared/ui/input";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/shared/ui/tooltip";
+  dashboardHref,
+  getDashboardFilterStatus,
+} from "@/features/trips/presentation/dashboard-trip-filters";
+import { Button } from "@/shared/ui/button";
+import { Input } from "@/shared/ui/input";
 
 export function DashboardNavbar() {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  const activeStatus = getDashboardFilterStatus(searchParams.get("status"));
-  const activeFilter = activeStatus ?? "ALL";
+  const status = getDashboardFilterStatus(searchParams.get("status"));
+  const query = searchParams.get("q")?.trim() ?? "";
 
   return (
-    <div className="flex w-full items-center justify-between gap-2 sm:gap-4">
-      {/* Filter tabs — horizontally scrollable on mobile */}
-      <div className="flex items-center gap-1 overflow-x-auto scrollbar-hide">
-        {DASHBOARD_FILTER_TABS.map((tab) => (
-          <Link
-            key={tab.key}
-            href={tab.status ? `/?status=${tab.status}` : "/"}
-            className={cn(
-              "shrink-0 rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-              activeFilter === tab.key
-                ? "bg-accent text-accent-foreground"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {tab.label}
-          </Link>
-        ))}
-      </div>
-
-      {/* Search — hidden on small mobile, visible sm+ */}
-      <div className="hidden items-center gap-2 sm:flex">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder="Search..."
-                className="h-8 w-56 pl-8 text-sm"
-                disabled
-              />
-            </div>
-          </TooltipTrigger>
-          <TooltipContent>Coming soon</TooltipContent>
-        </Tooltip>
-      </div>
-    </div>
+    <form
+      role="search"
+      className="flex w-full max-w-lg items-center gap-1"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        router.push(dashboardHref(status, String(data.get("q") ?? "")));
+      }}
+    >
+      <Input
+        key={dashboardHref(status, query)}
+        name="q"
+        type="search"
+        enterKeyHint="search"
+        aria-label="Search trips by name or destination"
+        placeholder="Name or destination"
+        className="h-11 sm:h-9"
+        defaultValue={query}
+        maxLength={200}
+      />
+      <Button type="submit" size="icon" className="size-11 sm:size-9" aria-label="Search trips">
+        <Search />
+      </Button>
+    </form>
   );
 }

@@ -17,15 +17,20 @@ import type {
   TripDetailResponse,
   TripInvitation,
   TripListResponse,
+  TripStatus,
   UpdateTripPayload,
 } from "@/features/trips/domain/types";
 import axios from "axios";
 
 import { bff } from "@/shared/http/bff-client";
 
-export async function bffListTrips(cursor?: string): Promise<TripListResponse> {
+export async function bffListTrips(
+  params: { cursor?: string; q?: string; status?: TripStatus } = {},
+  signal?: AbortSignal,
+): Promise<TripListResponse> {
   const res = await bff.get<TripListResponse>("/api/trips", {
-    params: cursor ? { cursor } : undefined,
+    params,
+    signal,
   });
   return res.data;
 }
