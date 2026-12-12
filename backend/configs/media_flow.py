@@ -44,7 +44,7 @@ def with_media_flow_control(application):
             if message["type"] == "http.response.start":
                 headers = {name.lower(): value for name, value in message["headers"]}
                 if headers.get(b"content-type") in (b"video/mp4", b"application/zip") or (
-                    headers.get(b"content-type") == b"image/webp"
+                    headers.get(b"content-type") in (b"image/webp", b"image/png", b"image/jpeg", b"application/pdf")
                     and headers.get(b"content-disposition", b"").startswith(b"attachment")
                 ):
                     if request.channel is not None:

@@ -3,6 +3,7 @@
 import { Plus, Settings } from "lucide-react";
 
 import { TripChecklist } from "@/features/checklists/presentation/trip-checklist";
+import { TripDocuments } from "@/features/documents/trip-documents";
 import { Button } from "@/shared/ui/button";
 import { TooltipProvider } from "@/shared/ui/tooltip";
 import { TimelineDay } from "@/features/trips/presentation/timeline-day";
@@ -67,11 +68,13 @@ export function TimelineTab() {
   const checklist = data && (
     <TripChecklist tripId={tripId} terminal={terminal} blocked={preview} initiallyOpen={openChecklist} myTasks={myTasks} />
   );
+  const documents = data && <TripDocuments tripId={tripId} />;
   if (error && (!data || !hasDraft)) {
     return (
       <TooltipProvider delayDuration={0}>
         <div className="space-y-3">
           {checklist}
+          {documents}
           <p role="alert" className="text-sm text-destructive">{error}</p>
           <Button variant="outline" disabled={loading} onClick={() => void reload()}>Try again</Button>
         </div>
@@ -87,6 +90,7 @@ export function TimelineTab() {
     <TooltipProvider delayDuration={0}>
       <div className="space-y-4">
         {checklist}
+        {documents}
         {preview && (
           <p role="status" className="text-sm text-muted-foreground">Checking for timeline updates...</p>
         )}

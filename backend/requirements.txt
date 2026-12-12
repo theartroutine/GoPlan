@@ -27,6 +27,7 @@ httpx==0.28.1
 
 # -------- Imaging --------
 Pillow==11.1.0
+pypdf==7.3.1
 
 # -------- Logging --------
 python-json-logger==2.0.7

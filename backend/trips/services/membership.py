@@ -4,6 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from checklists import services as checklist_services
+from documents.services import revoke_departing_shares
 from notifications.models import NotificationType
 from notifications.services import create_notification
 from realtime.trip_tabs import invalidate_trip_tab
@@ -57,6 +58,7 @@ def remove_member(trip_id, target_user_id, actor) -> TripMember:
         membership.status = MemberStatus.REMOVED
         membership.left_at = timezone.now()
         membership.save(update_fields=["status", "left_at"])
+        revoke_departing_shares(membership)
         invalidate_trip_tab(trip.id, "trip")
         invalidate_trip_tab(trip.id, "expenses")
         checklist_services.clear_assignments(membership)
@@ -105,6 +107,7 @@ def leave_trip(trip_id, actor) -> TripMember:
         membership.status = MemberStatus.LEFT
         membership.left_at = timezone.now()
         membership.save(update_fields=["status", "left_at"])
+        revoke_departing_shares(membership)
         invalidate_trip_tab(trip.id, "trip")
         invalidate_trip_tab(trip.id, "expenses")
         checklist_services.clear_assignments(membership)

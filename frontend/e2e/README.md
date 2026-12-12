@@ -95,6 +95,7 @@ WebSocket ticket flow to Django ASGI.
 - A captain creates a poll, retries after a lost response, votes and closes it.
   A second account votes, breaks a tie, reconnects and loses access after removal.
   A separate HTTP contract checks the tallies and denies a nonmember.
+- [Documents](documents.journey.ts) decodes a generated QR before and after upload, checks revocation across browsers, downloads an 8 MiB PDF and switches accounts.
 - A separate user uploads five generated JPEGs and creates a video. An
   anonymous visitor opens its public page and reads an MP4 byte range through
   the BFF. Disabling the link must revoke that access.

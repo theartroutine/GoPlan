@@ -43,12 +43,12 @@ describe("trip tab synchronization", () => {
     expect(send).toHaveBeenCalledTimes(2);
     emit("trip.subscribed", "one");
     expect(refresh.mock.calls).toEqual([["expenses"], ["all"]]);
-    for (const domain of ["timeline", "trip", "polls", "checklist"]) {
+    for (const domain of ["timeline", "trip", "polls", "checklist", "documents"]) {
       emit("trip.invalidated", "one", domain);
       expect(refresh).toHaveBeenLastCalledWith(domain);
       emit("trip.invalidated", "two", domain);
     }
-    expect(refresh).toHaveBeenCalledTimes(6);
+    expect(refresh).toHaveBeenCalledTimes(7);
     document.dispatchEvent(new Event("visibilitychange"));
     expect(refresh).toHaveBeenLastCalledWith("all");
     emit("trip.denied", "one");
