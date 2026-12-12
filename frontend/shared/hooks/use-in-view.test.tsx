@@ -4,8 +4,6 @@ import { useRef } from "react";
 
 import { useInView } from "./use-in-view";
 
-type ObserverCallback = (entries: IntersectionObserverEntry[]) => void;
-
 class MockObserver implements IntersectionObserver {
   static instances: MockObserver[] = [];
   readonly root: Element | Document | null = null;
@@ -13,8 +11,8 @@ class MockObserver implements IntersectionObserver {
   readonly thresholds: ReadonlyArray<number> = [];
   public disconnectCount = 0;
   public observed: Element[] = [];
-  public callback: ObserverCallback;
-  constructor(cb: ObserverCallback, options?: IntersectionObserverInit) {
+  public callback: IntersectionObserverCallback;
+  constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
     this.callback = cb;
     this.rootMargin = options?.rootMargin ?? "";
     MockObserver.instances.push(this);
