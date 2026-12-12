@@ -26,9 +26,20 @@ type Props = {
   onSent: (proposal: ExpenseProposal) => void;
 };
 
-export function ExpenseProposalForm({ tripId, userId, members, currencyCode, onClose, onSent }: Props) {
+function newRequestId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  // Local HTTP can still generate random bytes. DRF accepts compact UUID hex.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function ExpenseProposalForm({ tripId, userId, members, currencyCode: initialCurrency, onClose, onSent }: Props) {
   const checkAccess = useTripWriteAccessCheck();
-  const [requestId] = useState(() => crypto.randomUUID());
+  // Keep the amount in the unit the payer saw. The server rejects stale currency.
+  const [currencyCode] = useState(initialCurrency);
+  const [requestId] = useState(newRequestId);
   const [selected, setSelected] = useState(() => members.map(({ user }) => user.id));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

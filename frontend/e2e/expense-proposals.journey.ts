@@ -36,6 +36,9 @@ test("member outlay is private until the captain records one verified payment", 
   const captainHeaders = { "X-Real-IP": `192.0.2.${device}` };
   await page.setExtraHTTPHeaders(captainHeaders);
   const payer = await browser.newPage({ extraHTTPHeaders: { "X-Real-IP": `192.0.2.${device + 1}` } });
+  if (test.info().project.use.hasTouch) {
+    await payer.addInitScript(() => Object.defineProperty(crypto, "randomUUID", { value: undefined }));
+  }
   await openExpenses(payer, "payer");
   const path = `/api${new URL(payer.url()).pathname.replace(/expenses$/, "expense-proposals")}`;
   expect((await page.request.get(path)).status()).toBe(401);

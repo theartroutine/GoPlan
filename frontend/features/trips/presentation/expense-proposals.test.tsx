@@ -63,6 +63,22 @@ describe("Expense proposals", () => {
     expect(props.reloadDashboard).not.toHaveBeenCalled();
   });
 
+  it("keeps the original currency when the dashboard refreshes during entry", async () => {
+    vi.mocked(submitProposal).mockRejectedValueOnce({
+      response: { status: 409, data: { detail: "The trip currency changed." } },
+    });
+    const view = render(<ExpenseProposals {...props} />);
+    await screen.findByText("Taxi");
+    fireEvent.click(button("Propose expense"));
+    fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Lunch" } });
+    fireEvent.change(screen.getByLabelText("Amount you paid (USD)"), { target: { value: "100" } });
+    view.rerender(<ExpenseProposals {...props} currencyCode="VND" />);
+    fireEvent.click(button("Send proposal"));
+    expect(submitProposal).toHaveBeenCalledWith("trip", expect.objectContaining({ currency_code: "USD" }));
+    await screen.findByText("The trip currency changed.");
+    expect(screen.getByLabelText("Amount you paid (USD)")).toHaveValue("100");
+  });
+
   it("shows the actual split and permits rejection after a stale approval", async () => {
     vi.mocked(decideProposal).mockRejectedValueOnce({
       response: { status: 409, data: { detail: "Membership changed. Reject and resubmit." } },
