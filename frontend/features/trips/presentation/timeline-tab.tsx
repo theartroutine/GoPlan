@@ -57,7 +57,7 @@ export function TimelineTab() {
   const timeline = useTimelineData();
   const { data, loading, preview, error, reload } = timeline;
   const now = useTimelineNow(data?.trip_timezone ?? "UTC");
-  const { selectedSection, targetActivityId, links, openChecklist } = useTimelineNavigation(tripId, timeline, now.date);
+  const { selectedSection, targetActivityId, links, openChecklist, myTasks } = useTimelineNavigation(tripId, timeline, now.date);
   const { editor, updateStatus, actionError, dialogs, hasDraft, discardDraft } = useTimelineActions(tripId, timeline);
 
   if (loading && !data) return <TimelineSkeleton />;
@@ -80,7 +80,7 @@ export function TimelineTab() {
         {preview && (
           <p role="status" className="text-sm text-muted-foreground">Checking for timeline updates...</p>
         )}
-        <TripChecklist tripId={tripId} blocked={preview || !!error} initiallyOpen={openChecklist} />
+        <TripChecklist tripId={tripId} blocked={preview || !!error} initiallyOpen={openChecklist} myTasks={myTasks} />
         {!selectedSection && (canCreateSections || canManageCustomTypes) && (
           <div className="flex flex-wrap items-center gap-2">
             {canCreateSections && (

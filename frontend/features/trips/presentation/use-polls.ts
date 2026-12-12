@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { PollSnapshot } from "@/features/trips/domain/polls";
 import { listPolls } from "@/features/trips/infrastructure/polls-api";
+import { useTripAttention } from "@/features/trips/presentation/trip-attention";
 import { useTripListAccessCheck, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { extractApiErrorMessage, getApiErrorData, getApiErrorStatus } from "@/shared/http/api-errors";
 
 export function usePolls(tripId: string) {
+  const invalidate = useTripAttention()?.invalidate;
   const checkList = useTripListAccessCheck();
   const checkWrite = useTripWriteAccessCheck();
   const request = useRef<AbortController | null>(null);
@@ -27,6 +29,7 @@ export function usePolls(tripId: string) {
     try {
       const result = await listPolls(tripId, controller.signal);
       if (controller.signal.aborted) return;
+      invalidate?.();
       if (!result.can_manage) setCreating(false);
       setData(result);
     } catch (err) {
@@ -40,7 +43,7 @@ export function usePolls(tripId: string) {
     } finally {
       if (!controller.signal.aborted) setBusy(null);
     }
-  }, [checkList, tripId]);
+  }, [checkList, invalidate, tripId]);
 
   useEffect(() => {
     let disposed = false;
@@ -78,6 +81,7 @@ export function usePolls(tripId: string) {
       setError(extractApiErrorMessage(getApiErrorData(err)) ?? "Could not confirm the change. Refresh or try again.");
       return false;
     } finally {
+      invalidate?.();
       writing.current = false;
       if (!current.signal.aborted) setBusy(null);
     }

@@ -10,6 +10,7 @@ import { formatExpenseMoney } from "@/features/trips/domain/expenses-money";
 import type { TripMemberItem } from "@/features/trips/domain/types";
 import { decideProposal, listProposals } from "@/features/trips/infrastructure/expense-proposals-api";
 import { ExpenseProposalForm } from "@/features/trips/presentation/expense-proposal-form";
+import { useTripAttention } from "@/features/trips/presentation/trip-attention";
 import { useTripListAccessCheck, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import {
@@ -37,6 +38,7 @@ export function ExpenseProposals({
   tripId, userId, members, currencyCode, captain, locked, reloadDashboard,
   refreshing, expenseIds, onDraftChange, draftOpen,
 }: Props) {
+  const invalidate = useTripAttention()?.invalidate;
   const checkAccess = useTripListAccessCheck();
   const request = useRef<AbortController | null>(null);
   const [items, setItems] = useState<ExpenseProposal[]>([]);
@@ -44,6 +46,12 @@ export function ExpenseProposals({
   const [failed, setFailed] = useState(false);
   const [selected, setSelected] = useState<ExpenseProposal | "new" | null>(null);
   const [feedback, setFeedback] = useState("");
+  const previousLock = useRef(locked);
+  useEffect(() => {
+    if (locked !== previousLock.current) invalidate?.();
+    previousLock.current = locked;
+  }, [invalidate, locked]);
+
   const pending = items.filter((item) => item.status === "PENDING");
   const history = items.filter((item) => item.status !== "PENDING");
 
@@ -90,6 +98,7 @@ export function ExpenseProposals({
   }, [load, expenseIds]);
 
   function saved(proposal: ExpenseProposal) {
+    invalidate?.();
     request.current?.abort();
     setLoading(false);
     setFailed(false);
@@ -130,7 +139,7 @@ export function ExpenseProposals({
         <h2 className="mr-auto font-semibold">{captain ? "Expense proposals" : "My proposals"}</h2>
         <Button
           variant="ghost" size="icon-lg" aria-label="Refresh proposals" disabled={loading}
-          onClick={() => { setFeedback(""); void load(); void reloadDashboard(); }}
+          onClick={() => { invalidate?.(); setFeedback(""); void load(); void reloadDashboard(); }}
         >
           <RefreshCcw className={loading ? "animate-spin" : ""} />
         </Button>

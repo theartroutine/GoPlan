@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Checklist, Task, TaskChange } from "@/features/checklists/domain/checklist";
 import { changeChecklist, getChecklist } from "@/features/checklists/infrastructure/checklist-api";
+import { useTripAttention } from "@/features/trips/presentation/trip-attention";
 import { useTripListAccessCheck, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { extractApiErrorMessage, getApiErrorCode, getApiErrorData, getApiErrorStatus } from "@/shared/http/api-errors";
 
 type Editor = { kind: "create" } | { kind: "edit" | "delete"; task: Task };
 
 export function useChecklist(tripId: string) {
+  const invalidate = useTripAttention()?.invalidate;
   const checkRead = useTripListAccessCheck();
   const checkWrite = useTripWriteAccessCheck();
   const active = useRef<AbortController | null>(null);
@@ -25,7 +27,10 @@ export function useChecklist(tripId: string) {
     setError(notice);
     try {
       const result = await getChecklist(tripId, controller.signal);
-      if (!controller.signal.aborted) setData(result);
+      if (!controller.signal.aborted) {
+        setData(result);
+        invalidate?.();
+      }
     } catch (err) {
       if (controller.signal.aborted) return;
       checkRead(err);
@@ -34,7 +39,7 @@ export function useChecklist(tripId: string) {
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [tripId, checkRead]);
+  }, [tripId, checkRead, invalidate]);
 
   useEffect(() => {
     let disposed = false;
@@ -77,6 +82,7 @@ export function useChecklist(tripId: string) {
         setError(message);
       }
     } finally {
+      invalidate?.();
       if (!controller.signal.aborted) setSaving(false);
     }
   }

@@ -138,7 +138,8 @@ export function useTimelineNavigation(
 
   return {
     selectedSection,
-    openChecklist: searchParams.get("checklist") === "1",
+    openChecklist: searchParams.get("checklist") === "1" || searchParams.get("checklist") === "mine",
+    myTasks: searchParams.get("checklist") === "mine",
     targetActivityId,
     links: {
       overview: () => buildOverviewHref(pathname, searchParamString),

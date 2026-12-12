@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, ClipboardCheck, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { canComplete, taskOwnerLabels } from "@/features/checklists/domain/checklist";
 import { Button } from "@/shared/ui/button";
@@ -10,13 +10,20 @@ import { useChecklist } from "./use-checklist";
 
 const filters = ["All", "Mine", "Outstanding"] as const;
 
-function ChecklistPanel({ tripId }: { tripId: string }) {
+function ChecklistPanel({ tripId, myTasks }: { tripId: string; myTasks: boolean }) {
   const { data, error, loading, saving, reload, editor, edit, save } = useChecklist(tripId);
-  const [filter, setFilter] = useState<typeof filters[number]>("All");
+  const [filter, setFilter] = useState<typeof filters[number]>(myTasks ? "Mine" : "All");
   const dialogButton = useRef<HTMLButtonElement>(null);
   const activeFilter = useRef<HTMLButtonElement>(null);
   const busy = loading || saving;
   const feedback = !editor && error && <p className="text-sm text-destructive" role="alert">{error}</p>;
+
+  const ready = !!data;
+  useEffect(() => {
+    if (!myTasks || !ready) return;
+    activeFilter.current?.focus({ preventScroll: true });
+    activeFilter.current?.scrollIntoView?.({ block: "center" });
+  }, [myTasks, ready]);
 
   if (!data) {
     return (
@@ -38,6 +45,8 @@ function ChecklistPanel({ tripId }: { tripId: string }) {
   const done = data.tasks.filter((task) => task.completed_at).length;
   const tasks = data.tasks.filter((task) => filter === "Mine" ? task.assignee_id === data.membership_id
     : filter === "Outstanding" ? !task.completed_at : true);
+
+  if (filter === "Mine") tasks.sort((a, b) => Number(!!a.completed_at) - Number(!!b.completed_at));
 
   return (
     <div className="space-y-2">
@@ -113,10 +122,11 @@ function ChecklistPanel({ tripId }: { tripId: string }) {
   );
 }
 
-export function TripChecklist({ tripId, blocked, initiallyOpen = false }: {
+export function TripChecklist({ tripId, blocked, initiallyOpen = false, myTasks = false }: {
   tripId: string;
   blocked: boolean;
   initiallyOpen?: boolean;
+  myTasks?: boolean;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
   return (
@@ -128,7 +138,7 @@ export function TripChecklist({ tripId, blocked, initiallyOpen = false }: {
       </Button>
       {open && !blocked && (
         <div className="border-t px-3 py-2 sm:px-4">
-          <ChecklistPanel key={tripId} tripId={tripId} />
+          <ChecklistPanel key={tripId} tripId={tripId} myTasks={myTasks} />
         </div>
       )}
     </section>
