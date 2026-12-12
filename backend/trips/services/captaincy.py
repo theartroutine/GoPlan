@@ -31,11 +31,8 @@ def transfer_captaincy(trip_id, actor, *, captain_membership_id, target_membersh
         raise CaptaincyChangedError("The trip changed. Review the members again.")
 
     active = trip.memberships.filter(status=MemberStatus.ACTIVE)
-    target = active.select_for_update(of=("self",)).filter(
-        pk=target_membership_id, role=TripRole.MEMBER,
-        user__is_active=True, user__email_verified=True, user__is_profile_completed=True,
-    ).first()
-    if target is None:
+    target = active.select_related("user").select_for_update(of=("self",)).filter(pk=target_membership_id).first()
+    if target is None or not target.eligible_for_captaincy:
         raise CaptaincyChangedError("Choose another active member of this trip.")
 
     captain.role = TripRole.MEMBER

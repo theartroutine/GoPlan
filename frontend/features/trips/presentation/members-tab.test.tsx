@@ -50,6 +50,7 @@ function makeTripDetailResponse(): TripDetailResponse {
     members: [
       {
         membership_id: "member-1",
+        can_receive_captaincy: false,
         role: "CAPTAIN",
         joined_at: "2026-05-01T00:00:00Z",
         user: {
@@ -79,7 +80,7 @@ describe("MembersTab", () => {
   it("invalidates a selection when the member rejoins and closes on loss of authority", async () => {
     const data = makeTripDetailResponse();
     const user = { ...data.members[0].user, id: "other", display_name: "Sam", identify_tag: "sam#1234" };
-    data.members.push({ ...data.members[0], membership_id: "first", user, role: "MEMBER" });
+    data.members.push({ ...data.members[0], membership_id: "first", user, role: "MEMBER", can_receive_captaincy: true });
     const refresh = vi.fn();
     tripContextMock.useTripContext.mockReturnValue({ tripId: data.trip.id, data, refresh });
     tripsApiMock.bffGetInvitations.mockResolvedValue({ invitations: [] });

@@ -246,7 +246,7 @@ export function MembersTab() {
                 <TransferCaptaincy
                   key={`${captain.membership_id}:${trip.updated_at}`}
                   captainId={captain.membership_id}
-                  candidates={others}
+                  candidates={others.filter((member) => member.can_receive_captaincy)}
                   revision={trip.updated_at}
                 />
               </div>

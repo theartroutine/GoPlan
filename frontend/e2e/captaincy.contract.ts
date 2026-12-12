@@ -37,6 +37,7 @@ test("captaincy is bound to the reviewed memberships and trip revision through t
   const { trip, members } = await bffGetTrip(id);
   const [captain, next] = members;
   expect(next.user.display_name).toBe("Casey Park");
+  expect(next.can_receive_captaincy).toBe(true);
   const payload = {
     captain_membership_id: captain.membership_id,
     target_membership_id: next.membership_id,
@@ -47,7 +48,9 @@ test("captaincy is bound to the reviewed memberships and trip revision through t
   );
   expect(await transferCaptaincy(id, payload)).toEqual({ captain_membership_id: next.membership_id });
   await expectDenial(transferCaptaincy(id, payload), 403, "NOT_CAPTAIN");
-  expect((await bffGetTrip(id)).my_membership.role).toBe("MEMBER");
+  const demoted = await bffGetTrip(id);
+  expect(demoted.my_membership.role).toBe("MEMBER");
+  expect(demoted.members.some((member) => member.can_receive_captaincy)).toBe(false);
   await login("next");
   expect((await bffGetTrip(id)).my_membership.role).toBe("CAPTAIN");
   expect((await bffUpdateTrip(id, { name: "Coast week" })).trip.name).toBe("Coast week");

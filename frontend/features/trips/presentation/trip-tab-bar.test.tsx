@@ -7,6 +7,7 @@ const navigationMock = vi.hoisted(() => ({
   role: "CAPTAIN",
   status: "PLANNING",
   leave: vi.fn(),
+  refresh: vi.fn(),
 }));
 
 vi.mock("@/features/trips/infrastructure/trips-api", () => ({ bffLeaveTrip: navigationMock.leave }));
@@ -19,6 +20,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/features/trips/presentation/trip-context", () => ({
   useTripContext: () => ({
     tripId: "trip-1",
+    refresh: navigationMock.refresh,
     data: {
       trip: { status: navigationMock.status },
       my_membership: { role: navigationMock.role },
@@ -95,6 +97,18 @@ describe("TripTabBar", () => {
     expect(navigationMock.push).not.toHaveBeenCalled();
     fireEvent.click(confirm);
     await waitFor(() => expect(navigationMock.push).toHaveBeenCalledWith("/"));
+  });
+
+  it("directs a newly promoted captain to Members on a stale leave attempt", async () => {
+    navigationMock.role = "MEMBER";
+    navigationMock.leave.mockRejectedValueOnce({
+      response: { status: 400, data: { error_code: "CAPTAIN_CANNOT_LEAVE" } },
+    });
+    render(<TripTabBar />);
+    fireEvent.click(screen.getByRole("button", { name: "Leave Trip" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, leave" }));
+    await waitFor(() => expect(navigationMock.refresh).toHaveBeenCalledOnce());
+    expect(navigationMock.push).toHaveBeenCalledWith("/trips/trip-1/members");
   });
 
   it.each(["COMPLETED", "CANCELLED"])("hides Leave for %s trips", (status) => {

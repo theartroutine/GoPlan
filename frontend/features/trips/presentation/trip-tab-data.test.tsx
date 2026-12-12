@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   createExpense: vi.fn(),
   getExpensesDashboard: vi.fn(),
   listProposals: vi.fn(),
+  decideProposal: vi.fn(),
   getExpenseDetail: vi.fn(),
   replace: vi.fn(),
   on: vi.fn(),
@@ -144,6 +145,29 @@ describe("trip tab revisits", () => {
     expect(screen.getByRole("searchbox")).toHaveValue("Dinner");
     expect(api.getExpenseDetail).toHaveBeenLastCalledWith("trip", "new", expect.anything());
     expect(api.getExpensesDashboard).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops a former captain's private review on a denied decision without a socket event", async () => {
+    api.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      permissions: { can_manage_expenses: true }, settlement: null,
+    }));
+    api.listProposals.mockResolvedValueOnce([{
+      id: "proposal", title: "Private taxi", proposer: { id: "other", display_name: "Sam" },
+      status: "PENDING", currency_code: "USD", total_amount: "20.00", participants: [],
+    }]);
+    api.decideProposal.mockRejectedValueOnce({
+      response: { status: 403, data: { error_code: "PERMISSION_DENIED" } },
+    });
+    render(visit("expenses"));
+    fireEvent.click(await screen.findByText("Private taxi"));
+    api.bffGetTrip.mockResolvedValueOnce({ trip: { status: "PLANNING" }, members: [], my_membership: { role: "MEMBER" } });
+    api.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      permissions: { can_manage_expenses: false }, settlement: null,
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Reject proposal" }));
+    await screen.findByText("My proposals");
+    expect(screen.queryByText("Private taxi")).toBeNull();
+    expect(screen.queryByText("Approve and record payment")).toBeNull();
   });
 
   it("keeps trip access when the viewer can no longer update an activity", async () => {

@@ -69,7 +69,7 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
         description: String(form.get("notes")).trim(), participant_ids: selected,
       }));
     } catch (err) {
-      checkAccess(err);
+      checkAccess(err, "role");
       setError(getExpenseErrorMessage(err, "Could not send your proposal. Try again."));
       setSaving(false);
     }

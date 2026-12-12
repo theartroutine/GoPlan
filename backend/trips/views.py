@@ -200,7 +200,10 @@ class TripDetailUpdateAPIView(APIView):
                 "status": my_membership.status,
                 "joined_at": my_membership.joined_at,
             },
-            "members": TripMemberSerializer(members, many=True).data,
+            "members": TripMemberSerializer(members, many=True, context={
+                "can_transfer": my_membership.role == TripRole.CAPTAIN
+                and trip.status in (TripStatus.PLANNING, TripStatus.ONGOING),
+            }).data,
         })
 
     def patch(self, request, trip_id):

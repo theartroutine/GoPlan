@@ -172,6 +172,13 @@ class TripMember(models.Model):
             models.Index(fields=["user", "status"]),
         ]
 
+    @property
+    def eligible_for_captaincy(self) -> bool:
+        return (
+            self.status == MemberStatus.ACTIVE and self.role == TripRole.MEMBER
+            and self.user.is_active and self.user.email_verified and self.user.is_profile_completed
+        )
+
     def __str__(self) -> str:
         return f"{self.user_id} in {self.trip_id} ({self.role}/{self.status})"
 

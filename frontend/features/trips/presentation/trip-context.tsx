@@ -14,7 +14,7 @@ type TripContextValue = {
   loading: boolean;
   error: string | null;
   notFound: boolean;
-  refresh: () => Promise<void>;
+  refresh: (options?: { background?: boolean }) => Promise<void>;
 };
 
 const TripContext = createContext<TripContextValue | null>(null);
@@ -41,12 +41,12 @@ export function TripProvider({
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (background = false) => {
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;
-    setLoading(true);
+    if (!background) setLoading(true);
     setError(null);
     setNotFound(false);
     try {
@@ -93,10 +93,10 @@ export function TripProvider({
     };
   }, [initialTab, pathname, tripId]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async ({ background = false } = {}) => {
     initialLoading.current = false;
     initialTab.clear();
-    await load();
+    await load(background);
   }, [initialTab, load]);
 
   return (

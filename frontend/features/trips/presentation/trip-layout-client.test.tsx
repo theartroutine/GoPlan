@@ -163,7 +163,7 @@ describe("authenticated trip entry", () => {
     render(page("timeline"));
     await waitFor(() => expect(pending).toHaveLength(2));
     await act(async () => {
-      pending[0].respond({ ...detail, members: [{ role: "CAPTAIN", membership_id: "old" }] });
+      pending[0].respond({ ...detail, my_membership: { role: "CAPTAIN" }, members: [{ role: "CAPTAIN", membership_id: "old" }] });
       pending[1].respond(timeline);
     });
     expect(await screen.findByText("Private day")).toBeVisible();
@@ -171,7 +171,7 @@ describe("authenticated trip entry", () => {
     act(() => reconnect?.("connected"));
     await act(async () => pending[2].respond({ ...detail, members: [{ role: "CAPTAIN", membership_id: "new" }] }));
     expect(screen.queryByText("Private day")).toBeNull();
-    expect(pending[3].path).toBe("/api/trips/one");
+    expect(pending[3].path).toBe("/api/trips/one/timeline");
   });
 
   it("rechecks removal during entry without reviving the earlier successful requests", async () => {

@@ -88,6 +88,8 @@ class CaptaincyTests(APITestCase):
             self.trip.memberships.create(user=incomplete, role="MEMBER"),
             *[self.trip.memberships.create(user=self.new, role="MEMBER", status=s) for s in ("REMOVED", "LEFT")],
         ]
+        eligible = [m["membership_id"] for m in self.client.get(self.path).data["members"] if m["can_receive_captaincy"]]
+        self.assertEqual(eligible, [str(self.member.pk)])
         for target in invalid:
             self.assertEqual(self.post(target_membership_id=str(target.pk)).status_code, 409)
         self.assertEqual(self.post(target_membership_id="bad").status_code, 400)

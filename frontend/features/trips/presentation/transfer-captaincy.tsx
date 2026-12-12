@@ -56,7 +56,7 @@ export function TransferCaptaincy({ captainId, candidates, revision }: {
   }
 
   if (!candidates.length) {
-    return <p className="text-xs text-amber-900">Invite another member before transferring captaincy to leave.</p>;
+    return <p className="text-xs text-amber-900">Invite another member so you can transfer captaincy before leaving.</p>;
   }
 
   return (
