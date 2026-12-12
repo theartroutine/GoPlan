@@ -51,11 +51,15 @@ function Review({ tripId, review }: { tripId: string; review: TripCloseOut }) {
               <>
                 <p>{review.unsent} not sent · {review.awaiting_receipt} awaiting receipt</p>
                 <p>Transfers can still be confirmed after completion.</p>
-                <Link className={linkClass} href={`${base}/expenses`} prefetch={false}>View transfers</Link>
               </>
             ) : <p>No transfers outstanding.</p>}
           </>
         ) : <p>Settlement is not required.</p>}
+        {!blocked && (
+          <Link className={linkClass} href={`${base}/expenses`} prefetch={false}>
+            {review.unsent || review.awaiting_receipt ? "View transfers" : "View expenses"}
+          </Link>
+        )}
       </section>
       <section aria-label="Optional review">
         <h3 className="font-semibold">Optional review</h3>

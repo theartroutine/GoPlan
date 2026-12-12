@@ -109,6 +109,19 @@ describe("OverviewActionStrip", () => {
     expect(bffCompleteTrip).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [0, false, 0, "View expenses"],
+    [1, true, 0, "View expenses"],
+    [1, true, 1, "View transfers"],
+  ] as const)("keeps a direct expense path with %s expenses, finalized=%s and %s transfers due",
+    async (expense_count, settlement_finalized, unsent, name) => {
+      vi.mocked(bffGetTripCloseOut).mockResolvedValueOnce({ ...review, expense_count, settlement_finalized, unsent });
+      render(<OverviewActionStrip {...props} status="ONGOING" />);
+      click("Complete trip");
+      expect(await screen.findByRole("link", { name })).toHaveAttribute("href", "/trips/trip-1/expenses");
+      expect(screen.getByRole("button", { name: "Yes, complete" })).toBeEnabled();
+    });
+
   it("requires a new review on stale state and prevents duplicate completion", async () => {
     const next = { ...review, revision: "b".repeat(64), pending_proposals: 2 };
     const complete = Promise.withResolvers<void>();

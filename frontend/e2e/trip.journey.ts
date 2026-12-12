@@ -165,6 +165,7 @@ async function settle(page: Page, guest: Page) {
   await activate(link(page, "Overview"));
   await activate(button(page, "Complete trip"));
   await expect(page.getByRole("alertdialog")).toContainText("No transfers outstanding");
+  await expect(link(page, "View expenses")).toBeVisible();
   await activate(button(page, "Yes, complete"));
   await expect(text(page, "Completed")).toBeVisible();
   await expect(text(page, "Trip summary")).toBeVisible();

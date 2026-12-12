@@ -48,7 +48,17 @@ test("a captain can defer, review a concurrent task change and complete without 
     await activate(button(page, "Not now"));
     await expect(dialog).toHaveCount(0);
     await activate(button(page, "Complete trip"));
+    await expect(link(page, "View expenses")).toBeVisible();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/trips/*/expenses", async (route) => {
+      await release.promise;
+      await route.continue();
+    }, { times: 1 });
     await activate(link(page, "Review proposals"));
+    await expect(page).toHaveURL(/expenses#proposals$/);
+    await expect(page.getByRole("region", { name: "Expense proposals" })).toHaveCount(0);
+    release.resolve();
+    await expect(page.getByRole("region", { name: "Expense proposals" })).toBeFocused();
     await expect(page.getByRole("region", { name: "Expense proposals" })).toBeInViewport();
     await expect(page.getByText("Tea", { exact: true })).toBeVisible();
     await activate(link(page, "Overview"));

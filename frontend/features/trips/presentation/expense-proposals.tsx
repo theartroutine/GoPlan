@@ -47,6 +47,14 @@ export function ExpenseProposals({
   const pending = items.filter((item) => item.status === "PENDING");
   const history = items.filter((item) => item.status !== "PENDING");
 
+  useEffect(() => {
+    // The fragment can arrive before the authorized dashboard mounts this section.
+    if (window.location.hash !== "#proposals") return;
+    const panel = document.getElementById("proposals");
+    panel?.focus({ preventScroll: true });
+    panel?.scrollIntoView({ block: "start" });
+  }, []);
+
   const load = useCallback(async () => {
     request.current?.abort();
     const controller = new AbortController();
@@ -117,7 +125,7 @@ export function ExpenseProposals({
   }
 
   return (
-    <section id="proposals" aria-label="Expense proposals" className="scroll-mt-28 space-y-2 rounded-xl border bg-card p-4 text-sm">
+    <section id="proposals" tabIndex={-1} aria-label="Expense proposals" className="scroll-mt-28 space-y-2 rounded-xl border bg-card p-4 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto font-semibold">{captain ? "Expense proposals" : "My proposals"}</h2>
         <Button
