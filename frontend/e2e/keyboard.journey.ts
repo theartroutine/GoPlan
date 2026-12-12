@@ -47,6 +47,13 @@ test("keyboard navigation skips the shell and returns from overlays", async ({ p
   await expect(search).toBeFocused();
   await page.getByRole("link", { name: "+ New trip" }).press("Enter");
   await page.getByLabel("Trip name").fill("Keyboard trip");
+  const timezone = page.getByLabel("Trip timezone");
+  await timezone.fill("Asia");
+  await timezone.press("ArrowDown");
+  await expect(timezone).toHaveAttribute("aria-activedescendant", "timezone-listbox-0");
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Currency")).toBeFocused();
+  await expect(timezone).toHaveAttribute("aria-expanded", "false");
   await page.getByRole("button", { name: "Create trip" }).press("Space");
   const start = page.getByRole("button", { name: "Pick start date" });
   await expect(start).toBeFocused();

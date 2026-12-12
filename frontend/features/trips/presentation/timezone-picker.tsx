@@ -117,6 +117,7 @@ export function TimezonePicker({ id, value, onChange, required }: Props) {
         <ul
           id={listboxId}
           role="listbox"
+          tabIndex={-1}
           className="absolute z-50 mt-1 max-h-72 w-full overflow-auto rounded-md border border-border bg-popover py-1 shadow-md"
         >
           {filteredTimezones.map((timezone, index) => (
