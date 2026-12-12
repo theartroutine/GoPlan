@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import { Crown, QrCode, UserMinus, UserPlus } from "lucide-react";
 
@@ -9,6 +9,7 @@ import {
   bffGetInvitations,
   bffRemoveMember,
 } from "@/features/trips/infrastructure/trips-api";
+import { TransferCaptaincy } from "./transfer-captaincy";
 import { InviteMembersModal } from "@/features/trips/presentation/invite-members-modal";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import {
@@ -30,7 +31,7 @@ import { Spinner } from "@/shared/ui/spinner";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 
-function CaptainSpotlight({ member }: { member: TripMemberItem }) {
+function CaptainSpotlight({ member, children }: { member: TripMemberItem; children?: ReactNode }) {
   return (
     <div className="relative overflow-hidden rounded-lg border border-amber-200/80 bg-amber-50/60 px-3 py-3 sm:px-4">
       <div className="flex items-center gap-4">
@@ -56,6 +57,7 @@ function CaptainSpotlight({ member }: { member: TripMemberItem }) {
           </p>
         </div>
       </div>
+      {children}
     </div>
   );
 }
@@ -139,7 +141,7 @@ export function MembersTab() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [memberToRemove, setMemberToRemove] = useState<TripMemberItem | null>(null);
 
-  const isCaptain = data?.my_membership.role === "CAPTAIN";
+  const isCaptain = data?.my_membership.status === "ACTIVE" && data.my_membership.role === "CAPTAIN";
   const isTerminal =
     data?.trip.status === "COMPLETED" || data?.trip.status === "CANCELLED";
 
@@ -155,7 +157,11 @@ export function MembersTab() {
       },
       (error) => {
         if (signal.aborted) return;
-        if (getApiErrorCode(error) !== "NOT_CAPTAIN") checkAccess(error);
+        if (getApiErrorCode(error) === "NOT_CAPTAIN") {
+          void refresh();
+          return;
+        }
+        checkAccess(error);
         const reason = readFailure(error);
         if (reason === "unavailable") setPendingInvitations([]);
         setInvitationError(reason);
@@ -163,7 +169,7 @@ export function MembersTab() {
       },
     );
     return () => controller.abort();
-  }, [checkAccess, invitationRequest, isCaptain, tripId]);
+  }, [checkAccess, invitationRequest, isCaptain, refresh, tripId]);
 
   if (!data) return null;
 
@@ -173,15 +179,22 @@ export function MembersTab() {
     ? members.filter((m) => m.membership_id !== captain.membership_id)
     : members;
 
+  const canManage = isCaptain && !isTerminal;
+  const removing = canManage && others.some((m) => m.membership_id === memberToRemove?.membership_id);
+
   async function handleConfirmRemove() {
-    if (!memberToRemove) return;
+    if (!removing || !memberToRemove || actionLoading) return;
     setActionLoading(true);
     setActionError(null);
     try {
       await bffRemoveMember(trip.id, memberToRemove.user.id);
       await refresh();
       setMemberToRemove(null);
-    } catch {
+    } catch (error) {
+      if (getApiErrorCode(error) === "PERMISSION_DENIED") {
+        await refresh();
+        return;
+      }
       setActionError(
         `Could not remove ${memberToRemove.user.display_name}. Please try again.`,
       );
@@ -206,7 +219,7 @@ export function MembersTab() {
             {members.length} {members.length === 1 ? "member" : "members"} in this trip
           </p>
         </div>
-        {isCaptain && !isTerminal && (
+        {canManage && (
           <div className="flex gap-2 any-pointer-coarse:[&>button]:min-h-11">
             <Button size="sm" variant="outline" onClick={() => setShowLink(true)}>
               <QrCode /> Invite by link
@@ -226,7 +239,20 @@ export function MembersTab() {
       )}
 
       <div className="space-y-5">
-        {captain && <CaptainSpotlight member={captain} />}
+        {captain && (
+          <CaptainSpotlight member={captain}>
+            {canManage && (
+              <div className="mt-3 border-t border-amber-200/80 pt-3">
+                <TransferCaptaincy
+                  key={`${captain.membership_id}:${trip.updated_at}`}
+                  captainId={captain.membership_id}
+                  candidates={others}
+                  revision={trip.updated_at}
+                />
+              </div>
+            )}
+          </CaptainSpotlight>
+        )}
 
         {others.length > 0 && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -235,7 +261,7 @@ export function MembersTab() {
                 key={m.membership_id}
                 member={m}
                 onRequestRemove={
-                  isCaptain && !isTerminal
+                  canManage
                     ? () => setMemberToRemove(m)
                     : undefined
                 }
@@ -276,10 +302,10 @@ export function MembersTab() {
         )}
       </div>
 
-      {showLink && isCaptain && !isTerminal && (
+      {showLink && canManage && (
         <InviteLinkDialog key={trip.id} tripId={trip.id} onClose={() => setShowLink(false)} />
       )}
-      {showInvite && (
+      {showInvite && canManage && (
         <InviteMembersModal
           tripId={trip.id}
           onClose={() => setShowInvite(false)}
@@ -288,7 +314,7 @@ export function MembersTab() {
       )}
 
       <AlertDialog
-        open={memberToRemove !== null}
+        open={removing}
         onOpenChange={(open) => {
           if (!open && !actionLoading) setMemberToRemove(null);
         }}

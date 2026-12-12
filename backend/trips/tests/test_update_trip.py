@@ -35,11 +35,11 @@ class UpdateTripTests(APITestCase):
         self.assertEqual(res.data["trip"]["name"], "New Name")
 
     def test_omitted_budget_is_preserved_but_explicit_none_clears_it(self):
-        update_trip(self.trip, budget_estimate=500)
-        renamed = update_trip(self.trip, name="New Name")
+        update_trip(self.trip, actor=self.captain, budget_estimate=500)
+        renamed = update_trip(self.trip, actor=self.captain, name="New Name")
         self.assertEqual(renamed.budget_estimate, 500)
 
-        update_trip(self.trip, budget_estimate=None)
+        update_trip(self.trip, actor=self.captain, budget_estimate=None)
         self.trip.refresh_from_db()
         self.assertIsNone(self.trip.budget_estimate)
         self.assertEqual(self.trip.name, "New Name")

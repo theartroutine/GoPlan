@@ -284,7 +284,7 @@ class TripServiceConcurrencyTests(TransactionTestCase):
         self.assertTrue(transition_started.wait(timeout=5))
 
         update_thread, update_outcome = self._run_in_thread(
-            lambda: update_trip(trip, name="Edited after completion")
+            lambda: update_trip(trip, actor=captain, name="Edited after completion")
         )
 
         time.sleep(0.2)

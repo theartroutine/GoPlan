@@ -100,6 +100,7 @@ export type TripDetail = {
   budget_estimate: string | null;
   cancelled_at: string | null;
   created_at: string;
+  updated_at: string;
 };
 
 export type TripDetailResponse = {

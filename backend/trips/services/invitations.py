@@ -19,6 +19,7 @@ from trips.models import (
     TripStatus,
 )
 
+from .access import _assert_captain
 from .errors import (
     AlreadyActiveTripMemberError,
     AlreadyInvitedError,
@@ -84,6 +85,7 @@ def send_trip_invitations(trip, captain, invitee_ids: list) -> list:
         except Trip.DoesNotExist:
             raise TripNotFoundError("Trip not found.")
 
+        _assert_captain(locked_trip, captain)
         if locked_trip.status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
             raise InviteError("Cannot invite members to a trip that is completed or cancelled.")
 

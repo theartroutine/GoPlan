@@ -46,6 +46,7 @@ describe("EditTripForm", () => {
           timezone: "Asia/Ho_Chi_Minh",
           budget_estimate: null,
           cancelled_at: null,
+          updated_at: "2026-04-20T00:00:00Z",
           created_at: "2026-04-20T00:00:00Z",
         }}
       />,
@@ -118,6 +119,7 @@ describe("EditTripForm", () => {
           timezone: "Asia/Ho_Chi_Minh",
           budget_estimate: "3000000.00",
           cancelled_at: null,
+          updated_at: "2026-04-20T00:00:00Z",
           created_at: "2026-04-20T00:00:00Z",
         }}
       />,
@@ -171,6 +173,7 @@ describe("EditTripForm", () => {
           timezone: "Asia/Ho_Chi_Minh",
           budget_estimate: "3000000.00",
           cancelled_at: null,
+          updated_at: "2026-04-20T00:00:00Z",
           created_at: "2026-04-20T00:00:00Z",
         }}
       />,
@@ -212,6 +215,7 @@ describe("EditTripForm", () => {
           timezone: "Asia/Ho_Chi_Minh",
           budget_estimate: "3000000.00",
           cancelled_at: null,
+          updated_at: "2026-04-20T00:00:00Z",
           created_at: "2026-04-20T00:00:00Z",
         }}
       />,
@@ -245,6 +249,7 @@ describe("EditTripForm", () => {
           timezone: "Asia/Ho_Chi_Minh",
           budget_estimate: "3000000.00",
           cancelled_at: null,
+          updated_at: "2026-04-20T00:00:00Z",
           created_at: "2026-04-20T00:00:00Z",
         }}
       />,

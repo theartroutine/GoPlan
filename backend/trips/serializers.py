@@ -228,6 +228,12 @@ class TripMemberSerializer(serializers.ModelSerializer):
         }
 
 
+class TransferCaptaincySerializer(serializers.Serializer):
+    captain_membership_id = serializers.UUIDField()
+    target_membership_id = serializers.UUIDField()
+    trip_updated_at = serializers.DateTimeField()
+
+
 class TripDetailSerializer(serializers.ModelSerializer):
     class Meta:
         model = Trip
@@ -237,7 +243,7 @@ class TripDetailSerializer(serializers.ModelSerializer):
             "destination_country_code", "cover_image_url",
             "start_date", "end_date",
             "description", "status", "currency_code", "timezone", "budget_estimate",
-            "cancelled_at", "created_at",
+            "cancelled_at", "created_at", "updated_at",
         ]
 
 

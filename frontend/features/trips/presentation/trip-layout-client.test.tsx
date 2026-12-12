@@ -10,12 +10,14 @@ import { buildExpenseDashboardResponse } from "./expenses-test-helpers";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
+  send: vi.fn(),
   on: vi.fn().mockReturnValue(() => {}),
+  onStatusChange: vi.fn<(callback: (status: string) => void) => () => void>(() => () => {}),
   viewer: "alice",
   path: "",
 }));
 vi.mock("@/shared/http/bff-client", () => ({ bff: { get: mocks.get } }));
-vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({ wsManager: { on: mocks.on, send: vi.fn(), onStatusChange: () => () => {} } }));
+vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({ wsManager: mocks }));
 vi.mock("@/features/auth/application/auth-context", () => ({
   useAuth: () => ({ user: { id: mocks.viewer } }),
 }));
@@ -154,6 +156,22 @@ describe("authenticated trip entry", () => {
     expect(pending).toHaveLength(6);
     await act(async () => pending[5].respond(timeline));
     expect(await screen.findByText("Private day")).toBeVisible();
+  });
+
+  it("clears privileged tab data when a reconnect reveals a missed handoff", async () => {
+    const pending = requests();
+    render(page("timeline"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => {
+      pending[0].respond({ ...detail, members: [{ role: "CAPTAIN", membership_id: "old" }] });
+      pending[1].respond(timeline);
+    });
+    expect(await screen.findByText("Private day")).toBeVisible();
+    const reconnect = mocks.onStatusChange.mock.lastCall?.[0];
+    act(() => reconnect?.("connected"));
+    await act(async () => pending[2].respond({ ...detail, members: [{ role: "CAPTAIN", membership_id: "new" }] }));
+    expect(screen.queryByText("Private day")).toBeNull();
+    expect(pending[3].path).toBe("/api/trips/one");
   });
 
   it("rechecks removal during entry without reviving the earlier successful requests", async () => {

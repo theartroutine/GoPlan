@@ -242,7 +242,7 @@ class TimelineReminderGenerationTests(APITestCase):
                 },
             )
 
-            update_trip(self.trip, timezone="UTC")
+            update_trip(self.trip, actor=self.captain, timezone="UTC")
 
         reminder = activity.reminders.get()
         self.assertEqual(

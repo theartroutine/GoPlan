@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 
 import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 import { useAuth } from "@/features/auth/application/auth-context";
+import { bffGetTrip } from "@/features/trips/infrastructure/trips-api";
 import { TripTabDataProvider } from "@/features/trips/presentation/trip-tab-data";
 import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 import { Spinner } from "@/shared/ui/spinner";
@@ -16,6 +17,33 @@ import { OverviewActionStrip } from "@/features/trips/presentation/overview-acti
 
 function TripShell({ children }: { children: React.ReactNode }) {
   const { tripId, data, loading, error, notFound, refresh } = useTripContext();
+
+  useEffect(() => wsManager.on("trip.captain_changed", (event) => {
+    if (event.trip_id === tripId) void refresh();
+  }), [refresh, tripId]);
+
+  // A handoff can land while the socket is offline. Keep open forms intact
+  // when reconnecting to a trip whose captain has not changed.
+  useEffect(() => {
+    if (!data || loading || notFound || error) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const unsubscribe = wsManager.onStatusChange((status) => {
+      if (status !== "connected") return;
+      void bffGetTrip(tripId, signal).then((current) => {
+        if (signal.aborted) return;
+        const captain = current.members.find((member) => member.role === "CAPTAIN");
+        const previous = data.members.find((member) => member.role === "CAPTAIN");
+        if (captain?.membership_id !== previous?.membership_id) void refresh();
+      }, () => {
+        if (!signal.aborted) void refresh();
+      });
+    });
+    return () => {
+      controller.abort();
+      unsubscribe();
+    };
+  }, [data, error, loading, notFound, refresh, tripId]);
 
   useEffect(() => wsManager.on("notification", ({ event, notification }) => {
     if (

@@ -79,7 +79,7 @@ def create_trip(
 _UNSET = object()
 
 
-def update_trip(trip, *, name=_UNSET, destination=_UNSET,
+def update_trip(trip, *, actor, name=_UNSET, destination=_UNSET,
                 destination_provider=_UNSET, destination_provider_id=_UNSET, destination_lat=_UNSET,
                 destination_lng=_UNSET, destination_country_code=_UNSET,
                 cover_image_url=_UNSET,
@@ -90,6 +90,7 @@ def update_trip(trip, *, name=_UNSET, destination=_UNSET,
     """
     with transaction.atomic():
         trip = Trip.objects.select_for_update().get(pk=trip.pk)
+        _assert_captain(trip, actor)
         _assert_not_terminal(trip)
         old_timezone = trip.timezone
 

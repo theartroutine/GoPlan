@@ -160,7 +160,12 @@ class TripMember(models.Model):
                 fields=["trip", "user"],
                 condition=Q(status="ACTIVE"),
                 name="tripmember_unique_active_per_trip",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["trip"],
+                condition=Q(status="ACTIVE", role="CAPTAIN"),
+                name="tripmember_one_active_captain",
+            ),
         ]
         indexes = [
             models.Index(fields=["trip", "status"]),
