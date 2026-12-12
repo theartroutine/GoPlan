@@ -156,6 +156,7 @@ export function MembersTab() {
     bffGetInvitations(tripId, signal).then(
       ({ invitations }) => {
         if (signal.aborted) return;
+        setInvitationError(null);
         setPendingInvitations(invitations);
         setLoadingInvitations(false);
       },

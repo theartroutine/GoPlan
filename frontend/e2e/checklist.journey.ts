@@ -72,6 +72,28 @@ test("captain and assignee prepare a trip without itinerary days", async ({ page
   await activate(button(page, `Edit task: ${title}`));
   const draft = page.getByLabel("Task name");
   await draft.fill("Unsent edit");
+  const response = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await page.route("**/checklist", async (route) => {
+    started.resolve();
+    await response.promise;
+    await route.continue();
+  }, { times: 1 });
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await started.promise;
+  await expect(draft).toBeFocused();
+  response.resolve();
+
+  // A failed timeline read must not tear down an independently authorized task.
+  await page.route("**/timeline", (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  const resume = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await resume();
+  const timelineError = page.getByText("Failed to load timeline.");
+  await expect(timelineError).toBeVisible();
+  await expect(draft).toHaveValue("Unsent edit");
+  await resume();
+  await expect(timelineError).toHaveCount(0);
+  await expect(draft).toBeFocused();
   await toggle();
   await expect(page.getByRole("alert")).toContainText("This task changed");
   await expect(draft).toHaveValue("Unsent edit");

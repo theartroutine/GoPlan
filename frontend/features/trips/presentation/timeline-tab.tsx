@@ -62,12 +62,20 @@ export function TimelineTab() {
   const { editor, updateStatus, actionError, dialogs, hasDraft, discardDraft } = useTimelineActions(tripId, timeline);
 
   if (loading && !data) return <TimelineSkeleton />;
+  // The checklist has its own authorized read. Keep it in the same position
+  // across a transient timeline failure so an open task draft survives retry.
+  const checklist = data && (
+    <TripChecklist tripId={tripId} terminal={terminal} blocked={preview} initiallyOpen={openChecklist} myTasks={myTasks} />
+  );
   if (error && (!data || !hasDraft)) {
     return (
-      <div className="space-y-3">
-        <p role="alert" className="text-sm text-destructive">{error}</p>
-        <Button variant="outline" disabled={loading} onClick={() => void reload()}>Try again</Button>
-      </div>
+      <TooltipProvider delayDuration={0}>
+        <div className="space-y-3">
+          {checklist}
+          <p role="alert" className="text-sm text-destructive">{error}</p>
+          <Button variant="outline" disabled={loading} onClick={() => void reload()}>Try again</Button>
+        </div>
+      </TooltipProvider>
     );
   }
   if (!data) return null;
@@ -78,10 +86,10 @@ export function TimelineTab() {
   return (
     <TooltipProvider delayDuration={0}>
       <div className="space-y-4">
+        {checklist}
         {preview && (
           <p role="status" className="text-sm text-muted-foreground">Checking for timeline updates...</p>
         )}
-        <TripChecklist tripId={tripId} terminal={terminal} blocked={preview || !!error} initiallyOpen={openChecklist} myTasks={myTasks} />
         {!selectedSection && (canCreateSections || canManageCustomTypes) && (
           <div className="flex flex-wrap items-center gap-2">
             {canCreateSections && (

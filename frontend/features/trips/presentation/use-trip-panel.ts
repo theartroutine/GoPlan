@@ -78,8 +78,8 @@ export function useTripPanel<T extends { can_manage: boolean }>(
 
   useEffect(() => {
     let disposed = false;
-    const refresh = () => void load();
-    queueMicrotask(() => { if (!disposed) refresh(); });
+    const refresh = () => void load(true);
+    queueMicrotask(() => { if (!disposed) void load(); });
     window.addEventListener("online", refresh);
     return () => {
       disposed = true;
