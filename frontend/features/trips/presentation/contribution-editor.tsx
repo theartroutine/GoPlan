@@ -83,7 +83,7 @@ export function ContributionEditor({
     <div className="px-4 py-3">
       <div className="flex items-center justify-between gap-3">
         <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
-          Contributions
+          Participants ({detail.participants.length}) and contributions
         </p>
         {readOnly && (
           <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground/50">

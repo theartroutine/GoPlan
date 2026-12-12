@@ -25,7 +25,7 @@ type ExpenseDetailPanelProps = {
   tripId: string;
   mutationLockReason: "settlement" | "terminal" | null;
   onContributionChanged: (expenseId: string) => void | Promise<void>;
-  onEditExpense: (expense: ExpenseListItem | ExpenseDetailResponse) => void;
+  onEditExpense: (expense: ExpenseDetailResponse) => void;
   onDeleteExpense: (expense: ExpenseListItem | ExpenseDetailResponse) => void;
 };
 
@@ -102,14 +102,14 @@ export function ExpenseDetailPanel({
               </p>
             )}
           </div>
-          {canMutateExpense && (
+          {canMutateExpense && matchedDetail && (
             <div className="flex shrink-0 gap-1.5">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 aria-label="Edit expense"
-                onClick={() => onEditExpense(displayExpense)}
+                onClick={() => onEditExpense(matchedDetail)}
               >
                 <Pencil className="size-3.5" />
                 Edit

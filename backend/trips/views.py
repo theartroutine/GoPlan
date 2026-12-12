@@ -169,7 +169,11 @@ class TripDetailUpdateAPIView(APIView):
             return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
         except NotTripMemberError:
             return _trip_not_found_response()
-        members = trip.memberships.filter(status=MemberStatus.ACTIVE).select_related("user")
+        members = (
+            trip.memberships.filter(status=MemberStatus.ACTIVE)
+            .select_related("user")
+            .order_by("joined_at", "id")
+        )
         return Response({
             "trip": TripDetailSerializer(trip).data,
             "my_membership": {

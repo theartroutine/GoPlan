@@ -83,7 +83,7 @@ export function ExpensesTab() {
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [expenseForEdit, setExpenseForEdit] =
-    useState<ExpenseListItem | ExpenseDetailResponse | null>(null);
+    useState<ExpenseDetailResponse | null>(null);
   const [expensePendingDelete, setExpensePendingDelete] =
     useState<ExpenseListItem | ExpenseDetailResponse | null>(null);
   const [expenseActionPending, setExpenseActionPending] = useState(false);

@@ -19,14 +19,19 @@ def format_decimal(value: Decimal, currency_code: str | None = None) -> str:
     return formatted.rstrip("0").rstrip(".") or "0"
 
 
-class CreateExpenseSerializer(serializers.Serializer):
+class ParticipantSelectionSerializer(serializers.Serializer):
+    participant_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False, required=False)
+
+
+class CreateExpenseSerializer(ParticipantSelectionSerializer):
     title = serializers.CharField(max_length=120)
     description = serializers.CharField(required=False, allow_blank=True, default="")
     total_amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("0.01"))
     collector_id = serializers.UUIDField(required=False)
 
 
-class UpdateExpenseSerializer(serializers.Serializer):
+class UpdateExpenseSerializer(ParticipantSelectionSerializer):
+    expected_participant_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False, required=False)
     title = serializers.CharField(max_length=120, required=False)
     description = serializers.CharField(required=False, allow_blank=True)
     total_amount = serializers.DecimalField(

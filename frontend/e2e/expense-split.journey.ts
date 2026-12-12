@@ -1,0 +1,86 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+async function activate(target: Locator) {
+  if (test.info().project.use.hasTouch) await target.tap();
+  else await target.press("Space");
+}
+
+async function openExpenses(page: Page, traveler: number) {
+  // Each traveler keeps a separate refresh budget on the shared loopback stack.
+  const device = test.info().project.use.hasTouch ? 40 : 30;
+  await page.setExtraHTTPHeaders({ "X-Real-IP": `192.0.2.${device + traveler}` });
+  await page.goto("/login");
+  await page.getByLabel("Email", { exact: true }).fill(`taxi${traveler}-${test.info().project.name}@example.test`);
+  await page.getByLabel("Password", { exact: true }).fill("testpass123!");
+  await activate(page.getByRole("button", { name: "Sign in", exact: true }));
+  await page.getByRole("link", { name: /Taxi weekend/ }).click();
+  await page.getByRole("link", { name: "Expenses", exact: true }).click();
+}
+
+test("a captain splits a taxi among three riders and a member sees their shares", async ({ page, browser }) => {
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const checkbox = (name: RegExp) => page.getByRole("checkbox", { name });
+  await openExpenses(page, 0);
+  await activate(button("Add expense").first());
+  await page.getByLabel("Expense name").fill("Taxi");
+  await page.getByLabel("Total amount").fill("100000");
+  await expect(page.getByText("6 of 6 selected")).toBeVisible();
+  await activate(button("Clear all"));
+  await expect(button("Create expense")).toBeDisabled();
+  await activate(button("Select all"));
+  await expect(checkbox(/Jo Park/)).toBeChecked();
+  await activate(button("Clear all"));
+  for (const name of [/Sam Bay/, /An Hill/, /Mai Lake/]) await activate(checkbox(name));
+  await expect(page.getByRole("alert")).toContainText("Include the collector");
+  await expect(button("Create expense")).toBeDisabled();
+  const collector = page.getByLabel("Collector", { exact: true });
+  await collector.selectOption({ label: await collector.getByRole("option", { name: /An Hill/ }).innerText() });
+  await expect(page.getByText("3 of 6 selected")).toBeVisible();
+  await expect(checkbox(/Mai Lake/)).toHaveAccessibleName(/33[.,]334/);
+  await expect(checkbox(/An Hill/)).toHaveAccessibleName(/33[.,]333/);
+  const dialog = page.getByRole("dialog", { name: "Add expense" });
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+  await expect(button("Create expense")).toBeEnabled();
+  await expect(button("Create expense")).toBeInViewport({ ratio: 1 });
+
+  const release = Promise.withResolvers<void>();
+  await page.route("**/expenses", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    await release.promise;
+    await route.fulfill({ status: 503, json: { detail: "Please retry the save." } });
+  });
+  await activate(button("Create expense"));
+  await expect(checkbox(/Mai Lake/)).toBeDisabled();
+  await expect(button("Create expense")).toBeDisabled();
+  release.resolve();
+  await expect(dialog.getByRole("alert")).toHaveText("Please retry the save.");
+  await expect(checkbox(/Mai Lake/)).toBeChecked();
+  await page.unroute("**/expenses");
+  await activate(button("Create expense"));
+  await activate(button("Open Taxi"));
+  const details = page.getByRole("complementary", { name: "Expense details" });
+  await expect(details).toContainText("Participants (3)");
+  await expect(details.getByText("Share", { exact: true }).locator("..").filter({ hasText: /33[.,]334/ })).toHaveCount(1);
+  await expect(details.getByText("Share", { exact: true }).locator("..").filter({ hasText: /33[.,]333/ })).toHaveCount(2);
+  await expect(details).not.toContainText("Kai West");
+
+  const member = await browser.newPage();
+  await openExpenses(member, 1);
+  await expect(member.getByRole("button", { name: "Add expense", exact: true })).toHaveCount(0);
+  await activate(member.getByRole("button", { name: "Open Taxi" }));
+  await expect(member.getByText(/Participants \(3\)/)).toBeVisible();
+  await expect(member.getByRole("button", { name: "Edit expense" })).toHaveCount(0);
+  await member.close();
+
+  await activate(button("Edit expense"));
+  await expect(checkbox(/Kai West/)).not.toBeChecked();
+  await activate(checkbox(/Sam Bay/));
+  await activate(button("Save expense"));
+  await expect(page.getByRole("dialog", { name: "Edit expense" })).toHaveCount(0);
+  await page.reload();
+  await activate(button("Open Taxi"));
+  await expect(details).toContainText("Participants (2)");
+  await expect(details).not.toContainText("Sam Bay");
+  await expect(details.getByText("Share", { exact: true }).locator("..").filter({ hasText: /50[.,]000/ })).toHaveCount(2);
+});

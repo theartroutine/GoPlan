@@ -48,6 +48,9 @@ WebSocket ticket flow to Django ASGI.
   These browser contexts use separate documentation IPs via the trusted BFF
   headers so they retain independent refresh limits. Only the isolated servers
   receive the ephemeral proxy secret.
+- A captain splits a taxi among three of six travelers, retries after a failed
+  request, and edits the group. A member can inspect the shares but cannot edit.
+  The two travelers also use separate test addresses for independent refresh limits.
 - A separate user uploads five generated JPEGs and creates a video. An
   anonymous visitor opens its public page and reads an MP4 byte range through
   the BFF. Disabling the link must revoke that access.

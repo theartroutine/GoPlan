@@ -5,6 +5,7 @@ import {
   buildExpenseDashboardResponse,
   buildExpenseDetailResponse,
   buildExpenseListItem,
+  buildExpenseParticipantContribution,
   buildSettlementTransfer,
   buildTripSettlement,
 } from "@/features/trips/presentation/expenses-test-helpers";
@@ -602,6 +603,8 @@ describe("ExpensesTab", () => {
 
     await waitFor(() => {
       expect(expensesApiMock.createExpense).toHaveBeenCalledWith("trip-1", {
+        collector_id: "user-collector",
+        participant_ids: ["user-collector", "user-member"],
         title: "Hotel deposit",
         description: "First night",
         total_amount: "1500000",
@@ -943,6 +946,8 @@ describe("ExpensesTab", () => {
 
     await waitFor(() => {
       expect(expensesApiMock.createExpense).toHaveBeenCalledWith("trip-1", {
+        collector_id: "user-collector",
+        participant_ids: ["user-collector", "user-member"],
         title: "Coffee",
         description: "",
         total_amount: "10.50",
@@ -1171,6 +1176,22 @@ describe("ExpensesTab", () => {
     });
   });
 
+  it("blocks removing a contributor and clears the warning when restored", async () => {
+    expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
+      buildExpenseDashboardResponse({ permissions: { can_manage_expenses: true } }),
+    );
+    render(<ExpensesTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Dinner in Da Nang/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit expense" }));
+    const participant = screen.getByRole("checkbox", { name: /Linh Tran/ });
+    fireEvent.click(participant);
+    expect(screen.getByRole("alert")).toHaveTextContent("Keep Linh Tran in the split");
+    expect(screen.getByRole("button", { name: "Save expense" })).toBeDisabled();
+    fireEvent.click(participant);
+    expect(screen.getByRole("button", { name: "Save expense" })).toBeEnabled();
+    expect(expensesApiMock.updateExpense).not.toHaveBeenCalled();
+  });
+
   it("lets captain edit an unlocked expense from the detail panel", async () => {
     expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
       buildExpenseDashboardResponse({ permissions: { can_manage_expenses: true } }),
@@ -1215,6 +1236,7 @@ describe("ExpensesTab", () => {
 
     await waitFor(() => {
       expect(expensesApiMock.updateExpense).toHaveBeenCalledWith("trip-1", "expense-food", {
+        expected_participant_ids: ["user-collector", "user-member"],
         title: "Updated dinner",
         description: "Seafood dinner for the group",
         total_amount: "1500000",
@@ -1249,6 +1271,10 @@ describe("ExpensesTab", () => {
       buildExpenseDetailResponse({
         id: "expense-food",
         collector: departedCollector,
+        participants: [buildExpenseParticipantContribution({
+          user_id: departedCollector.id,
+          display_name: departedCollector.display_name,
+        })],
       }),
     );
     expensesApiMock.updateExpense.mockResolvedValueOnce(
@@ -1266,6 +1292,8 @@ describe("ExpensesTab", () => {
       expect(screen.getAllByText("Departed Collector").length).toBeGreaterThan(0);
     });
     fireEvent.click(screen.getByRole("button", { name: "Edit expense" }));
+    expect(screen.getByRole("button", { name: "Add all active" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: /Departed Collector/ })).toBeChecked();
     fireEvent.change(screen.getByLabelText("Expense name"), {
       target: { value: "Updated dinner" },
     });
@@ -1274,6 +1302,7 @@ describe("ExpensesTab", () => {
     await waitFor(() => {
       const payload = expensesApiMock.updateExpense.mock.calls[0]?.[2];
       expect(payload).toEqual({
+        expected_participant_ids: ["user-departed"],
         title: "Updated dinner",
         description: "Seafood dinner for the group",
         total_amount: "1200000",
