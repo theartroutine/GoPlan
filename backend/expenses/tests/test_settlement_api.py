@@ -522,6 +522,13 @@ class SettlementAPITests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["transfers"], [])
 
+        reopened = self.client.post(
+            f"/api/trips/{solo_trip.id}/settlement/reopen", **_auth(solo_captain)
+        )
+        self.assertEqual(reopened.status_code, 200)
+        solo_expense.refresh_from_db()
+        self.assertIsNone(solo_expense.locked_at)
+
     def test_mark_transfer_sent_is_idempotent(self):
         self._finalize()
         transfer = SettlementTransfer.objects.get(payer=self.member_a)
@@ -590,34 +597,31 @@ class SettlementAPITests(APITestCase):
             1,
         )
 
-    def test_reopen_payload_snapshots_in_flight_transfers(self):
+    def test_one_sent_transfer_blocks_reopening_but_still_needs_confirmation(self):
         self._finalize()
         transfer = SettlementTransfer.objects.get(payer=self.member_a)
-        self.client.post(
-            self._sent_url(transfer),
-            {},
-            format="json",
-            **_auth(self.member_a),
-        )
+        sent = self.client.post(self._sent_url(transfer), **_auth(self.member_a))
+        self.assertEqual(sent.status_code, 200)
 
-        reopen_response = self.client.post(
-            self._reopen_url(),
-            {},
-            format="json",
-            **_auth(self.captain),
-        )
+        denied = self.client.post(self._reopen_url(), **_auth(self.member_a))
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(denied.data["error_code"], "NOT_CAPTAIN")
+        for _ in range(2):
+            response = self.client.post(self._reopen_url(), **_auth(self.captain))
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.data["error_code"], "SETTLEMENT_TRANSFER_ACTIVITY")
 
-        self.assertEqual(reopen_response.status_code, 200)
-        ledger = ExpenseLedgerEntry.objects.filter(
-            event_type=ExpenseLedgerEventType.SETTLEMENT_REOPENED,
-        ).latest("created_at")
-        snapshot = ledger.payload.get("in_flight_transfers")
-        self.assertIsInstance(snapshot, list)
-        self.assertEqual(len(snapshot), 1)
-        self.assertEqual(snapshot[0]["transfer_id"], str(transfer.id))
-        self.assertEqual(snapshot[0]["payer_id"], str(self.member_a.id))
-        self.assertIsNotNone(snapshot[0]["payer_marked_sent_at"])
-        self.assertIsNone(snapshot[0]["recipient_confirmed_at"])
+        transfer.refresh_from_db()
+        self.assertIsNotNone(transfer.payer_marked_sent_at)
+        self.assertIsNone(transfer.recipient_confirmed_at)
+        self.assertFalse(
+            ExpenseLedgerEntry.objects.filter(
+                event_type=ExpenseLedgerEventType.SETTLEMENT_REOPENED,
+            ).exists()
+        )
+        received = self.client.post(self._received_url(transfer), **_auth(self.member_c))
+        self.assertEqual(received.status_code, 200)
+        self.assertEqual(self.client.post(self._reopen_url(), **_auth(self.captain)).status_code, 409)
 
     def test_finalize_pairs_reversed_balances_above_the_optimal_cap(self):
         for index in range(17):

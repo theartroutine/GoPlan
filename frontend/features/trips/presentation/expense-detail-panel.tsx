@@ -277,7 +277,7 @@ function getMutationLockNotice(reason: "settlement" | "terminal" | null): string
   }
 
   if (reason === "settlement") {
-    return "Settlement is finalized. Reopen it before editing expenses or contributions.";
+    return "Expenses and contributions are locked while the settlement is finalized.";
   }
 
   return "This expense is locked and cannot be changed.";

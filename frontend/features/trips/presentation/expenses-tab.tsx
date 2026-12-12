@@ -22,9 +22,11 @@ import type {
 } from "@/features/trips/domain/expenses-types";
 import { useAuth } from "@/features/auth/application/auth-context";
 import {
+  getExpenseErrorCode,
   getExpenseErrorMessage,
   getExpenseErrorStatus,
 } from "@/features/trips/domain/expenses-errors";
+import { hasTransferActivity } from "@/features/trips/domain/expenses-money";
 import {
   deleteExpense,
   finalizeSettlement,
@@ -288,6 +290,7 @@ export function ExpensesTab() {
   const canManageExpenses = dashboard.permissions.can_manage_expenses;
   const dashboardCurrencyCode = dashboard.currency_code;
   const settlementFinalized = dashboard.settlement?.status === "FINALIZED";
+  const transfersStarted = dashboard.settlement && hasTransferActivity(dashboard.settlement.transfers);
   const tripStatus = tripData?.trip.status;
   const tripTerminal = tripStatus === "COMPLETED" || tripStatus === "CANCELLED";
   const expenseMutationLockReason = tripTerminal
@@ -404,6 +407,11 @@ export function ExpensesTab() {
         selectedExpenseId ? loadSelectedExpenseDetail(selectedExpenseId) : Promise.resolve(),
       ]);
     } catch (err) {
+      if (settlementAction === "reopen" && getExpenseErrorCode(err) === "SETTLEMENT_TRANSFER_ACTIVITY") {
+        setSettlementAction(null);
+        await loadDashboard();
+        return;
+      }
       setSettlementActionError(
         getExpenseErrorMessage(
           err,
@@ -439,14 +447,26 @@ export function ExpensesTab() {
           </>
         ) : canManageExpenses && expenseMutationLockReason === "settlement" ? (
           <>
-            <span className="inline-flex items-center gap-2 rounded-full border border-border bg-muted px-3 py-1.5 text-xs font-medium text-muted-foreground">
-              <ShieldCheck className="size-3.5" />
-              Settlement finalized. Expenses are locked.
+            <span
+              role="status"
+              className="inline-flex items-center gap-2 rounded-lg border border-border bg-muted px-3 py-1.5 text-xs font-medium text-muted-foreground"
+            >
+              <ShieldCheck className="size-3.5 shrink-0" />
+              {transfersStarted
+                ? "Expenses are locked. This settlement cannot be reopened because a transfer was marked sent or received."
+                : "Settlement finalized. Expenses are locked."}
             </span>
-            <Button type="button" variant="outline" onClick={() => setSettlementAction("reopen")}>
-              <RotateCcw className="size-4" />
-              Reopen settlement
-            </Button>
+            {!transfersStarted && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={settlementActionPending || loading}
+                onClick={() => setSettlementAction("reopen")}
+              >
+                <RotateCcw className="size-4" />
+                Reopen settlement
+              </Button>
+            )}
           </>
         ) : canManageExpenses && expenseMutationLockReason === "terminal" ? (
           <span className="inline-flex items-center gap-2 rounded-full border border-border bg-muted px-3 py-1.5 text-xs font-medium text-muted-foreground">

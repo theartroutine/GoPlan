@@ -26,6 +26,7 @@ from expenses.services import (
     NotTransferRecipientError,
     SettlementAlreadyFinalizedError,
     SettlementNotFinalizedError,
+    SettlementTransferActivityError,
     SettlementUnderfundedError,
     TransferNotFoundError,
     build_expense_dashboard,
@@ -255,7 +256,7 @@ class SettlementReopenAPIView(APIView):
             return _permission_error_response(exc)
         except TripTerminalError as exc:
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except SettlementNotFinalizedError as exc:
+        except (SettlementNotFinalizedError, SettlementTransferActivityError) as exc:
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
 
         return Response(TripSettlementSerializer(settlement).data)
