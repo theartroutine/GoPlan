@@ -4,21 +4,35 @@ import logging
 import secrets
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from django.conf import settings
-from django.core.files import File
-from django.core.files.storage import default_storage
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Min, Q
 from django.utils import timezone
 
+# Keep the existing service imports for Celery, recovery and health checks.
+from memories.memory_video_jobs import (
+    MEMORY_RENDER_ENQUEUE_FAILED as MEMORY_RENDER_ENQUEUE_FAILED,
+    MEMORY_RENDER_STALE as MEMORY_RENDER_STALE,
+    MemoryVideoRenderActiveError as MemoryVideoRenderActiveError,
+    _claim_memory_for_render,
+    _mark_memory_render_failed,
+    enqueue_render_on_commit,
+    memory_render_summary as memory_render_summary,
+    recover_stale_memory_renders as recover_stale_memory_renders,
+    render_trip_memory_video_task as render_trip_memory_video_task,
+)
 from memories.memory_video_rendering import (
     MemoryVideoAudioSourceUnavailable,
     render_memory_video,
+)
+from memories.memory_video_storage import (
+    MemoryVideoRenderSourceError,
+    MemoryVideoRenderStorageError,
+    _delete_storage_file_best_effort,
+    _finish_memory_render_success,
+    _resolve_render_source_photos,
+    _stage_render_source_photos,
 )
 from memories.models import (
     TripMemoryVideo,
@@ -33,29 +47,17 @@ from memories.music_catalog import (  # noqa: F401
     get_memory_music_track,
     list_memory_music_tracks,
 )
-from memories.services import _get_active_membership
+from memories.services import _get_active_membership, _setting
 from trips.models import TripRole, TripStatus
 from trips.services import TripTerminalError
 
 logger = logging.getLogger(__name__)
 
 
-MEMORY_RENDER_ENQUEUE_FAILED = "MEMORY_RENDER_ENQUEUE_FAILED"
 MEMORY_RENDER_FAILED = "MEMORY_RENDER_FAILED"
-MEMORY_RENDER_STALE = "MEMORY_RENDER_STALE"
 MEMORY_SOURCE_UNAVAILABLE = "MEMORY_SOURCE_UNAVAILABLE"
 MEMORY_STORAGE_ERROR = "MEMORY_STORAGE_ERROR"
 MEMORY_RENDER_TRIP_LIMIT_REACHED = "MEMORY_RENDER_TRIP_LIMIT_REACHED"
-
-
-class _RenderTaskProxy:
-    def apply_async(self, *args, **kwargs):
-        from memories.tasks import render_trip_memory_video_task as task
-
-        return task.apply_async(*args, **kwargs)
-
-
-render_trip_memory_video_task = _RenderTaskProxy()
 
 
 class MemoryVideoServiceError(Exception):
@@ -107,10 +109,6 @@ class MemoryVideoPublicAsset:
         return getattr(self.memory, self.field_name)
 
 
-def _setting(name: str, default: int) -> int:
-    return int(getattr(settings, name, default))
-
-
 def _min_photos() -> int:
     return _setting("TRIP_MEMORY_MIN_PHOTOS", 5)
 
@@ -131,39 +129,12 @@ def _max_active_per_trip() -> int:
     return _setting("TRIP_MEMORY_MAX_ACTIVE_PER_TRIP", 3)
 
 
-def _max_render_recoveries() -> int:
-    return _setting("TRIP_MEMORY_RENDER_MAX_RECOVERIES", 2)
-
-
 def memory_photo_limits() -> dict[str, int]:
     return {
         "min": _min_photos(),
         "max": _max_photos(),
         "auto_pick": _auto_pick_photos(),
     }
-
-
-def _render_task_time_limits(source_photo_count: int) -> dict[str, int]:
-    soft_floor = _setting("TRIP_MEMORY_RENDER_SOFT_TIME_LIMIT_SECONDS", 600)
-    hard_floor = _setting("TRIP_MEMORY_RENDER_TIME_LIMIT_SECONDS", 720)
-    per_photo_budget = _setting("TRIP_MEMORY_RENDER_SECONDS_PER_PHOTO_BUDGET", 24)
-    hard_grace = _setting("TRIP_MEMORY_RENDER_TIME_LIMIT_GRACE_SECONDS", 120)
-    soft_time_limit = max(soft_floor, source_photo_count * per_photo_budget)
-    time_limit = max(hard_floor, soft_time_limit + hard_grace)
-    return {
-        "soft_time_limit": soft_time_limit,
-        "time_limit": time_limit,
-    }
-
-
-def _render_stale_minimum_seconds() -> int:
-    return _setting("TRIP_MEMORY_RENDER_STALE_SECONDS", 15 * 60)
-
-
-def _render_stale_at(started_at: datetime, source_photo_count: int) -> datetime:
-    hard_limit = _render_task_time_limits(source_photo_count)["time_limit"]
-    # Leave one scheduler interval for worker cleanup after the hard limit.
-    return started_at + timedelta(seconds=max(_render_stale_minimum_seconds(), hard_limit + 60))
 
 
 def _select_random_music_key() -> str:
@@ -500,347 +471,9 @@ def create_trip_memory_video(
             source_photo_count=len(source_photo_ids),
             music_key=resolved_music_key,
         )
-        transaction.on_commit(
-            lambda memory_id=str(memory.id), source_photo_count=memory.source_photo_count: (
-                _enqueue_trip_memory_render(
-                    memory_id,
-                    source_photo_count=source_photo_count,
-                )
-            )
-        )
+        enqueue_render_on_commit(memory)
     memory.refresh_from_db()
     return memory
-
-
-def _enqueue_trip_memory_render(memory_id: str, *, source_photo_count: int) -> None:
-    try:
-        async_result = render_trip_memory_video_task.apply_async(
-            args=[str(memory_id)],
-            queue=settings.TRIP_MEMORY_RENDER_QUEUE,
-            **_render_task_time_limits(source_photo_count),
-        )
-    except Exception:
-        logger.exception("Failed to enqueue memory video render %s", memory_id)
-        _mark_memory_render_failed(
-            memory_id=memory_id,
-            error_code=MEMORY_RENDER_ENQUEUE_FAILED,
-            message="Memory video render could not be queued.",
-        )
-        return
-
-    task_id = getattr(async_result, "id", None)
-    if task_id:
-        TripMemoryVideo.objects.filter(
-            pk=memory_id,
-            status=TripMemoryVideoStatus.QUEUED,
-        ).update(
-            celery_task_id=str(task_id),
-            updated_at=timezone.now(),
-        )
-
-
-class MemoryVideoRenderSourceError(Exception):
-    pass
-
-
-class MemoryVideoRenderStorageError(Exception):
-    pass
-
-
-class MemoryVideoRenderActiveError(Exception):
-    def __init__(self, retry_after_seconds: int) -> None:
-        self.retry_after_seconds = max(1, retry_after_seconds)
-        super().__init__("Memory video render is already active.")
-
-
-def _claim_memory_for_render(memory_id: str) -> TripMemoryVideo | None:
-    with transaction.atomic():
-        memory = (
-            TripMemoryVideo.objects
-            .select_for_update()
-            .filter(pk=memory_id)
-            .first()
-        )
-        if memory is None:
-            return None
-
-        now = timezone.now()
-        if memory.status == TripMemoryVideoStatus.RENDERING:
-            if memory.render_started_at is not None:
-                stale_at = _render_stale_at(memory.render_started_at, memory.source_photo_count)
-                if now <= stale_at:
-                    raise MemoryVideoRenderActiveError(int((stale_at - now).total_seconds()) + 1)
-        elif memory.status != TripMemoryVideoStatus.QUEUED:
-            return None
-
-        memory.status = TripMemoryVideoStatus.RENDERING
-        memory.render_started_at = now
-        memory.render_finished_at = None
-        memory.render_error_code = ""
-        memory.render_error_message = ""
-        memory.save(
-            update_fields=[
-                "status",
-                "render_started_at",
-                "render_finished_at",
-                "render_error_code",
-                "render_error_message",
-                "updated_at",
-            ]
-        )
-        return memory
-
-
-def _mark_memory_render_failed(
-    *,
-    memory_id: str,
-    error_code: str,
-    message: str,
-    expected_started_at=None,
-) -> None:
-    now = timezone.now()
-    queryset = TripMemoryVideo.objects.filter(pk=memory_id)
-    if expected_started_at is not None:
-        queryset = queryset.filter(
-            status=TripMemoryVideoStatus.RENDERING,
-            render_started_at=expected_started_at,
-        )
-    queryset.update(
-        status=TripMemoryVideoStatus.FAILED,
-        render_finished_at=now,
-        render_error_code=error_code,
-        render_error_message=message[:240],
-        updated_at=now,
-    )
-
-
-def _overdue_render_ids(now: datetime):
-    candidates = (
-        TripMemoryVideo.objects.filter(
-            status=TripMemoryVideoStatus.RENDERING,
-            render_started_at__lt=now - timedelta(seconds=_render_stale_minimum_seconds()),
-        )
-        .order_by("render_started_at", "created_at")
-        .values_list("id", "render_started_at", "source_photo_count")
-    )
-    # Older, still-active large renders must not consume the recovery batch.
-    return (
-        memory_id
-        for memory_id, started_at, count in candidates.iterator()
-        if now > _render_stale_at(started_at, count)
-    )
-
-
-def memory_render_summary() -> dict[str, int | None]:
-    now = timezone.now()
-    status = TripMemoryVideoStatus
-    queued = Q(status=status.QUEUED)
-    counts = TripMemoryVideo.objects.exclude(status=status.READY).aggregate(
-        queued=Count("pk", filter=queued),
-        rendering=Count("pk", filter=Q(status=status.RENDERING)),
-        failed=Count("pk", filter=Q(status=status.FAILED)),
-        oldest=Min("updated_at", filter=queued),
-    )
-    oldest = counts.pop("oldest")
-    return {
-        **counts,
-        "oldest_queued_seconds": max(0, int((now - oldest).total_seconds())) if oldest else None,
-        "overdue": sum(1 for _ in _overdue_render_ids(now)),
-    }
-
-
-def recover_stale_memory_renders(*, limit: int = 25) -> dict[str, int]:
-    now = timezone.now()
-    candidate_ids = list(islice(_overdue_render_ids(now), limit))
-
-    requeued = 0
-    failed = 0
-    skipped = 0
-
-    for memory_id in candidate_ids:
-        enqueue_source_photo_count: int | None = None
-
-        with transaction.atomic():
-            memory = (
-                TripMemoryVideo.objects
-                .select_for_update()
-                .filter(pk=memory_id)
-                .first()
-            )
-            if memory is None:
-                skipped += 1
-                continue
-            if (
-                memory.status != TripMemoryVideoStatus.RENDERING
-                or memory.render_started_at is None
-                or now <= _render_stale_at(memory.render_started_at, memory.source_photo_count)
-            ):
-                skipped += 1
-                continue
-
-            if memory.render_recovery_count >= _max_render_recoveries():
-                memory.status = TripMemoryVideoStatus.FAILED
-                memory.render_finished_at = timezone.now()
-                memory.render_error_code = MEMORY_RENDER_STALE
-                memory.render_error_message = "Memory video render became stale."
-                memory.save(
-                    update_fields=[
-                        "status",
-                        "render_finished_at",
-                        "render_error_code",
-                        "render_error_message",
-                        "updated_at",
-                    ]
-                )
-                failed += 1
-                continue
-
-            memory.status = TripMemoryVideoStatus.QUEUED
-            memory.render_recovery_count += 1
-            memory.render_started_at = None
-            memory.render_finished_at = None
-            memory.render_error_code = ""
-            memory.render_error_message = ""
-            memory.celery_task_id = ""
-            enqueue_source_photo_count = memory.source_photo_count
-            memory.save(
-                update_fields=[
-                    "status",
-                    "render_recovery_count",
-                    "render_started_at",
-                    "render_finished_at",
-                    "render_error_code",
-                    "render_error_message",
-                    "celery_task_id",
-                    "updated_at",
-                ]
-            )
-
-            transaction.on_commit(
-                lambda memory_id=str(memory.id), source_photo_count=enqueue_source_photo_count: (
-                    _enqueue_trip_memory_render(
-                        memory_id,
-                        source_photo_count=source_photo_count or 0,
-                    )
-                )
-            )
-            requeued += 1
-
-    return {"requeued": requeued, "failed": failed, "skipped": skipped}
-
-
-def _resolve_render_source_photos(memory: TripMemoryVideo) -> list[TripPhoto]:
-    source_photo_ids = [str(photo_id) for photo_id in memory.source_photo_ids]
-    if not source_photo_ids:
-        raise MemoryVideoRenderSourceError("No source photos are available.")
-
-    photos_by_id = {
-        str(photo.id): photo
-        for photo in (
-            TripPhoto.objects
-            .filter(trip_id=memory.trip_id, id__in=source_photo_ids)
-            .exclude(medium="")
-        )
-    }
-    if len(photos_by_id) != len(source_photo_ids):
-        raise MemoryVideoRenderSourceError("One or more source photos are unavailable.")
-    return [photos_by_id[photo_id] for photo_id in source_photo_ids]
-
-
-def _copy_storage_file_to_path(storage_name: str, destination: Path) -> None:
-    try:
-        if not default_storage.exists(storage_name):
-            raise MemoryVideoRenderSourceError("A source photo file is missing.")
-        with default_storage.open(storage_name, "rb") as source, destination.open("wb") as target:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                target.write(chunk)
-    except MemoryVideoRenderSourceError:
-        raise
-    except Exception as exc:
-        raise MemoryVideoRenderSourceError("A source photo file could not be read.") from exc
-
-
-def _stage_render_source_photos(*, photos: list[TripPhoto], directory: Path) -> list[Path]:
-    staged_paths: list[Path] = []
-    for index, photo in enumerate(photos):
-        medium_name = photo.medium.name
-        if not medium_name:
-            raise MemoryVideoRenderSourceError("A source photo file is missing.")
-        suffix = Path(medium_name).suffix or ".img"
-        staged_path = directory / f"source-{index:04d}{suffix}"
-        _copy_storage_file_to_path(medium_name, staged_path)
-        staged_paths.append(staged_path)
-    return staged_paths
-
-
-def _memory_video_render_attempt_storage_name(
-    memory: TripMemoryVideo,
-    attempt_key: str,
-    filename: str,
-) -> str:
-    return f"trip-memory-videos/{memory.id}/r/{attempt_key}/{filename}"
-
-
-def _save_file_to_storage(*, source_path: Path, storage_name: str) -> str:
-    try:
-        with source_path.open("rb") as source:
-            return default_storage.save(storage_name, File(source))
-    except Exception as exc:
-        raise MemoryVideoRenderStorageError("Rendered memory video could not be stored.") from exc
-
-
-def _finish_memory_render_success(
-    *,
-    memory: TripMemoryVideo,
-    video_path: Path,
-    poster_path: Path,
-    duration_seconds: int,
-) -> None:
-    saved_video_name = ""
-    saved_poster_name = ""
-    try:
-        attempt_key = secrets.token_urlsafe(12)
-        saved_video_name = _save_file_to_storage(
-            source_path=video_path,
-            storage_name=_memory_video_render_attempt_storage_name(
-                memory,
-                attempt_key,
-                "video.mp4",
-            ),
-        )
-        saved_poster_name = _save_file_to_storage(
-            source_path=poster_path,
-            storage_name=_memory_video_render_attempt_storage_name(
-                memory,
-                attempt_key,
-                "poster.webp",
-            ),
-        )
-        now = timezone.now()
-        with transaction.atomic():
-            updated = TripMemoryVideo.objects.filter(
-                pk=memory.id,
-                status=TripMemoryVideoStatus.RENDERING,
-                render_started_at=memory.render_started_at,
-            ).update(
-                video_file=saved_video_name,
-                poster_file=saved_poster_name,
-                duration_seconds=duration_seconds,
-                status=TripMemoryVideoStatus.READY,
-                render_finished_at=now,
-                render_error_code="",
-                render_error_message="",
-                updated_at=now,
-            )
-        if not updated:
-            _delete_storage_file_best_effort(saved_video_name)
-            _delete_storage_file_best_effort(saved_poster_name)
-    except Exception as exc:
-        _delete_storage_file_best_effort(saved_video_name)
-        _delete_storage_file_best_effort(saved_poster_name)
-        if isinstance(exc, MemoryVideoRenderStorageError):
-            raise
-        raise MemoryVideoRenderStorageError("Rendered memory video could not be stored.") from exc
 
 
 def render_trip_memory_video(memory_id: str) -> None:
@@ -925,15 +558,6 @@ def update_trip_memory_video(*, trip_id, memory_id, actor, title: str) -> TripMe
         memory.title = title
         memory.save(update_fields=["title", "updated_at"])
         return memory
-
-
-def _delete_storage_file_best_effort(name: str) -> None:
-    if not name:
-        return
-    try:
-        default_storage.delete(name)
-    except Exception:
-        logger.warning("Failed to clean up memory video storage file %s", name, exc_info=True)
 
 
 def delete_trip_memory_video(*, trip_id, memory_id, actor) -> None:

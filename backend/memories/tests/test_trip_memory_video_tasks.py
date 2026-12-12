@@ -5,11 +5,12 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from celery.exceptions import Retry
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.db import transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -116,6 +117,39 @@ class TripMemoryVideoTaskTests(TestCase):
         memory.render_started_at = started_at
         memory.save(update_fields=["render_started_at"])
         return memory
+
+    @patch("memories.memory_video_services.render_trip_memory_video_task.apply_async")
+    def test_rollback_does_not_publish_created_or_recovered_jobs(self, apply_async):
+        photos = self._photos(2)
+        with self.captureOnCommitCallbacks(execute=True):
+            with transaction.atomic():
+                create_trip_memory_video(
+                    trip_id=self.trip.id, actor=self.captain, title="Rollback",
+                    source_mode=TripMemoryVideoSourceMode.MANUAL, photo_ids=[p.pk for p in photos],
+                )
+                self._rendering_memory(photos, timezone.now() - timezone.timedelta(hours=1))
+                self.assertEqual(recover_stale_memory_renders()["requeued"], 1)
+                transaction.set_rollback(True)
+        apply_async.assert_not_called()
+        self.assertFalse(TripMemoryVideo.objects.filter(trip=self.trip).exists())
+
+    @patch("memories.memory_video_services.render_trip_memory_video_task.apply_async")
+    def test_recovery_binds_each_job_and_its_time_limits_before_commit(self, apply_async):
+        photos = self._photos(50)
+        now = timezone.now()
+        small = self._rendering_memory(photos[:2], now - timezone.timedelta(hours=2))
+        large = self._rendering_memory(photos, now - timezone.timedelta(hours=1))
+        apply_async.side_effect = [SimpleNamespace(id="small"), SimpleNamespace(id="large")]
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(recover_stale_memory_renders()["requeued"], 2)
+            apply_async.assert_not_called()
+        self.assertEqual(apply_async.call_args_list, [
+            call(args=[str(small.pk)], queue="memory_render", soft_time_limit=600, time_limit=720),
+            call(args=[str(large.pk)], queue="memory_render", soft_time_limit=1200, time_limit=1320),
+        ])
+        small.refresh_from_db()
+        large.refresh_from_db()
+        self.assertEqual((small.celery_task_id, large.celery_task_id), ("small", "large"))
 
     @patch("memories.memory_video_services.render_trip_memory_video_task.apply_async")
     def test_create_memory_enqueues_render_task_and_stores_celery_task_id(self, apply_async):
@@ -241,6 +275,40 @@ class TripMemoryVideoTaskTests(TestCase):
         memory.refresh_from_db()
         self.assertEqual(memory.status, TripMemoryVideoStatus.READY)
         self.assertEqual(memory.duration_seconds, 6)
+
+    @patch("memories.memory_video_services.render_memory_video")
+    def test_failed_poster_save_cleans_only_the_partial_output_and_staged_sources(self, render):
+        from memories.tasks import render_trip_memory_video_task
+
+        photos = self._photos(2)
+        memory = self._memory(photos[::-1])
+        staged = []
+        real_save = default_storage.save
+        stored = []
+
+        def render_files(*, source_image_paths, output_video_path, output_poster_path, **kwargs):
+            staged.extend(path.read_bytes() for path in source_image_paths)
+            output_video_path.write_bytes(b"video")
+            output_poster_path.write_bytes(b"poster")
+            return SimpleNamespace(duration_seconds=6)
+
+        def save(name, content):
+            if name.endswith("/poster.webp"):
+                raise OSError("Poster unavailable")
+            stored.append(real_save(name, content))
+            return stored[-1]
+
+        render.side_effect = render_files
+        with patch.object(default_storage, "save", side_effect=save):
+            render_trip_memory_video_task(str(memory.id))
+        memory.refresh_from_db()
+        self.assertEqual(staged, [b"image-1", b"image-0"])
+        self.assertTrue(all(not path.exists() for path in render.call_args.kwargs["source_image_paths"]))
+        self.assertEqual(memory.status, TripMemoryVideoStatus.FAILED)
+        self.assertEqual(memory.render_error_code, "MEMORY_STORAGE_ERROR")
+        self.assertEqual(len(stored), 1)
+        self.assertFalse(default_storage.exists(stored[0]))
+        self.assertTrue(all(default_storage.exists(photo.medium.name) for photo in photos))
 
     def test_losing_stale_render_attempt_does_not_delete_winning_files(self):
         photos = self._photos(2)
