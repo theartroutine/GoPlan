@@ -301,7 +301,8 @@ export function ExpensesTab() {
     setExpensePendingDelete(null);
   }
   const currentEdit = expenseForEdit && dashboardExpenses.find((row) => row.id === expenseForEdit.id);
-  const editChanged = expenseForEdit && (!currentEdit || currentEdit.title !== expenseForEdit.title ||
+  const editChanged = expenseForEdit && (!currentEdit || currentEdit.updated_at !== expenseForEdit.updated_at ||
+    currentEdit.title !== expenseForEdit.title ||
     currentEdit.description !== expenseForEdit.description || currentEdit.total_amount !== expenseForEdit.total_amount ||
     currentEdit.collector.id !== expenseForEdit.collector.id);
   const canReopenSettlement = canManageExpenses && settlementFinalized && !tripTerminal && !transfersStarted;

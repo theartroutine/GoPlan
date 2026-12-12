@@ -3,7 +3,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from expenses.models import ExpenseProposal
-from expenses.serializers import format_decimal, serialize_user
+from expenses.serializers import ParticipantSelectionSerializer, format_decimal, serialize_user
 
 
 class ProposalInputSerializer(serializers.Serializer):
@@ -13,7 +13,7 @@ class ProposalInputSerializer(serializers.Serializer):
         return attrs
 
 
-class SubmitProposalSerializer(ProposalInputSerializer):
+class SubmitProposalSerializer(ProposalInputSerializer, ParticipantSelectionSerializer):
     request_id = serializers.UUIDField()
     title = serializers.CharField(max_length=120)
     description = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
@@ -30,7 +30,7 @@ class ProposalSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExpenseProposal
         fields = [
-            "id", "title", "description", "currency_code", "participants", "status",
+            "id", "title", "description", "currency_code", "split_mode", "participants", "status",
             "created_at", "decided_at", "expense_id",
         ]
 

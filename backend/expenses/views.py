@@ -104,7 +104,7 @@ class ExpenseListCreateAPIView(APIView):
             return _permission_error_response(exc)
         except TripTerminalError as exc:
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except SettlementAlreadyFinalizedError as exc:
+        except (SettlementAlreadyFinalizedError, ParticipantConflictError) as exc:
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
         except ExpenseServiceError as exc:
             return _service_error_response(exc, status_code=status.HTTP_400_BAD_REQUEST)

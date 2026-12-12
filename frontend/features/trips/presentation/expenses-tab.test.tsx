@@ -609,6 +609,8 @@ describe("ExpensesTab", () => {
       expect(expensesApiMock.createExpense).toHaveBeenCalledWith("trip-1", {
         collector_id: "user-collector",
         participant_ids: ["user-collector", "user-member"],
+        check_participant_order: true,
+        currency_code: "VND",
         title: "Hotel deposit",
         description: "First night",
         total_amount: "1500000",
@@ -952,6 +954,8 @@ describe("ExpensesTab", () => {
       expect(expensesApiMock.createExpense).toHaveBeenCalledWith("trip-1", {
         collector_id: "user-collector",
         participant_ids: ["user-collector", "user-member"],
+        check_participant_order: true,
+        currency_code: "USD",
         title: "Coffee",
         description: "",
         total_amount: "10.50",
@@ -1240,6 +1244,7 @@ describe("ExpensesTab", () => {
 
     await waitFor(() => {
       expect(expensesApiMock.updateExpense).toHaveBeenCalledWith("trip-1", "expense-food", {
+        expected_updated_at: "2026-05-01T12:00:00Z",
         expected_participant_ids: ["user-collector", "user-member"],
         title: "Updated dinner",
         description: "Seafood dinner for the group",
@@ -1306,6 +1311,7 @@ describe("ExpensesTab", () => {
     await waitFor(() => {
       const payload = expensesApiMock.updateExpense.mock.calls[0]?.[2];
       expect(payload).toEqual({
+        expected_updated_at: "2026-05-01T12:00:00Z",
         expected_participant_ids: ["user-departed"],
         title: "Updated dinner",
         description: "Seafood dinner for the group",

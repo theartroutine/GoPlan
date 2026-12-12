@@ -34,6 +34,7 @@ from expenses.services import (
     ExpenseLockedError,
     ExpenseNotFoundError,
     ExpenseServiceError,
+    ParticipantConflictError,
     NotTransferPayerError,
     NotTransferRecipientError,
     SettlementAlreadyFinalizedError,
@@ -303,6 +304,7 @@ def _confirm_error_response(
         exc,
         (
             ExpenseLockedError,
+            ParticipantConflictError,
             SettlementAlreadyFinalizedError,
             SettlementNotFinalizedError,
             SettlementTransferActivityError,

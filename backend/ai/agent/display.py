@@ -358,7 +358,7 @@ def _build_timeline_delete(payload: dict, trip_context: dict) -> dict:
 
 def _build_expense_create(payload: dict, trip_context: dict) -> dict:
     currency = payload.get("currency_code") or trip_context.get("currency_code", "USD")
-    meta = []
+    meta = [{"label": "Split", "value": "Equally among all active members"}]
     collector_name = _non_empty_string(payload, "collector_name")
     if collector_name:
         meta.append({"label": "Collector", "value": collector_name})
@@ -380,7 +380,7 @@ def _build_expense_create(payload: dict, trip_context: dict) -> dict:
 
 def _build_expense_update(payload: dict, trip_context: dict) -> dict:
     currency = payload.get("currency_code") or trip_context.get("currency_code", "USD")
-    meta = []
+    meta = [{"label": "Split", "value": "Keep the saved split"}]
     description = _non_empty_string(payload, "description")
     if description:
         meta.append({"label": "Description", "value": description})

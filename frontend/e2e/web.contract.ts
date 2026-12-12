@@ -8,13 +8,13 @@ import {
   bffAddReaction, bffListChatHistory, bffSendChatMessage, bffSyncChangedChatMessages,
 } from "@/features/chat/infrastructure/chat-api";
 import { getSettlementTransferRoleState, summarizeExpenseDashboard } from "@/features/trips/domain/expenses-money";
-import { previewShares } from "@/features/trips/domain/expense-split";
+import { initialSplit, previewShares, previewSplit } from "@/features/trips/domain/expense-split";
 import type { ExpenseProposal } from "@/features/trips/domain/expense-proposals";
 import type { ExpenseResponse, MyPaymentsPage, SettlementTransfer } from "@/features/trips/domain/expenses-types";
 import { decideProposal, listProposals, submitProposal } from "@/features/trips/infrastructure/expense-proposals-api";
 import {
   confirmSettlementTransferReceived, createExpense, finalizeSettlement, getExpenseDetail,
-  getExpensesDashboard, getMyPayments, markSettlementTransferSent, setExpenseContribution,
+  getExpensesDashboard, getMyPayments, markSettlementTransferSent, setExpenseContribution, updateExpense,
 } from "@/features/trips/infrastructure/expenses-api";
 import {
   acceptInvite, changeInviteLink, getInviteLink, previewInvite, type InvitePreview,
@@ -126,7 +126,7 @@ test("omitted participants split across all members, explicit ids select only th
   expect(all.id).toEqual(expect.any(String));
   expect(all.created_at).toEqual(expect.any(String));
   expect(all).toMatchObject({
-    ...payload, description: "", currency_code: "USD", locked_at: null,
+    ...payload, split_mode: "EQUAL", description: "", currency_code: "USD", locked_at: null,
   } satisfies Omit<ExpenseResponse, "id" | "created_at">);
   const detail = await getExpenseDetail(id, all.id);
   expect(detail).toMatchObject({
@@ -139,6 +139,16 @@ test("omitted participants split across all members, explicit ids select only th
 
   const selected = [ids[2], captain];
   const ride = await createExpense(id, { ...payload, title: "Taxi", participant_ids: selected });
+  const preview = previewSplit("10.01", "USD", ids, {
+    ...initialSplit(), mode: "PERCENTAGE", PERCENTAGE: { [captain]: "25", [ids[1]]: "37.5", [ids[2]]: "37.5" },
+  });
+  const custom = await updateExpense(id, all.id, { ...preview.payload, expected_updated_at: detail.updated_at });
+  expect(custom.split_mode).toBe("PERCENTAGE");
+  expect(custom.participants.map((p) => p.percentage)).toEqual(["25", "37.5", "37.5"]);
+  expect(custom.participants.map((p) => [p.user_id, p.share_amount])).toEqual([...preview.shares]);
+  await expectError(updateExpense(id, all.id, {
+    split_mode: "EQUAL", expected_updated_at: detail.updated_at,
+  }), 409, "PARTICIPANT_CONFLICT");
   await login("member");
   const subset = await getExpenseDetail(id, ride.id);
   expect(subset.permissions.can_manage_expenses).toBe(false);
@@ -146,6 +156,9 @@ test("omitted participants split across all members, explicit ids select only th
     [captain, "5.01"], [ids[2], "5.00"],
   ]);
   await expectError(createExpense(id, payload), 403, "NOT_CAPTAIN");
+  await expectError(updateExpense(id, all.id, {
+    split_mode: "EQUAL", expected_updated_at: custom.updated_at,
+  }), 403, "NOT_CAPTAIN");
 });
 
 test("a private proposal becomes one paid expense only after captain approval", async () => {
@@ -156,7 +169,7 @@ test("a private proposal becomes one paid expense only after captain approval", 
   const payload = { ...fare, participant_ids: [payer, captain], request_id: randomUUID() };
   const pending = await submitProposal(id, payload);
   expect(pending).toMatchObject({
-    ...fare, status: "PENDING", decided_by: null, decided_at: null, expense_id: null,
+    ...fare, split_mode: "EQUAL", status: "PENDING", decided_by: null, decided_at: null, expense_id: null,
     proposer: { id: payer, display_name: "Member", identify_tag: "member#API001" },
     participants: [
       { id: captain, display_name: "Captain", identify_tag: "captain#API000", share_amount: "2.51" },

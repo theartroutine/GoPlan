@@ -5,7 +5,7 @@ async function activate(target: Locator) {
   else await target.press("Space");
 }
 
-async function openExpenses(page: Page, traveler: number) {
+async function openExpenses(page: Page, traveler: number, name = "Taxi weekend") {
   // Each traveler keeps a separate refresh budget on the shared loopback stack.
   const device = test.info().project.use.hasTouch ? 40 : 30;
   await page.setExtraHTTPHeaders({ "X-Real-IP": `192.0.2.${device + traveler}` });
@@ -13,7 +13,7 @@ async function openExpenses(page: Page, traveler: number) {
   await page.getByLabel("Email", { exact: true }).fill(`taxi${traveler}-${test.info().project.name}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill("testpass123!");
   await activate(page.getByRole("button", { name: "Sign in", exact: true }));
-  const heading = page.getByRole("heading", { name: "Taxi weekend", exact: true });
+  const heading = page.getByRole("heading", { name, exact: true });
   await page.getByRole("link").filter({ has: heading }).click();
   await page.getByRole("link", { name: "Expenses", exact: true }).click();
 }
@@ -91,5 +91,57 @@ test("a captain splits a taxi among three riders and a member sees their shares"
   await activate(button("Remove"));
   await expect(member.getByText(/Trip access lost|Trip not found/)).toBeVisible();
   await expect(member.getByText(/Participants \(2\)/)).toHaveCount(0);
+  await member.close();
+});
+
+test("custom shares survive editing, payment and settlement across accounts", async ({ page, browser }) => {
+  const member = await browser.newPage();
+  const button = (name: string, viewer = page) => viewer.getByRole("button", { name, exact: true });
+  const dialog = page.getByRole("dialog");
+  await openExpenses(page, 4, "Museum weekend");
+  await openExpenses(member, 5, "Museum weekend");
+  await activate(button("Add expense").first());
+  await page.getByLabel("Expense name").fill("Tickets");
+  await page.getByLabel("Total amount").fill("10.01");
+  await page.getByText("Percentages", { exact: true }).click();
+  await page.getByLabel(/Percentage for Kim Lee/).fill("25");
+  await page.getByLabel(/Percentage for Jo Park/).fill("74.99");
+  await expect(dialog).toContainText("0.01% left to assign");
+  await expect(button("Create expense")).toBeDisabled();
+  await page.getByLabel(/Percentage for Jo Park/).fill("75");
+  await expect(dialog).toContainText("$2.50");
+  await expect(dialog).toContainText("$7.51");
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await activate(button("Create expense"));
+  await activate(button("Open Tickets", member));
+  await expect(member.getByRole("dialog")).toContainText(/Percentage split.*25%.*\$2.50.*75%.*\$7.51/);
+  await activate(button("Open Tickets"));
+  await activate(button("Edit contribution for Kim Lee"));
+  await page.getByLabel("Amount Kim Lee contributed").fill("10.01");
+  await activate(button("Save contribution for Kim Lee"));
+  await expect(page.getByText("Overpaid", { exact: true })).toBeVisible();
+  await page.reload();
+  await activate(button("Open Tickets"));
+  await activate(button("Edit expense"));
+  await expect(page.getByRole("radio", { name: "Percentages" })).toBeChecked();
+  await expect(page.getByLabel(/Percentage for Jo Park/)).toHaveValue("75");
+  await page.getByRole("radio", { name: "Percentages" }).press("ArrowRight");
+  await expect(page.getByRole("radio", { name: "Amounts" })).toBeChecked();
+  await page.getByLabel(/Amount for Kim Lee/).fill("1.02");
+  await page.getByLabel(/Amount for Jo Park/).fill("9.00");
+  await expect(page.getByText("Over by $0.01.")).toBeVisible();
+  await expect(button("Save expense")).toBeDisabled();
+  await page.getByLabel(/Amount for Jo Park/).fill("8.99");
+  await activate(button("Save expense"));
+  await expect(member.getByRole("dialog")).toContainText(/Exact amounts.*\$1.02.*\$10.01.*\$8.99/);
+  await activate(button("Close expense details", member));
+  await activate(button("Finalize settlement"));
+  await activate(button("Finalize"));
+  await expect(member.getByRole("region", { name: "Settlement transfer list" })).toContainText("$8.99");
+  await activate(button("I sent it", member));
+  await activate(button("Confirm", member));
+  await activate(button("I received it"));
+  await activate(button("Confirm"));
+  await expect(member.getByText("Received", { exact: true })).toBeVisible();
   await member.close();
 });

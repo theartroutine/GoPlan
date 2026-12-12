@@ -7,6 +7,7 @@ import type {
   ExpenseDetailResponse,
   ExpenseParticipantContribution,
 } from "@/features/trips/domain/expenses-types";
+import { splitLabel } from "@/features/trips/domain/expense-split";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
 import {
   formatExpenseMoney,
@@ -92,6 +93,8 @@ export function ContributionEditor({
         )}
       </div>
 
+      <p className="mt-1 text-sm font-medium">{splitLabel[detail.split_mode]}</p>
+
       {error && (
         <p className="mt-2 rounded border border-destructive/30 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
           {error}
@@ -140,7 +143,7 @@ export function ContributionEditor({
               {/* Amounts row */}
               <div className="mt-1.5 grid grid-cols-3 gap-x-2 text-[11px]">
                 <div>
-                  <span className="text-muted-foreground/70">Share</span>
+                  <span className="text-muted-foreground/70">Share{participant.percentage && ` (${participant.percentage}%)`}</span>
                   <p className="mt-0.5 font-semibold tabular-nums text-foreground">
                     {formatExpenseMoney(participant.share_amount, detail.currency_code)}
                   </p>

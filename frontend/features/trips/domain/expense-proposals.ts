@@ -1,4 +1,4 @@
-import type { ExpensePerson } from "@/features/trips/domain/expenses-types";
+import type { ExpensePerson, SplitMode, SplitPayload } from "@/features/trips/domain/expenses-types";
 
 export type ProposalDecision = "APPROVED" | "REJECTED";
 
@@ -9,7 +9,7 @@ type ProposalDetails = {
   currency_code: string;
 };
 
-export type SubmitProposal = ProposalDetails & {
+export type SubmitProposal = ProposalDetails & SplitPayload & {
   request_id: string;
   participant_ids: string[];
 };
@@ -17,7 +17,8 @@ export type SubmitProposal = ProposalDetails & {
 export type ExpenseProposal = ProposalDetails & {
   id: string;
   proposer: ExpensePerson;
-  participants: (ExpensePerson & { share_amount: string })[];
+  split_mode: SplitMode;
+  participants: (ExpensePerson & { share_amount: string; percentage?: string })[];
   status: "PENDING" | ProposalDecision;
   created_at: string;
   decided_at: string | null;

@@ -17,6 +17,7 @@ from expenses.models import (
     ExpenseParticipant,
     SettlementStatus,
     SettlementTransfer,
+    SplitMode,
     TripSettlement,
 )
 from realtime.trip_tabs import invalidate_trip_tab
@@ -361,6 +362,41 @@ def split_amount_evenly(
     ]
 
 
+def split_expense_amount(
+    total: Decimal,
+    currency: str,
+    ids: Sequence[UUID],
+    mode: str,
+    values: dict[UUID, Decimal] | None,
+) -> list[Decimal]:
+    if mode == SplitMode.EQUAL:
+        if values is not None:
+            raise ExpenseServiceError("An equal split does not take custom shares.")
+        return split_amount_evenly(total, len(ids), currency)
+    if not values or values.keys() != set(ids):
+        raise ExpenseServiceError("Enter one share for each selected participant.")
+    ordered = [values[uid] for uid in ids]
+    if mode == SplitMode.AMOUNT:
+        amounts = [normalize_non_negative_currency_amount(value, currency) for value in ordered]
+        if sum(amounts) != total:
+            raise ExpenseServiceError("The shares must add up to the expense total.")
+        return amounts
+    if mode != SplitMode.PERCENTAGE:
+        raise ExpenseServiceError("Choose a valid split method.")
+    if any(not value.is_finite() or not 0 <= value <= 100 or value != value.quantize(Decimal("0.01"))
+           for value in ordered) or sum(ordered) != 100:
+        raise ExpenseServiceError("Use percentages with up to two decimal places that add up to 100%.")
+
+    # Rank the fractional minor units, preserving snapshot order on ties.
+    units = amount_to_minor_units(total, currency)
+    parts = [divmod(units * int(value * 100), 10000) for value in ordered]
+    shares = [whole for whole, _ in parts]
+    ranked = sorted(range(len(parts)), key=lambda i: -parts[i][1])
+    for index in ranked[:units - sum(shares)]:
+        shares[index] += 1
+    return [minor_units_to_amount(share, currency) for share in shares]
+
+
 def _max_zero_sum_partition(items: Sequence[tuple[object, Decimal]]) -> tuple[tuple[int, ...], ...]:
     """Partition nonzero balances sorted by user ID, breaking ties by group IDs."""
     sums = [Decimal("0")]
@@ -681,7 +717,7 @@ def build_expense_detail(*, trip_id, expense_id, actor) -> dict[str, object]:
 _OMITTED = object()
 
 
-def _selected_members(trip, participant_ids):
+def _selected_members(trip, participant_ids, *, check_participant_order=False):
     # The trip lock serializes this read with joining, leaving and removal.
     members = list(
         TripMember.objects.select_related("user")
@@ -693,21 +729,42 @@ def _selected_members(trip, participant_ids):
     if not isinstance(participant_ids, (list, tuple)) or not participant_ids:
         raise ExpenseServiceError("Select at least one participant.")
     try:
-        selected = {UUID(str(value)) for value in participant_ids}
+        ordered = [UUID(str(value)) for value in participant_ids]
     except ValueError as exc:
         raise ExpenseServiceError("Invalid participant ID.") from exc
+    selected = set(ordered)
     if len(selected) != len(participant_ids):
         raise ExpenseServiceError("Choose each participant only once.")
     members = [member for member in members if member.user_id in selected]
     if len(members) != len(selected):
         raise ExpenseServiceError("Select only active trip members. Refresh the trip to check who is still active.")
+    if check_participant_order and ordered != [member.user_id for member in members]:
+        raise ParticipantConflictError("The group changed. Reload the trip and review the split.")
     return members
 
 
-def _write_snapshot(expense, members, previous):
-    shares = split_amount_evenly(expense.total_amount, len(members), expense.currency_code)
+def _split_record(expense, rows):
+    return {
+        "mode": expense.split_mode,
+        "shares": [
+            {
+                "user_id": str(row.user_id),
+                "amount": str(row.share_amount),
+                "percentage": str(row.percentage) if row.percentage is not None else None,
+            }
+            for row in rows
+        ],
+    }
+
+
+def _write_snapshot(expense, members, previous, split_values):
+    # An unchanged group keeps its original ordering and former members.
+    group = members if members is not None else list(previous.values())
+    shares = split_expense_amount(
+        expense.total_amount, expense.currency_code, [row.user_id for row in group], expense.split_mode, split_values,
+    )
     rows = []
-    for member, share in zip(members, shares, strict=True):
+    for member, share in zip(group, shares, strict=True):
         participant = previous.get(member.user_id) or ExpenseParticipant(
             expense=expense,
             user=member.user,
@@ -715,12 +772,17 @@ def _write_snapshot(expense, members, previous):
             identify_tag_snapshot=member.user.identify_tag,
         )
         participant.share_amount = share
+        participant.percentage = split_values[member.user_id] if expense.split_mode == SplitMode.PERCENTAGE else None
         rows.append(participant)
-    if previous:
+    if members is None:
+        ExpenseParticipant.objects.bulk_update(rows, ["share_amount", "percentage"])
+    else:
         # Reinsert in canonical order for subsequent amount-only edits. Retain
         # the original identity and name snapshots of continuing participants.
-        expense.participants.all().delete()
-    ExpenseParticipant.objects.bulk_create(rows)
+        if previous:
+            expense.participants.all().delete()
+        ExpenseParticipant.objects.bulk_create(rows)
+    return _split_record(expense, rows)
 
 
 @transaction.atomic
@@ -734,6 +796,10 @@ def create_expense(
     collector=None,
     collector_id=None,
     participant_ids=_OMITTED,
+    check_participant_order: bool = False,
+    currency_code: str | None = None,
+    split_mode: str = SplitMode.EQUAL,
+    split_values: dict[UUID, Decimal] | None = None,
 ) -> Expense:
     trip, membership = _get_member_trip(trip_id, actor, for_update=True)
     if membership.role != TripRole.CAPTAIN:
@@ -741,8 +807,10 @@ def create_expense(
     _assert_trip_open_for_expenses(trip)
     if _active_settlement(trip) is not None:
         raise SettlementAlreadyFinalizedError("Finalized trips cannot accept new expenses.")
+    if currency_code is not None and currency_code != trip.currency_code:
+        raise ParticipantConflictError("The trip currency changed. Reload the trip and check the amount.")
 
-    members = _selected_members(trip, participant_ids)
+    members = _selected_members(trip, participant_ids, check_participant_order=check_participant_order)
     normalized_total_amount = normalize_currency_amount(total_amount, trip.currency_code)
     if collector_id is not None:
         collector = _get_active_member_user(trip, collector_id)
@@ -756,12 +824,13 @@ def create_expense(
         title=title,
         description=description,
         total_amount=normalized_total_amount,
+        split_mode=split_mode,
         currency_code=trip.currency_code,
         collector=collector,
         created_by=actor,
     )
 
-    _write_snapshot(expense, members, {})
+    split = _write_snapshot(expense, members, {}, split_values)
 
     ExpenseLedgerEntry.objects.create(
         trip=trip,
@@ -773,6 +842,7 @@ def create_expense(
             "total_amount": str(expense.total_amount),
             "currency_code": expense.currency_code,
             "participant_ids": [str(member.user_id) for member in members],
+            "split": split,
         },
     )
 
@@ -792,7 +862,11 @@ def update_expense(
     collector_id=None,
     update_collector: bool = False,
     participant_ids=_OMITTED,
+    check_participant_order: bool = False,
     expected_participant_ids: Sequence[UUID] | None = None,
+    expected_updated_at=None,
+    split_mode: str | None = None,
+    split_values: dict[UUID, Decimal] | None = None,
 ) -> Expense:
     trip, membership = _get_member_trip(trip_id, actor, for_update=True)
     if membership.role != TripRole.CAPTAIN:
@@ -801,6 +875,13 @@ def update_expense(
     _assert_trip_open_for_expenses(trip)
     expense = _get_expense_for_update(trip, expense_id)
     _assert_expense_unlocked(expense)
+
+    if expected_updated_at is not None and expected_updated_at != expense.updated_at:
+        raise ParticipantConflictError("This expense changed. Reopen it and review the split.")
+    if split_mode is not None and expected_updated_at is None:
+        raise ExpenseServiceError("Reopen the expense before replacing the split.")
+    if split_values is not None and split_mode is None:
+        raise ExpenseServiceError("Select a split method for these shares.")
 
     changed_fields: list[str] = []
     ledger_payload: dict[str, object] = {"expense_id": str(expense.id)}
@@ -837,26 +918,32 @@ def update_expense(
     members = None
     selected = saved.keys()
     if participant_ids is not _OMITTED:
-        members = _selected_members(trip, participant_ids)
+        members = _selected_members(trip, participant_ids, check_participant_order=check_participant_order)
         selected = {member.user_id for member in members}
     if expense.collector_id not in selected:
         raise CollectorNotParticipantError("Select the collector as a participant or choose another collector.")
 
-    if members is not None and selected != saved.keys():
+    group_changed = members is not None and selected != saved.keys()
+    if group_changed:
         if expense.contributions.filter(amount__gt=0).exclude(user_id__in=selected).exists():
             raise ParticipantConflictError(
                 "Keep participants who have contributed. Correct their contribution first if it was recorded in error."
             )
-        _write_snapshot(expense, members, saved)
         ledger_payload["previous_participant_ids"] = [str(uid) for uid in saved]
         ledger_payload["participant_ids"] = [str(member.user_id) for member in members]
-    elif "total_amount" in changed_fields:
-        shares = split_amount_evenly(expense.total_amount, len(participants), expense.currency_code)
-        for participant, share in zip(participants, shares, strict=True):
-            participant.share_amount = share
-        ExpenseParticipant.objects.bulk_update(participants, ["share_amount"])
 
-    if changed_fields or "participant_ids" in ledger_payload:
+    if group_changed or "total_amount" in changed_fields or split_mode is not None:
+        ledger_payload["previous_split"] = _split_record(expense, participants)
+        if split_mode is not None:
+            expense.split_mode = split_mode
+            changed_fields.append("split_mode")
+        elif expense.split_mode != SplitMode.EQUAL:
+            if group_changed or expense.split_mode == SplitMode.AMOUNT:
+                raise ParticipantConflictError("Edit the custom shares in Expenses to match the new group or total.")
+            split_values = {row.user_id: row.percentage for row in participants}
+        ledger_payload["split"] = _write_snapshot(expense, members if group_changed else None, saved, split_values)
+
+    if changed_fields or group_changed:
         expense.save(update_fields=[*changed_fields, "updated_at"])
         ExpenseLedgerEntry.objects.create(
             trip=trip,
@@ -902,6 +989,7 @@ def delete_expense(*, trip_id, expense_id, actor) -> None:
             "total_amount": str(expense.total_amount),
             "currency_code": expense.currency_code,
             "contributions": contributions_snapshot,
+            "split": _split_record(expense, expense.participants.all()),
         },
     )
     invalidate_trip_tab(trip.id, "expenses")
