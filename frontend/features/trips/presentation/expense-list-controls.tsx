@@ -34,11 +34,12 @@ export function ExpenseListControls({
 }: ExpenseListControlsProps) {
   return (
     <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-      <div className="flex flex-wrap items-center gap-2" aria-label="Expense filters">
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Expense filters">
         {FILTERS.map((item) => (
           <Button
             key={item}
             type="button"
+            aria-pressed={filter === item}
             variant={filter === item ? "default" : "outline"}
             size="sm"
             className={cn("h-8 rounded-full px-3", filter !== item && "bg-background")}

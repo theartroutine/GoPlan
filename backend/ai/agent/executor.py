@@ -22,13 +22,23 @@ from ai.action_types import (
     AI_ACTION_TIMELINE_ACTIVITY_UPDATE,
 )
 from ai.agent.drafts import can_confirm_action_draft
+from ai.agent.timeline_draft_validation import (
+    plan_timeline_create_draft,
+    plan_timeline_update_draft,
+)
 from ai.agent.payload_validation import (
     TIMELINE_ACTIVITY_DATA_FIELDS,
     missing_payload_field_names,
+    normalize_expense_title,
 )
 from ai.agent.preconditions import expected_precondition_target
+from ai.chat_changes import (
+    lock_active_trip_member_for_ai_action,
+    lock_trip_for_ai_chat_change,
+    mark_ai_response_message_changed,
+)
 from ai.models import AIActionDraft, AIActionDraftStatus
-from expenses.models import Expense
+from expenses.models import EXPENSE_TITLE_MAX_LENGTH, Expense
 from expenses.services import (
     confirm_transfer_received,
     create_expense,
@@ -40,14 +50,15 @@ from expenses.services import (
     update_expense,
 )
 from trips.models import (
-    MemberStatus,
     TimelineActivity,
     TimelineSection,
     Trip,
     TripMember,
+    TripStatus,
 )
 from trips.services import (
     TimelineSectionDateConflictError,
+    TripTerminalError,
     create_timeline_activity,
     create_timeline_day,
     delete_timeline_activity,
@@ -95,7 +106,7 @@ def _check_object_precondition(*, current_updated_at, expected_updated_at) -> No
         )
 
 
-def _check_preconditions(draft: AIActionDraft) -> None:
+def _check_preconditions(draft: AIActionDraft):
     expected_target = expected_precondition_target(
         action_type=draft.action_type,
         payload=draft.payload,
@@ -131,13 +142,18 @@ def _check_preconditions(draft: AIActionDraft) -> None:
             current_updated_at=expense.updated_at,
             expected_updated_at=expected_updated_at,
         )
-        return
+        return expense
 
     if target_type == "timeline_activity":
         try:
-            activity = TimelineActivity.objects.select_for_update().get(
-                pk=expected_target.target_id,
-                trip_id=draft.trip_id,
+            activity = (
+                TimelineActivity.objects.select_for_update(of=("self",))
+                .select_related("section", "custom_type", "assignee_user")
+                .prefetch_related("reminders")
+                .get(
+                    pk=expected_target.target_id,
+                    trip_id=draft.trip_id,
+                )
             )
         except TimelineActivity.DoesNotExist as exc:
             raise AIActionDraftStaleError("Draft target no longer exists.") from exc
@@ -145,39 +161,34 @@ def _check_preconditions(draft: AIActionDraft) -> None:
             current_updated_at=activity.updated_at,
             expected_updated_at=expected_updated_at,
         )
-        return
+        if "itinerary" in draft.preconditions:
+            from ai.agent.itinerary import itinerary_is_current
+
+            if not itinerary_is_current(draft, activity):
+                raise AIActionDraftStaleError("The itinerary changed. Ask GoPlanAI to check it again.")
+        return activity
 
     raise AIActionDraftStaleError("Draft target precondition is unsupported.")
 
 
-def _lock_precondition_trip_context(*, draft: AIActionDraft, actor) -> None:
-    expected_target = expected_precondition_target(
-        action_type=draft.action_type,
-        payload=draft.payload,
-    )
-    if expected_target is None:
-        return
-
-    try:
-        TripMember.objects.select_for_update().get(
-            trip_id=draft.trip_id,
-            user=actor,
-            status=MemberStatus.ACTIVE,
-        )
-    except TripMember.DoesNotExist as exc:
-        raise AIActionDraftForbiddenError("You cannot confirm this draft.") from exc
-
-    try:
-        Trip.objects.select_for_update().get(pk=draft.trip_id)
-    except Trip.DoesNotExist as exc:
-        raise AIActionDraftStaleError("Draft trip no longer exists.") from exc
-
-
 def _validate_action_payload_ready(draft: AIActionDraft) -> None:
+    if draft.action_type == AI_ACTION_EXPENSE_CREATE:
+        payload_currency = str(draft.payload.get("currency_code") or "").upper()
+        trip_currency = str(draft.trip.currency_code).upper()
+        if payload_currency and payload_currency != trip_currency:
+            raise AIActionDraftNotReadyError(
+                "Draft currency does not match the trip currency."
+            )
+
     missing_names = missing_payload_field_names(
         action_type=draft.action_type,
         payload=draft.payload,
+        currency_code=draft.trip.currency_code,
     )
+    if draft.action_type in {AI_ACTION_EXPENSE_CREATE, AI_ACTION_EXPENSE_UPDATE} and "title" in missing_names:
+        raise AIActionDraftNotReadyError(
+            f"Ask for a new draft with an expense name of 1 to {EXPENSE_TITLE_MAX_LENGTH} characters."
+        )
     if missing_names:
         raise AIActionDraftNotReadyError(
             f"Draft is missing required field: {missing_names[0]}."
@@ -609,6 +620,10 @@ def mark_action_draft_failed(
 ) -> AIActionDraft | None:
     with transaction.atomic():
         try:
+            locked_trip = lock_trip_for_ai_chat_change(trip_id=trip_id)
+        except Trip.DoesNotExist:
+            return None
+        try:
             draft = (
                 AIActionDraft.objects
                 .select_for_update(of=("self",))
@@ -617,6 +632,8 @@ def mark_action_draft_failed(
             )
         except AIActionDraft.DoesNotExist:
             return None
+        if locked_trip.status in {TripStatus.COMPLETED, TripStatus.CANCELLED}:
+            return draft
         if draft.status != AIActionDraftStatus.READY:
             return draft
         draft.status = AIActionDraftStatus.FAILED
@@ -631,22 +648,38 @@ def mark_action_draft_failed(
             ]
         )
         if draft.response_message_id is not None:
-            draft.response_message.updated_at = timezone.now()
-            draft.response_message.save(update_fields=["updated_at"])
+            mark_ai_response_message_changed(
+                message=draft.response_message,
+                locked_trip=locked_trip,
+            )
         return draft
 
 
 def confirm_action_draft(*, draft_id, trip_id, actor) -> AIActionDraft:
     expired = False
     with transaction.atomic():
+        try:
+            locked_trip = lock_trip_for_ai_chat_change(trip_id=trip_id)
+        except Trip.DoesNotExist as exc:
+            raise AIActionDraft.DoesNotExist from exc
+        try:
+            lock_active_trip_member_for_ai_action(
+                locked_trip=locked_trip,
+                actor=actor,
+            )
+        except TripMember.DoesNotExist as exc:
+            raise AIActionDraft.DoesNotExist from exc
         draft = (
             AIActionDraft.objects
             .select_for_update(of=("self",))
-            .select_related("response_message", "trip")
+            .select_related("response_message")
             .get(pk=draft_id, trip_id=trip_id)
         )
+        draft.trip = locked_trip
         if draft.status == AIActionDraftStatus.CONFIRMED:
             return draft
+        if locked_trip.status in {TripStatus.COMPLETED, TripStatus.CANCELLED}:
+            raise TripTerminalError("Completed or cancelled trips are read-only.")
         if draft.status != AIActionDraftStatus.READY:
             raise AIActionDraftNotReadyError("Draft is not ready.")
         if draft.expires_at <= timezone.now():
@@ -654,22 +687,52 @@ def confirm_action_draft(*, draft_id, trip_id, actor) -> AIActionDraft:
             draft.status = AIActionDraftStatus.EXPIRED
             draft.save(update_fields=["status", "updated_at"])
             if draft.response_message_id is not None:
-                draft.response_message.updated_at = timezone.now()
-                draft.response_message.save(update_fields=["updated_at"])
+                mark_ai_response_message_changed(
+                    message=draft.response_message,
+                    locked_trip=locked_trip,
+                )
         else:
+            original_payload = draft.payload
             normalized_payload = _normalized_timeline_activity_payload(
                 action_type=draft.action_type,
                 payload=draft.payload,
             )
-            payload_normalized = normalized_payload != draft.payload
-            if payload_normalized:
+            normalized_payload = normalize_expense_title(draft.action_type, normalized_payload)
+            if normalized_payload != draft.payload:
                 draft.payload = normalized_payload
             _validate_action_payload_ready(draft)
             if not can_confirm_action_draft(draft, viewer=actor):
                 raise AIActionDraftForbiddenError("You cannot confirm this draft.")
 
-            _lock_precondition_trip_context(draft=draft, actor=actor)
-            _check_preconditions(draft)
+            locked_target = _check_preconditions(draft)
+            timeline_create_result = plan_timeline_create_draft(
+                action_type=draft.action_type,
+                trip=locked_trip,
+                payload=draft.payload,
+                lock_section=True,
+            )
+            if timeline_create_result.field_errors:
+                first_error = next(
+                    iter(timeline_create_result.field_errors.values())
+                )
+                raise AIActionDraftNotReadyError(first_error)
+            draft.payload = timeline_create_result.payload
+            timeline_result = plan_timeline_update_draft(
+                action_type=draft.action_type,
+                trip=locked_trip,
+                payload=draft.payload,
+                lock_target=False,
+                activity=(
+                    locked_target
+                    if isinstance(locked_target, TimelineActivity)
+                    else None
+                ),
+            )
+            if timeline_result.field_errors:
+                first_error = next(iter(timeline_result.field_errors.values()))
+                raise AIActionDraftNotReadyError(first_error)
+            draft.payload = timeline_result.payload
+            payload_normalized = draft.payload != original_payload
             result = _execute(draft, actor=actor)
             draft.status = AIActionDraftStatus.CONFIRMED
             draft.confirmed_by = actor
@@ -686,8 +749,10 @@ def confirm_action_draft(*, draft_id, trip_id, actor) -> AIActionDraft:
                 update_fields.append("payload")
             draft.save(update_fields=update_fields)
             if draft.response_message_id is not None:
-                draft.response_message.updated_at = timezone.now()
-                draft.response_message.save(update_fields=["updated_at"])
+                mark_ai_response_message_changed(
+                    message=draft.response_message,
+                    locked_trip=locked_trip,
+                )
     if expired:
         raise AIActionDraftExpiredError("Draft expired.")
     return draft

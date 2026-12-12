@@ -20,7 +20,13 @@ export type NormalizedExpenseMoneyInput = {
 
 export type ExpenseStatusTone = "warning" | "success" | "danger";
 
-export type MyBalanceDirection = "owe" | "receive" | "balanced";
+type ViewerBalance = {
+  personal: string;
+  held: string;
+  netLabel: string;
+  net: string;
+  progress: string[];
+};
 
 export type ExpenseDashboardMoneySummary = {
   currencyCode: string;
@@ -29,18 +35,18 @@ export type ExpenseDashboardMoneySummary = {
   formattedMissing: string;
   formattedSurplus: string;
   fundingPercent: number;
-  myBalanceLabel: string;
-  myBalanceFormatted: string;
-  myBalanceDirection: MyBalanceDirection;
-  mySurplusHeld: string;
-  hasSurplusHeld: boolean;
+  balance: ViewerBalance | null;
 };
+
+function isDecimalAmount(value: string | number): value is `${number}` {
+  return typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value);
+}
 
 export function formatExpenseMoney(
   amount: string | number,
   currencyCode: string,
 ): string {
-  const numericAmount = parseMoneyAmount(amount);
+  const numericAmount = isDecimalAmount(amount) ? amount : parseMoneyAmount(amount);
   const normalizedCurrencyCode = normalizeCurrencyCode(currencyCode) || DEFAULT_TRIP_CURRENCY;
   const formatOption = getTripCurrencyOption(normalizedCurrencyCode);
   const locale = formatOption?.locale ?? "en-US";
@@ -77,6 +83,41 @@ export function normalizeExpenseMoneyInput(
   return normalizeDecimalMoneyInput(trimmedValue);
 }
 
+export function toMinorUnits(value: string, wholeCurrency: boolean) {
+  const [whole, fraction = ""] = value.split(".");
+  return BigInt(wholeCurrency ? whole : whole + fraction.padEnd(2, "0"));
+}
+
+export function fromMinorUnits(value: bigint, wholeCurrency: boolean) {
+  if (wholeCurrency) return value.toString();
+  const digits = value.toString().padStart(3, "0");
+  return `${digits.slice(0, -2)}.${digits.slice(-2)}`;
+}
+
+export function compareTripBudget(dashboard: ExpenseDashboardResponse, memberCount: number) {
+  const { budget_estimate: estimate, currency_code: currency, summary } = dashboard;
+  const whole = isZeroDecimalTripCurrency(currency);
+  const spent = toMinorUnits(summary.total_amount, whole);
+  const format = (amount: bigint) => formatExpenseMoney(fromMinorUnits(amount, whole), currency);
+  const spending = { spent: format(spent), empty: spent === BigInt(0) };
+  if (estimate === null) return { ...spending, budget: null };
+
+  const budget = toMinorUnits(estimate, whole);
+  const count = BigInt(memberCount);
+  const over = spent > budget;
+  return {
+    ...spending,
+    budget: {
+      total: format(budget),
+      perPerson: count ? format((budget + count / BigInt(2)) / count) : null,
+      status: over ? "Over budget" : spent === budget ? "At budget" : "Remaining",
+      difference: format(over ? spent - budget : budget - spent),
+      // The meter is decorative. Only convert its bounded width to a number.
+      percent: budget ? Number((over ? budget : spent) * BigInt(10000) / budget) / 100 : null,
+    },
+  };
+}
+
 export function getExpenseFundingPercent(expenseOrAmounts: ExpenseFundingAmounts): number {
   const paidAmount = parseMoneyAmount(expenseOrAmounts.paid_amount);
   const totalAmount = parseMoneyAmount(expenseOrAmounts.total_amount);
@@ -94,23 +135,6 @@ export function getExpenseStatusTone(status: ExpenseStatus): ExpenseStatusTone {
   return EXPENSE_STATUS_TONES[status];
 }
 
-export function getUserBalanceLabel(
-  balance: string,
-  currencyCode: string,
-): string {
-  const numericBalance = parseMoneyAmount(balance);
-
-  if (numericBalance < 0) {
-    return `You owe ${formatExpenseMoney(Math.abs(numericBalance), currencyCode)}`;
-  }
-
-  if (numericBalance > 0) {
-    return `You are owed ${formatExpenseMoney(numericBalance, currencyCode)}`;
-  }
-
-  return "Settled";
-}
-
 export type SettlementTransferRoleState = {
   isPayer: boolean;
   isRecipient: boolean;
@@ -120,6 +144,10 @@ export type SettlementTransferRoleState = {
   canConfirmReceived: boolean;
   actionLabel: string | null;
 };
+
+export function hasTransferActivity(transfers: SettlementTransfer[]): boolean {
+  return transfers.some((transfer) => transfer.payer_marked_sent_at || transfer.recipient_confirmed_at);
+}
 
 export function getSettlementTransferRoleState(
   transfer: SettlementTransfer,
@@ -143,12 +171,86 @@ export function getSettlementTransferRoleState(
   };
 }
 
+function formatSignedAmount(amount: string, currencyCode: string): string {
+  const prefix = Number(amount) > 0 ? "+" : "";
+  return prefix + formatExpenseMoney(amount, currencyCode);
+}
+
+function getTransferProgress(
+  transfers: SettlementTransfer[],
+  currentUserId: string,
+  currencyCode: string,
+): string[] {
+  // Group the server's transfers by status in exact hundredths, including whole currencies.
+  const totals = new Map<string, bigint>();
+  for (const transfer of transfers) {
+    const { isPayer, isRecipient, isSent, isReceived } =
+      getSettlementTransferRoleState(transfer, currentUserId);
+    if (!isPayer && !isRecipient) continue;
+
+    let label = isPayer ? "To send" : "To receive";
+    if (isReceived) label = isPayer ? "Paid" : "Received";
+    else if (isSent) label = isPayer ? "Awaiting confirmation" : "Awaiting your confirmation";
+
+    const [whole, fraction = ""] = transfer.amount.split(".");
+    const amount = BigInt(whole + fraction.padEnd(2, "0"));
+    totals.set(label, (totals.get(label) ?? BigInt(0)) + amount);
+  }
+
+  return Array.from(totals, ([label, total]) => {
+    const digits = total.toString().padStart(3, "0");
+    const amount = `${digits.slice(0, -2)}.${digits.slice(-2)}`;
+    return `${label} ${formatExpenseMoney(amount, currencyCode)}`;
+  });
+}
+
+function getViewerBalance(
+  response: ExpenseDashboardResponse,
+  currentUserId: string | null,
+  currencyCode: string,
+): ViewerBalance | null {
+  if (!currentUserId) return null;
+  const net = response.member_balances[currentUserId]?.balance;
+  if (net == null) return null;
+
+  const breakdown = {
+    personal: formatSignedAmount(response.my_balance.balance, currencyCode),
+    held: formatExpenseMoney(response.my_balance.surplus_held ?? "0", currencyCode),
+  };
+
+  if (response.settlement?.status === "FINALIZED") {
+    return {
+      ...breakdown,
+      netLabel: "Net at settlement",
+      net: formatSignedAmount(net, currencyCode),
+      progress: getTransferProgress(response.settlement.transfers, currentUserId, currencyCode),
+    };
+  }
+
+  if (Number(response.summary.missing_amount) > 0) {
+    return {
+      ...breakdown,
+      netLabel: "Net so far",
+      net: formatSignedAmount(net, currencyCode),
+      progress: ["Collection incomplete"],
+    };
+  }
+
+  const amount = formatExpenseMoney(net.replace(/^-/, ""), currencyCode);
+  const direction = Number(net) < 0 ? "pay" : "receive";
+  return {
+    ...breakdown,
+    netLabel: "Estimated net",
+    net: Number(net) === 0 ? "No transfer expected" : `You would ${direction} ${amount}`,
+    progress: [],
+  };
+}
+
 export function summarizeExpenseDashboard(
   response: ExpenseDashboardResponse,
+  currentUserId: string | null,
 ): ExpenseDashboardMoneySummary {
   const currencyCode = response.currency_code || DEFAULT_TRIP_CURRENCY;
-  const myBalanceNum = parseMoneyAmount(response.my_balance.balance);
-  const mySurplusNum = parseMoneyAmount(response.my_balance.surplus_held ?? "0");
 
   return {
     currencyCode,
@@ -157,11 +259,7 @@ export function summarizeExpenseDashboard(
     formattedMissing: formatExpenseMoney(response.summary.missing_amount, currencyCode),
     formattedSurplus: formatExpenseMoney(response.summary.surplus_amount, currencyCode),
     fundingPercent: getExpenseFundingPercent(response.summary),
-    myBalanceLabel: getUserBalanceLabel(response.my_balance.balance, currencyCode),
-    myBalanceFormatted: formatExpenseMoney(Math.abs(myBalanceNum), currencyCode),
-    myBalanceDirection: myBalanceNum < 0 ? "owe" : myBalanceNum > 0 ? "receive" : "balanced",
-    mySurplusHeld: formatExpenseMoney(mySurplusNum, currencyCode),
-    hasSurplusHeld: mySurplusNum > 0,
+    balance: getViewerBalance(response, currentUserId, currencyCode),
   };
 }
 

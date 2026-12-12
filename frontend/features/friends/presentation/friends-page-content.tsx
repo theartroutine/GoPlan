@@ -1,9 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { UserPlus, Users } from "lucide-react";
 import Link from "next/link";
-import { isAxiosError } from "axios";
 
 import type { Friend } from "@/features/friends/domain/types";
 import { bffFriendList, bffRemoveFriend } from "@/features/friends/infrastructure/friends-api";
@@ -18,102 +17,68 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
+import { useCursorList } from "@/shared/hooks/use-cursor-list";
+import { ListReadError, LoadMore } from "@/shared/ui/list-read-state";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 
 export function FriendsPageContent() {
-  const [friends, setFriends] = useState<Friend[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const list = useCursorList(bffFriendList, (friend) => friend.friendship_id);
+  const friends = list.items;
+  const [removeError, setRemoveError] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [confirmTarget, setConfirmTarget] = useState<Friend | null>(null);
-
-  const fetchFriends = useCallback(async () => {
-    try {
-      setError(null);
-      const data = await bffFriendList();
-      setFriends(data.results);
-      setNextCursor(data.next);
-    } catch {
-      setError("Failed to load friends.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    fetchFriends();
-  }, [fetchFriends]);
 
   const handleRemove = async (friendshipId: string) => {
     setRemovingId(friendshipId);
+    setRemoveError(false);
     try {
       await bffRemoveFriend(friendshipId);
-      setFriends((prev) => prev.filter((f) => f.friendship_id !== friendshipId));
+      list.setItems((prev) => prev.filter((f) => f.friendship_id !== friendshipId));
       setConfirmTarget(null);
-    } catch (err) {
-      const message =
-        isAxiosError(err) && typeof err.response?.data?.detail === "string"
-          ? err.response.data.detail
-          : "Failed to remove friend.";
-      setError(message);
+    } catch {
+      setRemoveError(true);
     } finally {
       setRemovingId(null);
-    }
-  };
-
-  const handleLoadMore = async () => {
-    if (!nextCursor) return;
-    setLoadingMore(true);
-    try {
-      const data = await bffFriendList(nextCursor);
-      setFriends((prev) => [...prev, ...data.results]);
-      setNextCursor(data.next);
-    } catch {
-      setError("Failed to load more friends.");
-    } finally {
-      setLoadingMore(false);
     }
   };
 
   return (
     <div className="space-y-4 p-4 lg:p-6">
       <div className="flex items-center gap-2">
-        <Link href="/friends/add">
-          <Button variant="outline" size="sm">
+        <Button asChild variant="outline" size="sm">
+          <Link href="/friends/add">
             <UserPlus className="mr-1.5 h-4 w-4" />
             Add Friend
-          </Button>
-        </Link>
-        <Link href="/friends/requests">
-          <Button variant="outline" size="sm">
+          </Link>
+        </Button>
+        <Button asChild variant="outline" size="sm">
+          <Link href="/friends/requests">
             <Users className="mr-1.5 h-4 w-4" />
             Requests
-          </Button>
-        </Link>
+          </Link>
+        </Button>
       </div>
 
-      {loading && (
+      {list.loading && (
         <div className="flex justify-center py-12">
           <Spinner />
         </div>
       )}
 
-      {error && (
-        <p className="text-center text-sm text-destructive">{error}</p>
+      {removeError && (
+        <p role="alert" className="text-center text-sm text-destructive">Failed to remove friend.</p>
       )}
 
-      {!loading && !error && friends.length === 0 && (
+      {list.empty && (
         <div className="rounded-xl border border-border bg-card p-8 text-center">
-          <p className="text-sm text-muted-foreground">
+          <p role="status" className="text-sm text-muted-foreground">
             No friends yet. Add friends to start planning trips together!
           </p>
         </div>
       )}
 
-      {!loading && friends.length > 0 && (
+      {friends.length > 0 && (
         <div className="space-y-2">
           <p className="text-xs text-muted-foreground">
             {friends.length} friend{friends.length !== 1 ? "s" : ""}
@@ -139,14 +104,17 @@ export function FriendsPageContent() {
               }
             />
           ))}
-          {nextCursor && (
-            <div className="flex justify-center pt-2">
-              <Button variant="outline" size="sm" onClick={handleLoadMore} disabled={loadingMore}>
-                {loadingMore ? <Spinner className="h-4 w-4" /> : "Load more"}
-              </Button>
-            </div>
-          )}
         </div>
+      )}
+
+      {list.failure ? (
+        <ListReadError
+          failure={list.failure}
+          message={list.hasMore ? "Could not load more friends." : "Could not load friends."}
+          retry={list.loadPage}
+        />
+      ) : list.hasMore && (
+        <LoadMore loading={list.loadingMore} onClick={list.loadPage} />
       )}
 
       <AlertDialog open={!!confirmTarget} onOpenChange={(open) => !open && setConfirmTarget(null)}>

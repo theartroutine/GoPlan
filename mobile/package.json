@@ -1,0 +1,129 @@
+{
+  "name": "mobile",
+  "main": "expo-router/entry",
+  "version": "1.0.0",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=22 <23",
+    "pnpm": ">=11 <12"
+  },
+  "dependencies": {
+    "@expo/ui": "~57.0.3",
+    "@expo/vector-icons": "^15.0.2",
+    "axios": "^1.18.1",
+    "expo": "~57.0.2",
+    "expo-clipboard": "~57.0.2",
+    "expo-constants": "~57.0.3",
+    "expo-dev-client": "~57.0.5",
+    "expo-device": "~57.0.0",
+    "expo-file-system": "57.0.0",
+    "expo-font": "~57.0.0",
+    "expo-glass-effect": "~57.0.0",
+    "expo-image": "~57.0.0",
+    "expo-image-manipulator": "57.0.2",
+    "expo-image-picker": "57.0.2",
+    "expo-linking": "~57.0.1",
+    "expo-media-library": "~57.0.3",
+    "expo-network": "~57.0.1",
+    "expo-router": "~57.0.3",
+    "expo-secure-store": "~57.0.0",
+    "expo-splash-screen": "~57.0.2",
+    "expo-status-bar": "~57.0.0",
+    "expo-symbols": "~57.0.0",
+    "expo-system-ui": "~57.0.0",
+    "expo-video": "~57.0.5",
+    "expo-web-browser": "~57.0.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "react-native": "0.86.0",
+    "react-native-gesture-handler": "~2.32.0",
+    "react-native-reanimated": "4.5.0",
+    "react-native-safe-area-context": "~5.7.0",
+    "react-native-screens": "4.25.2",
+    "react-native-web": "~0.21.0",
+    "react-native-worklets": "0.10.0"
+  },
+  "devDependencies": {
+    "@react-native/jest-preset": "^0.86.0",
+    "@testing-library/react-native": "^14.0.1",
+    "@types/jest": "^30.0.0",
+    "@types/react": "~19.2.2",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~57.0.0",
+    "jest": "~29.7.0",
+    "jest-expo": "~57.0.1",
+    "react-test-renderer": "^19.2.3",
+    "test-renderer": "^1.2.0",
+    "typescript": "~6.0.3"
+  },
+  "scripts": {
+    "start": "NODE_OPTIONS=--dns-result-order=ipv4first expo start --dev-client --localhost --ios",
+    "start:clear": "NODE_OPTIONS=--dns-result-order=ipv4first expo start --dev-client --localhost --ios --clear",
+    "prebuild:ios": "expo prebuild --platform ios --clean",
+    "rebuild:sim": "REACT_NATIVE_PACKAGER_HOSTNAME=localhost expo run:ios --device \"iPhone 17 Pro Max\" --configuration Debug",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
+    "web": "expo start --web",
+    "lint": "expo lint",
+    "test": "jest",
+    "typecheck": "tsc --noEmit"
+  },
+  "expo": {
+    "autolinking": {
+      "ios": {
+        "buildFromSource": [
+          "expo-media-library"
+        ]
+      }
+    },
+    "install": {
+      "exclude": [
+        "@expo/ui",
+        "@types/jest",
+        "eslint-config-expo",
+        "expo",
+        "expo-constants",
+        "expo-dev-client",
+        "expo-device",
+        "expo-file-system",
+        "expo-font",
+        "expo-glass-effect",
+        "expo-image",
+        "expo-image-manipulator",
+        "expo-image-picker",
+        "expo-linking",
+        "expo-modules-core",
+        "expo-router",
+        "expo-secure-store",
+        "expo-splash-screen",
+        "expo-status-bar",
+        "expo-symbols",
+        "expo-system-ui",
+        "expo-web-browser",
+        "jest-expo",
+        "react-native",
+        "react-native-reanimated",
+        "react-native-screens",
+        "react-native-worklets"
+      ]
+    }
+  },
+  "private": true,
+  "jest": {
+    "preset": "jest-expo",
+    "setupFiles": [
+      "react-native-gesture-handler/jestSetup.js",
+      "<rootDir>/test/setup.ts"
+    ],
+    "transformIgnorePatterns": [
+      "node_modules/(?!(\\.pnpm|((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|react-native-svg|@testing-library/react-native|test-renderer))",
+      "/node_modules/react-native-reanimated/plugin/",
+      "/node_modules/@react-native/babel-preset/"
+    ],
+    "moduleNameMapper": {
+      "^@test/(.*)$": "<rootDir>/test/$1",
+      "^@/assets/(.*)$": "<rootDir>/assets/$1",
+      "^@/(.*)$": "<rootDir>/src/$1"
+    }
+  }
+}

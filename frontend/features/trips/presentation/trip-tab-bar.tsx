@@ -1,24 +1,56 @@
 "use client";
 
+import {
+  CalendarDays,
+  Clapperboard,
+  Images,
+  LayoutDashboard,
+  LogOut,
+  MessageCircle,
+  Users,
+  Wallet,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
+import { toast } from "sonner";
+
+import { getApiErrorCode } from "@/shared/http/api-errors";
 
 import { bffLeaveTrip } from "@/features/trips/infrastructure/trips-api";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/shared/ui/alert-dialog";
+import { Button } from "@/shared/ui/button";
 
 const TABS = [
-  { label: "Overview", path: "overview" },
-  { label: "Member", path: "members" },
-  { label: "Timeline", path: "timeline" },
-  { label: "Expenses", path: "expenses" },
-  { label: "Photos", path: "photos" },
-  { label: "Memories", path: "memories" },
-  { label: "Chat", path: "chat" },
+  { label: "Overview", path: "overview", icon: LayoutDashboard },
+  { label: "Member", path: "members", icon: Users },
+  { label: "Timeline", path: "timeline", icon: CalendarDays },
+  { label: "Expenses", path: "expenses", icon: Wallet },
+  { label: "Photos", path: "photos", icon: Images },
+  { label: "Memories", path: "memories", icon: Clapperboard },
+  { label: "Chat", path: "chat", icon: MessageCircle },
 ] as const;
 
+const itemClass =
+  "flex min-h-11 min-w-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg whitespace-nowrap transition-colors motion-reduce:transition-none @min-[32rem]:min-w-max @min-[51rem]:flex-none @min-[51rem]:flex-row @min-[51rem]:gap-1.5 @min-[51rem]:px-3";
+
+// Keep direct links and keyboard focus visible even at extreme zoom.
+function revealItem(item: Element | null) {
+  item?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
 export function TripTabBar() {
-  const { tripId, data } = useTripContext();
+  const { tripId, data, refresh } = useTripContext();
   const pathname = usePathname();
   const router = useRouter();
   const [confirmLeave, setConfirmLeave] = useState(false);
@@ -33,78 +65,88 @@ export function TripTabBar() {
   const canLeave = !isCaptain && !isTerminal;
 
   async function handleLeave() {
+    if (leaving) return;
     setLeaving(true);
     setLeaveError(null);
     try {
       await bffLeaveTrip(tripId);
       router.push("/");
-    } catch {
+    } catch (error) {
+      if (getApiErrorCode(error) === "CAPTAIN_CANNOT_LEAVE") {
+        toast.error("You’re the captain. Transfer captaincy in Members before leaving.");
+        router.push(`/trips/${tripId}/members`);
+        await refresh();
+        return;
+      }
       setLeaveError("Could not leave trip.");
       setLeaving(false);
-      setConfirmLeave(false);
     }
   }
 
   return (
-    <div className="flex h-full w-full items-center overflow-x-auto">
-      <div className="flex h-full flex-1">
-        {TABS.map((tab) => {
-          const href = `/trips/${tripId}/${tab.path}`;
-          const isActive = pathname.startsWith(href);
-          return (
-            <Link
-              key={tab.path}
-              href={href}
-              className={`flex h-full items-center whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors ${
-                isActive
-                  ? "border-primary text-foreground"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {tab.label}
-            </Link>
-          );
-        })}
-      </div>
+    <nav
+      aria-label="Trip"
+      className="grid grid-cols-[repeat(4,minmax(max-content,1fr))] overflow-x-auto py-1 text-[0.6875rem] @min-[16rem]:text-xs @min-[32rem]:flex @min-[51rem]:text-sm"
+      onFocus={(event) => {
+        if (event.currentTarget.contains(event.target)) {
+          revealItem(event.target);
+        }
+      }}
+    >
+      {TABS.map((tab) => {
+        const href = `/trips/${tripId}/${tab.path}`;
+        const isActive = pathname.startsWith(href);
+        return (
+          <Link
+            key={tab.path}
+            ref={isActive ? revealItem : undefined}
+            href={href}
+            aria-current={isActive ? "page" : undefined}
+            className={`${itemClass} ${
+              isActive
+                ? "bg-accent font-semibold text-accent-foreground"
+                : "font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+            }`}
+          >
+            <tab.icon aria-hidden="true" className="size-4" />
+            {tab.label}
+          </Link>
+        );
+      })}
 
       {canLeave && (
-        <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
-          {leaveError && (
-            <span className="text-xs text-destructive">{leaveError}</span>
-          )}
-          {confirmLeave ? (
-            <>
-              <span className="whitespace-nowrap text-xs text-muted-foreground">
-                Are you sure?
-              </span>
-              <button
-                type="button"
-                disabled={leaving}
-                onClick={() => void handleLeave()}
-                className="text-xs font-medium text-destructive hover:underline disabled:opacity-50"
-              >
-                {leaving ? "Leaving…" : "Yes"}
-              </button>
-              <button
-                type="button"
-                disabled={leaving}
-                onClick={() => setConfirmLeave(false)}
-                className="text-xs text-muted-foreground hover:underline disabled:opacity-50"
-              >
-                No
-              </button>
-            </>
-          ) : (
+        <AlertDialog
+          open={confirmLeave}
+          onOpenChange={(open) => {
+            if (leaving) return;
+            setLeaveError(null);
+            setConfirmLeave(open);
+          }}
+        >
+          <AlertDialogTrigger asChild>
             <button
               type="button"
-              onClick={() => setConfirmLeave(true)}
-              className="flex h-full items-center border-b-2 border-transparent px-3 text-sm font-medium text-destructive/70 transition-colors hover:text-destructive"
+              className={`${itemClass} font-medium text-destructive hover:bg-destructive/10 @min-[51rem]:ml-auto`}
             >
+              <LogOut aria-hidden="true" className="size-4" />
               Leave Trip
             </button>
-          )}
-        </div>
+          </AlertDialogTrigger>
+          <AlertDialogContent size="sm">
+            <AlertDialogHeader>
+              <AlertDialogTitle>Leave this trip?</AlertDialogTitle>
+              <AlertDialogDescription>You will lose access to this trip.</AlertDialogDescription>
+            </AlertDialogHeader>
+            {leaveError && <p role="alert" className="text-sm text-destructive">{leaveError}</p>}
+            <AlertDialogFooter>
+              <AlertDialogCancel className="any-pointer-coarse:min-h-11" disabled={leaving}>Cancel</AlertDialogCancel>
+              <Button className="any-pointer-coarse:min-h-11" variant="destructive" aria-disabled={leaving} onClick={handleLeave}>
+                {leaving ? "Leaving…" : "Yes, leave"}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
-    </div>
+    </nav>
   );
 }

@@ -3,8 +3,10 @@ import sys
 
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from django.core.exceptions import ImproperlyConfigured
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.core.validators import URLValidator
 from PIL import Image as _PILImage
 
 # Process-wide hard guard for extreme decompression bombs. Every Image.open path
@@ -14,6 +16,7 @@ _PILImage.MAX_IMAGE_PIXELS = 50_000_000
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+_HTTP_ORIGIN_VALIDATOR = URLValidator(schemes=("http", "https"))
 
 
 def env_bool(name: str, default: bool = False) -> bool:
@@ -28,6 +31,47 @@ def env_list(name: str) -> tuple[str, ...]:
     return tuple(item.strip() for item in raw.split(",") if item.strip())
 
 
+def env_origins(name: str) -> tuple[str, ...]:
+    origins = env_list(name)
+    if not origins:
+        raise ImproperlyConfigured(f"{name} must contain at least one origin.")
+
+    for entry_index, origin in enumerate(origins, start=1):
+        lowered_origin = origin.lower()
+        if lowered_origin == "null" or "*" in origin:
+            raise ImproperlyConfigured(
+                f"{name} entry {entry_index} must be an explicit HTTP(S) origin."
+            )
+
+        try:
+            _HTTP_ORIGIN_VALIDATOR(origin)
+            parsed = urlsplit(origin)
+            hostname = parsed.hostname
+            _ = parsed.port
+        except (ValidationError, ValueError):
+            invalid_origin = True
+        else:
+            invalid_origin = (
+                parsed.scheme not in {"http", "https"}
+                or hostname is None
+                or hostname.startswith(".")
+                or parsed.username is not None
+                or parsed.password is not None
+                or parsed.path
+                or parsed.query
+                or parsed.fragment
+                or parsed.netloc.endswith(":")
+            )
+
+        if invalid_origin:
+            raise ImproperlyConfigured(
+                f"{name} entry {entry_index} must be a valid HTTP(S) origin "
+                "without credentials, path, query, or fragment."
+            ) from None
+
+    return origins
+
+
 def env_int(name: str, default: int) -> int:
     raw = os.environ.get(name)
     if raw is None or raw.strip() == "":
@@ -37,6 +81,24 @@ def env_int(name: str, default: int) -> int:
         return int(raw)
     except ValueError as exc:
         raise ImproperlyConfigured(f"{name} must be an integer.") from exc
+
+
+def env_positive_int(name: str, default: int) -> int:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        value = default
+    else:
+        try:
+            value = int(raw)
+        except ValueError as exc:
+            raise ImproperlyConfigured(
+                f"{name} must be a positive integer."
+            ) from exc
+
+    if value <= 0:
+        raise ImproperlyConfigured(f"{name} must be a positive integer.")
+
+    return value
 
 
 # -------- Core Flags --------
@@ -80,16 +142,20 @@ INSTALLED_APPS = [
     'notifications',
     'friends',
     'trips',
+    'checklists',
     'expenses',
+    'polls',
     'ai.apps.AIConfig',
     'chat',
     'media',
     'memories',
+    'location_search',
 
 ]
 
 # -------- Middleware Chain --------
 MIDDLEWARE = [
+    'configs.request_logging.request_logging',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -209,7 +275,7 @@ TRIP_MEMORY_MAX_ACTIVE_PER_USER_PER_TRIP = 1
 TRIP_MEMORY_MAX_ACTIVE_PER_TRIP = 3
 
 # -------- Cross-Origin Settings --------
-CORS_ALLOWED_ORIGINS = os.environ['CORS_ALLOWED_ORIGINS'].split(',')
+CORS_ALLOWED_ORIGINS = env_origins('CORS_ALLOWED_ORIGINS')
 CSRF_TRUSTED_ORIGINS = os.environ['CSRF_TRUSTED_ORIGINS'].split(',')
 
 SESSION_COOKIE_SAMESITE = 'Lax'
@@ -295,6 +361,7 @@ REST_FRAMEWORK = {
         'trip_photos_list': '120/hour',
         'trip_photos_upload': '30/hour',
         'trip_photos_detail': '120/hour',
+        'trip_photo_burst': '180/minute',  # Two full pages plus a revisit.
         'trip_photo_assets': '600/hour',
         'trip_photos_download': '300/hour',
         'trip_photos_bulk_download': '30/hour',
@@ -302,23 +369,34 @@ REST_FRAMEWORK = {
         'trip_memories_create': '30/hour',
         'trip_memories_detail': '120/hour',
         'trip_memories_status': '600/hour',
+        'trip_memory_burst': '60/minute',
         'trip_memory_assets': '600/hour',
         'trip_memory_share_link': '60/hour',
         'public_memory_detail': '600/hour',
         'public_memory_assets': '600/hour',
+        'trips_next_action': '120/hour',
+        'trip_polls': '240/hour',
+        'trip_poll_vote': '120/hour',
+        'trip_poll_close': '60/hour',
         'trips_list_create': '60/hour',
         'trips_detail_update': '120/hour',
         'trips_invitations_list': '240/hour',
+        'trips_manage_link': '60/hour',
+        'trips_use_link': '60/hour',
         'trips_send_invitations': '10/hour',
         'trips_invitable_friends': '60/hour',
         'trips_accept_invitation': '30/hour',
         'trips_decline_invitation': '30/hour',
         'trips_start': '20/hour',
         'trips_complete': '20/hour',
+        'trips_close_out': '120/hour',
         'trips_cancel': '20/hour',
         'trips_remove_member': '30/hour',
+        'trips_transfer_captaincy': '30/hour',
         'trips_leave': '30/hour',
         'trips_timeline_detail': '240/hour',
+        'checklist_read': '240/hour',
+        'checklist_write': '240/hour',
         'trips_timeline_sections': '120/hour',
         'trips_timeline_section_detail': '120/hour',
         'trips_timeline_activities': '240/hour',
@@ -327,6 +405,9 @@ REST_FRAMEWORK = {
         'trips_timeline_custom_types': '60/hour',
         'trips_timeline_custom_type_detail': '60/hour',
         'expenses_list_create': '120/hour',
+        'expense_report': '120/hour',
+        'expense_proposals': '120/hour',
+        'expense_proposal_decision': '120/hour',
         'expenses_detail': '120/hour',
         'expenses_contributions': '240/hour',
         'chat_send': '60/minute',
@@ -337,7 +418,10 @@ REST_FRAMEWORK = {
         'chat_delete': '60/minute',
         'settlement_finalize': '30/hour',
         'settlement_reopen': '20/hour',
+        'my_payments': '240/hour',
         'settlement_transfer_action': '240/hour',
+        'location_suggest': '30/minute',
+        'location_lookup': '30/minute',
         'ws_ticket_refresh': '20/minute',
     },
 }
@@ -406,6 +490,22 @@ CELERY_TASK_ROUTES = {
     "memories.tasks.render_trip_memory_video_task": {"queue": TRIP_MEMORY_RENDER_QUEUE},
 }
 
+# -------- HERE Location Search --------
+ENABLE_HERE_LOCATION_SEARCH = env_bool("ENABLE_HERE_LOCATION_SEARCH", False)
+HERE_API_KEY = os.environ.get("HERE_API_KEY", "")
+HERE_LOCATION_SEARCH_TIMEOUT_SECONDS = env_positive_int(
+    "HERE_LOCATION_SEARCH_TIMEOUT_SECONDS",
+    5,
+)
+HERE_LOCATION_SEARCH_SUGGEST_CACHE_TTL_SECONDS = env_positive_int(
+    "HERE_LOCATION_SEARCH_SUGGEST_CACHE_TTL_SECONDS",
+    60,
+)
+HERE_LOCATION_SEARCH_LOOKUP_CACHE_TTL_SECONDS = env_positive_int(
+    "HERE_LOCATION_SEARCH_LOOKUP_CACHE_TTL_SECONDS",
+    300,
+)
+
 # -------- DeepSeek AI Configuration --------
 DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
 DEEPSEEK_BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
@@ -462,17 +562,35 @@ LOGGING = {
         },
     },
     "handlers": {
-        "ai_agent_console": {
+        "json_console": {
             "class": "logging.StreamHandler",
             "formatter": "json",
             "level": "INFO",
         },
     },
     "loggers": {
+        "goplan.http": {
+            "handlers": ["json_console"],
+            "level": "ERROR" if TESTING else "INFO",
+            "propagate": False,
+        },
         "ai.agent": {
-            "handlers": ["ai_agent_console"],
+            "handlers": ["json_console"],
             "level": "INFO",
             "propagate": False,
+        },
+        # HTTPX logs complete request URLs at INFO, while HERE authentication
+        # uses an apiKey query parameter. Keep client/transport request logs
+        # below WARNING disabled so deployment logging cannot expose the key.
+        "httpx": {
+            "handlers": [],
+            "level": "WARNING",
+            "propagate": True,
+        },
+        "httpcore": {
+            "handlers": [],
+            "level": "WARNING",
+            "propagate": True,
         },
     },
 }

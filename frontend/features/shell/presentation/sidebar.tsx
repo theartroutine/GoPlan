@@ -6,8 +6,10 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   LayoutDashboard,
   LogOut,
+  Settings,
   UserCircle,
   Users,
+  WalletCards,
   X,
 } from "lucide-react";
 
@@ -30,8 +32,10 @@ import { SidebarUserSection } from "./sidebar-user-section";
 
 const NAV_ITEMS: NavigationItem[] = [
   { key: "dashboard", label: "Dashboard", href: "/", icon: LayoutDashboard },
+  { key: "payments", label: "My payments", href: "/payments", icon: WalletCards },
   { key: "friends", label: "Friends", href: "/friends", icon: Users },
   { key: "profile", label: "Profile", href: "/profile", icon: UserCircle },
+  { key: "settings", label: "Settings", href: "/settings", icon: Settings },
 ];
 
 function SidebarContent({ isMobile }: { isMobile: boolean }) {
@@ -75,7 +79,7 @@ function SidebarContent({ isMobile }: { isMobile: boolean }) {
   return (
     <>
       <div className="flex h-14 items-center border-b border-border">
-        <SidebarLogo />
+        <SidebarLogo isCollapsed={collapsed} />
         {isMobile && (
           <Button
             variant="ghost"
@@ -95,7 +99,7 @@ function SidebarContent({ isMobile }: { isMobile: boolean }) {
           collapsed ? "px-2" : "px-3",
         )}
       >
-        <nav className="flex flex-col gap-1">
+        <nav aria-label="Main" className="flex flex-col gap-1">
           {NAV_ITEMS.map((item) => (
             <SidebarNavItem key={item.key} item={item} isMobile={isMobile} />
           ))}
@@ -104,7 +108,7 @@ function SidebarContent({ isMobile }: { isMobile: boolean }) {
 
       <div className={cn("pb-3", collapsed ? "px-2" : "px-3")}>
         <Separator className="mb-3" />
-        <SidebarUserSection />
+        <SidebarUserSection isCollapsed={collapsed} />
         <div className={cn("mt-2", collapsed ? "px-0" : "px-1")}>
           {collapsed && !isMobile ? (
             <Tooltip>
@@ -121,7 +125,7 @@ function SidebarContent({ isMobile }: { isMobile: boolean }) {
 }
 
 export function Sidebar() {
-  const { isMobileOpen, closeMobile, isCollapsed } = useSidebar();
+  const { closeMobile, isCollapsed } = useSidebar();
   const pathname = usePathname();
 
   // Auto-close mobile drawer on route change
@@ -134,7 +138,7 @@ export function Sidebar() {
       {/* Desktop sidebar */}
       <aside
         className={cn(
-          "relative hidden h-screen shrink-0 flex-col overflow-x-hidden border-r border-border bg-background transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] lg:flex",
+          "relative hidden h-full shrink-0 flex-col overflow-x-hidden border-r border-border bg-background transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none lg:flex",
           isCollapsed ? "w-[68px]" : "w-64",
         )}
       >
@@ -142,23 +146,16 @@ export function Sidebar() {
       </aside>
 
       {/* Mobile overlay drawer */}
-      <Dialog.Root
-        open={isMobileOpen}
-        onOpenChange={(open) => {
-          if (!open) closeMobile();
-        }}
-      >
-        <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 lg:hidden" />
-          <Dialog.Content
-            className="fixed inset-y-0 left-0 z-50 flex h-full w-64 flex-col bg-background shadow-xl animate-in slide-in-from-left duration-200 lg:hidden"
-            aria-label="Navigation"
-          >
-            <Dialog.Title className="sr-only">Navigation Menu</Dialog.Title>
-            <SidebarContent isMobile={true} />
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 lg:hidden" />
+        <Dialog.Content
+          className="fixed inset-y-0 left-0 z-50 flex h-full w-64 flex-col bg-background shadow-xl animate-in slide-in-from-left duration-200 motion-reduce:animate-none lg:hidden"
+          aria-describedby={undefined}
+        >
+          <Dialog.Title className="sr-only">Navigation Menu</Dialog.Title>
+          <SidebarContent isMobile={true} />
+        </Dialog.Content>
+      </Dialog.Portal>
     </>
   );
 }

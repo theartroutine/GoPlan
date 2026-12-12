@@ -1,50 +1,22 @@
 import type { NextRequest } from "next/server";
 
-import {
-  buildProtectedResponse,
-  protectedUpstreamCall,
-} from "@/app/api/_lib/protected-upstream";
+import { proxyTripJson, type TripRouteContext } from "@/app/api/trips/_lib/trip-json";
 
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ tripId: string; expenseId: string }> },
-) {
+export async function GET(request: NextRequest, { params }: TripRouteContext<"expenseId">) {
   const { tripId, expenseId } = await params;
-  const result = await protectedUpstreamCall({
-    path: `/api/trips/${encodeURIComponent(tripId)}/expenses/${encodeURIComponent(expenseId)}`,
-    method: "GET",
-    authorization: request.headers.get("Authorization"),
-  });
-  if (!result.ok) return result.response;
-  return buildProtectedResponse(result.data, result.refreshedAccessToken);
+  return proxyTripJson(request, [tripId, "expenses", expenseId], { method: "GET", status: 200 });
 }
 
-export async function PATCH(
-  request: NextRequest,
-  { params }: { params: Promise<{ tripId: string; expenseId: string }> },
-) {
+export async function PATCH(request: NextRequest, { params }: TripRouteContext<"expenseId">) {
   const { tripId, expenseId } = await params;
-  const body = await request.text();
-  const result = await protectedUpstreamCall({
-    path: `/api/trips/${encodeURIComponent(tripId)}/expenses/${encodeURIComponent(expenseId)}`,
+  return proxyTripJson(request, [tripId, "expenses", expenseId], {
     method: "PATCH",
-    body,
-    authorization: request.headers.get("Authorization"),
+    status: 200,
+    body: await request.text(),
   });
-  if (!result.ok) return result.response;
-  return buildProtectedResponse(result.data, result.refreshedAccessToken);
 }
 
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ tripId: string; expenseId: string }> },
-) {
+export async function DELETE(request: NextRequest, { params }: TripRouteContext<"expenseId">) {
   const { tripId, expenseId } = await params;
-  const result = await protectedUpstreamCall({
-    path: `/api/trips/${encodeURIComponent(tripId)}/expenses/${encodeURIComponent(expenseId)}`,
-    method: "DELETE",
-    authorization: request.headers.get("Authorization"),
-  });
-  if (!result.ok) return result.response;
-  return buildProtectedResponse(result.data, result.refreshedAccessToken, 204);
+  return proxyTripJson(request, [tripId, "expenses", expenseId], { method: "DELETE", status: 204 });
 }

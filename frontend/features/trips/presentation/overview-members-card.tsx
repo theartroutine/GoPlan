@@ -6,6 +6,7 @@ import type { TripMemberItem } from "@/features/trips/domain/types";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 
 type Props = {
+  canEdit: boolean;
   tripId: string;
   members: TripMemberItem[];
 };
@@ -135,7 +136,7 @@ function AvatarCluster({
   );
 }
 
-export function OverviewMembersCard({ tripId, members }: Props) {
+export function OverviewMembersCard({ canEdit, tripId, members }: Props) {
   const count = members.length;
   const captain = findCaptain(members);
   const others = captain
@@ -168,13 +169,15 @@ export function OverviewMembersCard({ tripId, members }: Props) {
               {count} {count === 1 ? "member" : "members"}
             </p>
           </div>
-          <Link
-            href={`/trips/${tripId}/members`}
-            className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-white/80 px-2.5 py-1 text-[11px] font-semibold text-foreground/75 shadow-sm backdrop-blur-sm transition-colors hover:border-foreground/30 hover:bg-white hover:text-foreground"
-          >
-            <UserPlus aria-hidden="true" className="size-3" />
-            Invite
-          </Link>
+          {canEdit && (
+            <Link
+              href={`/trips/${tripId}/members`}
+              className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-white/80 px-2.5 py-1 text-[11px] font-semibold text-foreground/75 shadow-sm backdrop-blur-sm transition-colors hover:border-foreground/30 hover:bg-white hover:text-foreground"
+            >
+              <UserPlus aria-hidden="true" className="size-3" />
+              Invite
+            </Link>
+          )}
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3">

@@ -411,6 +411,71 @@ class SettlementAPITests(APITestCase):
         self.assertEqual(response.data["error_code"], "SETTLEMENT_EMPTY")
         self.assertFalse(SettlementTransfer.objects.filter(settlement__trip=empty_trip).exists())
 
+    def test_my_payments_after_departure_and_removal_without_trip_access(self):
+        for user, status in [(self.member_a, MemberStatus.LEFT), (self.member_c, MemberStatus.REMOVED)]:
+            TripMember.objects.filter(trip=self.trip, user=user).update(status=status)
+        self.assertEqual(self._finalize().status_code, 200)
+        self.trip.status = TripStatus.COMPLETED
+        self.trip.save(update_fields=["status"])
+        transfer = SettlementTransfer.objects.get(payer=self.member_a)
+
+        for user in (self.member_a, self.member_c):
+            for suffix in ("", "/expenses", "/timeline"):
+                response = self.client.get(f"/api/trips/{self.trip.id}{suffix}", **_auth(user))
+                self.assertEqual(response.status_code, 404)
+
+        response = self.client.get("/api/payments/", **_auth(self.member_a))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"], [{
+            "trip_id": str(self.trip.id),
+            "trip_name": self.trip.name,
+            "currency_code": "VND",
+            "id": str(transfer.id),
+            "payer": {"id": str(self.member_a.id), "display_name": "Member A",
+                      "identify_tag": self.member_a.identify_tag},
+            "recipient": {"id": str(self.member_c.id), "display_name": "Member C",
+                          "identify_tag": self.member_c.identify_tag},
+            "amount": "300000",
+            "payer_marked_sent_at": None,
+            "recipient_confirmed_at": None,
+        }])
+        self.assertEqual(self.client.post(self._sent_url(transfer), **_auth(self.member_a)).status_code, 200)
+        incoming = self.client.get("/api/payments/", **_auth(self.member_c)).data["results"]
+        self.assertEqual(len(incoming), 2)
+        sent = next(row for row in incoming if row["id"] == str(transfer.id))
+        self.assertIsNotNone(sent["payer_marked_sent_at"])
+        self.assertIsNone(sent["recipient_confirmed_at"])
+        received = self.client.post(self._received_url(transfer), **_auth(self.member_c))
+        self.assertEqual(received.status_code, 200)
+        confirmed = self.client.get("/api/payments/", **_auth(self.member_a)).data["results"]
+        self.assertIsNotNone(confirmed[0]["recipient_confirmed_at"])
+        self.assertEqual(TripMember.objects.filter(trip=self.trip, status=MemberStatus.ACTIVE).count(), 1)
+
+    def test_my_payments_requires_auth_and_scopes_pages_to_active_transfers(self):
+        self.assertEqual(self._finalize().status_code, 200)
+        self.assertEqual(self.client.get("/api/payments/").status_code, 401)
+        outsider = create_completed_user("other@example.com", "otheruser", "OTH001")
+        spoof = self.client.get(f"/api/payments/?user_id={self.member_c.id}", **_auth(outsider))
+        self.assertEqual(spoof.data["count"], 0)
+        self.assertEqual(spoof.data["results"], [])
+
+        ids = []
+        for offset in (0, 1):
+            response = self.client.get(f"/api/payments/?limit=1&offset={offset}", **_auth(self.member_c))
+            self.assertEqual(response.data["count"], 2)
+            self.assertEqual(len(response.data["results"]), 1)
+            ids.append(response.data["results"][0]["id"])
+        self.assertCountEqual(ids, [str(t.id) for t in SettlementTransfer.objects.all()])
+        captain = self.client.get("/api/payments/", **_auth(self.captain))
+        self.assertEqual(captain.data["count"], 1)
+        self.assertEqual(self.client.post(self._reopen_url(), **_auth(self.captain)).status_code, 200)
+        self.assertEqual(self.client.get("/api/payments/", **_auth(self.member_c)).data["count"], 0)
+        self.assertEqual(self._finalize().status_code, 200)
+        current = self.client.get("/api/payments/", **_auth(self.member_c)).data["results"]
+        self.assertEqual(len(current), 2)
+        self.assertTrue(all(row["id"] not in ids for row in current))
+
     def test_departed_payer_can_mark_finalized_transfer_sent(self):
         self._finalize()
         transfer = SettlementTransfer.objects.get(payer=self.member_a)
@@ -522,6 +587,13 @@ class SettlementAPITests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["transfers"], [])
 
+        reopened = self.client.post(
+            f"/api/trips/{solo_trip.id}/settlement/reopen", **_auth(solo_captain)
+        )
+        self.assertEqual(reopened.status_code, 200)
+        solo_expense.refresh_from_db()
+        self.assertIsNone(solo_expense.locked_at)
+
     def test_mark_transfer_sent_is_idempotent(self):
         self._finalize()
         transfer = SettlementTransfer.objects.get(payer=self.member_a)
@@ -590,36 +662,33 @@ class SettlementAPITests(APITestCase):
             1,
         )
 
-    def test_reopen_payload_snapshots_in_flight_transfers(self):
+    def test_one_sent_transfer_blocks_reopening_but_still_needs_confirmation(self):
         self._finalize()
         transfer = SettlementTransfer.objects.get(payer=self.member_a)
-        self.client.post(
-            self._sent_url(transfer),
-            {},
-            format="json",
-            **_auth(self.member_a),
+        sent = self.client.post(self._sent_url(transfer), **_auth(self.member_a))
+        self.assertEqual(sent.status_code, 200)
+
+        denied = self.client.post(self._reopen_url(), **_auth(self.member_a))
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(denied.data["error_code"], "NOT_CAPTAIN")
+        for _ in range(2):
+            response = self.client.post(self._reopen_url(), **_auth(self.captain))
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.data["error_code"], "SETTLEMENT_TRANSFER_ACTIVITY")
+
+        transfer.refresh_from_db()
+        self.assertIsNotNone(transfer.payer_marked_sent_at)
+        self.assertIsNone(transfer.recipient_confirmed_at)
+        self.assertFalse(
+            ExpenseLedgerEntry.objects.filter(
+                event_type=ExpenseLedgerEventType.SETTLEMENT_REOPENED,
+            ).exists()
         )
+        received = self.client.post(self._received_url(transfer), **_auth(self.member_c))
+        self.assertEqual(received.status_code, 200)
+        self.assertEqual(self.client.post(self._reopen_url(), **_auth(self.captain)).status_code, 409)
 
-        reopen_response = self.client.post(
-            self._reopen_url(),
-            {},
-            format="json",
-            **_auth(self.captain),
-        )
-
-        self.assertEqual(reopen_response.status_code, 200)
-        ledger = ExpenseLedgerEntry.objects.filter(
-            event_type=ExpenseLedgerEventType.SETTLEMENT_REOPENED,
-        ).latest("created_at")
-        snapshot = ledger.payload.get("in_flight_transfers")
-        self.assertIsInstance(snapshot, list)
-        self.assertEqual(len(snapshot), 1)
-        self.assertEqual(snapshot[0]["transfer_id"], str(transfer.id))
-        self.assertEqual(snapshot[0]["payer_id"], str(self.member_a.id))
-        self.assertIsNotNone(snapshot[0]["payer_marked_sent_at"])
-        self.assertIsNone(snapshot[0]["recipient_confirmed_at"])
-
-    def test_finalize_over_optimal_cap_uses_greedy_fallback(self):
+    def test_finalize_pairs_reversed_balances_above_the_optimal_cap(self):
         for index in range(17):
             member = create_completed_user(
                 f"settlement-extra-{index}@example.com",
@@ -641,21 +710,28 @@ class SettlementAPITests(APITestCase):
             total_amount=Decimal("1800000"),
         )
         expense = Expense.objects.get()
-        for participant in expense.participants.all():
+        participants = sorted(expense.participants.all(), key=lambda row: str(row.user_id))
+        balances = [*range(1, 10), *range(-9, 0), 0, 0]
+        for participant, balance in zip(participants, balances, strict=True):
             set_contribution(
                 trip_id=self.trip.id,
                 expense_id=expense.id,
                 target_user_id=participant.user_id,
                 actor=self.captain,
-                amount=participant.share_amount,
+                amount=participant.share_amount + balance,
             )
 
-        response = self.client.post(
-            self._finalize_url(),
-            {},
-            format="json",
-            **_auth(self.captain),
-        )
+        response = self._finalize()
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["status"], "FINALIZED")
+        self.assertEqual(len(response.data["transfers"]), 9)
+        self.assertCountEqual(
+            SettlementTransfer.objects.values_list("payer_id", "recipient_id", "amount"),
+            [
+                (participants[17 - i].user_id, participants[i].user_id, Decimal(i + 1))
+                for i in range(9)
+            ],
+        )
+        event = ExpenseLedgerEntry.objects.get(event_type=ExpenseLedgerEventType.SETTLEMENT_FINALIZED)
+        self.assertEqual(event.payload["transfer_count"], 9)

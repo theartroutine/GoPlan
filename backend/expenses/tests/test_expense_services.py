@@ -14,15 +14,19 @@ from expenses.models import (
     ExpenseParticipant,
 )
 from expenses.services import (
+    _get_member_trip,
     CollectorNotParticipantError,
     ContributionUserNotParticipantError,
     ExpenseLockedError,
     ExpenseServiceError,
     SettlementAlreadyFinalizedError,
+    SettlementTransferActivityError,
     build_expense_dashboard,
+    confirm_transfer_received,
     create_expense,
     delete_expense,
     finalize_settlement,
+    mark_transfer_sent,
     reopen_settlement,
     set_contribution,
     update_expense,
@@ -73,6 +77,17 @@ class ExpenseCreationServiceTests(TestCase):
             status=MemberStatus.ACTIVE,
         )
 
+    def test_non_locking_member_trip_lookup_remains_a_single_query(self):
+        with self.assertNumQueries(1):
+            trip, membership = _get_member_trip(
+                self.trip.id,
+                self.captain,
+                for_update=False,
+            )
+
+        self.assertEqual(trip.id, self.trip.id)
+        self.assertEqual(membership.user_id, self.captain.id)
+
     def test_create_expense_snapshots_active_members_and_even_shares(self):
         expense = create_expense(
             trip_id=self.trip.id,
@@ -99,6 +114,44 @@ class ExpenseCreationServiceTests(TestCase):
                 actor=self.captain,
                 title="Fractional Dinner",
                 total_amount=Decimal("100.50"),
+            )
+
+        self.assertEqual(Expense.objects.count(), 0)
+        self.assertEqual(ExpenseParticipant.objects.count(), 0)
+
+    def test_accepts_max_decimalfield_amount_for_usd(self):
+        self.trip.currency_code = "USD"
+        self.trip.save(update_fields=["currency_code", "updated_at"])
+
+        expense = create_expense(
+            trip_id=self.trip.id,
+            actor=self.captain,
+            title="Maximum Dinner",
+            total_amount=Decimal("999999999999.99"),
+        )
+
+        self.assertEqual(expense.total_amount, Decimal("999999999999.99"))
+        self.assertEqual(
+            sum(
+                expense.participants.values_list("share_amount", flat=True),
+                Decimal("0"),
+            ),
+            expense.total_amount,
+        )
+
+    def test_rejects_decimalfield_overflow_without_creating_expense(self):
+        self.trip.currency_code = "USD"
+        self.trip.save(update_fields=["currency_code", "updated_at"])
+
+        with self.assertRaisesMessage(
+            ExpenseServiceError,
+            "Amount must have no more than 12 digits before the decimal point.",
+        ):
+            create_expense(
+                trip_id=self.trip.id,
+                actor=self.captain,
+                title="Overflow Dinner",
+                total_amount=Decimal("1000000000000.00"),
             )
 
         self.assertEqual(Expense.objects.count(), 0)
@@ -401,6 +454,22 @@ class ExpenseContributionServiceTests(TestCase):
 
         self.assertEqual(ExpenseContribution.objects.count(), 0)
 
+    def test_set_contribution_rejects_decimalfield_overflow(self):
+        with self.assertRaisesMessage(
+            ExpenseServiceError,
+            "Amount must have no more than 12 digits before the decimal point.",
+        ):
+            set_contribution(
+                trip_id=self.trip.id,
+                expense_id=self.expense.id,
+                target_user_id=self.member.id,
+                actor=self.captain,
+                amount=Decimal("1000000000000"),
+            )
+
+        self.assertEqual(ExpenseContribution.objects.count(), 0)
+        self.assertEqual(ExpenseLedgerEntry.objects.count(), 0)
+
     def test_set_contribution_rejects_negative_amount(self):
         with self.assertRaises(ExpenseServiceError):
             set_contribution(
@@ -637,7 +706,7 @@ class TripCurrencyLockServiceTests(TestCase):
         )
 
     def test_currency_can_be_changed_when_no_expense_exists(self):
-        update_trip(self.trip, currency_code="USD")
+        update_trip(self.trip, actor=self.captain, currency_code="USD")
 
         self.trip.refresh_from_db()
         self.assertEqual(self.trip.currency_code, "USD")
@@ -651,7 +720,7 @@ class TripCurrencyLockServiceTests(TestCase):
         )
 
         with self.assertRaises(TripCurrencyLockedError):
-            update_trip(self.trip, currency_code="USD")
+            update_trip(self.trip, actor=self.captain, currency_code="USD")
 
         self.trip.refresh_from_db()
         self.assertEqual(self.trip.currency_code, "VND")
@@ -664,7 +733,7 @@ class TripCurrencyLockServiceTests(TestCase):
             total_amount=Decimal("600000"),
         )
 
-        update_trip(self.trip, currency_code="VND")
+        update_trip(self.trip, actor=self.captain, currency_code="VND")
 
         self.trip.refresh_from_db()
         self.assertEqual(self.trip.currency_code, "VND")
@@ -828,17 +897,10 @@ class ReopenSettlementAuditServiceTests(TestCase):
             "REA001",
             display_name="Reopen A",
         )
-        self.member_b = create_completed_user(
-            "reopen-member-b@example.com",
-            "reopenmemberb",
-            "REB001",
-            display_name="Reopen B",
-        )
         self.trip = _make_trip(self.captain)
         for user, role in (
             (self.captain, TripRole.CAPTAIN),
             (self.member_a, TripRole.MEMBER),
-            (self.member_b, TripRole.MEMBER),
         ):
             TripMember.objects.create(
                 trip=self.trip,
@@ -850,42 +912,43 @@ class ReopenSettlementAuditServiceTests(TestCase):
             trip_id=self.trip.id,
             actor=self.captain,
             title="Group Hotel",
-            total_amount=Decimal("900000"),
+            total_amount=Decimal("200000"),
         )
         set_contribution(
             trip_id=self.trip.id,
             expense_id=expense.id,
             target_user_id=self.captain.id,
             actor=self.captain,
-            amount=Decimal("900000"),
+            amount=Decimal("200000"),
         )
-        finalize_settlement(trip_id=self.trip.id, actor=self.captain)
+        self.settlement = finalize_settlement(trip_id=self.trip.id, actor=self.captain)
 
-    def test_reopen_payload_snapshots_in_flight_transfers(self):
-        from expenses.services import mark_transfer_sent
+    def test_confirmed_payment_cannot_be_requested_again(self):
+        transfer = self.settlement.transfers.get()
+        self.assertEqual(transfer.amount, Decimal("100000"))
+        mark_transfer_sent(trip_id=self.trip.id, transfer_id=transfer.id, actor=self.member_a)
+        confirm_transfer_received(trip_id=self.trip.id, transfer_id=transfer.id, actor=self.captain)
+        ledger = list(ExpenseLedgerEntry.objects.values())
+        transfers = list(self.settlement.transfers.values())
+        locked_at = Expense.objects.get().locked_at
 
-        from expenses.models import SettlementTransfer
+        with self.assertRaises(SettlementTransferActivityError):
+            reopen_settlement(trip_id=self.trip.id, actor=self.captain)
+        with self.assertRaises(SettlementAlreadyFinalizedError):
+            finalize_settlement(trip_id=self.trip.id, actor=self.captain)
 
-        sent_transfer = SettlementTransfer.objects.filter(
-            payer=self.member_a
-        ).first()
-        mark_transfer_sent(
-            trip_id=self.trip.id,
-            transfer_id=sent_transfer.id,
-            actor=self.member_a,
-        )
+        self.settlement.refresh_from_db()
+        self.assertEqual(self.settlement.status, "FINALIZED")
+        self.assertIsNone(self.settlement.reopened_at)
+        self.assertIsNone(self.settlement.reopened_by_id)
+        self.assertEqual(Expense.objects.get().locked_at, locked_at)
+        self.assertEqual(list(self.settlement.transfers.values()), transfers)
+        self.assertEqual(list(ExpenseLedgerEntry.objects.values()), ledger)
 
-        reopen_settlement(trip_id=self.trip.id, actor=self.captain)
-
-        ledger = ExpenseLedgerEntry.objects.filter(
-            event_type=ExpenseLedgerEventType.SETTLEMENT_REOPENED,
-        ).latest("created_at")
-        snapshot = ledger.payload.get("in_flight_transfers")
-        self.assertIsInstance(snapshot, list)
-        self.assertEqual(len(snapshot), 1)
-        self.assertEqual(snapshot[0]["transfer_id"], str(sent_transfer.id))
-        self.assertIsNotNone(snapshot[0]["payer_marked_sent_at"])
-        self.assertIsNone(snapshot[0]["recipient_confirmed_at"])
+    def test_receipt_alone_blocks_reopening_even_if_sent_timestamp_is_missing(self):
+        self.settlement.transfers.update(recipient_confirmed_at=timezone.now())
+        with self.assertRaises(SettlementTransferActivityError):
+            reopen_settlement(trip_id=self.trip.id, actor=self.captain)
 
     def test_reopen_payload_is_empty_list_when_no_transfers_were_in_flight(self):
         reopen_settlement(trip_id=self.trip.id, actor=self.captain)

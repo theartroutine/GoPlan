@@ -59,6 +59,7 @@ export async function bffListTripPhotos(
   const res = await bff.get<TripPhotoListResponse>(tripPhotosPath(tripId), {
     params: Object.keys(params).length > 0 ? params : undefined,
     signal: options.signal,
+    suppressThrottleToast: true,
   });
   return {
     results: res.data.results,
@@ -139,6 +140,7 @@ export async function bffFetchTripPhotoAssetBlob(
     const res = await bff.get<Blob>(tripPhotoAssetPath(tripId, photoId, variant), {
       responseType: "blob",
       signal: options.signal,
+      suppressThrottleToast: variant === "thumbnail",
     });
     return res.data;
   } catch (error) {

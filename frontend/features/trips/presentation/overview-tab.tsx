@@ -2,11 +2,15 @@
 
 import type { ReactNode } from "react";
 
+import { canManageTrip } from "@/features/trips/domain/trip-permissions";
 import { OverviewBudgetCard } from "@/features/trips/presentation/overview-budget-card";
 import { OverviewDatesCard } from "@/features/trips/presentation/overview-dates-card";
 import { OverviewDescriptionCard } from "@/features/trips/presentation/overview-description-card";
 import { OverviewMembersCard } from "@/features/trips/presentation/overview-members-card";
-import { getTodayDateOnly } from "@/features/trips/domain/trip-countdown";
+import { OverviewPolls } from "@/features/trips/presentation/overview-polls";
+import { OverviewNextStep } from "@/features/trips/presentation/overview-next-step";
+import { getTodayDateOnly } from "@/features/trips/domain/date-only";
+import { useMinuteClock } from "./timeline-now";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import { useInView } from "@/shared/hooks/use-in-view";
 
@@ -42,72 +46,61 @@ function StaggerCard({ index, className, fullBleed, children }: CardWrapperProps
   );
 }
 
+const cardOrder = {
+  PLANNING: ["dates", "crew", "budget", "about"],
+  ONGOING: ["dates", "crew", "about", "budget"],
+  COMPLETED: ["crew", "dates", "about", "budget"],
+  CANCELLED: ["dates", "about", "crew", "budget"],
+} as const;
+
 export function OverviewTab() {
   const { tripId, data } = useTripContext();
+  const now = useMinuteClock();
   if (!data) return null;
 
   const { trip, members } = data;
-  const today = getTodayDateOnly();
-  const cards: {
-    key: string;
-    node: ReactNode;
-    fullBleed?: boolean;
-    className?: string;
-  }[] = [];
+  const canEdit = canManageTrip(data.my_membership.role, trip.status);
+  const today = getTodayDateOnly(trip.timezone, now);
+  const dates = (
+    <OverviewDatesCard
+      start={trip.start_date}
+      end={trip.end_date}
+      status={trip.status}
+      today={today}
+    />
+  );
+  const budget = (
+    <OverviewBudgetCard
+      canEdit={canEdit}
+      tripId={tripId}
+      memberCount={members.length}
+    />
+  );
+  const about = <OverviewDescriptionCard canEdit={canEdit} tripId={tripId} description={trip.description} />;
+  const crew = <OverviewMembersCard canEdit={canEdit} tripId={tripId} members={members} />;
 
-  cards.push({
-    key: "dates",
-    fullBleed: true,
-    className: "sm:col-start-1 sm:row-start-1",
-    node: (
-      <OverviewDatesCard
-        start={trip.start_date}
-        end={trip.end_date}
-        status={trip.status}
-        today={today}
-      />
-    ),
-  });
-
-  cards.push({
-    key: "members",
-    fullBleed: true,
-    className: "h-full sm:col-start-2 sm:row-start-1 sm:row-span-3",
-    node: <OverviewMembersCard tripId={tripId} members={members} />,
-  });
-
-  cards.push({
-    key: "budget",
-    fullBleed: true,
-    className: "sm:col-start-1 sm:row-start-2",
-    node: (
-      <OverviewBudgetCard
-        tripId={tripId}
-        budgetEstimate={trip.budget_estimate}
-        currencyCode={trip.currency_code}
-        memberCount={members.length}
-      />
-    ),
-  });
-
-  cards.push({
-    key: "description",
-    className: "sm:col-start-1 sm:row-start-3",
-    node: <OverviewDescriptionCard tripId={tripId} description={trip.description} />,
-  });
+  const cards = { dates, crew, budget, about };
 
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-stretch sm:gap-4">
-      {cards.map((c, i) => (
-        <StaggerCard
-          key={c.key}
-          index={i}
-          fullBleed={c.fullBleed}
-          className={c.className}
-        >
-          {c.node}
-        </StaggerCard>
-      ))}
+    <div className="grid grid-cols-1 gap-3 sm:gap-4">
+      <OverviewNextStep tripId={tripId} status={trip.status} canEdit={canEdit} now={now} />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
+        {cardOrder[trip.status].map((card, index) => (
+          <StaggerCard
+            key={card}
+            index={index}
+            fullBleed={card !== "about"}
+            className={card === "crew" ? "sm:col-start-2 sm:row-start-1 sm:row-span-3" : ""}
+          >
+            {cards[card]}
+          </StaggerCard>
+        ))}
+      </div>
+      <OverviewPolls
+        key={`${tripId}:${data.my_membership.role}:${trip.status}`}
+        tripId={tripId}
+        terminal={trip.status === "COMPLETED" || trip.status === "CANCELLED"}
+      />
     </div>
   );
 }

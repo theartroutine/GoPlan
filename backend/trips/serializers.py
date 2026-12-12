@@ -23,6 +23,7 @@ from trips.models import (
     Trip,
     TripInvitation,
     TripMember,
+    TripStatus,
 )
 
 SUPPORTED_TRIP_CURRENCY_CODES = frozenset(
@@ -122,6 +123,26 @@ def _validate_trip_cover_image_url(value: str) -> str:
     return normalized
 
 
+class CompleteTripSerializer(serializers.Serializer):
+    # Existing clients can still complete a trip with an empty request.
+    expected_revision = serializers.RegexField(r"^[0-9a-f]{64}$", required=False)
+
+    def validate(self, attrs):
+        if self.initial_data.keys() - self.fields.keys():
+            raise serializers.ValidationError("Unexpected completion fields.")
+        return attrs
+
+
+def serialize_close_out(review):
+    from expenses.serializers import format_decimal
+
+    return {
+        **review,
+        "total_amount": format_decimal(review["total_amount"], review["currency_code"]),
+        "missing_amount": format_decimal(review["missing_amount"], review["currency_code"]),
+    }
+
+
 class CreateTripSerializer(serializers.Serializer):
     name            = serializers.CharField(max_length=120)
     destination     = serializers.CharField(max_length=200)
@@ -159,6 +180,11 @@ class CreateTripSerializer(serializers.Serializer):
         if data["end_date"] < data["start_date"]:
             raise serializers.ValidationError({"end_date": "end_date must be on or after start_date."})
         return data
+
+
+class TripListQuerySerializer(serializers.Serializer):
+    q = serializers.CharField(required=False, allow_blank=True, max_length=200)
+    status = serializers.ChoiceField(choices=TripStatus.choices, required=False, allow_blank=True)
 
 
 class TripListItemSerializer(serializers.ModelSerializer):
@@ -208,10 +234,14 @@ class TripResponseSerializer(serializers.ModelSerializer):
 class TripMemberSerializer(serializers.ModelSerializer):
     membership_id = serializers.UUIDField(source="id", read_only=True)
     user = serializers.SerializerMethodField()
+    can_receive_captaincy = serializers.SerializerMethodField()
 
     class Meta:
         model = TripMember
-        fields = ["membership_id", "user", "role", "joined_at"]
+        fields = ["membership_id", "user", "role", "joined_at", "can_receive_captaincy"]
+
+    def get_can_receive_captaincy(self, obj):
+        return self.context.get("can_transfer", False) and obj.eligible_for_captaincy
 
     def get_user(self, obj):
         return {
@@ -220,6 +250,12 @@ class TripMemberSerializer(serializers.ModelSerializer):
             "identify_tag": obj.user.identify_tag,
             "avatar_url": resolve_avatar_url(obj.user),
         }
+
+
+class TransferCaptaincySerializer(serializers.Serializer):
+    captain_membership_id = serializers.UUIDField()
+    target_membership_id = serializers.UUIDField()
+    trip_updated_at = serializers.DateTimeField()
 
 
 class TripDetailSerializer(serializers.ModelSerializer):
@@ -231,7 +267,7 @@ class TripDetailSerializer(serializers.ModelSerializer):
             "destination_country_code", "cover_image_url",
             "start_date", "end_date",
             "description", "status", "currency_code", "timezone", "budget_estimate",
-            "cancelled_at", "created_at",
+            "cancelled_at", "created_at", "updated_at",
         ]
 
 
@@ -887,3 +923,14 @@ def build_timeline_response(
             for s in sections
         ],
     }
+
+
+class ManageInviteLinkSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["replace", "revoke"])
+    version = serializers.UUIDField(allow_null=True)
+
+
+class UseInviteLinkSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(choices=["preview", "accept"])
+    credential = serializers.RegexField(r"\A[0-9a-f]{32}:[A-Za-z0-9_-]{43}\Z", max_length=76, trim_whitespace=False)
+    user_id = serializers.UUIDField()

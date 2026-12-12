@@ -3,13 +3,11 @@ FROM node:22-alpine AS deps
 
 WORKDIR /app
 
-COPY package.json package-lock.json ./
-RUN npm ci
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN corepack enable pnpm && pnpm install --frozen-lockfile
 
 # -------- Build Stage --------
-FROM node:22-alpine AS builder
-
-WORKDIR /app
+FROM deps AS builder
 
 ARG NEXT_PUBLIC_API_BASE_URL=http://backend:8000
 ARG NEXT_PUBLIC_APP_BASE_URL=http://localhost:3000
@@ -26,9 +24,8 @@ ENV NEXT_TELEMETRY_DISABLED=1 \
     NEXT_ALLOWED_DEV_ORIGINS=$NEXT_ALLOWED_DEV_ORIGINS \
     NEXT_ENABLE_HSTS=$NEXT_ENABLE_HSTS
 
-COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build
+RUN pnpm build
 
 # -------- Runtime Stage --------
 FROM node:22-alpine AS runtime

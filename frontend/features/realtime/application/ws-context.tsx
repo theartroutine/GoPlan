@@ -20,7 +20,7 @@ const WebSocketContext = createContext<WebSocketContextValue | null>(null);
 const WS_AUTH_TRANSITION_DEBOUNCE_MS = 500;
 
 export function WebSocketProvider({ children }: { children: ReactNode }) {
-  const { status: authStatus } = useAuth();
+  const { status: authStatus, user } = useAuth();
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>("disconnected");
 
   useEffect(() => {
@@ -44,13 +44,13 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     return () => {
       clearTimeout(transitionTimer);
     };
-  }, [authStatus]);
+  }, [authStatus, user?.id]);
 
   useEffect(() => {
     return () => {
       wsManager.disconnect();
     };
-  }, []);
+  }, [user?.id]);
 
   return (
     <WebSocketContext.Provider value={{ status: wsStatus }}>

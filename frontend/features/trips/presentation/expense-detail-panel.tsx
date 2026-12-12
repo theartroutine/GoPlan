@@ -25,7 +25,7 @@ type ExpenseDetailPanelProps = {
   tripId: string;
   mutationLockReason: "settlement" | "terminal" | null;
   onContributionChanged: (expenseId: string) => void | Promise<void>;
-  onEditExpense: (expense: ExpenseListItem | ExpenseDetailResponse) => void;
+  onEditExpense: (expense: ExpenseDetailResponse) => void;
   onDeleteExpense: (expense: ExpenseListItem | ExpenseDetailResponse) => void;
 };
 
@@ -61,7 +61,7 @@ export function ExpenseDetailPanel({
   const statusTone = getExpenseStatusTone(displayExpense.status);
   const isLocked = displayExpense.locked || mutationLockReason !== null;
   const canManageExpense = matchedDetail?.permissions.can_manage_expenses ?? false;
-  const canMutateExpense = canManageExpense && !isLocked;
+  const canMutateExpense = canManageExpense && !isLocked && !detailLoading;
   const missingAmt = Number.parseFloat(displayExpense.missing_amount);
   const surplusAmt = Number.parseFloat(displayExpense.surplus_amount);
   const contributionGuidance = matchedDetail
@@ -102,14 +102,14 @@ export function ExpenseDetailPanel({
               </p>
             )}
           </div>
-          {canMutateExpense && (
+          {canMutateExpense && matchedDetail && (
             <div className="flex shrink-0 gap-1.5">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 aria-label="Edit expense"
-                onClick={() => onEditExpense(displayExpense)}
+                onClick={() => onEditExpense(matchedDetail)}
               >
                 <Pencil className="size-3.5" />
                 Edit
@@ -255,7 +255,7 @@ export function ExpenseDetailPanel({
                 detail={matchedDetail}
                 tripId={tripId}
                 canManageExpenses={matchedDetail.permissions.can_manage_expenses}
-                mutationLocked={mutationLockReason !== null}
+                mutationLocked={detailLoading || mutationLockReason !== null}
                 onChanged={onContributionChanged}
               />
             ) : detailError ? (
@@ -277,7 +277,7 @@ function getMutationLockNotice(reason: "settlement" | "terminal" | null): string
   }
 
   if (reason === "settlement") {
-    return "Settlement is finalized. Reopen it before editing expenses or contributions.";
+    return "Expenses and contributions are locked while the settlement is finalized.";
   }
 
   return "This expense is locked and cannot be changed.";

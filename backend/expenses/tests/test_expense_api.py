@@ -80,6 +80,21 @@ class ExpenseAPITests(APITestCase):
         self.assertEqual(len(dashboard_response.data["expenses"]), 1)
         self.assertEqual(dashboard_response.data["expenses"][0]["title"], "Dinner")
 
+    def test_budget_is_nullable_and_compared_with_expenses_instead_of_payments(self):
+        self.assertIsNone(self.client.get(self.expenses_url, **_auth(self.member)).data["budget_estimate"])
+        self.trip.currency_code = "USD"
+        self.trip.budget_estimate = Decimal("0")
+        self.trip.save()
+        expense = self.client.post(self.expenses_url, {"title": "Lunch", "total_amount": "9.99"},
+                                   format="json", **_auth(self.captain))
+        self.client.patch(f"{self.expenses_url}/{expense.data['id']}/contributions/{self.captain.id}",
+                          {"amount": "15"}, format="json", **_auth(self.captain))
+        dashboard = self.client.get(self.expenses_url, **_auth(self.member)).data
+        self.assertEqual(dashboard["currency_code"], "USD")
+        self.assertEqual(dashboard["budget_estimate"], "0.00")
+        self.assertEqual(dashboard["summary"]["total_amount"], "9.99")
+        self.assertEqual(dashboard["summary"]["paid_amount"], "15.00")
+
     def test_active_member_cannot_create_expense(self):
         response = self.client.post(
             self.expenses_url,

@@ -13,6 +13,7 @@ backend/media_files/
 
 # Node
 node_modules/
+.pnpm-store/
 .next/
 next-env.d.ts
 *.tsbuildinfo
@@ -28,6 +29,7 @@ notes/
 
 # Reports
 report/
+!frontend/app/**/expenses/report/
 
 # Local Playwright CLI artifacts
 .playwright-cli/

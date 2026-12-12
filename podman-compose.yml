@@ -52,6 +52,20 @@ services:
     # Dev only: runserver serves the same ASGI app via the daphne integration
     # (HTTP + WebSocket) and auto-reloads on code changes. Prod keeps daphne.
     command: bash -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import http.client, sys
+          conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=3)
+          conn.request("GET", "/health/ready/")
+          sys.exit(conn.getresponse().status != 200)
+      start_period: 30s
+      interval: 15s
+      timeout: 5s
+      retries: 3
     ports:
       - "8000:8000"
     volumes:

@@ -5,7 +5,9 @@ import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from django.http import FileResponse, HttpResponse, StreamingHttpResponse
+from django.http import HttpResponse
+
+from memories.streaming import MediaStreamingResponse
 
 RANGE_PATTERN = re.compile(r"^bytes=(\d*)-(\d*)$")
 MAX_RANGE_COMPONENT_DIGITS = 20
@@ -86,28 +88,32 @@ def parse_range_header(range_header: str, size: int) -> ParsedByteRange | None:
     return ParsedByteRange(start=start, end=end)
 
 
-def _range_file_iterator(file_obj, byte_range: ParsedByteRange) -> Iterator[bytes]:
-    with file_obj:
-        file_obj.seek(byte_range.start)
-        remaining = byte_range.length
-        while remaining > 0:
-            chunk = file_obj.read(min(STREAM_CHUNK_SIZE, remaining))
-            if not chunk:
-                break
-            remaining -= len(chunk)
-            yield chunk
+class _FileChunks:
+    def __init__(self, file_obj, byte_range: ParsedByteRange | None, size: int):
+        self.file = file_obj
+        self.byte_range = byte_range
+        self.size = size
 
+    def close(self):
+        # A disconnect can happen before iteration starts.
+        if self.file is not None:
+            self.file.close()
+            self.file = None
 
-def _set_common_headers(
-    response: HttpResponse,
-    *,
-    content_type: str,
-    content_disposition: str,
-) -> HttpResponse:
-    response.headers["Accept-Ranges"] = "bytes"
-    response.headers["Content-Type"] = content_type
-    response.headers["Content-Disposition"] = content_disposition
-    return response
+    def __iter__(self) -> Iterator[bytes]:
+        try:
+            remaining = self.size
+            if self.byte_range is not None:
+                self.file.seek(self.byte_range.start)
+                remaining = self.byte_range.length
+            while remaining > 0:
+                chunk = self.file.read(min(STREAM_CHUNK_SIZE, remaining))
+                if not chunk:
+                    break
+                remaining -= len(chunk)
+                yield chunk
+        finally:
+            self.close()
 
 
 def range_streaming_response(
@@ -119,38 +125,25 @@ def range_streaming_response(
 ) -> HttpResponse:
     size = field.size
 
-    if not range_header:
-        response = FileResponse(
-            field.storage.open(field.name, "rb"),
-            content_type=content_type,
-        )
-        response.headers["Content-Length"] = str(size)
-        return _set_common_headers(
-            response,
-            content_type=content_type,
-            content_disposition=content_disposition,
-        )
-
-    parsed_range = parse_range_header(range_header, size)
-    if parsed_range is None:
+    parsed_range = parse_range_header(range_header, size) if range_header else None
+    if range_header and parsed_range is None:
         response = HttpResponse(status=416)
         response.headers["Accept-Ranges"] = "bytes"
         response.headers["Content-Range"] = f"bytes */{size}"
         response.headers["Content-Length"] = "0"
         return response
 
-    file_obj = field.storage.open(field.name, "rb")
-    response = StreamingHttpResponse(
-        _range_file_iterator(file_obj, parsed_range),
-        status=206,
+    # Open in the view so storage races still use the endpoint's error handling.
+    response = MediaStreamingResponse(
+        _FileChunks(field.storage.open(field.name, "rb"), parsed_range, size),
+        status=206 if parsed_range else 200,
         content_type=content_type,
     )
-    response.headers["Content-Range"] = (
-        f"bytes {parsed_range.start}-{parsed_range.end}/{size}"
-    )
-    response.headers["Content-Length"] = str(parsed_range.length)
-    return _set_common_headers(
-        response,
-        content_type=content_type,
-        content_disposition=content_disposition,
-    )
+    if parsed_range:
+        response.headers["Content-Range"] = (
+            f"bytes {parsed_range.start}-{parsed_range.end}/{size}"
+        )
+    response.headers["Content-Length"] = str(parsed_range.length if parsed_range else size)
+    response.headers["Accept-Ranges"] = "bytes"
+    response.headers["Content-Disposition"] = content_disposition
+    return response

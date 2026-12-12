@@ -20,14 +20,15 @@ type Props = {
   disabled?: boolean;
 };
 
-function formatDayLabel(dateIso: string, timezone: string): string {
+function formatDayLabel(dateIso: string): string {
   try {
-    const dt = new Date(`${dateIso}T00:00:00`);
+    // sectionDate is already a calendar date in the trip timezone.
+    const dt = new Date(`${dateIso}T00:00:00Z`);
     return new Intl.DateTimeFormat("en-US", {
       weekday: "short",
       month: "short",
       day: "2-digit",
-      timeZone: timezone,
+      timeZone: "UTC",
     }).format(dt);
   } catch {
     return dateIso;
@@ -60,7 +61,7 @@ export function TimeRangePicker({
   }, [onError]);
 
   const dayLabel = useMemo(
-    () => `Day ${sectionIndex} · ${formatDayLabel(sectionDate, tripTimezone)}`,
+    () => sectionDate ? `Day ${sectionIndex} · ${formatDayLabel(sectionDate)}` : tripTimezone,
     [sectionIndex, sectionDate, tripTimezone],
   );
 
@@ -101,7 +102,7 @@ export function TimeRangePicker({
         <Calendar className="size-3" aria-hidden />
         {dayLabel}
       </div>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <label className="block space-y-1 text-xs">
           <span className="font-medium text-muted-foreground">Start</span>
           <Input
@@ -139,7 +140,7 @@ export function TimeRangePicker({
           ))}
         </div>
       ) : null}
-      {error ? <p className="text-xs text-destructive">{error}</p> : null}
+      {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
     </div>
   );
 }

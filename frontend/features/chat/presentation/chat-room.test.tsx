@@ -6,12 +6,12 @@ import { ChatRoom } from "@/features/chat/presentation/chat-room";
 
 const chatMock = vi.hoisted(() => ({
   state: {
-    status: "ready" as const,
+    status: "ready" as "ready" | "error",
     errorCode: null as string | null,
     messages: [] as ChatMessage[],
     pendingClientIds: new Set<string>(),
     failedClientIds: new Set<string>(),
-    sendLockReason: null as "terminal" | null,
+    sendLockReason: null as "terminal" | "subscription" | null,
     hasMoreOlder: false,
     isLoadingOlder: false,
     isSending: false,
@@ -59,6 +59,7 @@ function makeMessage(overrides: Partial<ChatMessage> = {}): ChatMessage {
     client_message_id: null,
     created_at: "2026-05-08T10:00:00Z",
     updated_at: "2026-05-08T10:00:00Z",
+    change_sequence: 1,
     is_deleted_for_everyone: false,
     deleted_for_everyone_at: null,
     deleted_for_everyone_by_id: null,
@@ -79,6 +80,17 @@ describe("ChatRoom", () => {
     chatMock.state.sendLockReason = null;
     chatMock.state.isSending = false;
     chatMock.state.isAITyping = false;
+  });
+
+  it("lets the user reopen failed initial history without retrying a message", () => {
+    chatMock.state.status = "error";
+    chatMock.state.errorCode = "INIT_FAILED";
+    render(<ChatRoom tripId="trip-1" isTerminal={false} currentUser={CURRENT_USER} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load chat.");
+    chatMock.state.status = "ready";
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByLabelText("Message")).toBeVisible();
+    expect(chatMock.state.retryPending).not.toHaveBeenCalled();
   });
 
   it("keeps REST sending available while websocket is disconnected", () => {
@@ -126,6 +138,24 @@ describe("ChatRoom", () => {
 
     expect(screen.getByText("Realtime updates are unavailable.")).toBeDefined();
     expect(screen.getByLabelText("Message")).toBeDefined();
+  });
+
+  it("surfaces exhausted recovery so reconnect provides a visible retry path", () => {
+    chatMock.state.errorCode = "CHANGE_SYNC_FAILED";
+
+    render(
+      <ChatRoom
+        tripId="trip-1"
+        isTerminal={false}
+        currentUser={CURRENT_USER}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        "Some chat updates may be missing. Reconnecting will retry recovery.",
+      ),
+    ).toBeDefined();
   });
 
   it("surfaces delete-window errors as a visible room warning", () => {
@@ -205,5 +235,28 @@ describe("ChatRoom", () => {
     expect(screen.queryByRole("button", { name: "Add reaction" })).toBeNull();
     const reactionButton = screen.getByRole("button", { name: "👍 1" });
     expect((reactionButton as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("keeps retained history read-only while realtime subscription is rejected", () => {
+    chatMock.state.messages = [makeMessage()];
+    chatMock.state.errorCode = "SUBSCRIPTION_LIMIT_REACHED";
+    chatMock.state.sendLockReason = "subscription";
+
+    render(
+      <ChatRoom
+        tripId="trip-1"
+        isTerminal={false}
+        currentUser={CURRENT_USER}
+      />,
+    );
+
+    expect(screen.getByText("hello")).toBeDefined();
+    expect(
+      screen.getByText(
+        "Realtime chat is unavailable. Chat is read-only until reconnect.",
+      ),
+    ).toBeDefined();
+    expect(screen.queryByLabelText("Message")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add reaction" })).toBeNull();
   });
 });

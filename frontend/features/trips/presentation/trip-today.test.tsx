@@ -1,0 +1,125 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { OverviewNextStep } from "./overview-next-step";
+import { useMinuteClock } from "./timeline-now";
+import { buildTimelineActivity as stop, buildTimelineResponse, buildTimelineSection } from "./timeline-test-helpers";
+import { useTimelineData } from "./trip-tab-data";
+import { tripToday } from "./trip-today-model";
+
+const trip = { start_date: "2026-06-01", end_date: "2026-06-02" };
+const membership = { role: "MEMBER", status: "ACTIVE" };
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("today=1") }));
+vi.mock("@/features/auth/application/auth-context", () => ({ useAuth: () => ({ user: { id: "me" } }) }));
+vi.mock("./trip-context", () => ({
+  useTripContext: () => ({ tripId: "kyoto", data: { trip, my_membership: membership } }),
+}));
+vi.mock("./trip-tab-data", () => ({ useTimelineData: vi.fn() }));
+
+const day = buildTimelineSection({ activities: [
+  stop({ id: "a", title: "Meet", start_time: "00:00:00", meeting_point: "Gate B", assignee_scope: "USER",
+    assignee: { id: "me", display_name: "Sam", identify_tag: null } }),
+  stop({ id: "b", title: "Walk", time_mode: "ALL_DAY", start_time: null, assignee_scope: "EVERYONE" }),
+] });
+const data = { ...buildTimelineResponse({ sections: [day] }), trip_timezone: "Asia/Tokyo" };
+const ready = { data, preview: false, loading: false, error: null, reload: vi.fn(), externalRevision: 0 };
+
+function Expanded() {
+  const now = useMinuteClock();
+  return <OverviewNextStep tripId="kyoto" status="ONGOING" canEdit={false} now={now} />;
+}
+
+describe("trip-local Today", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+    membership.status = "ACTIVE";
+  });
+
+  it("changes at midnight, not one minute after mount, and reconciles on return", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-05-31T14:59:59.500Z"));
+    vi.mocked(useTimelineData).mockReturnValue(ready);
+    render(<Expanded />);
+    const today = within(screen.getByRole("region", { name: /^Today/ }));
+    expect(today.getByText(/outside the trip/)).toBeVisible();
+    expect(today.queryByText("Meet")).toBeNull();
+    act(() => vi.advanceTimersByTime(500));
+    expect(today.getByText("00:00 · Asia/Tokyo")).toBeVisible();
+    expect(today.getByText("Now")).toBeVisible();
+    expect(today.getByText("Assigned to you")).toBeVisible();
+    expect(today.getByText("Everyone")).toBeVisible();
+    expect(today.getByText(/Gate B/)).toBeVisible();
+    expect(today.getByRole("link", { name: "Meet" })).toHaveAttribute("href", "/trips/kyoto/timeline?activity=a");
+    expect(today.queryByRole("link", { name: /directions/i })).toBeNull();
+    expect(ready.reload).not.toHaveBeenCalled();
+    vi.setSystemTime(new Date("2026-06-01T15:01:00Z"));
+    fireEvent(document, new Event("visibilitychange"));
+    expect(ready.reload).toHaveBeenCalledOnce();
+    expect(today.getByText(/No activities planned/)).toBeVisible();
+    expect(today.queryByText("Assigned to you")).toBeNull();
+  });
+
+  it("drops private rows during refresh, failure, retry and membership loss", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T03:00:00Z"));
+    const read = vi.mocked(useTimelineData).mockReturnValue(ready);
+    const { rerender } = render(<Expanded />);
+    expect(screen.getByText(/Gate B/)).toBeVisible();
+    for (const pending of [{ preview: true }, { loading: true }, { error: "Failed" }]) {
+      read.mockReturnValue({ ...ready, ...pending });
+      rerender(<Expanded />);
+      expect(screen.queryByText(/Gate B/)).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(ready.reload).toHaveBeenCalledOnce();
+    read.mockReturnValue(ready);
+    rerender(<Expanded />);
+    expect(screen.getByText(/Gate B/)).toBeVisible();
+    membership.status = "REMOVED";
+    rerender(<Expanded />);
+    expect(screen.queryByText(/Gate B/)).toBeNull();
+  });
+
+  it("trusts refreshed section dates after the captain extends the trip", () => {
+    const oldDates = { start_date: "2026-05-30", end_date: "2026-05-31" };
+    const now = new Date("2026-06-01T00:00:00Z");
+    const schedule = tripToday(data, oldDates, now);
+    expect(schedule.outside).toBe(false);
+    expect(schedule.groups.flatMap(([, rows]) => rows)).toContain(day.activities[0]);
+    expect(tripToday({ ...data, sections: [] }, oldDates, now).outside).toBe(true);
+  });
+
+  it("keeps overlapping ranges and tied starts together without reviving closed activities", () => {
+    const section = buildTimelineSection({ activities: [
+      stop({ id: "later", start_time: "12:00" }),
+      stop({ id: "a", start_time: "08:00", time_mode: "TIME_RANGE", end_time: "10:00" }),
+      stop({ id: "b", start_time: "08:45", time_mode: "TIME_RANGE", end_time: "09:30" }),
+      stop({ id: "past", start_time: "08:00", time_mode: "TIME_RANGE", end_time: "09:00" }),
+      stop({ id: "closed", status: "DONE" }), stop({ id: "cancelled", status: "CANCELLED" }),
+      stop({ id: "manual", time_mode: "FLEXIBLE", start_time: null, status: "IN_PROGRESS" }),
+      stop({ id: "next", start_time: "11:00" }), stop({ id: "tie", start_time: "11:00" }),
+      stop({ id: "flex", time_mode: "FLEXIBLE", start_time: null }),
+    ] });
+    const now = new Date("2026-06-01T00:00:00Z");
+    const { groups } = tripToday({ ...data, sections: [section] }, trip, now);
+    expect(groups.map(([label, items]) => [label, items.map((item) => item.id)])).toEqual([
+      ["Now", ["a", "b", "manual"]], ["Up next", ["next", "tie"]], ["Later", ["later"]],
+      ["Anytime", ["flex"]], ["Earlier", ["past"]], ["Completed", ["closed"]], ["Cancelled", ["cancelled"]],
+    ]);
+    expect(tripToday({ ...data, sections: [{ ...section, is_in_trip_range: false }] }, trip, now))
+      .toMatchObject({ outside: true, groups: [] });
+  });
+
+  it.each([
+    ["2026-03-08T06:59Z", "01:59", "Up next"], ["2026-03-08T07:00Z", "03:00", "Now"],
+    ["2026-11-01T05:30Z", "01:30", "Up next"], ["2026-11-01T06:30Z", "01:30", "Up next"],
+  ])("reads the local wall clock at %s", (instant, time, label) => {
+    const date = instant.slice(0, 10);
+    const section = buildTimelineSection({ section_date: date, activities: [stop({ start_time: "03:00" })] });
+    const result = tripToday({ ...data, sections: [section], trip_timezone: "America/New_York" },
+      { start_date: date, end_date: date }, new Date(instant));
+    expect(result.displayTime).toBe(time);
+    expect(result.groups[0][0]).toBe(label);
+  });
+});

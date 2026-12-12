@@ -69,6 +69,7 @@ class AgentContextTests(TestCase):
             "Museum",
         )
         self.assertEqual(context["expenses"]["summary"]["total_amount"], "1200000")
+        self.assertNotIn("budget_estimate", context["expenses"])
 
     @override_settings(
         GOPLAN_AI_CONTEXT_TIMELINE_ACTIVITY_LIMIT=1,

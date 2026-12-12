@@ -16,11 +16,17 @@ export function AppShell({ children }: { children: ReactNode }) {
       <NotificationsProvider>
         <TooltipProvider delayDuration={0}>
           <SidebarProvider>
-            <div className="flex h-screen overflow-hidden">
+            <div className="flex h-dvh overflow-hidden">
+              <a
+                href="#main-content"
+                className="sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:not-sr-only focus:rounded-md focus:bg-background focus:px-4 focus:py-2"
+              >
+                Skip to main content
+              </a>
               <Sidebar />
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                 <TopNavbar />
-                <main className="min-h-0 flex-1 overflow-y-auto">
+                <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">
                   {children}
                 </main>
               </div>

@@ -11,6 +11,7 @@ import {
   bffDownloadTripMemoryVideo,
   bffFetchTripMemoryAssetBlob,
 } from "@/features/trips/infrastructure/memories-api";
+import { useTripPreviews } from "@/features/trips/presentation/trip-previews";
 import { useAssetBlobUrl } from "@/features/trips/presentation/use-asset-blob-url";
 import { Button } from "@/shared/ui/button";
 
@@ -44,6 +45,7 @@ function formatDownloadFileName(title: string): string {
 }
 
 export function MemoryVideoViewer({ tripId, memory, onClose }: MemoryVideoViewerProps) {
+  const previews = useTripPreviews();
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [videoStream, setVideoStream] = useState<VideoStreamState | null>(null);
@@ -61,6 +63,7 @@ export function MemoryVideoViewer({ tripId, memory, onClose }: MemoryVideoViewer
   const posterAsset = useAssetBlobUrl({
     assetKey: posterAssetKey,
     fetchBlob: fetchPosterBlob,
+    preview: "poster",
   });
   const videoAssetKey = isReady
     ? `${tripId}:${memory.id}:${memory.updated_at}:video`
@@ -102,6 +105,7 @@ export function MemoryVideoViewer({ tripId, memory, onClose }: MemoryVideoViewer
       );
       triggerBrowserDownload(download.blob, download.filename);
     } catch (err) {
+      previews?.checkAccess(err);
       setDownloadError(getTripMemoryErrorMessage(err, DOWNLOAD_ERROR));
     } finally {
       setDownloading(false);

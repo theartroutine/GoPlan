@@ -33,11 +33,13 @@ function pluralizeDays(n: number): string {
 function countdownLabel(state: TripCountdownState): string {
   switch (state.kind) {
     case "future":
-      return `D-${state.daysUntilStart} ${pluralizeDays(state.daysUntilStart)} to go`;
+      return `Scheduled start in ${state.daysUntilStart} ${pluralizeDays(state.daysUntilStart)}`;
     case "in_progress":
       return "Trip in progress";
-    case "past":
-      return `Ended ${state.daysSinceEnd} ${pluralizeDays(state.daysSinceEnd)} ago`;
+    case "planning":
+      return "Still planning";
+    case "completed":
+      return "Trip completed";
     case "cancelled":
       return "Trip cancelled";
   }
@@ -46,10 +48,11 @@ function countdownLabel(state: TripCountdownState): string {
 function countdownTone(state: TripCountdownState): string {
   switch (state.kind) {
     case "future":
+    case "planning":
       return "border-slate-200/80 bg-white/80 text-slate-700 backdrop-blur-sm";
     case "in_progress":
       return "border-emerald-200/80 bg-white/80 text-emerald-700 backdrop-blur-sm";
-    case "past":
+    case "completed":
       return "border-slate-200/80 bg-white/80 text-slate-600 backdrop-blur-sm";
     case "cancelled":
       return "border-rose-200/80 bg-white/80 text-rose-700 backdrop-blur-sm";
@@ -59,10 +62,11 @@ function countdownTone(state: TripCountdownState): string {
 function leafTone(state: TripCountdownState): string {
   switch (state.kind) {
     case "future":
+    case "planning":
       return "bg-slate-700";
     case "in_progress":
       return "bg-emerald-700";
-    case "past":
+    case "completed":
       return "bg-slate-500";
     case "cancelled":
       return "bg-rose-700";
@@ -106,7 +110,7 @@ function getStartDay(start: string): number {
 export function OverviewDatesCard({ start, end, status, today }: Props) {
   const dateRange = `${formatDateOnly(start, { month: "short", day: "numeric" })} – ${formatDateOnly(end, { month: "short", day: "numeric", year: "numeric" })}`;
   const days = getInclusiveDateOnlySpan(start, end);
-  const state = getTripCountdownState({ start, end, status, today });
+  const state = getTripCountdownState({ start, status, today });
   const month = formatDateOnly(start, { month: "short" }).toUpperCase();
   const day = getStartDay(start);
 
@@ -126,7 +130,7 @@ export function OverviewDatesCard({ start, end, status, today }: Props) {
               {dateRange}
             </p>
             <p className="text-xs text-muted-foreground">
-              {days} {pluralizeDays(days)}
+              Scheduled for {days} {pluralizeDays(days)}
             </p>
           </div>
           <span

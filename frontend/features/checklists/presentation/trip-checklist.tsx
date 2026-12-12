@@ -1,0 +1,136 @@
+"use client";
+
+import { ChevronDown, ClipboardCheck, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
+
+import { canComplete, taskOwnerLabels } from "@/features/checklists/domain/checklist";
+import { Button } from "@/shared/ui/button";
+import { TaskDialog } from "./task-dialog";
+import { useChecklist } from "./use-checklist";
+
+const filters = ["All", "Mine", "Outstanding"] as const;
+
+function ChecklistPanel({ tripId }: { tripId: string }) {
+  const { data, error, loading, saving, reload, editor, edit, save } = useChecklist(tripId);
+  const [filter, setFilter] = useState<typeof filters[number]>("All");
+  const dialogButton = useRef<HTMLButtonElement>(null);
+  const activeFilter = useRef<HTMLButtonElement>(null);
+  const busy = loading || saving;
+  const feedback = !editor && error && <p className="text-sm text-destructive" role="alert">{error}</p>;
+
+  if (!data) {
+    return (
+      <div className="space-y-2 text-sm">
+        {feedback}
+        {loading ? <p role="status">Loading checklist...</p> : (
+          <Button variant="outline" onClick={() => void reload()}>Retry checklist</Button>
+        )}
+      </div>
+    );
+  }
+
+  function openDialog(button: HTMLButtonElement, next: NonNullable<typeof editor>) {
+    dialogButton.current = button;
+    edit(next);
+  }
+
+  const owners = taskOwnerLabels(data.members);
+  const done = data.tasks.filter((task) => task.completed_at).length;
+  const tasks = data.tasks.filter((task) => filter === "Mine" ? task.assignee_id === data.membership_id
+    : filter === "Outstanding" ? !task.completed_at : true);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <p role="status" className="mr-auto text-sm font-medium">
+          {done} of {data.tasks.length} done
+          {loading ? " · Refreshing..." : saving ? " · Saving..." : null}
+        </p>
+        <Button size="icon" variant="ghost" className="size-11" aria-label="Refresh checklist"
+          disabled={busy} onClick={() => void reload()}><RefreshCw /></Button>
+        {data.can_manage && (
+          <Button className="min-h-11" disabled={busy} onClick={(event) => openDialog(event.currentTarget, { kind: "create" })}>
+            <Plus />Add task
+          </Button>
+        )}
+      </div>
+      {!data.writable && <p className="text-sm text-muted-foreground">This trip is closed. Tasks are read-only.</p>}
+      {feedback}
+      <div className="flex flex-wrap" role="group" aria-label="Filter tasks">
+        {filters.map((name) => (
+          <Button className="min-h-11" size="sm" key={name} variant={filter === name ? "secondary" : "ghost"}
+            ref={filter === name ? activeFilter : null} aria-pressed={filter === name} onClick={() => setFilter(name)}>{name}</Button>
+        ))}
+      </div>
+      {!tasks.length && (
+        <p className="py-3 text-sm text-muted-foreground">
+          {!data.tasks.length ? "No tasks yet." : filter === "Mine" ? "No tasks assigned to you." : "All tasks done."}
+        </p>
+      )}
+      <ul className="divide-y">
+        {tasks.map((task) => (
+          <li key={task.id} className="flex items-start gap-1 py-2">
+            <label className="flex min-w-0 flex-1 items-start gap-1">
+              <span className="grid size-11 shrink-0 place-items-center">
+                <input type="checkbox" className="size-5 accent-primary" checked={!!task.completed_at}
+                  aria-label={task.title} disabled={!canComplete(data, task)} aria-disabled={busy || undefined}
+                  onChange={(event) => {
+                    if (busy) return;
+                    if (filter === "Outstanding") activeFilter.current?.focus();
+                    void save({ kind: "complete", task, done: event.target.checked });
+                  }} />
+              </span>
+              <span className="min-w-0 py-1 text-sm wrap-anywhere">
+                <span className={task.completed_at ? "text-muted-foreground line-through" : "font-medium"}>
+                  {task.title}
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  {task.assignee_id ? owners.get(task.assignee_id) : "Unassigned"}
+                  {task.assignee_id === data.membership_id && " (you)"}
+                </span>
+              </span>
+            </label>
+            {data.can_manage && (
+              <>
+                <Button variant="ghost" className="size-11" size="icon" aria-label={`Edit task: ${task.title}`}
+                  disabled={busy} onClick={(event) => openDialog(event.currentTarget, { kind: "edit", task })}><Pencil /></Button>
+                <Button variant="ghost" className="size-11" size="icon" aria-label={`Delete task: ${task.title}`}
+                  disabled={busy} onClick={(event) => openDialog(event.currentTarget, { kind: "delete", task })}><Trash2 /></Button>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {editor && data.can_manage && (
+        <TaskDialog editor={editor} members={data.members} saving={saving} error={error}
+          restoreFocus={() => {
+            const opener = dialogButton.current;
+            (opener?.isConnected ? opener : activeFilter.current)?.focus();
+          }}
+          close={() => edit(null)} save={save} />
+      )}
+    </div>
+  );
+}
+
+export function TripChecklist({ tripId, blocked, initiallyOpen = false }: {
+  tripId: string;
+  blocked: boolean;
+  initiallyOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(initiallyOpen);
+  return (
+    <section aria-label="Trip checklist" className="min-w-0 rounded-lg border bg-background">
+      <Button variant="ghost" className="h-12 w-full justify-start" aria-expanded={open && !blocked}
+        disabled={blocked} onClick={() => setOpen(!open)}>
+        <ClipboardCheck className="text-primary" />Trip checklist
+        <ChevronDown className={open && !blocked ? "ml-auto rotate-180" : "ml-auto"} />
+      </Button>
+      {open && !blocked && (
+        <div className="border-t px-3 py-2 sm:px-4">
+          <ChecklistPanel key={tripId} tripId={tripId} />
+        </div>
+      )}
+    </section>
+  );
+}

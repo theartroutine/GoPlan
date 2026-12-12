@@ -81,13 +81,28 @@ the internet. Do not "fix" a 404 on `api.example.com` by adding routes.
 
 ### 1.5 Build and start
 
+Before starting the stack, build the candidate frontend image in isolation
+with the intended public build arguments. Set `CANDIDATE_IMAGE` to its local
+image ID or tag. Check that Next can resolve pnpm's native Sharp dependency
+and read the bundled cover.
+
+```sh
+podman run --rm --pull=never --network none "$CANDIDATE_IMAGE" node -e '
+  const sharp = require(require.resolve("sharp", { paths: [require.resolve("next")] }))
+  sharp("public/images/trip-cover-default.jpg").resize(640).webp().toBuffer()
+    .then(data => require("node:assert/strict").equal(data.toString("ascii", 8, 12), "WEBP"))
+'
+```
+
 ```sh
 podman compose -f podman-compose.prod.yml config   # sanity-check env wiring
 podman compose -f podman-compose.prod.yml up -d --build
 ```
 
 The backend container runs `manage.py migrate` automatically before starting
-Daphne. First build takes several minutes (frontend `npm ci` + `next build`).
+Daphne. The frontend uses Node 22 and Corepack with the pnpm version pinned in
+`package.json`. Build from a release tree containing both `pnpm-lock.yaml` and
+`pnpm-workspace.yaml` for `pnpm install --frozen-lockfile` and `pnpm build`.
 
 ### 1.6 Smoke checklist
 

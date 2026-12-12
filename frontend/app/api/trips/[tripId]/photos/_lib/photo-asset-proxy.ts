@@ -1,7 +1,8 @@
-import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
 import {
+  type AssetRequest,
+  buildProtectedRangeHeaders,
   jsonErrorResponse,
   proxyProtectedAsset,
 } from "@/app/api/_lib/protected-asset-proxy";
@@ -12,7 +13,7 @@ type PhotoVariant = "thumbnail" | "medium";
 const PHOTO_ASSET_CACHE_CONTROL = "private, no-store";
 
 type ProxyTripPhotoAssetOptions = {
-  request: Pick<NextRequest, "headers">;
+  request: AssetRequest;
   tripId: string;
   photoId: string;
   variant: PhotoVariant;
@@ -94,7 +95,7 @@ async function finalizeDownloadResponse(
   refreshedAccessToken: string | null,
   defaultContentType: string,
 ): Promise<NextResponse> {
-  if (!upstream.ok) {
+  if (!upstream.ok && !(upstream.status === 416 && upstream.headers.has("Content-Range"))) {
     const errorResponse = await jsonErrorResponse(upstream, PHOTO_DOWNLOAD_FALLBACK);
     if (refreshedAccessToken) {
       errorResponse.headers.set("X-Access-Token", refreshedAccessToken);
@@ -107,10 +108,10 @@ async function finalizeDownloadResponse(
     "Cache-Control": PHOTO_ASSET_CACHE_CONTROL,
     "Content-Type": upstream.headers.get("Content-Type") ?? defaultContentType,
   });
-  const contentLength = upstream.headers.get("Content-Length");
-  if (contentLength) headers.set("Content-Length", contentLength);
-  const disposition = upstream.headers.get("Content-Disposition");
-  if (disposition) headers.set("Content-Disposition", disposition);
+  for (const name of ["Content-Length", "Content-Disposition", "Accept-Ranges", "Content-Range"]) {
+    const value = upstream.headers.get(name);
+    if (value) headers.set(name, value);
+  }
 
   const response = new NextResponse(upstream.body, {
     status: upstream.status,
@@ -128,7 +129,7 @@ export async function proxyTripPhotoDownload({
   tripId,
   photoId,
 }: {
-  request: Pick<NextRequest, "headers">;
+  request: AssetRequest;
   tripId: string;
   photoId: string;
 }): Promise<NextResponse> {
@@ -137,6 +138,7 @@ export async function proxyTripPhotoDownload({
     upstreamPath: `/api/trips/${encodeURIComponent(tripId)}/photos/${encodeURIComponent(photoId)}/download`,
     fallbackDetail: PHOTO_DOWNLOAD_FALLBACK,
     serviceUnavailableDetail: PHOTO_DOWNLOAD_UNAVAILABLE,
+    buildUpstreamHeaders: buildProtectedRangeHeaders,
     finalizeResponse: async (upstream, _fallbackDetail, refreshedAccessToken) =>
       finalizeDownloadResponse(upstream, refreshedAccessToken, "image/webp"),
   });
@@ -147,7 +149,7 @@ export async function proxyTripPhotosBulkDownload({
   tripId,
   body,
 }: {
-  request: Pick<NextRequest, "headers">;
+  request: AssetRequest;
   tripId: string;
   body: string;
 }): Promise<NextResponse> {

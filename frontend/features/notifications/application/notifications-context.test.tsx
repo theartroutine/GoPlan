@@ -1,10 +1,13 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
   Notification,
   NotificationListResponse,
+  TripInvitationStatus,
 } from "@/features/notifications/domain/types";
+import type { WsMessage } from "@/features/realtime/domain/types";
 
 const notificationsApiMock = vi.hoisted(() => ({
   bffNotificationsList: vi.fn(),
@@ -17,11 +20,13 @@ const wsManagerMock = vi.hoisted(() => ({
   on: vi.fn(),
 }));
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/features/notifications/infrastructure/notifications-api", () => notificationsApiMock);
 vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({
   wsManager: wsManagerMock,
 }));
 
+import { NotificationDropdown } from "@/features/notifications/presentation/notification-dropdown";
 import {
   NotificationsProvider,
   useNotifications,
@@ -50,21 +55,30 @@ function makeListResponse(
   };
 }
 
-function NotificationsHarness() {
-  const {
-    unreadCount,
-    notifications,
-    fetchNotifications,
-    hasMore,
-    isLoading,
-    isListLoaded,
-    loadMore,
-    markAllRead,
-  } = useNotifications();
+function makeTripInvitationNotification(
+  id: string,
+  invitationStatus: TripInvitationStatus,
+): Notification {
+  return {
+    ...makeNotification(id),
+    notification_type: "TRIP_INVITATION",
+    payload: {
+      trip_id: "trip-1",
+      trip_name: "Da Nang Getaway",
+      destination: "Da Nang",
+      start_date: "2026-08-01",
+      end_date: "2026-08-05",
+      invitation_id: "invitation-1",
+      invitation_status: invitationStatus,
+    },
+  };
+}
+
+function NotificationRowsHarness() {
+  const { notifications } = useNotifications();
 
   return (
-    <div>
-      <div data-testid="unread-count">{String(unreadCount)}</div>
+    <>
       <div data-testid="notification-states">
         {notifications.map((notification) => (
           <span key={notification.id}>
@@ -72,6 +86,40 @@ function NotificationsHarness() {
           </span>
         ))}
       </div>
+      <div data-testid="invitation-statuses">
+        {notifications
+          .filter(
+            (notification) =>
+              notification.notification_type === "TRIP_INVITATION",
+          )
+          .map((notification) => (
+            <span key={notification.id}>
+              {notification.id}:
+              {String(notification.payload.invitation_status)}|
+            </span>
+          ))}
+      </div>
+    </>
+  );
+}
+
+function NotificationsHarness() {
+  const {
+    unreadCount,
+    fetchNotifications,
+    hasMore,
+    isLoading,
+    isListLoaded,
+    loadMore,
+    markAllRead,
+    confirmTripInvitationStatus,
+  } = useNotifications();
+  const [showRows, setShowRows] = useState(true);
+
+  return (
+    <div>
+      <div data-testid="unread-count">{String(unreadCount)}</div>
+      {showRows && <NotificationRowsHarness />}
       <div data-testid="has-more">{String(hasMore)}</div>
       <div data-testid="is-loading">{String(isLoading)}</div>
       <div data-testid="is-list-loaded">{String(isListLoaded)}</div>
@@ -83,6 +131,17 @@ function NotificationsHarness() {
       </button>
       <button type="button" onClick={() => void markAllRead()}>
         mark all
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          confirmTripInvitationStatus("n1", "ACCEPTED")
+        }
+      >
+        confirm accepted
+      </button>
+      <button type="button" onClick={() => setShowRows((current) => !current)}>
+        toggle rows
       </button>
     </div>
   );
@@ -107,6 +166,181 @@ afterEach(() => {
 });
 
 describe("NotificationsProvider", () => {
+  it("does not restore notifications from late events or a mark-all snapshot after denial", async () => {
+    const stale = Promise.withResolvers<NotificationListResponse>();
+    notificationsApiMock.bffUnreadCount.mockResolvedValue({ unread_count: 2 });
+    notificationsApiMock.bffNotificationsList
+      .mockResolvedValueOnce(makeListResponse([makeNotification("n1")]))
+      .mockReturnValueOnce(stale.promise)
+      .mockRejectedValueOnce({ response: { status: 403 } });
+    notificationsApiMock.bffMarkAllRead.mockRejectedValueOnce(new Error());
+    renderNotifications();
+    await act(async () => { fireEvent.click(screen.getByText("fetch")); });
+    await act(async () => { fireEvent.click(screen.getByText("mark all")); });
+    await act(async () => { fireEvent.click(screen.getByText("fetch")); });
+    expect(screen.getByTestId("notification-states")).toBeEmptyDOMElement();
+    await act(async () => {
+      wsManagerMock.on.mock.calls[0][1]({ event: "created", notification: makeNotification("n2") });
+      stale.resolve(makeListResponse([makeNotification("n1")]));
+    });
+    expect(screen.getByTestId("notification-states")).toBeEmptyDOMElement();
+    expect(screen.getByTestId("unread-count")).toHaveTextContent("0");
+  });
+
+  it("refreshes a throttled count on open and keeps the tail cursor across a refresh", async () => {
+    notificationsApiMock.bffUnreadCount
+      .mockRejectedValueOnce({ response: { status: 429 } })
+      .mockResolvedValueOnce({ unread_count: 3 });
+    const first = makeListResponse([makeNotification("n1")], "second");
+    notificationsApiMock.bffNotificationsList
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(makeListResponse([makeNotification("n2")], "third"))
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(makeListResponse([makeNotification("n3")]))
+      .mockResolvedValueOnce(first);
+    renderNotifications();
+    const click = (name: string) => act(async () => { fireEvent.click(screen.getByText(name)); });
+    await act(async () => {});
+    expect(notificationsApiMock.bffUnreadCount).toHaveBeenCalledOnce();
+    await click("fetch");
+    await click("load more");
+    await click("fetch");
+    await click("load more");
+    await click("fetch");
+    expect(notificationsApiMock.bffNotificationsList.mock.calls.map(([cursor]) => cursor))
+      .toEqual([undefined, "second", undefined, "third", undefined]);
+    expect(screen.getByTestId("has-more")).toHaveTextContent("false");
+    expect(screen.getByTestId("unread-count")).toHaveTextContent("3");
+    expect(notificationsApiMock.bffUnreadCount).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports failed reads and retries only the missing notification page", async () => {
+    notificationsApiMock.bffUnreadCount.mockResolvedValue({ unread_count: 0 });
+    notificationsApiMock.bffNotificationsList
+      .mockRejectedValueOnce(new Error())
+      .mockResolvedValueOnce(makeListResponse([makeNotification("n1")], "older"))
+      .mockRejectedValueOnce({ response: { status: 401, data: { code: "refresh_auth_soft_failed" } } })
+      .mockResolvedValueOnce(makeListResponse([makeNotification("n2")]));
+    render(
+      <NotificationsProvider>
+        <NotificationsHarness />
+        <NotificationDropdown />
+      </NotificationsProvider>,
+    );
+    fireEvent.click(screen.getByText("fetch"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load notifications.");
+    expect(screen.queryByText("No notifications yet")).toBeNull();
+    fireEvent.click(screen.getByText("Retry"));
+    fireEvent.click(await screen.findByText("Load more"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load more notifications.");
+    expect(screen.getByTestId("notification-states")).toHaveTextContent("n1:unread");
+    fireEvent.click(screen.getByText("Retry"));
+    await waitFor(() => expect(screen.getByTestId("notification-states")).toHaveTextContent("n2:unread"));
+    expect(notificationsApiMock.bffNotificationsList.mock.calls.map(([cursor]) => cursor))
+      .toEqual([undefined, undefined, "older", "older"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps a confirmed terminal invitation status through row remounts and stale fetches", async () => {
+    let notificationHandler: ((data: WsMessage) => void) | undefined;
+    wsManagerMock.on.mockImplementation(
+      (_event: string, handler: (data: WsMessage) => void) => {
+        notificationHandler = handler;
+        return () => undefined;
+      },
+    );
+    notificationsApiMock.bffUnreadCount.mockResolvedValue({ unread_count: 1 });
+    notificationsApiMock.bffNotificationsList
+      .mockResolvedValueOnce(
+        makeListResponse([
+          makeTripInvitationNotification("n1", "PENDING"),
+        ], "cursor-2"),
+      )
+      .mockResolvedValueOnce(
+        makeListResponse([
+          makeTripInvitationNotification("n1", "PENDING"),
+        ]),
+      )
+      .mockRejectedValueOnce(new Error("reopen fetch failed"))
+      .mockResolvedValueOnce(
+        makeListResponse([
+          makeTripInvitationNotification("n1", "PENDING"),
+        ]),
+      );
+
+    renderNotifications();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("unread-count").textContent).toBe("1");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "fetch" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("invitation-statuses").textContent).toBe(
+        "n1:PENDING|",
+      );
+      expect(screen.getByTestId("has-more").textContent).toBe("true");
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "confirm accepted" }),
+    );
+
+    expect(screen.getByTestId("invitation-statuses").textContent).toBe(
+      "n1:ACCEPTED|",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "toggle rows" }));
+    expect(screen.queryByTestId("invitation-statuses")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "toggle rows" }));
+    expect(screen.getByTestId("invitation-statuses").textContent).toBe(
+      "n1:ACCEPTED|",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "load more" }));
+
+    await waitFor(() => {
+      expect(notificationsApiMock.bffNotificationsList).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId("is-loading").textContent).toBe("false");
+    });
+    expect(screen.getByTestId("invitation-statuses").textContent).toBe(
+      "n1:ACCEPTED|",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "fetch" }));
+
+    await waitFor(() => {
+      expect(notificationsApiMock.bffNotificationsList).toHaveBeenCalledTimes(3);
+      expect(screen.getByTestId("is-loading").textContent).toBe("false");
+    });
+    expect(screen.getByTestId("invitation-statuses").textContent).toBe(
+      "n1:ACCEPTED|",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "fetch" }));
+
+    await waitFor(() => {
+      expect(notificationsApiMock.bffNotificationsList).toHaveBeenCalledTimes(4);
+      expect(screen.getByTestId("is-loading").textContent).toBe("false");
+    });
+    expect(screen.getByTestId("invitation-statuses").textContent).toBe(
+      "n1:ACCEPTED|",
+    );
+
+    notificationHandler?.({
+      type: "notification",
+      event: "created",
+      notification: makeTripInvitationNotification("n1", "PENDING"),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("invitation-statuses").textContent).toBe(
+        "n1:ACCEPTED|",
+      );
+    });
+  });
+
   it("does not let snapshot reconcile get consumed by the count-only effect", async () => {
     notificationsApiMock.bffUnreadCount
       .mockResolvedValueOnce({ unread_count: 2 })
@@ -175,6 +409,7 @@ describe("NotificationsProvider", () => {
       expect(screen.getByTestId("notification-states").textContent).toBe(
         "n1:unread|",
       );
+      expect(screen.getByTestId("has-more").textContent).toBe("true");
     });
 
     fireEvent.click(screen.getByRole("button", { name: "load more" }));
@@ -233,6 +468,7 @@ describe("NotificationsProvider", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("notification-states").textContent).toBe("n1:unread|");
+      expect(screen.getByTestId("has-more").textContent).toBe("true");
     });
 
     fireEvent.click(screen.getByRole("button", { name: "load more" }));

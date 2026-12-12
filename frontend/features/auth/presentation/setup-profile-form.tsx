@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import axios from "axios";
 
 import { useAuth } from "@/features/auth/application/auth-context";
-import { bffProfileSetup } from "@/features/auth/infrastructure/auth-api";
+import { bffMe, bffProfileSetup } from "@/features/auth/infrastructure/auth-api";
 import { Button } from "@/shared/ui/button";
 import { FormErrorBanner } from "@/shared/ui/form-error-banner";
 import { FormField } from "@/shared/ui/form-field";
@@ -43,14 +43,15 @@ export type SetupProfileFields = {
 };
 
 type SetupProfileFormProps = {
+  stayOnPage?: boolean;
   onFieldsChange?: (fields: SetupProfileFields) => void;
   firstNameRef?: Ref<HTMLInputElement>;
   lastNameRef?: Ref<HTMLInputElement>;
   identifyNameRef?: Ref<HTMLInputElement>;
 };
 
-export function SetupProfileForm({ onFieldsChange, firstNameRef, lastNameRef, identifyNameRef }: SetupProfileFormProps) {
-  const { profileUpdateSuccess } = useAuth();
+export function SetupProfileForm({ stayOnPage, onFieldsChange, firstNameRef, lastNameRef, identifyNameRef }: SetupProfileFormProps) {
+  const { loginSuccess, profileUpdateSuccess } = useAuth();
   const router = useRouter();
 
   const [firstName, setFirstName] = useState("");
@@ -93,7 +94,7 @@ export function SetupProfileForm({ onFieldsChange, firstNameRef, lastNameRef, id
           identify_name: identifyName,
         });
         profileUpdateSuccess(data.user);
-        router.replace("/");
+        if (!stayOnPage) router.replace("/");
       } catch (err) {
         if (!axios.isAxiosError(err) || !err.response) {
           setGeneralError("Unexpected network error.");
@@ -106,6 +107,16 @@ export function SetupProfileForm({ onFieldsChange, firstNameRef, lastNameRef, id
         const detail = typeof errData?.detail === "string" ? errData.detail : null;
 
         if (errorCode === "PROFILE_ALREADY_COMPLETED") {
+          if (stayOnPage) {
+            // The first save may have succeeded even if its response was lost.
+            try {
+              const session = await bffMe();
+              loginSuccess(session.user, session.access_token);
+            } catch {
+              setGeneralError("Could not verify your profile. Please try again.");
+            }
+            return;
+          }
           router.replace("/");
           return;
         }
@@ -140,7 +151,7 @@ export function SetupProfileForm({ onFieldsChange, firstNameRef, lastNameRef, id
         setLoading(false);
       }
     },
-    [firstName, lastName, identifyName, profileUpdateSuccess, router],
+    [firstName, lastName, identifyName, loginSuccess, profileUpdateSuccess, router, stayOnPage],
   );
 
   return (

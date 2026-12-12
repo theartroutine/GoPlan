@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TripPhoto } from "@/features/trips/domain/photo-types";
 
 const photosApiMock = vi.hoisted(() => ({
   bffDeleteTripPhoto: vi.fn(),
+  bffDownloadTripPhoto: vi.fn(),
   bffFetchTripPhotoAssetBlob: vi.fn(),
   bffListTripPhotos: vi.fn(),
   bffUploadTripPhotos: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock("@/features/trips/domain/prepare-trip-photo-files", async (importOrigina
 });
 
 import { prepareTripPhotoFiles } from "@/features/trips/domain/prepare-trip-photo-files";
+import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 import { PhotosTab } from "@/features/trips/presentation/photos-tab";
 
 const PHOTO: TripPhoto = {
@@ -69,6 +71,7 @@ const SECOND_PHOTO: TripPhoto = {
 
 describe("PhotosTab", () => {
   beforeEach(() => {
+    vi.stubGlobal("IntersectionObserver", undefined);
     vi.resetAllMocks();
     let objectUrlIndex = 0;
     Object.defineProperty(URL, "createObjectURL", {
@@ -88,7 +91,44 @@ describe("PhotosTab", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("only shows an empty album after a successful retry", async () => {
+    photosApiMock.bffListTripPhotos
+      .mockRejectedValueOnce({ response: { status: 503, data: { detail: "internal" } } })
+      .mockResolvedValueOnce({ results: [], nextCursor: null });
+    render(<PhotosTab />);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByText("No photos yet.")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load trip photos.");
+    fireEvent.click(retry);
+    expect(await screen.findByText("No photos yet.")).toBeVisible();
+  });
+
+  it("keeps previews while retrying one page and aborts the retry on exit", async () => {
+    const late = Promise.withResolvers<never>();
+    photosApiMock.bffListTripPhotos
+      .mockResolvedValueOnce({ results: [PHOTO], nextCursor: "older" })
+      .mockRejectedValueOnce(new Error())
+      .mockReturnValueOnce(late.promise);
+    const view = render(<TripPreviewProvider><PhotosTab /></TripPreviewProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Load more photos" }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    expect(photosApiMock.bffListTripPhotos).toHaveBeenCalledTimes(3);
+    const options = photosApiMock.bffListTripPhotos.mock.calls[2][1];
+    expect(options.cursor).toBe("older");
+    const more = screen.getByRole("button", { name: "Load more photos" });
+    expect(more).toBeDisabled();
+    expect(more).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: /Open photo/ })).toBeVisible();
+    view.rerender(<TripPreviewProvider>New tab</TripPreviewProvider>);
+    expect(options.signal.aborted).toBe(true);
+    await act(async () => late.reject({ response: { status: 403 } }));
+    expect(screen.getByText("New tab")).toBeVisible();
   });
 
   it("shows an empty state when the trip has no photos", async () => {
@@ -489,5 +529,69 @@ describe("PhotosTab", () => {
 
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:trip-photo-1");
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:trip-photo-2");
+  });
+
+  it("only mounts nearby previews, reauthorizes a revisit and drops them on access loss", async () => {
+    const intersections = new Map<Element, (near: boolean) => void>();
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe(element: Element) {
+        intersections.set(element, (isIntersecting) => this.callback([{ isIntersecting }]));
+      }
+      disconnect() {}
+    });
+    photosApiMock.bffListTripPhotos.mockResolvedValue({
+      results: [PHOTO, SECOND_PHOTO], nextCursor: null, previousCursor: null,
+    });
+    const gallery = <TripPreviewProvider><PhotosTab /></TripPreviewProvider>;
+    const { rerender } = render(gallery);
+    async function showFirst() {
+      const button = await screen.findByRole("button", { name: /Open photo uploaded by Minh/i });
+      const observe = intersections.get(button.children[0]);
+      if (!observe) throw new Error("Thumbnail was not observed");
+      act(() => observe(true));
+      return screen.findByAltText("Photo uploaded by Minh");
+    }
+    await screen.findByRole("button", { name: /Open photo uploaded by Minh/i });
+    expect(photosApiMock.bffFetchTripPhotoAssetBlob).not.toHaveBeenCalled();
+    expect(await showFirst()).toHaveAttribute("src", "blob:trip-photo-1");
+    rerender(<TripPreviewProvider>{null}</TripPreviewProvider>);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:trip-photo-1");
+    rerender(gallery);
+    expect(await showFirst()).toHaveAttribute("src", "blob:trip-photo-2");
+    expect(photosApiMock.bffListTripPhotos).toHaveBeenCalledTimes(2);
+    expect(photosApiMock.bffFetchTripPhotoAssetBlob).toHaveBeenCalledOnce();
+    photosApiMock.bffFetchTripPhotoAssetBlob.mockRejectedValueOnce({
+      response: { status: 404, data: { error_code: "TRIP_NOT_FOUND" } },
+    });
+    const other = screen.getByRole("button", { name: /Open photo uploaded by Lan/i });
+    act(() => intersections.get(other.children[0])?.(true));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Trip access lost");
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:trip-photo-2");
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+
+  it("releases the gallery and lightbox when a download reveals lost membership", async () => {
+    photosApiMock.bffListTripPhotos.mockResolvedValue({ results: [PHOTO], nextCursor: null });
+    photosApiMock.bffDownloadTripPhoto.mockRejectedValue({
+      response: { status: 404, data: { error_code: "TRIP_NOT_FOUND" } },
+    });
+    render(<TripPreviewProvider><PhotosTab /></TripPreviewProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: /Open photo uploaded by Minh/i }));
+    const selected = await screen.findByAltText("Selected photo uploaded by Minh");
+    fireEvent.mouseMove(selected);
+    fireEvent.click(screen.getByRole("button", { name: "Download photo uploaded by Minh" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Trip access lost");
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:trip-photo-1");
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:trip-photo-2");
+  });
+
+  it("allows a fresh list request after a temporary authentication failure", async () => {
+    photosApiMock.bffListTripPhotos
+      .mockRejectedValueOnce({ response: { status: 401, data: { code: "refresh_auth_soft_failed" } } })
+      .mockResolvedValueOnce({ results: [PHOTO], nextCursor: null });
+    render(<TripPreviewProvider><PhotosTab /></TripPreviewProvider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(await screen.findByAltText("Photo uploaded by Minh")).toBeInTheDocument();
   });
 });

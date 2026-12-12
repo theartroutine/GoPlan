@@ -1,5 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
+
+import { useTripAccessLost } from "@/features/trips/presentation/trip-previews";
+import { ListReadError } from "@/shared/ui/list-read-state";
 import { Spinner } from "@/shared/ui/spinner";
 
 import { useTripChat } from "@/features/chat/application/use-trip-chat";
@@ -21,7 +25,14 @@ type Props = {
 };
 
 function getChatWarning(errorCode: string | null): string | null {
-  if (errorCode === "GAP_FILL_INCOMPLETE") return "Some messages may be missing.";
+  if (
+    errorCode === "GAP_FILL_FAILED" ||
+    errorCode === "GAP_FILL_INCOMPLETE" ||
+    errorCode === "CHANGE_SYNC_FAILED" ||
+    errorCode === "CHANGE_SYNC_INCOMPLETE"
+  ) {
+    return "Some chat updates may be missing. Reconnecting will retry recovery.";
+  }
   if (errorCode === "SERVER_ERROR" || errorCode === "INVALID_PAYLOAD") {
     return "Realtime updates are unavailable.";
   }
@@ -59,16 +70,30 @@ function getChatWarning(errorCode: string | null): string | null {
   return null;
 }
 
-export function ChatRoom({
+export function ChatRoom(props: Props) {
+  const [attempt, setAttempt] = useState(0);
+  return <RoomSession key={attempt} {...props} retry={() => setAttempt(attempt + 1)} />;
+}
+
+function RoomSession({
   tripId,
   isTerminal,
   captainUserId = null,
   currentUser,
-}: Props) {
+  retry,
+}: Props & { retry: () => void }) {
   const { status: wsStatus } = useWebSocket();
   const chat = useTripChat(tripId, currentUser);
-  const isChatClosed = isTerminal || chat.sendLockReason === "terminal";
-  const chatWarning = getChatWarning(chat.errorCode);
+  const loseAccess = useTripAccessLost();
+  useEffect(() => {
+    if (chat.status === "kicked" || chat.errorCode === "TRIP_NOT_FOUND") loseAccess?.();
+  }, [chat.status, chat.errorCode, loseAccess]);
+
+  const isChatClosed = isTerminal || chat.sendLockReason !== null;
+  const chatWarning =
+    chat.sendLockReason === "subscription"
+      ? "Realtime chat is unavailable. Chat is read-only until reconnect."
+      : getChatWarning(chat.errorCode);
 
   if (chat.status === "loading") {
     return (
@@ -81,11 +106,15 @@ export function ChatRoom({
   if (chat.status === "error") {
     return (
       <div className="flex flex-1 items-center justify-center p-6 text-center">
-        <p className="text-sm text-destructive">
-          {chat.errorCode === "TRIP_NOT_FOUND"
-            ? "This trip is not available."
-            : "Could not load chat. Please try again."}
-        </p>
+        {chat.errorCode === "TRIP_NOT_FOUND" || chat.errorCode === "FORBIDDEN" || chat.errorCode === "INVALID_TRIP_ID" ? (
+          <p role="alert" className="text-sm text-destructive">This trip is not available.</p>
+        ) : (
+          <ListReadError
+            failure={chat.errorCode === "THROTTLED" ? "throttled" : "temporary"}
+            message="Could not load chat."
+            retry={retry}
+          />
+        )}
       </div>
     );
   }
@@ -131,7 +160,9 @@ export function ChatRoom({
       />
       {isChatClosed ? (
         <div className="border-t border-border bg-muted/40 px-3 py-3 text-center text-xs text-muted-foreground">
-          This trip is closed — sending new messages is disabled.
+          {chat.sendLockReason === "subscription"
+            ? "Realtime connection required — chat changes are temporarily disabled."
+            : "This trip is closed — sending new messages is disabled."}
         </div>
       ) : (
         <RichComposer

@@ -1,5 +1,13 @@
 export type ExpenseStatus = "UNDERFUNDED" | "FUNDED" | "OVERFUNDED";
 
+export type SplitMode = "EQUAL" | "PERCENTAGE" | "AMOUNT";
+
+export type SplitPayload = {
+  check_participant_order?: boolean;
+  split_mode?: SplitMode;
+  split_values?: { user_id: string; value: string }[];
+};
+
 export type ExpenseMoneySummary = {
   total_amount: string;
   paid_amount: string;
@@ -15,6 +23,8 @@ export type ExpensePerson = {
 
 export type ExpenseListItem = ExpenseMoneySummary & {
   id: string;
+  split_mode: SplitMode;
+  updated_at: string;
   title: string;
   description: string;
   currency_code: string;
@@ -28,6 +38,7 @@ export type ExpenseParticipantContribution = {
   display_name: string;
   identify_tag: string | null;
   share_amount: string;
+  percentage?: string | null;
   contributed_amount: string;
   balance: string;
   surplus_held?: string;
@@ -49,6 +60,17 @@ export type SettlementTransfer = {
   recipient_confirmed_at: string | null;
 };
 
+export type MyPayment = SettlementTransfer & {
+  trip_id: string;
+  trip_name: string;
+  currency_code: string;
+};
+
+export type MyPaymentsPage = {
+  count: number;
+  results: MyPayment[];
+};
+
 export type TripSettlement = {
   id: string;
   status: "FINALIZED" | "REOPENED";
@@ -58,6 +80,7 @@ export type TripSettlement = {
 
 export type ExpenseDashboardResponse = {
   currency_code: string;
+  budget_estimate: string | null;
   summary: ExpenseMoneySummary;
   permissions: { can_manage_expenses: boolean };
   my_balance: { balance: string; surplus_held?: string };
@@ -66,14 +89,27 @@ export type ExpenseDashboardResponse = {
   settlement: TripSettlement | null;
 };
 
-export type CreateExpensePayload = {
+export type ExpenseReport = Pick<ExpenseDashboardResponse, "currency_code" | "summary" | "expenses" | "settlement"> & {
+  people: (Pick<ExpenseParticipantContribution, "user_id" | "display_name" | "identify_tag" | "share_amount" | "contributed_amount"> & {
+    former: boolean;
+    surplus_held: string;
+    net_amount: string;
+  })[];
+};
+
+export type CreateExpensePayload = SplitPayload & {
   title: string;
+  currency_code?: string;
   description?: string;
   total_amount: string;
   collector_id?: string;
+  participant_ids?: string[];
 };
 
-export type UpdateExpensePayload = Partial<CreateExpensePayload>;
+export type UpdateExpensePayload = Partial<Omit<CreateExpensePayload, "currency_code">> & {
+  expected_participant_ids?: string[];
+  expected_updated_at?: string;
+};
 
 export type SetContributionPayload = {
   amount: string;
@@ -81,6 +117,7 @@ export type SetContributionPayload = {
 
 export type ExpenseResponse = {
   id: string;
+  split_mode: SplitMode;
   title: string;
   description: string;
   total_amount: string;

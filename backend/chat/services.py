@@ -10,7 +10,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Exists, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -30,7 +30,13 @@ from chat.models import (
     ChatMessageSenderKind,
     MessageReaction,
 )
-from trips.models import MemberStatus, Trip, TripMember, TripStatus
+from trips.models import (
+    CHAT_CHANGE_SEQUENCE_MAX,
+    MemberStatus,
+    Trip,
+    TripMember,
+    TripStatus,
+)
 from trips.services import TripNotFoundError, TripTerminalError
 
 logger = logging.getLogger(__name__)
@@ -91,6 +97,10 @@ class ChatDeleteInvalidModeError(ChatDeleteError):
     error_code = "INVALID_DELETE_MODE"
 
 
+class ChatChangeSequenceExhaustedError(ChatServiceError):
+    error_code = "CHANGE_SEQUENCE_EXHAUSTED"
+
+
 def _chat_group_name(trip_id) -> str:
     return f"trip_chat_{trip_id}"
 
@@ -132,28 +142,18 @@ def _ensure_message_visible_to_user(message: ChatMessage, user) -> None:
         raise TripNotFoundError("Trip not found.")
 
 
-def is_chat_message_hidden_for_user(*, user, trip_id, message_id) -> bool:
-    try:
-        normalized_message_id = UUID(str(message_id))
-    except (TypeError, ValueError):
-        return False
-
-    return ChatMessageHiddenForUser.objects.filter(
-        message_id=normalized_message_id,
-        message__trip_id=trip_id,
-        user=user,
-    ).exists()
-
-
-def _get_active_chat_trip(trip_id, user, *, for_update: bool = False) -> Trip:
+def _chat_trip_id_for_user(trip_id, user) -> UUID:
     if not _is_profile_completed_for_chat(user):
         raise TripNotFoundError("Trip not found.")
 
     try:
-        normalized_trip_id = UUID(str(trip_id))
+        return UUID(str(trip_id))
     except (TypeError, ValueError) as exc:
         raise TripNotFoundError("Trip not found.") from exc
 
+
+def _get_active_chat_trip(trip_id, user, *, for_update: bool = False) -> Trip:
+    normalized_trip_id = _chat_trip_id_for_user(trip_id, user)
     if for_update:
         # Keep lock order aligned with trip membership mutations
         # (Trip -> TripMember) to avoid deadlocks during send/remove races.
@@ -191,6 +191,25 @@ def _get_active_chat_trip(trip_id, user, *, for_update: bool = False) -> Trip:
 
 def ensure_user_can_access_trip_chat(user, trip_id) -> None:
     _get_active_chat_trip(trip_id, user)
+
+
+def allocate_chat_change_sequence(*, locked_trip: Trip) -> int:
+    """Allocate the next per-trip chat change sequence.
+
+    The caller must hold a ``select_for_update()`` lock on ``locked_trip`` and
+    run inside the same transaction as the ChatMessage creation or mutation.
+    This helper is intentionally reusable by the AI message lifecycle.
+    """
+    current_sequence = locked_trip.chat_change_sequence
+    if current_sequence < 0 or current_sequence >= CHAT_CHANGE_SEQUENCE_MAX:
+        raise ChatChangeSequenceExhaustedError(
+            "Chat change sequence is exhausted."
+        )
+
+    next_sequence = current_sequence + 1
+    locked_trip.chat_change_sequence = next_sequence
+    locked_trip.save(update_fields=["chat_change_sequence"])
+    return next_sequence
 
 
 def build_reactions_payload(message: ChatMessage) -> list[dict]:
@@ -274,6 +293,7 @@ def build_chat_message_payload(message: ChatMessage, *, viewer=None) -> dict:
         "client_message_id": (
             str(message.client_message_id) if message.client_message_id else None
         ),
+        "change_sequence": message.change_sequence,
         "created_at": message.created_at.isoformat(),
         "updated_at": message.updated_at.isoformat(),
         "is_deleted_for_everyone": is_deleted,
@@ -342,6 +362,48 @@ def personalize_chat_event_payload_for_viewer(event_payload: dict, viewer) -> di
             viewer,
         )
     return personalized
+
+
+def build_visible_chat_event_for_viewer(event_payload: dict, viewer) -> dict | None:
+    """Recheck membership and hiding together, before personalizing a queued push."""
+    trip_id = _chat_trip_id_for_user(event_payload["trip_id"], viewer)
+    message = event_payload.get("message")
+    if event_payload["type"] == "chat.reaction_update":
+        message_id = event_payload.get("message_id")
+    else:
+        message_id = message.get("id") if isinstance(message, dict) else None
+
+    try:
+        normalized_id = UUID(str(message_id))
+    except (TypeError, ValueError):
+        # Preserve the existing fallback for events without a persisted message ID.
+        hidden = ChatMessageHiddenForUser.objects.none()
+    else:
+        hidden = ChatMessageHiddenForUser.objects.filter(
+            message_id=normalized_id, message__trip_id=trip_id, user=viewer,
+        )
+
+    # A missing row means kick the socket. A hidden row only suppresses this push.
+    try:
+        is_hidden = (
+            Trip.objects.filter(
+                pk=trip_id,
+                memberships__user=viewer,
+                memberships__status=MemberStatus.ACTIVE,
+            )
+            .values_list(Exists(hidden), flat=True)
+            .get()
+        )
+    except Trip.DoesNotExist as exc:
+        raise TripNotFoundError("Trip not found.") from exc
+    if is_hidden:
+        return None
+
+    if event_payload["type"] == "chat.reaction_update":
+        return event_payload
+    if event_payload["type"] == "chat.message_deleted":
+        return personalize_chat_event_payload_for_viewer(event_payload, viewer)
+    return build_personalized_chat_event_payload_for_viewer(event_payload, viewer)
 
 
 def build_personalized_chat_event_payload_for_viewer(
@@ -478,6 +540,7 @@ def send_chat_message(
 
         try:
             with transaction.atomic():
+                change_sequence = allocate_chat_change_sequence(locked_trip=trip)
                 message = ChatMessage.objects.create(
                     trip=trip,
                     sender=user,
@@ -485,6 +548,7 @@ def send_chat_message(
                     sender_identify_tag_snapshot=user.identify_tag,
                     content=display_content if has_ai_mention else normalized_content,
                     client_message_id=client_message_id,
+                    change_sequence=change_sequence,
                 )
 
                 if has_ai_mention:
@@ -619,6 +683,42 @@ def _updated_since_page(
     }
 
 
+def _changed_since_page(
+    trip: Trip,
+    *,
+    user,
+    changed_since: int,
+    changed_since_id=None,
+    limit: int,
+) -> dict:
+    queryset = (
+        ChatMessage.objects
+        .filter(trip=trip)
+        .exclude(hidden_for_users__user=user)
+    )
+    if changed_since_id is not None:
+        queryset = queryset.filter(
+            Q(change_sequence__gt=changed_since)
+            | Q(change_sequence=changed_since, id__gt=changed_since_id)
+        )
+    else:
+        queryset = queryset.filter(change_sequence__gt=changed_since)
+
+    rows = list(
+        queryset
+        .select_related("sender")
+        .prefetch_related("reactions", "ai_action_drafts")
+        .order_by("change_sequence", "id")[: limit + 1]
+    )
+    page = rows[:limit]
+    return {
+        "results": [
+            build_chat_message_payload(message, viewer=user) for message in page
+        ],
+        "has_more": len(rows) > limit,
+    }
+
+
 def list_chat_messages(
     *,
     user,
@@ -628,8 +728,19 @@ def list_chat_messages(
     since=None,
     updated_since=None,
     updated_since_id=None,
+    changed_since: int | None = None,
+    changed_since_id=None,
 ) -> dict:
     trip = _get_active_chat_trip(trip_id, user)
+    if changed_since is not None:
+        resolved_limit = min(limit or GAP_FILL_DEFAULT_LIMIT, GAP_FILL_MAX_LIMIT)
+        return _changed_since_page(
+            trip,
+            user=user,
+            changed_since=changed_since,
+            changed_since_id=changed_since_id,
+            limit=resolved_limit,
+        )
     if updated_since is not None:
         resolved_limit = min(limit or GAP_FILL_DEFAULT_LIMIT, GAP_FILL_MAX_LIMIT)
         return _updated_since_page(
@@ -727,16 +838,19 @@ def delete_message_for_everyone(*, user, trip_id, message_id) -> ChatMessage:
 
         MessageReaction.objects.filter(message=message).delete()
         deleted_at = timezone.now()
+        change_sequence = allocate_chat_change_sequence(locked_trip=trip)
         message.content = ""
         message.deleted_for_everyone_at = deleted_at
         message.deleted_for_everyone_by = user
         message.updated_at = deleted_at
+        message.change_sequence = change_sequence
         message.save(
             update_fields=[
                 "content",
                 "deleted_for_everyone_at",
                 "deleted_for_everyone_by",
                 "updated_at",
+                "change_sequence",
             ]
         )
         transaction.on_commit(lambda: _push_message_deleted(message))
@@ -745,7 +859,19 @@ def delete_message_for_everyone(*, user, trip_id, message_id) -> ChatMessage:
 
 # -------- Reactions --------
 
-def _push_reaction_update(*, message: ChatMessage, reactions: list[dict]) -> None:
+def _build_reaction_mutation_payload(
+    *,
+    message: ChatMessage,
+    reactions: list[dict],
+) -> dict:
+    return {
+        "reactions": reactions,
+        "change_sequence": message.change_sequence,
+        "updated_at": message.updated_at.isoformat(),
+    }
+
+
+def _push_reaction_update(*, message: ChatMessage, payload: dict) -> None:
     try:
         channel_layer = get_channel_layer()
         async_to_sync(channel_layer.group_send)(
@@ -756,7 +882,7 @@ def _push_reaction_update(*, message: ChatMessage, reactions: list[dict]) -> Non
                     "type": "chat.reaction_update",
                     "trip_id": str(message.trip_id),
                     "message_id": str(message.id),
-                    "reactions": reactions,
+                    **payload,
                 },
             },
         )
@@ -768,12 +894,16 @@ def _push_reaction_update(*, message: ChatMessage, reactions: list[dict]) -> Non
         )
 
 
-def _touch_message_updated_at(message: ChatMessage) -> None:
+def _mark_message_changed(*, message: ChatMessage, locked_trip: Trip) -> None:
     message.updated_at = timezone.now()
-    ChatMessage.objects.filter(pk=message.pk).update(updated_at=message.updated_at)
+    message.change_sequence = allocate_chat_change_sequence(locked_trip=locked_trip)
+    ChatMessage.objects.filter(pk=message.pk).update(
+        updated_at=message.updated_at,
+        change_sequence=message.change_sequence,
+    )
 
 
-def add_reaction(*, user, trip_id, message_id, emoji: str) -> list[dict]:
+def add_reaction(*, user, trip_id, message_id, emoji: str) -> dict:
     if emoji not in ALLOWED_REACTION_EMOJIS:
         raise ChatReactionInvalidEmojiError("Unsupported emoji.")
 
@@ -803,16 +933,20 @@ def add_reaction(*, user, trip_id, message_id, emoji: str) -> list[dict]:
         except IntegrityError:
             raise ChatReactionDuplicateError("You already reacted with this emoji.")
 
-        _touch_message_updated_at(message)
+        _mark_message_changed(message=message, locked_trip=trip)
         reactions = _fresh_reactions_payload(message.id)
+        payload = _build_reaction_mutation_payload(
+            message=message,
+            reactions=reactions,
+        )
         transaction.on_commit(
-            lambda: _push_reaction_update(message=message, reactions=reactions)
+            lambda: _push_reaction_update(message=message, payload=payload)
         )
 
-    return reactions
+    return payload
 
 
-def remove_reaction(*, user, trip_id, message_id, emoji: str) -> list[dict]:
+def remove_reaction(*, user, trip_id, message_id, emoji: str) -> dict:
     if emoji not in ALLOWED_REACTION_EMOJIS:
         raise ChatReactionInvalidEmojiError("Unsupported emoji.")
 
@@ -835,10 +969,14 @@ def remove_reaction(*, user, trip_id, message_id, emoji: str) -> list[dict]:
         if deleted_count == 0:
             raise ChatReactionNotFoundError("Reaction not found.")
 
-        _touch_message_updated_at(message)
+        _mark_message_changed(message=message, locked_trip=trip)
         reactions = _fresh_reactions_payload(message.id)
+        payload = _build_reaction_mutation_payload(
+            message=message,
+            reactions=reactions,
+        )
         transaction.on_commit(
-            lambda: _push_reaction_update(message=message, reactions=reactions)
+            lambda: _push_reaction_update(message=message, payload=payload)
         )
 
-    return reactions
+    return payload

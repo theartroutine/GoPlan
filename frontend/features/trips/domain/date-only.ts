@@ -39,3 +39,15 @@ export function getInclusiveDateOnlySpan(start: string, end: string): number {
 
   return Math.floor((endUtcTime - startUtcTime) / MILLISECONDS_PER_DAY) + 1;
 }
+
+export function getTodayDateOnly(timeZone: string, now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const values = new Map(parts.map((part) => [part.type, part.value]));
+
+  return `${values.get("year") ?? "0000"}-${values.get("month") ?? "01"}-${values.get("day") ?? "01"}`;
+}

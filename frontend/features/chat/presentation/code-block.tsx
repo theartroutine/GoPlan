@@ -1,8 +1,10 @@
 "use client";
 
-import hljs from "highlight.js";
+import type { HLJSApi } from "highlight.js";
 import { Check, Copy } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+
+import { highlightLanguages } from "@/features/chat/presentation/highlight-languages";
 
 type Props = {
   language: string;
@@ -12,14 +14,32 @@ type Props = {
 export function CodeBlock({ language, code }: Props) {
   const [copied, setCopied] = useState(false);
 
+  const [hljs, setHljs] = useState<HLJSApi | null>(null);
+  const shouldHighlight = code.length > 0 && highlightLanguages.has(language.toLowerCase());
+
+  useEffect(() => {
+    if (!shouldHighlight || hljs) return;
+    let active = true;
+    import("highlight.js")
+      .then(({ default: highlighter }) => {
+        if (active) setHljs(highlighter);
+      })
+      .catch(() => {
+        // The escaped code and Copy button work without the optional chunk.
+      });
+    return () => {
+      active = false;
+    };
+  }, [shouldHighlight, hljs]);
+
   const highlightedHtml = useMemo(() => {
-    if (!language) return null;
+    if (!shouldHighlight || !hljs) return null;
     try {
       return hljs.highlight(code, { language }).value;
     } catch {
       return null;
     }
-  }, [code, language]);
+  }, [code, language, hljs, shouldHighlight]);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(code);
@@ -29,17 +49,17 @@ export function CodeBlock({ language, code }: Props) {
 
   return (
     <div className="my-2 overflow-hidden rounded-xl bg-[#1e1e2e]">
-      <div className="flex items-center justify-between bg-[#181825] px-3 py-1.5">
-        <span className="font-mono text-[10px] uppercase tracking-wide text-white/30">
+      <div className="flex items-center justify-between gap-2 bg-[#181825] pl-3 pr-1">
+        <span className="truncate font-mono text-[11px] uppercase tracking-wide text-white/75">
           {language || "code"}
         </span>
         <button
           type="button"
           onClick={handleCopy}
           aria-label={copied ? "Copied" : "Copy"}
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-white/40 transition-colors hover:bg-white/5 hover:text-white/70"
+          className="flex min-h-11 min-w-18 shrink-0 items-center justify-center gap-1 rounded text-xs text-white/85 transition-colors hover:bg-white/5 hover:text-white"
         >
-          {copied ? <Check size={10} strokeWidth={2.5} /> : <Copy size={10} />}
+          {copied ? <Check size={14} strokeWidth={2.5} /> : <Copy size={14} />}
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
       </div>

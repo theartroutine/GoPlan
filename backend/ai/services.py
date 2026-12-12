@@ -93,10 +93,7 @@ def enqueue_ai_interaction(interaction) -> bool:
     try:
         result = run_goplan_ai_interaction.delay(str(interaction.id))
     except Exception:
-        logger.exception(
-            "Failed to enqueue GoPlanAI interaction %s",
-            interaction.id,
-        )
+        logger.error("ai.enqueue.failed")
         return False
 
     AIInteraction.objects.filter(pk=interaction.pk).update(

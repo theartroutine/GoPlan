@@ -21,6 +21,8 @@ export function buildExpensePerson(overrides: Partial<ExpensePerson> = {}): Expe
 export function buildExpenseListItem(overrides: Partial<ExpenseListItem> = {}): ExpenseListItem {
   return {
     id: "expense-food",
+    split_mode: "EQUAL",
+    updated_at: "2026-05-01T12:00:00Z",
     title: "Dinner in Da Nang",
     description: "Seafood dinner for the group",
     currency_code: "VND",
@@ -87,6 +89,7 @@ export function buildExpenseDashboardResponse(
 
   return {
     currency_code: overrides.currency_code ?? "VND",
+    budget_estimate: overrides.budget_estimate ?? null,
     summary: buildExpenseSummary(overrides.summary),
     permissions: { can_manage_expenses: false, ...overrides.permissions },
     my_balance: { balance: "-300000.00", ...overrides.my_balance },
