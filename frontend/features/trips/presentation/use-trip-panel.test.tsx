@@ -1,12 +1,16 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
+import { useTripAttention } from "./trip-attention";
 import { TripInvalidations, type TripListener } from "./trip-invalidation";
 import { useTripPanel } from "./use-trip-panel";
+
+vi.mock("./trip-attention", () => ({ useTripAttention: vi.fn() }));
 
 it("retires stale reads, coalesces hints around a write and detaches on collapse", async () => {
   vi.useFakeTimers();
   try {
+    vi.mocked(useTripAttention).mockReturnValue({ counts: null, failed: false, invalidate: vi.fn() });
     const listeners = new Set<TripListener>();
     const emit: TripListener = (domain) => listeners.forEach((listener) => listener(domain));
     const old = { can_manage: true, version: 1 };
@@ -38,6 +42,9 @@ it("retires stale reads, coalesces hints around a write and detaches on collapse
       emit("trip");
     });
     await act(async () => vi.advanceTimersByTimeAsync(250));
+    // A terminal detail can hide the attention shortcuts before the write returns.
+    vi.mocked(useTripAttention).mockReturnValue(null);
+    view.rerender();
     expect(action).toHaveBeenCalledOnce();
     expect(read).toHaveBeenCalledTimes(2);
     await act(async () => save.resolve({ ...old, version: 2 }));
@@ -45,6 +52,7 @@ it("retires stale reads, coalesces hints around a write and detaches on collapse
     await act(async () => vi.advanceTimersByTimeAsync(250));
     expect(read).toHaveBeenCalledTimes(3);
     expect(view.result.current.data).toEqual(current);
+    expect(view.result.current.busy).toBeNull();
     expect(discard).toHaveBeenCalledOnce();
     expect(failed).not.toHaveBeenCalled();
 

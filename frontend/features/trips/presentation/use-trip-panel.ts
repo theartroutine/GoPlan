@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useTripAttention } from "./trip-attention";
 import { useTripInvalidation } from "./trip-invalidation";
@@ -26,7 +26,7 @@ export function useTripPanel<T extends { can_manage: boolean }>(
   const [readError, setReadError] = useState(false);
   const [error, setError] = useState("");
 
-  const load = useCallback(async (background = false) => {
+  async function load(background = false) {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     if (writing.current) {
@@ -60,9 +60,9 @@ export function useTripPanel<T extends { can_manage: boolean }>(
         setBusy(null);
       }
     }
-  }, [tripId, read, checkRead, discard, updateCounts]);
+  }
 
-  const invalidate = useCallback(() => {
+  function invalidate() {
     if (writing.current) {
       pending.current = true;
       return;
@@ -70,16 +70,18 @@ export function useTripPanel<T extends { can_manage: boolean }>(
     if (timer.current) return;
     active.current?.abort();
     timer.current = setTimeout(() => void load(true), 150);
-  }, [load]);
+  }
 
   useTripInvalidation((change) => {
     if (change === domain || change === "trip" || change === "all") invalidate();
   });
 
+  // Hiding pending counts on completion must not abort a write in this panel.
+  const readCurrent = useEffectEvent((background: boolean) => void load(background));
   useEffect(() => {
     let disposed = false;
-    const refresh = () => void load(true);
-    queueMicrotask(() => { if (!disposed) void load(); });
+    const refresh = () => readCurrent(true);
+    queueMicrotask(() => { if (!disposed) readCurrent(false); });
     window.addEventListener("online", refresh);
     return () => {
       disposed = true;
@@ -88,7 +90,7 @@ export function useTripPanel<T extends { can_manage: boolean }>(
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
     };
-  }, [load]);
+  }, [tripId]);
 
   async function write(action: (signal: AbortSignal) => Promise<T>, failed: (error: unknown) => void) {
     if (writing.current || busy || !data) return false;
