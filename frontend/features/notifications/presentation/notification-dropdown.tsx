@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { bffAcceptInvitation, bffDeclineInvitation } from "@/features/trips/infrastructure/trips-api";
 import { useNotifications } from "@/features/notifications/application/notifications-context";
 import { NotificationItem } from "@/features/notifications/presentation/notification-item";
+import { ListReadError } from "@/shared/ui/list-read-state";
 import { Spinner } from "@/shared/ui/spinner";
 
 export function NotificationDropdown() {
@@ -12,6 +13,8 @@ export function NotificationDropdown() {
     unreadCount,
     notifications,
     isLoading,
+    listError,
+    fetchNotifications,
     hasMore,
     isListLoaded,
     loadMore,
@@ -53,14 +56,14 @@ export function NotificationDropdown() {
       </div>
 
       <div className="max-h-96 overflow-y-auto">
-        {!isListLoaded && isLoading && (
+        {isLoading && !notifications.length && (
           <div className="flex items-center justify-center py-8">
             <Spinner className="h-5 w-5" />
           </div>
         )}
 
-        {isListLoaded && notifications.length === 0 && (
-          <p className="py-8 text-center text-sm text-muted-foreground">
+        {isListLoaded && !isLoading && !listError && !hasMore && notifications.length === 0 && (
+          <p role="status" className="py-8 text-center text-sm text-muted-foreground">
             No notifications yet
           </p>
         )}
@@ -75,15 +78,24 @@ export function NotificationDropdown() {
           />
         ))}
 
-        {hasMore && (
+        {listError ? (
+          <div className="p-2">
+            <ListReadError
+              failure={listError.reason}
+              message={listError.more ? "Could not load more notifications." : "Could not load notifications."}
+              retry={listError.more ? loadMore : fetchNotifications}
+            />
+          </div>
+        ) : isLoading && notifications.length > 0 ? (
+          <p role="status" className="p-3 text-center text-sm text-muted-foreground">Loading notifications...</p>
+        ) : hasMore && (
           <div className="border-t px-4 py-2">
             <button
               type="button"
               className="w-full text-center text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
               onClick={() => void loadMore()}
-              disabled={isLoading}
             >
-              {isLoading ? "Loading..." : "Load more"}
+              Load more
             </button>
           </div>
         )}

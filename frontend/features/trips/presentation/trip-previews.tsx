@@ -74,3 +74,13 @@ export function TripPreviewProvider({ children }: { children: ReactNode }) {
     </AccessLostContext.Provider>
   );
 }
+
+// A missing trip list, unlike a missing thumbnail, invalidates the whole trip.
+export function useTripListAccessCheck() {
+  const previews = useTripPreviews();
+  const loseAccess = useTripAccessLost();
+  return useCallback((error: unknown) => {
+    if (getApiErrorStatus(error) === 404) loseAccess?.();
+    else previews?.checkAccess(error);
+  }, [loseAccess, previews]);
+}

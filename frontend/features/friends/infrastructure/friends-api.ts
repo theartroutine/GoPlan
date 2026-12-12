@@ -1,5 +1,4 @@
 import type {
-  CountPaginatedResponse,
   Friend,
   FriendRequest,
   FriendUser,
@@ -9,31 +8,28 @@ import { bff } from "@/shared/http/bff-client";
 
 export async function bffFriendList(
   cursor?: string,
+  signal?: AbortSignal,
 ): Promise<PaginatedResponse<Friend>> {
   const res = await bff.get<PaginatedResponse<Friend>>("/api/friends", {
+    signal,
+    suppressThrottleToast: true,
     params: cursor ? { cursor } : undefined,
   });
   return res.data;
 }
 
-export async function bffIncomingRequests(
-  limit = 20,
-  offset = 0,
-): Promise<CountPaginatedResponse<FriendRequest>> {
-  const res = await bff.get<CountPaginatedResponse<FriendRequest>>(
+export async function bffIncomingRequests(cursor?: string, signal?: AbortSignal) {
+  const res = await bff.get<{ results: FriendRequest[]; next: string | null }>(
     "/api/friends/requests/incoming",
-    { params: { limit, offset } },
+    { params: cursor ? { cursor } : undefined, signal, suppressThrottleToast: true },
   );
   return res.data;
 }
 
-export async function bffOutgoingRequests(
-  limit = 20,
-  offset = 0,
-): Promise<CountPaginatedResponse<FriendRequest>> {
-  const res = await bff.get<CountPaginatedResponse<FriendRequest>>(
+export async function bffOutgoingRequests(cursor?: string, signal?: AbortSignal) {
+  const res = await bff.get<{ results: FriendRequest[]; next: string | null }>(
     "/api/friends/requests/outgoing",
-    { params: { limit, offset } },
+    { params: cursor ? { cursor } : undefined, signal, suppressThrottleToast: true },
   );
   return res.data;
 }
@@ -86,7 +82,7 @@ export async function bffSearchUser(
 ): Promise<{ user: FriendUser | null }> {
   const res = await bff.get<{ user: FriendUser | null }>(
     "/api/friends/search",
-    { params: { q: query }, signal },
+    { params: { q: query }, signal, suppressThrottleToast: true },
   );
   return res.data;
 }

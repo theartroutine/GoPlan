@@ -59,7 +59,7 @@ export function DashboardContent() {
 }
 
 function TripResults({ status, query }: { status: TripStatus | null; query: string }) {
-  const { trips, loading, error, hasMore, loadPage } = useDashboardTrips(status, query);
+  const { trips, loading, error, unavailable, hasMore, loadPage } = useDashboardTrips(status, query);
   const grid = useRef<HTMLDivElement>(null);
   const focusIndex = useRef<number | null>(null);
 
@@ -93,9 +93,11 @@ function TripResults({ status, query }: { status: TripStatus | null; query: stri
           <TripCard key={trip.id} trip={trip} eagerImage={index === 0} />
         ))}
       </div>
-      <p role="status" className="sr-only">
-        {loading ? "Loading trips" : `${trips.length} ${trips.length === 1 ? "trip" : "trips"} loaded`}
-      </p>
+      {!error && (!loading || hasMore) && (
+        <p role="status" className="sr-only">
+          {loading ? "Loading trips" : `${trips.length} ${trips.length === 1 ? "trip" : "trips"} loaded`}
+        </p>
+      )}
       {loading && !hasMore && (
         <div className="flex justify-center py-12">
           <Spinner />
@@ -104,19 +106,23 @@ function TripResults({ status, query }: { status: TripStatus | null; query: stri
       {(error || hasMore) && (
         <div className="flex flex-col items-center gap-3 py-6 text-center">
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <Button
-            type="button"
-            variant="outline"
-            className="h-11"
-            aria-disabled={loading}
-            onClick={(event) => {
-              if (event.detail === 0) focusIndex.current = trips.length;
-              loadPage();
-            }}
-            onBlur={() => { focusIndex.current = null; }}
-          >
-            {error ? "Try again" : loading ? "Loading trips..." : "Load more trips"}
-          </Button>
+          {!unavailable && (
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11"
+              aria-disabled={loading}
+              aria-busy={loading}
+              onClick={(event) => {
+                if (loading) return;
+                if (event.detail === 0) focusIndex.current = trips.length;
+                loadPage();
+              }}
+              onBlur={() => { focusIndex.current = null; }}
+            >
+              {error ? "Try again" : loading ? "Loading trips..." : "Load more trips"}
+            </Button>
+          )}
         </div>
       )}
     </>

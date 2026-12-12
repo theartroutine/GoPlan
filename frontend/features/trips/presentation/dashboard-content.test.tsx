@@ -58,6 +58,18 @@ describe("DashboardContent", () => {
     tripsApiMock.query = "";
   });
 
+  it("does not automatically repeat a throttled read or announce zero trips on failure", async () => {
+    tripsApiMock.bffListTrips.mockRejectedValue(makeAxiosError(429));
+    render(<DashboardContent />);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    await screen.findByRole("alert");
+    expect(screen.queryByText("0 trips loaded")).toBeNull();
+    expect(tripsApiMock.bffListTrips).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("alert");
+    expect(tripsApiMock.bffListTrips).toHaveBeenCalledTimes(2);
+  });
+
   it("retries transient soft-auth failures and renders trips after recovery", async () => {
     tripsApiMock.bffListTrips
       .mockRejectedValueOnce(

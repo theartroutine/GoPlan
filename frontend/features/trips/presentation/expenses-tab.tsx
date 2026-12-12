@@ -235,7 +235,7 @@ export function ExpensesTab() {
   if (error && (!dashboard || !hasDraft)) {
     return (
       <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-5">
-        <p className="text-sm font-semibold text-destructive">{error}</p>
+        <p role="alert" className="text-sm font-semibold text-destructive">{error}</p>
         <p className="mt-1 text-sm text-muted-foreground">
           Check your connection, then try loading the dashboard again.
         </p>

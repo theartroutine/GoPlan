@@ -17,6 +17,7 @@ const photosApiMock = vi.hoisted(() => ({
 vi.mock("@/features/trips/infrastructure/memories-api", () => memoriesApiMock);
 vi.mock("@/features/trips/infrastructure/photos-api", () => photosApiMock);
 
+import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 import { CreateMemoryDialog } from "@/features/trips/presentation/create-memory-dialog";
 
 function photo(id: string): TripPhoto {
@@ -59,12 +60,14 @@ const CREATED_MEMORY: TripMemoryVideo = {
 
 function renderDialog(onCreated = vi.fn()) {
   return render(
-    <CreateMemoryDialog
-      tripId="trip_1"
-      open
-      onOpenChange={() => {}}
-      onCreated={onCreated}
-    />,
+    <TripPreviewProvider>
+      <CreateMemoryDialog
+        tripId="trip_1"
+        open
+        onOpenChange={() => {}}
+        onCreated={onCreated}
+      />
+    </TripPreviewProvider>,
   );
 }
 
@@ -195,6 +198,24 @@ describe("CreateMemoryDialog", () => {
     expect(screen.queryByText("Music")).not.toBeInTheDocument();
   });
 
+  it("keeps the manual selection and title when a later photo page fails", async () => {
+    photosApiMock.bffListTripPhotos
+      .mockResolvedValueOnce({ results: [photo("one")], nextCursor: "older" })
+      .mockRejectedValueOnce({ response: { status: 401, data: { code: "refresh_auth_soft_failed" } } })
+      .mockResolvedValueOnce({ results: [photo("two")], nextCursor: null });
+    renderDialog();
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Morning" } });
+    fireEvent.click(await screen.findByRole("checkbox", { name: /photo one/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Load more photos" }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.getByRole("checkbox", { name: /photo one/i })).toBeChecked();
+    fireEvent.click(retry);
+    expect(await screen.findByRole("checkbox", { name: /photo two/i })).toBeVisible();
+    expect(screen.getByLabelText("Title")).toHaveValue("Morning");
+    expect(photosApiMock.bffListTripPhotos.mock.lastCall?.[1].cursor).toBe("older");
+    expect(memoriesApiMock.bffCreateTripMemory).not.toHaveBeenCalled();
+  });
+
   it("loads later photo pages and can submit selected photos from them", async () => {
     photosApiMock.bffListTripPhotos
       .mockResolvedValueOnce({
@@ -225,7 +246,7 @@ describe("CreateMemoryDialog", () => {
       expect(photosApiMock.bffListTripPhotos).toHaveBeenLastCalledWith("trip_1", {
         cursor: "photo_cursor_2",
         pageSize: 50,
-        signal: undefined,
+        signal: expect.any(AbortSignal),
       });
       expect(memoriesApiMock.bffCreateTripMemory).toHaveBeenCalledWith("trip_1", {
         source_mode: "manual",

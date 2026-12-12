@@ -3,10 +3,11 @@ import { bff } from "@/shared/http/bff-client";
 
 export async function bffNotificationsList(
   cursor?: string,
+  signal?: AbortSignal,
 ): Promise<NotificationListResponse> {
   const params = cursor ? { cursor } : undefined;
   const res = await bff.get<NotificationListResponse>("/api/notifications", {
-    params,
+    params, signal, suppressThrottleToast: true,
   });
   return res.data;
 }

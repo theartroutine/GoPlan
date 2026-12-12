@@ -1,54 +1,25 @@
 "use client";
 
-import axios from "axios";
 import { useEffect, useState } from "react";
 
+import { getApiErrorStatus } from "@/shared/http/api-errors";
+import { readFailure } from "@/shared/http/read-failure";
 import type { TripListItem, TripStatus } from "@/features/trips/domain/types";
 import { bffListTrips } from "@/features/trips/infrastructure/trips-api";
 
 const LOAD_TRIPS_ERROR_MESSAGE = "Failed to load trips.";
 const RETRY_DELAYS_MS = [150, 400];
-const SOFT_AUTH_ERROR_CODE = "refresh_auth_soft_failed";
-
-type ErrorPayload = {
-  code?: unknown;
-};
-
-function extractErrorCode(data: unknown): string | null {
-  if (typeof data !== "object" || data === null || Array.isArray(data)) {
-    return null;
-  }
-
-  const code = (data as ErrorPayload).code;
-  return typeof code === "string" ? code : null;
-}
-
-function isRetryableTripLoadError(error: unknown): boolean {
-  if (!axios.isAxiosError(error)) {
-    return true;
-  }
-
-  const status = error.response?.status;
-  if (typeof status !== "number") {
-    return true;
-  }
-
-  if (status === 401) {
-    return extractErrorCode(error.response?.data) === SOFT_AUTH_ERROR_CODE;
-  }
-
-  return status === 429 || status >= 500;
-}
 
 export function useDashboardTrips(status: TripStatus | null, q: string) {
   const [trips, setTrips] = useState<TripListItem[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [request, setRequest] = useState<{ cursor?: string }>({});
+  const [request, setRequest] = useState<{ cursor?: string } | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
 
   function loadPage() {
-    if (loading) return;
+    if (loading || unavailable) return;
     setLoading(true);
     setError(null);
     setRequest({ cursor: next ?? undefined });
@@ -78,11 +49,11 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
       } catch (error) {
         if (signal.aborted) return;
 
-        const shouldRetry =
-          attempt < RETRY_DELAYS_MS.length &&
-          isRetryableTripLoadError(error);
-
-        if (shouldRetry) {
+        const status = getApiErrorStatus(error);
+        const reason = readFailure(error);
+        // Only the automatic first load gets bounded network recovery.
+        if (!request && attempt < RETRY_DELAYS_MS.length &&
+          (status === null || status >= 500 || (status === 401 && reason === "temporary" && attempt === 0))) {
           retryTimer = setTimeout(() => {
             if (!signal.aborted) {
               void loadTrips(attempt + 1);
@@ -91,7 +62,14 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
           return;
         }
 
-        setError(LOAD_TRIPS_ERROR_MESSAGE);
+        if (reason === "unavailable") {
+          setTrips([]);
+          setNext(null);
+          setUnavailable(true);
+          setError("Trips unavailable. Reload to check access.");
+        } else {
+          setError(status === 429 ? "Too many requests. Please wait before retrying." : LOAD_TRIPS_ERROR_MESSAGE);
+        }
         setLoading(false);
       }
     }
@@ -106,5 +84,5 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
     };
   }, [request, q, status]);
 
-  return { trips, loading, error, hasMore: Boolean(next), loadPage };
+  return { trips, loading, error, unavailable, hasMore: Boolean(next), loadPage };
 }

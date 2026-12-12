@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TripDetailResponse } from "@/features/trips/domain/types";
@@ -83,8 +83,17 @@ describe("MembersTab", () => {
 
     render(<MembersTab />);
 
-    expect(
-      await screen.findByText("Could not load pending invitations. Please try again."),
-    ).not.toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not load pending invitations. Please wait before retrying.",
+    );
+    expect(screen.getByText("Captain User")).toBeInTheDocument();
+    expect(tripsApiMock.bffGetInvitations).toHaveBeenCalledOnce();
+    tripsApiMock.bffGetInvitations.mockResolvedValueOnce({
+      invitations: [{ id: "1", invitee: { display_name: "New guest" } }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("New guest")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(tripsApiMock.bffRemoveMember).not.toHaveBeenCalled();
   });
 });

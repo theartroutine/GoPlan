@@ -31,6 +31,7 @@ export async function bffListTrips(
   const res = await bff.get<TripListResponse>("/api/trips", {
     params,
     signal,
+    suppressThrottleToast: true,
   });
   return res.data;
 }
@@ -50,8 +51,8 @@ export async function bffUpdateTrip(tripId: string, payload: UpdateTripPayload):
   return res.data;
 }
 
-export async function bffGetInvitations(tripId: string): Promise<{ invitations: TripInvitation[] }> {
-  const res = await bff.get<{ invitations: TripInvitation[] }>(`/api/trips/${tripId}/invitations`);
+export async function bffGetInvitations(tripId: string, signal?: AbortSignal): Promise<{ invitations: TripInvitation[] }> {
+  const res = await bff.get<{ invitations: TripInvitation[] }>(`/api/trips/${tripId}/invitations`, { signal, suppressThrottleToast: true });
   return res.data;
 }
 
