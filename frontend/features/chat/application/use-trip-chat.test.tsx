@@ -131,6 +131,136 @@ describe("useTripChat", () => {
     wsBridgeMock.listenersRef.current = null;
   });
 
+  it("retires the Strict Mode probe and aborts recovery on unmount", async () => {
+    const first = deferred<{ results: ChatMessage[]; next_cursor: null }>();
+    const gap = deferred<{ results: ChatMessage[]; has_more: boolean }>();
+    chatApiMock.bffListChatHistory
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ results: [makeMessage({ id: "active" })], next_cursor: null });
+    chatApiMock.bffGapFillChatMessages.mockReturnValueOnce(gap.promise);
+    const { result, unmount } = renderHook(() => useTripChat(TRIP_ID, ME), {
+      reactStrictMode: true,
+    });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    expect(wsBridgeMock.joinChatRoom).toHaveBeenCalledTimes(2);
+    expect(wsBridgeMock.handle.leave).toHaveBeenCalledTimes(1);
+    const [[, stale], [, current]] = wsBridgeMock.joinChatRoom.mock.calls;
+    await act(async () => {
+      stale.onSubscribed?.({});
+      stale.onKicked?.({});
+      first.resolve({ results: [makeMessage({ id: "obsolete" })], next_cursor: null });
+      await first.promise;
+    });
+    expect(result.current.messages.map((m) => m.id)).toEqual(["active"]);
+    expect(chatApiMock.bffGapFillChatMessages).not.toHaveBeenCalled();
+    act(() => current.onSubscribed?.({}));
+    expect(chatApiMock.bffGapFillChatMessages).toHaveBeenCalledTimes(1);
+    const signal = chatApiMock.bffGapFillChatMessages.mock.calls[0][2];
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
+    expect(wsBridgeMock.handle.leave).toHaveBeenCalledTimes(2);
+    gap.resolve({ results: [], has_more: false });
+    await gap.promise;
+    expect(chatApiMock.bffSyncChangedChatMessages).not.toHaveBeenCalled();
+  });
+
+  it("keeps public callbacks stable and accepts a retry confirmed before a late timeout", async () => {
+    const retry = deferred<never>();
+    chatApiMock.bffListChatHistory.mockResolvedValue({ results: [], next_cursor: null });
+    chatApiMock.bffSendChatMessage
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockReturnValueOnce(retry.promise);
+    const { result, rerender } = renderHook(() => useTripChat(TRIP_ID, { ...ME }));
+    const initial = result.current;
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    await act(async () => {
+      expect(await initial.sendMessage("  try again  ")).toBe("failed");
+    });
+    rerender();
+    for (const action of [
+      "sendMessage", "retryPending", "loadOlder", "toggleReaction", "deleteMessage", "hideMessagesForMe",
+    ] as const) {
+      expect(result.current[action]).toBe(initial[action]);
+    }
+    const [cid] = result.current.failedClientIds;
+    expect(result.current.messages[0].id).toBe(`optimistic:${cid}`);
+    const confirmed = makeMessage({
+      id: "confirmed", client_message_id: cid, content: "try again", sender: ME,
+    });
+    await act(async () => {
+      const outcome = initial.retryPending(cid);
+      expect(chatApiMock.bffSendChatMessage).toHaveBeenLastCalledWith(TRIP_ID, {
+        content: "try again",
+        client_message_id: cid,
+      });
+      wsBridgeMock.joinChatRoom.mock.calls[0][1].onMessage?.({ message: confirmed });
+      retry.reject(new Error("timeout"));
+      expect(await outcome).toBe("ok");
+    });
+    expect(result.current.messages).toEqual([confirmed]);
+    expect(result.current.pendingClientIds.size).toBe(0);
+    expect(result.current.failedClientIds.size).toBe(0);
+    expect(wsBridgeMock.joinChatRoom).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores late access errors after an account remount in the same trip", async () => {
+    const message = makeMessage({});
+    const hide = deferred<never>();
+    chatApiMock.bffListChatHistory.mockResolvedValue({ results: [message], next_cursor: null });
+    chatApiMock.bffHideChatMessagesForMe.mockReturnValueOnce(hide.promise);
+    const first = renderHook(() => useTripChat(TRIP_ID, ME));
+    await waitFor(() => expect(first.result.current.status).toBe("ready"));
+    const pending = first.result.current.hideMessagesForMe([message.id]);
+    first.unmount();
+
+    const { result } = renderHook(() => useTripChat(TRIP_ID, { ...ME, id: "second" }));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    await act(async () => {
+      hide.reject({ isAxiosError: true, response: { data: { error_code: "FORBIDDEN" } } });
+      await pending;
+      wsBridgeMock.joinChatRoom.mock.calls[0][1].onKicked?.({});
+    });
+    expect(result.current.status).toBe("ready");
+    expect(result.current.messages).toEqual([message]);
+    expect(wsBridgeMock.handle.leave).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the current send locked when an earlier visit to the same trip settles", async () => {
+    const oldSend = deferred<never>();
+    const newSend = deferred<{ message: ChatMessage; status: 201 }>();
+    chatApiMock.bffListChatHistory.mockResolvedValue({ results: [], next_cursor: null });
+    chatApiMock.bffSendChatMessage
+      .mockReturnValueOnce(oldSend.promise)
+      .mockReturnValueOnce(newSend.promise);
+    const { result, rerender } = renderHook((id) => useTripChat(id, ME), { initialProps: TRIP_ID });
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    let oldResult!: Promise<string>;
+    act(() => { oldResult = result.current.sendMessage("first visit"); });
+    rerender(SECOND_TRIP_ID);
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    rerender(TRIP_ID);
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    let newResult!: Promise<string>;
+    act(() => { newResult = result.current.sendMessage("second visit"); });
+    const [cid] = result.current.pendingClientIds;
+    await act(async () => {
+      oldSend.reject({ isAxiosError: true, response: { data: { error_code: "TRIP_TERMINAL" } } });
+      expect(await oldResult).toBe("failed");
+      expect(await result.current.sendMessage("blocked")).toBe("blocked");
+    });
+    expect(result.current.isSending).toBe(true);
+    expect(result.current.sendLockReason).toBeNull();
+    expect(chatApiMock.bffSendChatMessage).toHaveBeenCalledTimes(2);
+    const message = makeMessage({ content: "second visit", client_message_id: cid, sender: ME });
+    await act(async () => {
+      newSend.resolve({ message, status: 201 });
+      expect(await newResult).toBe("ok");
+    });
+    expect(result.current.messages).toEqual([message]);
+    expect(result.current.isSending).toBe(false);
+  });
+
   it("loads initial history and exposes ascending messages", async () => {
     chatApiMock.bffListChatHistory.mockResolvedValue({
       // backend returns descending; the hook sorts ascending for the UI
