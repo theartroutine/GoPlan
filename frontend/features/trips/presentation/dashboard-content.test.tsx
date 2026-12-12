@@ -7,9 +7,11 @@ const tripsApiMock = vi.hoisted(() => ({
   bffListTrips: vi.fn(),
   push: vi.fn(),
   query: "",
+  notifications: [],
 }));
 
 vi.mock("@/features/auth/application/auth-context", () => ({ useAuth: () => ({ user: { id: "viewer" } }) }));
+vi.mock("@/features/notifications/application/notifications-context", () => ({ useNotifications: () => tripsApiMock }));
 vi.mock("./dashboard-next-action", () => ({ DashboardNextAction: () => null }));
 
 vi.mock("next/navigation", () => ({

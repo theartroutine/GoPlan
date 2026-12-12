@@ -17,9 +17,10 @@ export function useDashboardAction(notifications: Notification[]) {
   }
 
   // Recheck permission changes immediately. Reading a notification alone changes nothing.
-  const accessChange = notifications.find((item) =>
+  const revocation = notifications.find((item) =>
     item.notification_type === "TRIP_MEMBER_REMOVED" || item.notification_type === "TRIP_CANCELLED"
-  )?.id;
+  );
+  const accessChange = revocation?.id;
   const invitations = notifications
     .filter((item) => item.notification_type === "TRIP_INVITATION")
     .map((item) => `${item.id}:${item.payload.invitation_status}`)
@@ -62,12 +63,14 @@ export function useDashboardAction(notifications: Notification[]) {
     };
   }, [attempt, accessChange, invitations]);
 
-  // A revocation can arrive while an older read is still pending.
-  const action = result && result.accessChange === accessChange ? result.action : null;
+  // Opening Notifications also loads historical changes for unrelated trips.
+  const action = result?.action;
+  const revoked = action && "trip_id" in action && result.accessChange !== accessChange &&
+    revocation?.payload.trip_id === action.trip_id;
   const resolved = action?.kind === "invitation" && notifications.some((item) =>
     item.notification_type === "TRIP_INVITATION" &&
     item.payload.invitation_id === action.invitation_id &&
     item.payload.invitation_status !== "PENDING"
   );
-  return { action: resolved ? null : action, failed, refresh };
+  return { action: revoked || resolved ? null : action, failed, refresh };
 }

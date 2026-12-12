@@ -90,3 +90,24 @@ it("removes a revoked preview before the access check finishes", async () => {
   expect(screen.queryByText("Coast")).toBeNull();
   expect(state.next).toHaveBeenCalledTimes(2);
 });
+
+it("keeps an invitation open through unrelated history and refreshes the list only on acceptance", async () => {
+  const invitation = { kind: "invitation", trip_name: "Island", invitation_id: "invite" };
+  state.next.mockResolvedValueOnce(invitation).mockReturnValueOnce(new Promise(() => {})).mockResolvedValue(null);
+  const view = render(<DashboardContent />);
+  const trigger = await screen.findByRole("button", { name: /Open notifications/ });
+  const notice = (id: string, status: string) => ({
+    id, notification_type: "TRIP_INVITATION", payload: { invitation_id: id, invitation_status: status },
+  });
+  state.notifications = [
+    notice("invite", "PENDING"), notice("old", "ACCEPTED"),
+    { id: "cancel", notification_type: "TRIP_CANCELLED", payload: { trip_id: "other" } },
+  ];
+  view.rerender(<DashboardContent />);
+  expect(trigger).toBeVisible();
+  expect(state.list).toHaveBeenCalledOnce();
+  state.notifications = [notice("invite", "ACCEPTED"), ...state.notifications.slice(1)];
+  await act(async () => view.rerender(<DashboardContent />));
+  expect(trigger).not.toBeInTheDocument();
+  expect(state.list).toHaveBeenCalledTimes(2);
+});

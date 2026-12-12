@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 
 import { useAuth } from "@/features/auth/application/auth-context";
-import { useDashboardTrips } from "@/features/trips/application/use-dashboard-trips";
+import { useDashboardTrips, useLastDashboardJoin } from "@/features/trips/application/use-dashboard-trips";
 import type { TripStatus } from "@/features/trips/domain/types";
 import {
   DASHBOARD_FILTER_TABS,
@@ -20,6 +20,7 @@ import { Spinner } from "@/shared/ui/spinner";
 
 export function DashboardContent() {
   const { user } = useAuth();
+  const lastJoin = useLastDashboardJoin();
   const searchParams = useSearchParams();
   const status = getDashboardFilterStatus(searchParams.get("status"));
   const query = searchParams.get("q")?.trim() ?? "";
@@ -60,7 +61,7 @@ export function DashboardContent() {
         )}
       </nav>
 
-      <TripResults key={dashboardHref(status, query)} status={status} query={query} />
+      <TripResults key={lastJoin + dashboardHref(status, query)} status={status} query={query} />
     </div>
   );
 }
