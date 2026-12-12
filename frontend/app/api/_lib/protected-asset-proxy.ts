@@ -15,8 +15,10 @@ type AuthResult =
   | { ok: true; bearer: string; refreshedAccessToken: string | null }
   | { ok: false; response: NextResponse };
 
+export type AssetRequest = Pick<NextRequest, "headers" | "signal" | "method">;
+
 type ProxyProtectedAssetOptions = {
-  request: Pick<NextRequest, "headers">;
+  request: AssetRequest;
   upstreamPath: string;
   fallbackDetail: string;
   serviceUnavailableDetail: string;
@@ -43,6 +45,16 @@ export function extractRangeHeader(
     )?.[1] ??
     null
   );
+}
+
+export function buildProtectedRangeHeaders(
+  request: Pick<NextRequest, "headers">,
+  bearer: string,
+) {
+  const headers: Record<string, string> = { Authorization: bearer };
+  const range = extractRangeHeader(request);
+  if (range) headers.Range = range;
+  return headers;
 }
 
 async function resolveBearer(
@@ -80,22 +92,25 @@ async function resolveBearer(
   };
 }
 
-async function fetchProtectedAsset(
-  request: Pick<NextRequest, "headers">,
+export async function fetchAsset(
+  request: AssetRequest,
   upstreamPath: string,
-  bearer: string,
-  buildUpstreamHeaders: NonNullable<ProxyProtectedAssetOptions["buildUpstreamHeaders"]>,
-  method: string,
-  body: BodyInit | null,
+  init: RequestInit,
 ): Promise<Response> {
-  return fetch(`${API_BASE_URL}${upstreamPath}`, {
-    method,
-    headers: mergeHeadersWithTrustedClient(
-      buildUpstreamHeaders(request, bearer),
-      request.headers,
-    ),
-    body,
+  const upstream = await fetch(`${API_BASE_URL}${upstreamPath}`, {
+    ...init,
+    headers: mergeHeadersWithTrustedClient(init.headers, request.headers),
+    // The signal also opts out of Next.js fetch deduplication and its response clone.
+    signal: request.signal,
+    cache: "no-store",
   });
+
+  // Next.js runs GET handlers for HEAD but never drains their bodies.
+  if (request.method === "HEAD" && upstream.body) {
+    await upstream.body.cancel();
+    return new Response(null, upstream);
+  }
+  return upstream;
 }
 
 export async function jsonErrorResponse(
@@ -131,16 +146,16 @@ export async function proxyProtectedAsset({
   const auth = await resolveBearer(jar, incomingAuth, request.headers);
   if (!auth.ok) return auth.response;
 
+  const fetchWithBearer = (bearer: string) =>
+    fetchAsset(request, upstreamPath, {
+      method,
+      headers: buildUpstreamHeaders(request, bearer),
+      body,
+    });
+
   let upstream: Response;
   try {
-    upstream = await fetchProtectedAsset(
-      request,
-      upstreamPath,
-      auth.bearer,
-      buildUpstreamHeaders,
-      method,
-      body,
-    );
+    upstream = await fetchWithBearer(auth.bearer);
   } catch {
     return NextResponse.json(
       { detail: serviceUnavailableDetail },
@@ -154,14 +169,7 @@ export async function proxyProtectedAsset({
     if (!retry.ok) return retry.response;
     refreshedAccessToken = retry.refreshedAccessToken;
     try {
-      upstream = await fetchProtectedAsset(
-        request,
-        upstreamPath,
-        retry.bearer,
-        buildUpstreamHeaders,
-        method,
-        body,
-      );
+      upstream = await fetchWithBearer(retry.bearer);
     } catch {
       return NextResponse.json(
         { detail: serviceUnavailableDetail },

@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 
 from django.conf import settings
-from django.http import FileResponse, StreamingHttpResponse
+from django.http import FileResponse
 from rest_framework import permissions, status
 from rest_framework.pagination import CursorPagination
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -62,6 +62,7 @@ from memories.services import (
     safe_trip_photos_zip_filename,
     _get_active_membership,
 )
+from memories.streaming import MediaStreamingResponse
 from trips.services import TripNotFoundError, TripTerminalError
 
 TRIP_PHOTO_PERMISSIONS = [permissions.IsAuthenticated, IsProfileCompleted]
@@ -353,7 +354,7 @@ class TripPhotoBulkDownloadAPIView(APIView):
             return response
 
         filename = safe_trip_photos_zip_filename(membership.trip.name)
-        response = StreamingHttpResponse(
+        response = MediaStreamingResponse(
             iter_trip_photos_zip(entries),
             content_type="application/zip",
         )
