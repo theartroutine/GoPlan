@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 
 const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });
 const polls = (page: Page) => page.getByRole("region", { name: "Trip polls" });
@@ -22,8 +22,12 @@ test("a captain and member decide together without changing the itinerary", asyn
   const ip = test.info().project.use.hasTouch ? 84 : 82;
   await page.setExtraHTTPHeaders({ "X-Real-IP": `192.0.2.${ip}` });
   const member = await browser.newPage({ extraHTTPHeaders: { "X-Real-IP": `192.0.2.${ip + 1}` } });
-  await page.route("**/polls", (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  const failReads = (route: Route) => route.request().method() === "GET"
+    ? route.fulfill({ status: 503, json: {} }) : route.continue();
+  await page.route("**/polls", failReads);
   await openTrip(page, "lead");
+  await expect(button(page, "Retry")).toBeVisible();
+  await page.unroute("**/polls", failReads);
   await activate(button(page, "Retry"));
   await expect(polls(page)).toContainText("No polls yet");
   // Drop the transport with a committed vote still in flight. Only a rejoin
@@ -60,12 +64,14 @@ test("a captain and member decide together without changing the itinerary", asyn
   }, { times: 1 });
   await activate(button(page, "Create poll"));
   await expect(page.getByRole("alert")).toContainText("Lost confirmation");
-  // The next access check also fails. Keep the draft and its original request ID.
-  await page.route("**/polls", (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  // Both the committed POST's socket echo and the online event can read polls.
+  // Keep reads unavailable until retry, regardless of which arrives first.
+  await page.route("**/polls", failReads);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(page.getByRole("alert")).toContainText("Could not load polls");
   await expect(page.getByLabel("Question")).toHaveValue(question);
   await expect(button(page, "Create poll")).toBeDisabled();
+  await page.unroute("**/polls", failReads);
   await activate(button(page, "Retry"));
   await expect(button(page, "Create poll")).toBeEnabled();
   await activate(button(page, "Create poll"));
