@@ -44,6 +44,9 @@ export function reviewHint(draft: AIActionDraft) {
     case "EXPIRED":
       return "Draft expired.";
     case "FAILED":
+      if (draft.action_type === "expense.create" && draft.error_code === "AI_DRAFT_STALE") {
+        return "Check who is on the trip and ask GoPlanAI for a new expense draft.";
+      }
       return failures[draft.error_code] ?? "Could not apply this draft. Check the trip and request a new draft.";
     case "NEEDS_INFO":
       return draft.can_edit

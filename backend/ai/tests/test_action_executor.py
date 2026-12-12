@@ -15,6 +15,7 @@ from ai.action_types import (
     AI_CONFIRMATION_TRANSFER_PAYER,
     AI_CONFIRMATION_TRANSFER_RECIPIENT,
 )
+from ai.agent.drafts import create_action_draft
 from ai.agent.executor import (
     AIActionDraftForbiddenError,
     AIActionDraftNotReadyError,
@@ -88,11 +89,10 @@ class ActionExecutorTests(TestCase):
         )
 
     def _expense_create_draft(self):
-        return AIActionDraft.objects.create(
+        return create_action_draft(
             trip=self.trip,
             interaction=self.interaction,
             response_message=self.response,
-            requested_by=self.captain,
             action_type="expense.create",
             status=AIActionDraftStatus.READY,
             required_confirmation=AI_CONFIRMATION_CAPTAIN,
@@ -102,10 +102,6 @@ class ActionExecutorTests(TestCase):
                 "total_amount": "1200000",
                 "collector_id": str(self.captain.id),
             },
-            preview={"title": "Dinner"},
-            missing_fields=[],
-            preconditions={},
-            expires_at=timezone.now() + timedelta(hours=24),
         )
 
     def _expense_preconditions(self, expense: Expense) -> dict:
@@ -157,10 +153,10 @@ class ActionExecutorTests(TestCase):
                 push_chat_message.assert_not_called()
 
     def test_pending_expense_draft_follows_the_current_captain(self):
-        draft = self._expense_create_draft()
         captain = self.trip.memberships.get()
         member = create_completed_user("new@example.test", "new", "NEW001")
         target = self.trip.memberships.create(user=member, role=TripRole.MEMBER)
+        draft = self._expense_create_draft()
         transfer_captaincy(
             self.trip.id, self.captain, captain_membership_id=captain.id,
             target_membership_id=target.id, trip_updated_at=self.trip.updated_at,

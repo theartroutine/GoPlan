@@ -28,6 +28,12 @@ from ai.agent.draft_fields import (
     normalize_missing_field_names,
 )
 from ai.agent.draft_presentation import build_action_draft_presentation
+from ai.agent.expense_split import (
+    active_expense_members,
+    expense_participants,
+    reviewed_participants,
+    split_review_display,
+)
 from ai.agent.payload_validation import (
     invalid_expense_title,
     missing_payload_field_names,
@@ -106,6 +112,10 @@ def create_action_draft(
             # Expense persistence is trip-currency-only. Resolve provider input
             # before validation/display so confirmation restates the actual write.
             payload["currency_code"] = locked_trip.currency_code
+            # Direct callers without a provider context take their snapshot here.
+            if preconditions is None:
+                members = active_expense_members(locked_trip).select_related("user")
+                preconditions = {"expense_participants": expense_participants(members)}
 
         timeline_create_result = plan_timeline_create_draft(
             action_type=action_type,
@@ -490,6 +500,16 @@ def can_edit_action_draft(draft: AIActionDraft, *, viewer) -> bool:
 
 def build_action_draft_payload(draft: AIActionDraft, *, viewer) -> dict:
     status = _effective_draft_status(draft)
+    can_confirm = can_confirm_action_draft(draft, viewer=viewer)
+    can_edit = can_edit_action_draft(draft, viewer=viewer)
+    display = draft.display
+    preview = draft.preview
+    if draft.action_type == AI_ACTION_EXPENSE_CREATE and (can_confirm or can_edit):
+        participants = reviewed_participants(draft)
+        if not participants:
+            preview = {**preview, "split_unavailable": True}
+        if not participants or can_confirm or _is_active_captain(trip_id=draft.trip_id, user=viewer):
+            display = split_review_display(draft, participants)
     missing_fields = [
         _enrich_missing_field(field, draft=draft)
         for field in normalize_missing_fields(draft.missing_fields, strict=False)
@@ -499,12 +519,12 @@ def build_action_draft_payload(draft: AIActionDraft, *, viewer) -> dict:
         "action_type": draft.action_type,
         "status": status,
         "required_confirmation": _effective_required_confirmation(draft),
-        "can_confirm": can_confirm_action_draft(draft, viewer=viewer),
+        "can_confirm": can_confirm,
         "can_cancel": can_cancel_action_draft(draft, viewer=viewer),
-        "can_edit": can_edit_action_draft(draft, viewer=viewer),
-        "display": draft.display,
+        "can_edit": can_edit,
+        "display": display,
         "summary": draft.summary,
-        "preview": draft.preview,
+        "preview": preview,
         "missing_fields": missing_fields,
         "result": draft.result,
         "error_code": draft.error_code,

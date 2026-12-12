@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 test("draft review keeps edits separate from execution and respects each viewer", async ({ page, browser }, info) => {
   const phone = info.project.use.hasTouch;
   const activate = (target: Locator) => phone ? target.tap() : target.press("Enter");
-  const button = (scope: Locator, name: string) => scope.getByRole("button", { name, exact: true });
+  const button = (scope: Locator | Page, name: string) => scope.getByRole("button", { name, exact: true });
 
   async function enterChat(viewer: Page, role: "lead" | "rider") {
     const address = (phone ? 103 : 101) + (role === "rider" ? 1 : 0);
@@ -37,6 +37,9 @@ test("draft review keeps edits separate from execution and respects each viewer"
   await expect(visit).toContainText("Unsaved changes");
   await expect(button(visit, "Confirm")).toHaveCount(0);
   await expect(fare).toContainText("Needs info");
+  await expect(fare).toContainText("Equal split (2)");
+  await expect(fare).toContainText(/Kim Lake.*25,000 VND\s*Linh Hill.*25,000 VND/);
+  await expect(member.getByRole("group", { name: "Add expense" })).not.toContainText("25,000 VND");
   await expect(page.getByText(/Please enter an expense name of 1 to 120 characters/)).toBeVisible();
   const history = page.getByRole("region", { name: "Chat history" });
   await history.press("Home");
@@ -76,4 +79,41 @@ test("draft review keeps edits separate from execution and respects each viewer"
   await expect(button(visit, "Confirm")).toHaveCount(0);
   await expect(fare).toContainText("Cancelled");
   await member.close();
+
+  async function requestTaxi() {
+    await page.getByRole("textbox", { name: "Message" }).fill("@GoPlanAI review another museum visit");
+    await activate(page.getByRole("button", { name: "Send message" }));
+    const taxi = fare.last();
+    await taxi.getByRole("textbox", { name: "Title" }).fill("Museum taxi");
+    await activate(button(taxi, "Save info"));
+    await expect(button(taxi, "Confirm")).toBeEnabled();
+    return taxi;
+  }
+
+  const old = await requestTaxi();
+  await expect(old).toContainText(/Kim Lake.*25,000 VND\s*Linh Hill.*25,000 VND/);
+  const group = await page.context().newPage();
+  await group.goto(page.url());
+  await group.getByRole("link", { name: "Member", exact: true }).click();
+  await activate(button(group, "Remove Linh Hill"));
+  await activate(button(group, "Remove"));
+  await expect(button(group, "Remove Linh Hill")).toHaveCount(0);
+  await group.getByRole("link", { name: "Expenses", exact: true }).click();
+  await expect(button(group, "Add expense").first()).toBeVisible();
+  const conflict = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/confirm"));
+  await activate(button(old, "Confirm"));
+  expect((await conflict).status()).toBe(409);
+  await expect(old).toContainText("Check who is on the trip and ask GoPlanAI for a new expense draft.");
+  await expect(button(old, "Confirm")).toHaveCount(0);
+  await expect(button(group, "Open Museum taxi")).toHaveCount(0);
+
+  const fresh = await requestTaxi();
+  await expect(fresh).toContainText("Equal split (1)");
+  await expect(fresh).toContainText(/Kim Lake.*50,000 VND/);
+  await expect(fresh).not.toContainText("Linh Hill");
+  await activate(button(fresh, "Confirm"));
+  await expect(fresh).toContainText("Changes applied.");
+  await activate(button(group, "Open Museum taxi"));
+  await expect(group.getByText("Participants (1)")).toBeVisible();
+  await group.close();
 });
