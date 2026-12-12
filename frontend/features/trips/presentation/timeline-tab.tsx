@@ -351,7 +351,7 @@ function IconButton({
 }
 
 export function TimelineTab() {
-  const { tripId, data: tripData } = useTripContext();
+  const { tripId, data: tripData, initialTab } = useTripContext();
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -373,15 +373,15 @@ export function TimelineTab() {
     setLoading(true);
     setError(null);
     try {
-      const result = await bffGetTimeline(tripId, signal);
-      setData(result);
+      const result = await (initialTab?.timeline.read(signal) ?? bffGetTimeline(tripId, signal));
+      if (!signal?.aborted) setData(result);
     } catch (err: unknown) {
       if (signal?.aborted || axios.isCancel(err)) return;
       setError("Failed to load timeline.");
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
-  }, [tripId]);
+  }, [initialTab, tripId]);
 
   useEffect(() => {
     const controller = new AbortController();

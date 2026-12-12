@@ -66,7 +66,7 @@ type SettlementAction = "finalize" | "reopen";
 const EMPTY_EXPENSES: ExpenseListItem[] = [];
 
 export function ExpensesTab() {
-  const { tripId, data: tripData } = useTripContext();
+  const { tripId, data: tripData, initialTab } = useTripContext();
   const { user } = useAuth();
   const pathname = usePathname();
   const router = useRouter();
@@ -161,7 +161,8 @@ export function ExpensesTab() {
     setError(null);
 
     try {
-      const result = await getExpensesDashboard(tripId, { signal: controller.signal });
+      const result = await (initialTab?.expenses.read(controller.signal)
+        ?? getExpensesDashboard(tripId, { signal: controller.signal }));
 
       if (!isActiveRequest(controller, requestId, activeRequestRef, requestIdRef)) return;
 
@@ -178,7 +179,7 @@ export function ExpensesTab() {
         activeRequestRef.current = null;
       }
     }
-  }, [tripId]);
+  }, [initialTab, tripId]);
 
   useEffect(() => {
     void loadDashboard();
