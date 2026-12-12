@@ -69,7 +69,7 @@ export function TripAttentionProvider({ children }: { children: ReactNode }) {
         domain === "expenses" || domain === "trip")) invalidate();
     });
     const offJoin = wsManager.on("trip.subscribed", ({ trip_id }) => {
-      if (trip_id === tripId) read.joined();
+      if (trip_id === tripId) invalidate();
     });
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("online", resume);
