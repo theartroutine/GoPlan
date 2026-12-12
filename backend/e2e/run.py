@@ -23,12 +23,13 @@ HOST = "127.0.0.1"
 
 def container(stack, image, port, *options):
     # Only remove an immutable ID returned by this invocation. No named volumes.
+    # -v also drops the anonymous volumes the image declares; -f alone leaks them.
     cid = subprocess.check_output([
         "docker", "run", "--rm", "-d", "-p", f"{HOST}::{port}", *options, image,
     ], text=True).strip()
     if not re.fullmatch(r"[0-9a-f]{64}", cid):
         raise RuntimeError("Expected a new container ID")
-    stack.callback(subprocess.run, ["docker", "rm", "-f", cid], check=True,
+    stack.callback(subprocess.run, ["docker", "rm", "-f", "-v", cid], check=True,
                    stdout=subprocess.DEVNULL)
     mapping = subprocess.check_output(["docker", "port", cid, str(port)], text=True)
     address, published = mapping.strip().rsplit(":", 1)
