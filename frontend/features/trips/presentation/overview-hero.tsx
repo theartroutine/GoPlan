@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef, type ReactNode } from "react";
 import { ChevronDown, MapPin } from "lucide-react";
 
 import { TripCoverImage } from "@/features/trips/presentation/trip-cover-image";
@@ -15,43 +15,19 @@ type Props = {
   status: TripStatus;
 };
 
-export function OverviewHero({
-  tripName,
-  destination,
-  coverImageUrl,
-  status,
-}: Props) {
-  const heroRef = useRef<HTMLElement | null>(null);
-  const [heroHeight, setHeroHeight] = useState(0);
-  const scrollY = useMainScroll(heroRef);
+function AnimatedBackdrop({ children }: { children: ReactNode }) {
+  const layerRef = useRef<HTMLDivElement>(null);
+  const scrollY = useMainScroll(layerRef);
 
-  useLayoutEffect(() => {
-    if (heroRef.current) setHeroHeight(heroRef.current.offsetHeight);
-  }, []);
-
-  const maxOffset = heroHeight * 0.3;
-  const parallaxY = Math.min(scrollY * 0.3, maxOffset);
-
+  // The 30% overscan is 18.75% of the 160%-tall layer, even after a resize.
   return (
-    <section
-      ref={heroRef}
-      className="relative h-[60vh] w-full overflow-hidden sm:h-[68vh] lg:h-[72vh]"
-    >
+    <>
       <div
+        ref={layerRef}
         className="absolute inset-x-0 top-[-30%] h-[160%]"
-        style={{ transform: `translate3d(0, ${parallaxY}px, 0)` }}
+        style={{ transform: `translate3d(0, min(${scrollY * 0.3}px, 18.75%), 0)` }}
       >
-        <div className="relative h-full w-full animate-ken-burns">
-          <TripCoverImage
-            coverUrl={coverImageUrl}
-            alt={`${tripName} cover`}
-            fill
-            loading="eager"
-            fetchPriority="high"
-            className="object-cover"
-            unoptimized
-          />
-        </div>
+        <div className="relative h-full w-full animate-ken-burns">{children}</div>
       </div>
 
       <div
@@ -88,31 +64,73 @@ export function OverviewHero({
         }}
       />
 
-      <div className="absolute left-4 top-4 z-10 sm:left-6 sm:top-6">
-        <TripStatusBadge status={status} variant="hero" />
+      <div
+        aria-hidden="true"
+        className="absolute inset-x-0 bottom-3 z-10 flex justify-center"
+      >
+        <ChevronDown className="size-5 text-white/70 animate-scroll-cue" />
+      </div>
+    </>
+  );
+}
+
+export function OverviewHero({
+  tripName,
+  destination,
+  coverImageUrl,
+  status,
+}: Props) {
+  const compact = status === "ONGOING";
+  const cover = (
+    <TripCoverImage
+      coverUrl={coverImageUrl}
+      alt={`${tripName} cover`}
+      fill
+      loading="eager"
+      fetchPriority="high"
+      className="object-cover"
+      unoptimized
+    />
+  );
+
+  return (
+    <section
+      className={compact
+        ? "relative flex min-h-[clamp(10rem,23svh,14rem)] flex-col items-start justify-between gap-4 overflow-hidden bg-black px-5 pt-4 pb-5 sm:min-h-[clamp(11rem,26svh,14rem)] sm:px-7 sm:pt-5 sm:pb-6"
+        : "relative h-[60vh] w-full overflow-hidden sm:h-[68vh] lg:h-[72vh]"}
+    >
+      {compact ? (
+        <>
+          {cover}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-linear-to-b from-black/20 via-black/55 via-40% to-black/75"
+          />
+        </>
+      ) : (
+        <AnimatedBackdrop>{cover}</AnimatedBackdrop>
+      )}
+
+      <div className={compact ? "relative" : "absolute left-4 top-4 z-10 sm:left-6 sm:top-6"}>
+        <TripStatusBadge status={status} variant="hero" className={compact ? "bg-black/60" : undefined} />
       </div>
 
-      <div className="absolute inset-x-0 bottom-12 z-10 px-5 sm:bottom-14 sm:px-7">
+      <div className={compact ? "relative w-full" : "absolute inset-x-0 bottom-12 z-10 px-5 sm:bottom-14 sm:px-7"}>
         <h1
           className="line-clamp-2 wrap-anywhere text-2xl font-bold leading-tight text-white sm:text-3xl lg:text-4xl"
           style={{ textShadow: "0 2px 12px rgba(0,0,0,0.5)" }}
         >
           {tripName}
         </h1>
-        <p
-          className="mt-1.5 flex items-center gap-1.5 text-sm text-white/85"
-          style={{ textShadow: "0 1px 6px rgba(0,0,0,0.4)" }}
-        >
-          <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
-          <span className="truncate">{destination}</span>
-        </p>
-      </div>
-
-      <div
-        aria-hidden="true"
-        className="absolute inset-x-0 bottom-3 z-10 flex justify-center"
-      >
-        <ChevronDown className="size-5 text-white/70 animate-scroll-cue" />
+        {(!compact || destination?.trim()) && (
+          <p
+            className="mt-1.5 flex items-center gap-1.5 text-sm text-white/85"
+            style={{ textShadow: "0 1px 6px rgba(0,0,0,0.4)" }}
+          >
+            <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
+            <span className="truncate">{destination}</span>
+          </p>
+        )}
       </div>
     </section>
   );
