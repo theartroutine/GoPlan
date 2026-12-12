@@ -23,6 +23,7 @@ from ai.agent.intent import (
     prompt_requests_timeline_activity_creation,
     timeline_activity_repair_arguments,
 )
+from ai.agent.itinerary import itinerary_reply
 from ai.agent.text import decode_unicode_escapes
 from ai.agent.tools import openai_tool_params, resolve_tool
 from ai.deepseek import (
@@ -238,6 +239,14 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
         trip_id=str(interaction.trip_id),
         user_id=str(interaction.requested_by_id),
     )
+
+    local = itinerary_reply(interaction)
+    if local is not None:
+        if not local.message:
+            return AgentRunResult(error_code=AIInteractionErrorCode.INTERNAL_ERROR)
+        count = int(local.draft is not None)
+        _v2_log("ai.interaction.completed", interaction_id=interaction_id, drafts_created=count)
+        return AgentRunResult(message_text=local.message, drafts_created=count)
 
     try:
         bundle = build_agent_context_bundle(

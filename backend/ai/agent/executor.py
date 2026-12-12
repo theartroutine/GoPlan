@@ -160,6 +160,11 @@ def _check_preconditions(draft: AIActionDraft):
             current_updated_at=activity.updated_at,
             expected_updated_at=expected_updated_at,
         )
+        if "itinerary" in draft.preconditions:
+            from ai.agent.itinerary import itinerary_is_current
+
+            if not itinerary_is_current(draft, activity):
+                raise AIActionDraftStaleError("The itinerary changed. Ask GoPlanAI to check it again.")
         return activity
 
     raise AIActionDraftStaleError("Draft target precondition is unsupported.")
