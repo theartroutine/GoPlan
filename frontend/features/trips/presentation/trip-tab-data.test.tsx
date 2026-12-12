@@ -365,6 +365,23 @@ describe("trip tab revisits", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("dismisses a stale delete confirmation after a failed detail refresh", async () => {
+    const permissions = { can_manage_expenses: true };
+    api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({ permissions }));
+    render(visit("expenses"));
+    const open = { name: "Open Dinner in Da Nang" };
+    fireEvent.click(await screen.findByRole("button", open));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete expense" }));
+    expect(screen.getByText("Confirm delete")).toBeVisible();
+    api.getExpenseDetail.mockRejectedValueOnce({ response: { status: 503 } });
+    invalidate("expenses");
+    await waitFor(() => expect(screen.queryByText("Confirm delete")).toBeNull());
+    if (screen.queryByText("Try again")) fireEvent.click(screen.getByText("Try again"));
+    else fireEvent.click(await screen.findByRole("button", open));
+    expect(await screen.findByRole("button", { name: "Delete expense" })).toBeEnabled();
+    expect(api.getExpenseDetail).toHaveBeenCalledTimes(3);
+  });
+
   it("blocks only a changed contribution while keeping the new draft visible", async () => {
     await editContribution();
     const input = screen.getByLabelText("Amount Linh Tran contributed");

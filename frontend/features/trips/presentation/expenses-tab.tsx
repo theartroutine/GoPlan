@@ -296,7 +296,7 @@ export function ExpensesTab() {
   const canFinalizeSettlement = canCreateExpense && dashboard.expenses.length > 0;
   const detailNeedsRetry = detailError && detailDrawerOpen && selectedExpenseDetail?.id === selectedExpenseId;
   if (expensePendingDelete && !expenseActionPending && !loading && !detailLoading &&
-    (!canCreateExpense || selectedExpenseId !== expensePendingDelete.id ||
+    (detailError || !canCreateExpense || selectedExpenseId !== expensePendingDelete.id ||
       JSON.stringify(selectedExpenseDetail) !== JSON.stringify(expensePendingDelete))) {
     setExpensePendingDelete(null);
   }

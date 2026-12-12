@@ -200,6 +200,12 @@ test("two friends plan, chat, settle and complete a trip", async ({ page, browse
   );
   await test.step("Save and reopen a timed reminder", () => schedule(page, guest));
   await test.step("Reconnect chat and confirm a local AI suggestion", () => chat(page, guest));
+  // This journey compresses planning, travel and payment into one session.
+  // Respect Django's 60 requests per user per minute, including background
+  // reads. Keep both real sockets open and all throttle checks enabled.
+  await test.step("Leave the planning request window before settlement", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 60_000));
+  });
   await test.step("Block early completion, finalize and confirm payment", () => settle(page, guest));
   expect(throttled).toEqual([]);
 });
