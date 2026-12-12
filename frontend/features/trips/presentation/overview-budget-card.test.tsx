@@ -7,6 +7,7 @@ describe("OverviewBudgetCard", () => {
   it("renders empty state with Set a budget link when budgetEstimate is null", () => {
     render(
       <OverviewBudgetCard
+        canEdit
         tripId="trip-1"
         budgetEstimate={null}
         currencyCode="VND"
@@ -23,6 +24,7 @@ describe("OverviewBudgetCard", () => {
   it("renders total and per-person amount", () => {
     render(
       <OverviewBudgetCard
+        canEdit
         tripId="trip-1"
         budgetEstimate="4000000.00"
         currencyCode="VND"
@@ -38,6 +40,7 @@ describe("OverviewBudgetCard", () => {
   it("hints to add members when memberCount is 0", () => {
     render(
       <OverviewBudgetCard
+        canEdit
         tripId="trip-1"
         budgetEstimate="500000.00"
         currencyCode="VND"

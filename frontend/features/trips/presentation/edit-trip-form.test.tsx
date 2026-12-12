@@ -60,11 +60,11 @@ describe("EditTripForm", () => {
 
   it("formats VND budget input and sends budget estimate when updating a trip", async () => {
     tripsApiMock.bffUpdateTrip.mockResolvedValueOnce({ trip: { id: "trip-1" } });
-    const onSaved = vi.fn().mockResolvedValue(undefined);
+    const onRefresh = vi.fn().mockResolvedValue(undefined);
 
     render(
       <EditTripForm
-        onSaved={onSaved}
+        onRefresh={onRefresh}
         trip={{
           id: "trip-1",
           name: "Summer Trip",
@@ -107,10 +107,10 @@ describe("EditTripForm", () => {
       );
     });
     await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledTimes(1);
+      expect(onRefresh).toHaveBeenCalledTimes(1);
     });
     expect(routerPush).toHaveBeenCalledWith("/trips/trip-1/overview");
-    expect(onSaved.mock.invocationCallOrder[0]).toBeLessThan(routerPush.mock.invocationCallOrder[0]);
+    expect(onRefresh.mock.invocationCallOrder[0]).toBeLessThan(routerPush.mock.invocationCallOrder[0]);
   });
 
   it("sends currency code when updating a trip currency", async () => {

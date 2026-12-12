@@ -5,6 +5,7 @@ import { Wallet } from "lucide-react";
 import { formatTripMoneyAmount } from "@/features/trips/domain/money";
 
 type Props = {
+  canEdit: boolean;
   tripId: string;
   budgetEstimate: string | null;
   currencyCode: string;
@@ -20,6 +21,7 @@ const budgetCardBackgroundStyle = {
 } satisfies CSSProperties;
 
 export function OverviewBudgetCard({
+  canEdit,
   tripId,
   budgetEstimate,
   currencyCode,
@@ -80,12 +82,14 @@ export function OverviewBudgetCard({
             <p className="text-lg font-semibold italic text-muted-foreground">
               Not set yet
             </p>
-            <Link
-              href={`/trips/${tripId}/edit`}
-              className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-white/85 px-3 py-1 text-xs font-semibold text-foreground/75 shadow-sm backdrop-blur-sm transition-colors hover:border-foreground/30 hover:bg-white hover:text-foreground"
-            >
-              + Set a budget
-            </Link>
+            {canEdit && (
+              <Link
+                href={`/trips/${tripId}/edit`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-white/85 px-3 py-1 text-xs font-semibold text-foreground/75 shadow-sm backdrop-blur-sm transition-colors hover:border-foreground/30 hover:bg-white hover:text-foreground"
+              >
+                + Set a budget
+              </Link>
+            )}
           </div>
         )}
       </div>

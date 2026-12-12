@@ -18,7 +18,7 @@ describe("OverviewDatesCard", () => {
     expect(screen.getByText(/4 days/)).toBeInTheDocument();
   });
 
-  it("shows 'D-12 days to go' for future trips", () => {
+  it("shows 'Scheduled start in 12 days' for future trips", () => {
     render(
       <OverviewDatesCard
         start="2026-05-30"
@@ -27,7 +27,7 @@ describe("OverviewDatesCard", () => {
         today="2026-05-18"
       />,
     );
-    expect(screen.getByText("D-12 days to go")).toBeInTheDocument();
+    expect(screen.getByText("Scheduled start in 12 days")).toBeInTheDocument();
   });
 
   it("shows 'Trip in progress' when ongoing", () => {
@@ -42,7 +42,7 @@ describe("OverviewDatesCard", () => {
     expect(screen.getByText("Trip in progress")).toBeInTheDocument();
   });
 
-  it("shows 'Ended N days ago' for past trips", () => {
+  it("does not infer the completion date from the schedule", () => {
     render(
       <OverviewDatesCard
         start="2026-05-01"
@@ -51,7 +51,7 @@ describe("OverviewDatesCard", () => {
         today="2026-05-18"
       />,
     );
-    expect(screen.getByText("Ended 8 days ago")).toBeInTheDocument();
+    expect(screen.getByText("Trip completed")).toBeInTheDocument();
   });
 
   it("shows 'Trip cancelled' when status is CANCELLED", () => {
