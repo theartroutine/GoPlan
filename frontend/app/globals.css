@@ -255,3 +255,15 @@ body {
     animation: none !important;
   }
 }
+
+/* Keep loading indicators active while reducing decorative motion in the shell. */
+body[data-reduce-motion] * {
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+body[data-reduce-motion] *:not(.animate-spin),
+body[data-reduce-motion] *::before,
+body[data-reduce-motion] *::after {
+  animation: none !important;
+}

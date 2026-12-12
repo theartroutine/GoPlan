@@ -14,6 +14,7 @@ import {
   TIMELINE_NOW_FOCUS_QUERY_VALUE,
 } from "@/features/trips/presentation/timeline-url-state";
 import type { useTimelineData } from "@/features/trips/presentation/trip-tab-data";
+import { prefersReducedMotion } from "@/shared/hooks/browser-preferences";
 
 export const TIMELINE_NOW_MARKER_ELEMENT_ID = "timeline-now-marker";
 
@@ -21,17 +22,12 @@ export function timelineActivityElementId(activityId: string): string {
   return `timeline-activity-${activityId}`;
 }
 
-function getTimelineFocusScrollBehavior(): ScrollBehavior {
-  if (typeof window.matchMedia !== "function") return "smooth";
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-}
-
 function scrollTimelineElementIntoView(element: HTMLElement | null): boolean {
   if (typeof element?.scrollIntoView !== "function") return false;
 
   window.requestAnimationFrame(() => {
     element.scrollIntoView({
-      behavior: getTimelineFocusScrollBehavior(),
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
       block: "center",
     });
   });

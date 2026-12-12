@@ -14,7 +14,7 @@ import {
 
 export function SidebarNavItem({ item, isMobile = false }: { item: NavigationItem; isMobile?: boolean }) {
   const pathname = usePathname();
-  const { isCollapsed } = useSidebar();
+  const { isCollapsed, closeMobile } = useSidebar();
 
   // On mobile, always show expanded style
   const collapsed = isMobile ? false : isCollapsed;
@@ -27,9 +27,10 @@ export function SidebarNavItem({ item, isMobile = false }: { item: NavigationIte
   const linkContent = (
     <Link
       href={item.href}
+      onNavigate={isMobile ? closeMobile : undefined}
       aria-current={isActive ? "page" : undefined}
       className={cn(
-        "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-150",
+        "flex items-center gap-3 rounded-md px-3 py-2 any-pointer-coarse:min-h-11 text-sm font-medium transition-colors duration-150",
         isActive
           ? "bg-accent text-accent-foreground"
           : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
