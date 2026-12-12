@@ -97,3 +97,19 @@ it("distinguishes owners with the same display name", async () => {
   fireEvent.click(button("Trip checklist"));
   expect(await screen.findByText("Lee (lee#123456) (you)")).toBeVisible();
 });
+
+it("keeps an unsent task across a temporary refresh failure and requires a fresh assignee", async () => {
+  vi.mocked(getChecklist).mockResolvedValueOnce(list).mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValueOnce({ ...list, members: [] });
+  render(<TripChecklist tripId="trip" blocked={false} initiallyOpen />);
+  fireEvent.click(await screen.findByText("Add task"));
+  fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Book train" } });
+  fireEvent.change(screen.getByLabelText("Assigned to"), { target: { value: "me" } });
+  fireEvent(window, new Event("online"));
+  fireEvent.click(await screen.findByText("Retry checklist"));
+  await waitFor(() => expect(screen.queryByText("Retry checklist")).toBeNull());
+  expect(screen.getByLabelText("Task name")).toHaveValue("Book train");
+  expect(button("Save task")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Assigned to"), { target: { value: "" } });
+  expect(button("Save task")).toBeEnabled();
+});

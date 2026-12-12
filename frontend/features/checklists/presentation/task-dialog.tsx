@@ -13,6 +13,8 @@ type Props = {
   editor: { kind: "create" } | { kind: "edit" | "delete"; task: Task };
   members: Checklist["members"];
   saving: boolean;
+  stale: boolean;
+  retry?: () => void;
   error: string | null;
   close: () => void;
   restoreFocus: () => void;
@@ -24,12 +26,19 @@ function requestId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, "0")).join("");
 }
 
-export function TaskDialog({ editor, members, saving, error, close, save, restoreFocus }: Props) {
+export function TaskDialog({ editor, members, saving, stale, retry, error, close, save, restoreFocus }: Props) {
   const task = editor.kind === "create" ? null : editor.task;
   const [title, setTitle] = useState(task?.title ?? "");
   const [assignee, setAssignee] = useState(task?.assignee_id ?? "");
   const [id] = useState(requestId);
-  const feedback = error && <p role="alert" className="text-sm text-destructive">{error}</p>;
+  const missingOwner = assignee && !members.some((member) => member.id === assignee);
+  const blocked = saving || stale || !!retry || !!missingOwner;
+  const feedback = (
+    <>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {retry && <Button type="button" disabled={saving} onClick={retry}>Retry checklist</Button>}
+    </>
+  );
   function onCloseAutoFocus(event: Event) {
     event.preventDefault();
     restoreFocus();
@@ -48,7 +57,7 @@ export function TaskDialog({ editor, members, saving, error, close, save, restor
           {feedback}
           <AlertDialogFooter>
             <AlertDialogCancel className="min-h-11" disabled={saving}>Cancel</AlertDialogCancel>
-            <Button variant="destructive" className="min-h-11" disabled={saving}
+            <Button variant="destructive" className="min-h-11" disabled={blocked}
               onClick={() => save({ kind: "delete", task: editor.task })}>
               {saving ? "Deleting..." : "Delete task"}
             </Button>
@@ -65,7 +74,7 @@ export function TaskDialog({ editor, members, saving, error, close, save, restor
         <DialogDescription>Only the captain can mark an unassigned task as done.</DialogDescription>
         <form className="grid min-w-0 gap-4" onSubmit={(event) => {
           event.preventDefault();
-          if (!title.trim() || saving) return;
+          if (!title.trim() || blocked) return;
           const details = { title: title.trim(), assignee_id: assignee || null };
           save(task ? { kind: "edit", task, details } : { kind: "create", requestId: id, details });
         }}>
@@ -79,6 +88,7 @@ export function TaskDialog({ editor, members, saving, error, close, save, restor
             <select id="task-owner" disabled={saving} value={assignee} onChange={(event) => setAssignee(event.target.value)}
               className="h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-base sm:text-sm">
               <option value="">Unassigned</option>
+              {missingOwner && <option value={assignee} disabled>Choose a new assignee</option>}
               {members.map((member) => (
                 <option key={member.id} value={member.id}>{member.name}{member.tag && ` (${member.tag})`}</option>
               ))}
@@ -87,7 +97,7 @@ export function TaskDialog({ editor, members, saving, error, close, save, restor
           {feedback}
           <DialogFooter>
             <Button className="min-h-11" type="button" variant="outline" disabled={saving} onClick={close}>Cancel</Button>
-            <Button className="min-h-11" type="submit" disabled={saving || !title.trim()}>
+            <Button className="min-h-11" type="submit" disabled={blocked || !title.trim()}>
               {saving ? "Saving..." : "Save task"}
             </Button>
           </DialogFooter>

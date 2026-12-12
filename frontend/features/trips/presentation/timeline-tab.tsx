@@ -53,7 +53,8 @@ function TimelineEmptyState({ canEdit }: { canEdit: boolean }) {
 }
 
 export function TimelineTab() {
-  const { tripId } = useTripContext();
+  const { tripId, data: detail } = useTripContext();
+  const terminal = detail?.trip.status === "COMPLETED" || detail?.trip.status === "CANCELLED";
   const timeline = useTimelineData();
   const { data, loading, preview, error, reload } = timeline;
   const now = useTimelineNow(data?.trip_timezone ?? "UTC");
@@ -80,7 +81,7 @@ export function TimelineTab() {
         {preview && (
           <p role="status" className="text-sm text-muted-foreground">Checking for timeline updates...</p>
         )}
-        <TripChecklist tripId={tripId} blocked={preview || !!error} initiallyOpen={openChecklist} myTasks={myTasks} />
+        <TripChecklist tripId={tripId} terminal={terminal} blocked={preview || !!error} initiallyOpen={openChecklist} myTasks={myTasks} />
         {!selectedSection && (canCreateSections || canManageCustomTypes) && (
           <div className="flex flex-wrap items-center gap-2">
             {canCreateSections && (

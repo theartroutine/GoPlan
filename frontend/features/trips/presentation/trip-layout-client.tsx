@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 
 import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 import { useAuth } from "@/features/auth/application/auth-context";
-import { TripTabDataProvider } from "@/features/trips/presentation/trip-tab-data";
+import { TripTabDataProvider, TripTabRefreshError } from "@/features/trips/presentation/trip-tab-data";
 import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 import { Spinner } from "@/shared/ui/spinner";
 import { TripProvider, useTripContext } from "@/features/trips/presentation/trip-context";
@@ -20,7 +20,7 @@ function TripShell({ children }: { children: React.ReactNode }) {
 
   // Drop captain controls immediately. Other members can keep typing while
   // the roster refreshes. A role change remounts the private providers below.
-  const ready = !!data && !loading && !error && !notFound;
+  const ready = !!data && !loading && !notFound;
   const isCaptain = data?.my_membership.role === "CAPTAIN";
   useEffect(() => wsManager.on("trip.captain_changed", (event) => {
     if (event.trip_id === tripId) void refresh({ background: ready && !isCaptain });
@@ -54,7 +54,7 @@ function TripShell({ children }: { children: React.ReactNode }) {
       </div>
     );
   }
-  if (error || !data) {
+  if (!data) {
     return (
       <div className="p-6 text-center">
         <p role="alert" className="text-sm text-destructive">{error ?? "Something went wrong."}</p>
@@ -71,6 +71,10 @@ function TripShell({ children }: { children: React.ReactNode }) {
         <TripAttentionProvider>
           <TripContent>{children}</TripContent>
         </TripAttentionProvider>
+        {error && (
+          <TripTabRefreshError error={error} loading={loading}
+            retry={() => refresh({ background: true })} discard={() => void refresh()} />
+        )}
       </TripTabDataProvider>
     </TripPreviewProvider>
   );

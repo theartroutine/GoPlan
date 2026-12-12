@@ -2,6 +2,7 @@ from django.db import transaction
 from django.db.models import Count, Q
 
 from polls.models import Choice, Poll, Vote
+from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import TripRole, TripStatus
 from trips.services import TripPermissionError
 from trips.services.access import (
@@ -78,6 +79,7 @@ def create_poll(trip_id, actor, *, request_id, question, choices):
         Choice.objects.bulk_create([
             Choice(poll=poll, position=index, label=label) for index, label in enumerate(choices)
         ])
+        invalidate_trip_tab(trip.pk, "polls")
     return _snapshot(trip, member)
 
 
@@ -96,7 +98,13 @@ def vote(trip_id, actor, poll_id, *, choice_id):
         raise PollConflict("Voting has closed.")
     if not poll.choices.filter(pk=choice_id).exists():
         raise InvalidChoice("Select a choice from this poll.")
-    Vote.objects.update_or_create(poll=poll, user=actor, defaults={"choice_id": choice_id})
+    ballot, created = Vote.objects.get_or_create(poll=poll, user=actor, defaults={"choice_id": choice_id})
+    if not created and ballot.choice_id == choice_id:
+        return _snapshot(trip, member)
+    if not created:
+        ballot.choice_id = choice_id
+        ballot.save(update_fields=["choice"])
+    invalidate_trip_tab(trip.pk, "polls")
     return _snapshot(trip, member)
 
 
@@ -107,4 +115,5 @@ def close_poll(trip_id, actor, poll_id):
     if not poll.closed:
         poll.closed = True
         poll.save(update_fields=["closed"])
+        invalidate_trip_tab(trip.pk, "polls")
     return _snapshot(trip, member)

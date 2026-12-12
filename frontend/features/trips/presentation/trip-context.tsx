@@ -14,6 +14,7 @@ type TripContextValue = {
   loading: boolean;
   error: string | null;
   notFound: boolean;
+  invalidateTrip: () => void;
   syncBudget: (estimate: string | null, currency: string) => void;
   refresh: (options?: { background?: boolean }) => Promise<void>;
 };
@@ -36,6 +37,7 @@ export function TripProvider({
   const pathname = usePathname();
   const [initialTab] = useState(() => createInitialTripTab(tripId));
   const initialLoading = useRef(true);
+  const queued = useRef<ReturnType<typeof setTimeout> | null>(null);
   const active = useRef<AbortController | null>(null);
   const [data, setData] = useState<TripDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -43,20 +45,29 @@ export function TripProvider({
   const [notFound, setNotFound] = useState(false);
 
   const load = useCallback(async (background = false) => {
+    if (queued.current) clearTimeout(queued.current);
+    queued.current = null;
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;
-    if (!background) setLoading(true);
-    setError(null);
+    if (!background) {
+      setLoading(true);
+      setError(null);
+      setData(null);
+    }
     setNotFound(false);
     try {
       const result = await bffGetTrip(tripId, signal);
-      if (!signal.aborted) setData(result);
+      if (!signal.aborted) {
+        setData(result);
+        setError(null);
+      }
     } catch (err: unknown) {
       if (signal.aborted || axios.isCancel(err)) return;
       initialTab.clear();
       const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 401 || status === 403 || status === 404) setData(null);
       if (status === 403 || status === 404) setNotFound(true);
       else setError("Failed to load trip.");
     } finally {
@@ -76,6 +87,7 @@ export function TripProvider({
     });
     return () => {
       disposed = true;
+      if (queued.current) clearTimeout(queued.current);
       active.current?.abort();
     };
   }, [load]);
@@ -102,6 +114,13 @@ export function TripProvider({
     await load(background);
   }, [initialTab, load]);
 
+  const invalidateTrip = useCallback(() => {
+    if (queued.current) return;
+    // The previous read may predate the commit. A manual refresh consumes this timer.
+    active.current?.abort();
+    queued.current = setTimeout(() => void load(true), 150);
+  }, [load]);
+
   // The edit form mounts from this layout after a live Overview update.
   const syncBudget = useCallback((estimate: string | null, currency: string) => {
     setData((current) => {
@@ -114,7 +133,7 @@ export function TripProvider({
 
   return (
     <TripContext.Provider
-      value={{ initialTab, tripId, data, loading, error, notFound, refresh, syncBudget }}
+      value={{ initialTab, tripId, data, loading, error, notFound, refresh, invalidateTrip, syncBudget }}
     >
       {children}
     </TripContext.Provider>

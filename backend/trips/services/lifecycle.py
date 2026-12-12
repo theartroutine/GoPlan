@@ -147,6 +147,7 @@ def start_trip(trip_id, actor) -> Trip:
 
         trip.status = TripStatus.ONGOING
         trip.save(update_fields=["status", "updated_at"])
+        invalidate_trip_tab(trip.id, "trip")
 
     return trip
 
@@ -175,6 +176,7 @@ def complete_trip(trip_id, actor, *, expected_revision=None) -> Trip:
 
         trip.status = TripStatus.COMPLETED
         trip.save(update_fields=["status", "updated_at"])
+        invalidate_trip_tab(trip.id, "trip")
 
         TripInvitation.objects.filter(trip=trip, status=InvitationStatus.PENDING).update(
             status=InvitationStatus.CANCELLED
@@ -202,6 +204,7 @@ def cancel_trip(trip_id, actor) -> Trip:
         trip.status = TripStatus.CANCELLED
         trip.cancelled_at = timezone.now()
         trip.save(update_fields=["status", "cancelled_at", "updated_at"])
+        invalidate_trip_tab(trip.id, "trip")
 
         # Auto-cancel pending invitations
         TripInvitation.objects.filter(trip=trip, status=InvitationStatus.PENDING).update(

@@ -1,5 +1,6 @@
 from datetime import date, time, timedelta
 from decimal import Decimal
+from uuid import uuid4
 
 from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
@@ -7,13 +8,16 @@ from django.conf import settings
 from django.db import transaction
 from django.test import TransactionTestCase, override_settings
 
+from checklists.services import change_task, create_task
 from expenses.services import create_expense
+from polls.services import PollConflict, close_poll, create_poll, vote
 from realtime.tests.test_consumers import (
     TEST_CHANNEL_LAYERS, _build_application, _increment_auth_version, _issue_ws_ticket,
 )
 from test_helpers import create_completed_user
 from trips.models import MemberStatus, TripMember, TripRole
 from trips.services import (
+    cancel_trip, complete_trip, start_trip,
     create_custom_type, create_timeline_activity, create_timeline_day, create_trip,
     delete_section, delete_timeline_activity, patch_section, patch_timeline_activity,
     update_timeline_activity_status, update_trip,
@@ -126,4 +130,46 @@ class TripTabSocketTests(TransactionTestCase):
         await _increment_auth_version(self.reader)
         await self.write()
         self.assertEqual(await socket.receive_json_from(), {"type": "auth_error", "code": "auth_failed"})
+        await socket.disconnect()
+
+    @database_sync_to_async
+    def plan(self, rollback):
+        with transaction.atomic():
+            draft = {"request_id": uuid4(), "question": "Private", "choices": ["Bay", "Hill"]}
+            trip_id = self.trip.pk
+            poll = create_poll(trip_id, self.captain, **draft)["polls"][0]
+            create_poll(trip_id, self.captain, **draft)
+            for choice in poll["choices"]:
+                vote(trip_id, self.reader, poll["id"], choice_id=choice["id"])
+            close_poll(trip_id, self.captain, poll["id"])
+            close_poll(trip_id, self.captain, poll["id"])
+            with self.assertRaises(PollConflict):
+                vote(trip_id, self.reader, poll["id"], choice_id=choice["id"])
+
+            task = create_task(trip_id, self.captain, request_id=uuid4(), title="Keys", assignee_id=None)["tasks"][0]
+            change_task(trip_id, self.captain, task["id"], version=1, title="Pack", assignee_id=self.membership.pk)
+            change_task(trip_id, self.reader, task["id"], version=2, done=True)
+            change_task(trip_id, self.captain, task["id"], version=3, delete=True)
+            start_trip(trip_id, self.captain)
+            complete_trip(trip_id, self.captain)
+            transaction.set_rollback(rollback)
+
+    async def test_planning_hints_only_follow_committed_changes(self):
+        socket = await self.subscribe()
+        await self.plan(rollback=True)
+        self.assertTrue(await socket.receive_nothing(timeout=0.1))
+        await self.plan(rollback=False)
+        for domain in ["polls"] * 4 + ["checklist"] * 4 + ["trip"] * 2:
+            self.assertEqual(await socket.receive_json_from(), {
+                "type": "trip.invalidated", **self.key, "domain": domain,
+            })
+        self.assertTrue(await socket.receive_nothing(timeout=0.1))
+        await socket.disconnect()
+
+    async def test_cancellation_rechecks_the_trip(self):
+        socket = await self.subscribe()
+        await database_sync_to_async(cancel_trip)(self.trip.pk, self.captain)
+        self.assertEqual(await socket.receive_json_from(), {
+            "type": "trip.invalidated", **self.key, "domain": "trip",
+        })
         await socket.disconnect()

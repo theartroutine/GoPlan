@@ -145,6 +145,8 @@ export function MembersTab() {
   const isTerminal =
     data?.trip.status === "COMPLETED" || data?.trip.status === "CANCELLED";
 
+  const roster = data?.members.map((member) => member.membership_id).join(",");
+
   // Closing a trip cancels all pending invitations.
   const canManage = isCaptain && !isTerminal;
   useEffect(() => {
@@ -171,7 +173,7 @@ export function MembersTab() {
       },
     );
     return () => controller.abort();
-  }, [canManage, checkAccess, invitationRequest, refresh, tripId]);
+  }, [canManage, checkAccess, invitationRequest, refresh, roster, tripId]);
 
   if (!data) return null;
 
