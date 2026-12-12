@@ -74,7 +74,7 @@ export function EmojiPicker({
         aria-expanded={open}
         aria-hidden={showTrigger || open ? undefined : true}
         tabIndex={showTrigger || open ? 0 : -1}
-        className={`flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150 ${
+        className={`flex size-7 any-pointer-coarse:size-10 items-center justify-center rounded-full transition-all duration-150 ${
           showTrigger || open
             ? "pointer-events-auto opacity-100"
             : "pointer-events-none opacity-0"
@@ -104,7 +104,7 @@ export function EmojiPicker({
                 onClick={() => handleSelect(emoji)}
                 aria-label={emoji}
                 aria-pressed={isActive}
-                className={`flex h-8 w-8 items-center justify-center rounded-full text-lg transition-transform hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                className={`flex size-8 any-pointer-coarse:size-10 items-center justify-center rounded-full text-lg transition-transform hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                   isActive ? "bg-primary/10 ring-1 ring-primary/40" : ""
                 }`}
               >

@@ -53,13 +53,13 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
       <DialogContent
         aria-describedby={undefined}
         showCloseButton={false}
-        className="top-auto bottom-0 block w-full max-w-md translate-y-0 rounded-none rounded-t-2xl bg-card p-5 sm:top-1/2 sm:bottom-auto sm:max-w-md sm:-translate-y-1/2 sm:rounded-2xl"
+        className="top-auto bottom-0 flex w-full flex-col gap-0 max-w-md translate-y-0 rounded-none rounded-t-2xl bg-card p-5 sm:top-1/2 sm:bottom-auto sm:max-w-md sm:-translate-y-1/2 sm:rounded-2xl"
       >
         <DialogTitle className="mb-4 text-base">Invite friends</DialogTitle>
         {friends.length === 0 ? (
           <p className="text-sm text-muted-foreground">No eligible friends to invite.</p>
         ) : (
-          <ul className="max-h-64 space-y-2 overflow-y-auto">
+          <ul className="max-h-64 space-y-2 overflow-y-auto overscroll-contain wrap-anywhere">
             {friends.map((f) => (
               <li key={f.id}>
                 <label
@@ -85,7 +85,7 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
         {fetchError && (
           <p className="mt-3 text-sm text-destructive">{fetchError}</p>
         )}
-        <div className="mt-4 flex gap-2">
+        <div className="mt-4 flex shrink-0 gap-2 any-pointer-coarse:[&>button]:min-h-11">
           <Button variant="outline" className="flex-1" onClick={onClose}>Cancel</Button>
           <Button className="flex-1" disabled={selected.size === 0 || loading} onClick={handleSend}>
             {loading ? "Sending..." : `Invite${selected.size > 0 ? ` (${selected.size})` : ""}`}

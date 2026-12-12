@@ -95,7 +95,7 @@ function MemberTile({
           type="button"
           onClick={onRequestRemove}
           aria-label={`Remove ${member.user.display_name}`}
-          className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
+          className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100 any-pointer-coarse:size-11 any-pointer-coarse:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <UserMinus className="size-3.5" />
         </button>
@@ -204,7 +204,7 @@ export function MembersTab() {
           <Button
             size="sm"
             onClick={() => setShowInvite(true)}
-            className="gap-1.5 shadow-sm"
+            className="gap-1.5 shadow-sm any-pointer-coarse:min-h-11"
           >
             <UserPlus className="size-3.5" />
             Invite

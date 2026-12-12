@@ -28,6 +28,11 @@ const TABS = [
   { label: "Chat", path: "chat" },
 ] as const;
 
+// A direct link can open a tab beyond the visible part of the strip.
+function revealItem(item: Element | null) {
+  item?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
 export function TripTabBar() {
   const { tripId, data } = useTripContext();
   const pathname = usePathname();
@@ -59,10 +64,10 @@ export function TripTabBar() {
   return (
     <nav
       aria-label="Trip"
-      className="flex h-full w-full items-center overflow-x-auto"
+      className="flex h-full w-full items-center overflow-x-auto pr-1"
       onFocus={(event) => {
         if (event.currentTarget.contains(event.target)) {
-          event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+          revealItem(event.target);
         }
       }}
     >
@@ -73,9 +78,10 @@ export function TripTabBar() {
           return (
             <Link
               key={tab.path}
+              ref={isActive ? revealItem : undefined}
               href={href}
               aria-current={isActive ? "page" : undefined}
-              className={`flex h-full items-center whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors ${
+              className={`flex h-full scroll-mx-1 items-center whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors ${
                 isActive
                   ? "border-primary text-foreground"
                   : "border-transparent text-muted-foreground hover:text-foreground"
@@ -111,8 +117,8 @@ export function TripTabBar() {
             </AlertDialogHeader>
             {leaveError && <p role="alert" className="text-sm text-destructive">{leaveError}</p>}
             <AlertDialogFooter>
-              <AlertDialogCancel disabled={leaving}>Cancel</AlertDialogCancel>
-              <Button variant="destructive" aria-disabled={leaving} onClick={handleLeave}>
+              <AlertDialogCancel className="any-pointer-coarse:min-h-11" disabled={leaving}>Cancel</AlertDialogCancel>
+              <Button className="any-pointer-coarse:min-h-11" variant="destructive" aria-disabled={leaving} onClick={handleLeave}>
                 {leaving ? "Leaving…" : "Yes, leave"}
               </Button>
             </AlertDialogFooter>

@@ -41,7 +41,7 @@ export function NotificationDropdown() {
     unreadCount > 0 || notifications.some((notification) => !notification.is_read);
 
   return (
-    <div className="flex w-[calc(100vw-2rem)] max-w-96 flex-col">
+    <div className="flex max-h-[var(--radix-popover-content-available-height)] w-[calc(100vw-2rem)] max-w-96 flex-col">
       <div className="flex items-center justify-between border-b px-4 py-3">
         <h2 className="text-sm font-semibold">Notifications</h2>
         {canMarkAllRead && (
@@ -55,7 +55,7 @@ export function NotificationDropdown() {
         )}
       </div>
 
-      <div className="max-h-96 overflow-y-auto">
+      <div className="max-h-96 overflow-y-auto overscroll-contain wrap-anywhere">
         {isLoading && !notifications.length && (
           <div className="flex items-center justify-center py-8">
             <Spinner className="h-5 w-5" />

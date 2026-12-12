@@ -96,7 +96,7 @@ export function TripInvitationNotification({ notification, onAccept, onDecline }
               <div className="mt-2 flex gap-2">
                 <Button
                   size="sm"
-                  className="h-7 flex-1 text-xs"
+                  className="h-7 flex-1 text-xs any-pointer-coarse:min-h-11"
                   disabled={loading !== null}
                   onClick={handleAccept}
                 >
@@ -105,7 +105,7 @@ export function TripInvitationNotification({ notification, onAccept, onDecline }
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-7 flex-1 text-xs"
+                  className="h-7 flex-1 text-xs any-pointer-coarse:min-h-11"
                   disabled={loading !== null}
                   onClick={handleDecline}
                 >

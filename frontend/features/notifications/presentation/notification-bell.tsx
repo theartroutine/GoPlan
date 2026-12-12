@@ -27,7 +27,7 @@ export function NotificationBell() {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="relative inline-flex items-center justify-center rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="relative inline-flex items-center justify-center rounded-md p-2 any-pointer-coarse:size-11 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           aria-label="Notifications"
         >
           <Bell className="h-5 w-5" />

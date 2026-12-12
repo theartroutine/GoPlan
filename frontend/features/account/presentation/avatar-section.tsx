@@ -42,7 +42,7 @@ export function AvatarSection() {
           {user.identify_tag && (
             <p className="truncate text-xs text-muted-foreground">{user.identify_tag}</p>
           )}
-          <div className="mt-3 flex gap-2">
+          <div className="mt-3 flex flex-wrap gap-2 any-pointer-coarse:[&>button]:min-h-11">
             <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
               Change photo
             </Button>
