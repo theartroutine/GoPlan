@@ -76,9 +76,13 @@ describe("authenticated trip entry", () => {
     ]));
     await act(async () => pending[1].respond(data));
     expect(screen.queryByText(text)).toBeNull();
+    expect(pending).toHaveLength(2);
     await act(async () => pending[0].respond(detail));
     expect(await screen.findByText(text)).toBeVisible();
-    expect(pending).toHaveLength(2);
+    expect(pending.map((r) => r.path)).toEqual([
+      "/api/trips/one", `/api/trips/one/${tab}`,
+      ...(tab === "expenses" ? ["/api/trips/one/expense-proposals"] : []),
+    ]);
   });
 
   it("replaces only the requested GET during navigation and aborts it on exit", async () => {

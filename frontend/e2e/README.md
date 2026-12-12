@@ -51,6 +51,11 @@ WebSocket ticket flow to Django ASGI.
 - A captain splits a taxi among three of six travelers, retries after a failed
   request, and edits the group. A member can inspect the shares but cannot edit.
   The two travelers also use separate test addresses for independent refresh limits.
+- A member proposes a taxi fare for three of four travelers. The browser drops
+  the first success response to check that retrying creates one proposal.
+  The captain rejects that fare, then reviews a new one with exact shares and
+  verifies the member's full contribution. A third proposal stays pending
+  and locked outside the settlement. Both accounts reload to check permissions.
 - A separate user uploads five generated JPEGs and creates a video. An
   anonymous visitor opens its public page and reads an MP4 byte range through
   the BFF. Disabling the link must revoke that access.

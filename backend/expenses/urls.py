@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from django.urls import path
 
+from expenses.proposal_views import ProposalDecisionView, ProposalListCreateView
 from expenses.views import (
     ExpenseContributionAPIView,
     ExpenseDetailAPIView,
@@ -15,6 +16,11 @@ from expenses.views import (
 app_name = "expenses"
 
 urlpatterns = [
+    path("<uuid:trip_id>/expense-proposals", ProposalListCreateView.as_view(), name="proposals"),
+    path(
+        "<uuid:trip_id>/expense-proposals/<uuid:proposal_id>/decision",
+        ProposalDecisionView.as_view(), name="proposal-decision",
+    ),
     path(
         "<uuid:trip_id>/settlement/finalize",
         SettlementFinalizeAPIView.as_view(),

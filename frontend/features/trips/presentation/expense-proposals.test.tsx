@@ -1,0 +1,116 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ExpenseProposal } from "@/features/trips/domain/expense-proposals";
+import type { TripMemberItem } from "@/features/trips/domain/types";
+import { decideProposal, listProposals, submitProposal } from "@/features/trips/infrastructure/expense-proposals-api";
+import { ExpenseProposals } from "@/features/trips/presentation/expense-proposals";
+import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
+
+vi.mock("@/features/trips/infrastructure/expense-proposals-api", () => ({
+  listProposals: vi.fn(), submitProposal: vi.fn(), decideProposal: vi.fn(),
+}));
+
+const members: TripMemberItem[] = ["Jo", "Ari", "Dana"].map((name, index) => ({
+  membership_id: `membership-${index}`,
+  user: { id: `user-${index}`, display_name: name, identify_tag: null, avatar_url: null },
+  role: index === 0 ? "CAPTAIN" : "MEMBER",
+  joined_at: "2026-01-01",
+}));
+const props = {
+  tripId: "trip", userId: "user-1", members, currencyCode: "USD", captain: false,
+  locked: false, reloadDashboard: vi.fn().mockResolvedValue(undefined),
+};
+const pending: ExpenseProposal = {
+  id: "proposal", status: "PENDING", total_amount: "9.99", currency_code: "USD",
+  title: "Taxi", description: "Arrival", proposer: members[1].user,
+  participants: members.slice(0, 2).map(({ user }, index) => ({ ...user, share_amount: index ? "4.99" : "5.00" })),
+  created_at: "2026-10-01", decided_by: null, decided_at: null, expense_id: null,
+};
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+
+describe("Expense proposals", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(listProposals).mockResolvedValue([pending]);
+  });
+
+  it("gates submission on a successful read, then retries the same draft with user IDs", async () => {
+    vi.mocked(listProposals).mockRejectedValueOnce(new Error()).mockResolvedValueOnce([]);
+    vi.mocked(submitProposal).mockRejectedValueOnce(new Error()).mockResolvedValueOnce(pending);
+    render(<ExpenseProposals {...props} />);
+    expect(screen.getByText("Loading proposals...")).toBeInTheDocument();
+    expect(button("Propose expense")).toBeDisabled();
+    fireEvent.click(await screen.findByText("Retry proposals"));
+    await screen.findByText("No pending proposals.");
+    fireEvent.click(button("Propose expense"));
+    fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Taxi" } });
+    fireEvent.change(screen.getByLabelText("Amount you paid (USD)"), { target: { value: "9.99" } });
+    fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Arrival" } });
+    expect(screen.getByRole("checkbox", { name: /Ari/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Dana/ }));
+    fireEvent.click(button("Send proposal"));
+    await screen.findByText(/Could not send/);
+    expect(screen.getByLabelText("Expense name")).toHaveValue("Taxi");
+    fireEvent.click(button("Send proposal"));
+    await screen.findByText("Sent for captain review.");
+    expect(submitProposal).toHaveBeenCalledTimes(2);
+    expect(submitProposal).toHaveBeenCalledWith("trip", {
+      title: "Taxi", total_amount: "9.99", currency_code: "USD", description: "Arrival",
+      participant_ids: ["user-0", "user-1"], request_id: expect.any(String),
+    });
+    expect(vi.mocked(submitProposal).mock.calls[0]).toEqual(vi.mocked(submitProposal).mock.calls[1]);
+    expect(props.reloadDashboard).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original currency when the dashboard refreshes during entry", async () => {
+    vi.mocked(submitProposal).mockRejectedValueOnce({
+      response: { status: 409, data: { detail: "The trip currency changed." } },
+    });
+    const view = render(<ExpenseProposals {...props} />);
+    await screen.findByText("Taxi");
+    fireEvent.click(button("Propose expense"));
+    fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Lunch" } });
+    fireEvent.change(screen.getByLabelText("Amount you paid (USD)"), { target: { value: "100" } });
+    view.rerender(<ExpenseProposals {...props} currencyCode="VND" />);
+    fireEvent.click(button("Send proposal"));
+    expect(submitProposal).toHaveBeenCalledWith("trip", expect.objectContaining({ currency_code: "USD" }));
+    await screen.findByText("The trip currency changed.");
+    expect(screen.getByLabelText("Amount you paid (USD)")).toHaveValue("100");
+  });
+
+  it("shows the actual split and permits rejection after a stale approval", async () => {
+    vi.mocked(decideProposal).mockRejectedValueOnce({
+      response: { status: 409, data: { detail: "Membership changed. Reject and resubmit." } },
+    }).mockResolvedValueOnce({ ...pending, status: "REJECTED" });
+    render(<ExpenseProposals {...props} captain userId="user-0" />);
+    fireEvent.click(await screen.findByText("Taxi"));
+    expect(screen.getByText("$4.99")).toBeVisible();
+    expect(screen.getByText("$5.00")).toBeVisible();
+    fireEvent.click(button("Approve and record payment"));
+    expect(button("Reject proposal")).toBeDisabled();
+    await screen.findByText(/Membership changed/);
+    fireEvent.click(button("Reject proposal"));
+    await screen.findByText("Rejected. Balances unchanged.");
+    expect(decideProposal).toHaveBeenLastCalledWith("trip", "proposal", "REJECTED");
+    expect(props.reloadDashboard).not.toHaveBeenCalled();
+  });
+
+  it("refreshes balances on approval and hides review actions while locked", async () => {
+    vi.mocked(decideProposal).mockResolvedValueOnce({ ...pending, status: "APPROVED", expense_id: "expense" });
+    const view = render(<ExpenseProposals {...props} captain userId="user-0" locked />);
+    fireEvent.click(await screen.findByText("Taxi"));
+    expect(screen.queryByText("Reject proposal")).not.toBeInTheDocument();
+    view.rerender(<ExpenseProposals {...props} captain userId="user-0" />);
+    fireEvent.click(button("Approve and record payment"));
+    await waitFor(() => expect(props.reloadDashboard).toHaveBeenCalledTimes(1));
+    expect(decideProposal).toHaveBeenCalledWith("trip", "proposal", "APPROVED");
+  });
+
+  it("clears trip content on a denied list read", async () => {
+    vi.mocked(listProposals).mockRejectedValueOnce({ response: { status: 404 } });
+    render(<TripPreviewProvider><ExpenseProposals {...props} /></TripPreviewProvider>);
+    await screen.findByText(/Trip access lost/);
+    expect(screen.queryByText("Propose expense")).not.toBeInTheDocument();
+  });
+});

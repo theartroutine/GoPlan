@@ -36,6 +36,7 @@ import { ExpenseDetailDrawer } from "@/features/trips/presentation/expense-detai
 import { ExpenseFormDialog } from "@/features/trips/presentation/expense-form-dialog";
 import { ExpenseListControls } from "@/features/trips/presentation/expense-list-controls";
 import { ExpenseListRow } from "@/features/trips/presentation/expense-list-row";
+import { ExpenseProposals } from "@/features/trips/presentation/expense-proposals";
 import { ExpenseSummaryStrip } from "@/features/trips/presentation/expense-summary-strip";
 import {
   buildExpensesHref,
@@ -477,6 +478,19 @@ export function ExpensesTab() {
 
       <ExpenseSummaryStrip dashboard={dashboard} currentUserId={user?.id ?? null} />
 
+      {user && (
+        <ExpenseProposals
+          key={`${tripId}:${user.id}:${canManageExpenses}`}
+          tripId={tripId}
+          userId={user.id}
+          members={tripMembers}
+          currencyCode={dashboardCurrencyCode}
+          captain={canManageExpenses}
+          locked={expenseMutationLockReason !== null}
+          reloadDashboard={loadDashboard}
+        />
+      )}
+
       <SettlementPanel
         tripId={tripId}
         settlement={dashboard.settlement}
@@ -684,7 +698,7 @@ function getSettlementActionCopy(action: SettlementAction | null) {
     return {
       title: "Finalize settlement?",
       description:
-        "After finalizing, expenses are locked and the system creates transfers between members.",
+        "After finalizing, expenses are locked and the system creates transfers between members. Pending proposals are excluded and locked.",
       confirmLabel: "Finalize",
     };
   }

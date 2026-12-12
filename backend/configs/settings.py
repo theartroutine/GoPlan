@@ -395,6 +395,8 @@ REST_FRAMEWORK = {
         'trips_timeline_custom_types': '60/hour',
         'trips_timeline_custom_type_detail': '60/hour',
         'expenses_list_create': '120/hour',
+        'expense_proposals': '120/hour',
+        'expense_proposal_decision': '120/hour',
         'expenses_detail': '120/hour',
         'expenses_contributions': '240/hour',
         'chat_send': '60/minute',

@@ -53,6 +53,10 @@ function createDeferred<T>() {
   return { promise, resolve };
 }
 
+vi.mock("@/features/trips/infrastructure/expense-proposals-api", () => ({
+  listProposals: async () => [],
+}));
+
 vi.mock("@/features/trips/infrastructure/expenses-api", () => expensesApiMock);
 
 vi.mock("next/navigation", () => ({

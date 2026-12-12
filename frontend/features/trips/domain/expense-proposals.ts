@@ -1,0 +1,26 @@
+import type { ExpensePerson } from "@/features/trips/domain/expenses-types";
+
+export type ProposalDecision = "APPROVED" | "REJECTED";
+
+type ProposalDetails = {
+  title: string;
+  description: string;
+  total_amount: string;
+  currency_code: string;
+};
+
+export type SubmitProposal = ProposalDetails & {
+  request_id: string;
+  participant_ids: string[];
+};
+
+export type ExpenseProposal = ProposalDetails & {
+  id: string;
+  proposer: ExpensePerson;
+  participants: (ExpensePerson & { share_amount: string })[];
+  status: "PENDING" | ProposalDecision;
+  created_at: string;
+  decided_at: string | null;
+  decided_by: ExpensePerson | null;
+  expense_id: string | null;
+};
