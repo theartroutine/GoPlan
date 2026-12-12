@@ -41,6 +41,14 @@ class BoundedContextTests(TestCase):
             TripMember.objects.create(trip=cls.trip, user=user, role=TripRole.MEMBER, status=status)
         cls.trip.timeline_sections.create(section_date=cls.trip.end_date, label="Day 3")
         cls.days = list(cls.trip.timeline_sections.all())
+        cls.participants = [
+            {
+                "membership_id": str(cls.trip.memberships.get(user=user).pk),
+                "user_id": str(user.pk),
+                "label": f"{user.display_name} ({user.identify_tag})",
+            }
+            for user in (cls.captain, cls.member)
+        ]
 
     def add_rows(self, day, activity_count, expense_count):
         activities = TimelineActivity.objects.bulk_create([
@@ -116,7 +124,9 @@ class BoundedContextTests(TestCase):
     def test_zero_limits_keep_section_metadata_and_full_totals(self):
         self.add_rows(self.days[0], 1, 1)
         bundle = build_agent_context_bundle(trip=self.trip, actor=self.member)
-        self.assertEqual(bundle.target_versions, {"timeline_activity": {}, "expense": {}})
+        self.assertEqual(bundle.target_versions, {
+            "timeline_activity": {}, "expense": {}, "expense_participants": self.participants,
+        })
         self.assertEqual(len(bundle.context["sections"]), 3)
         self.assertEqual(bundle.context["expenses"]["summary"]["total_amount"], "100")
         self.assertEqual(bundle.context["expenses"]["my_balance"]["balance"], "10")
@@ -153,6 +163,7 @@ class BoundedContextTests(TestCase):
                 self.assertEqual(bundle.context["timeline"], timeline)
                 self.assertEqual(bundle.context["expenses"], dashboard)
                 self.assertEqual(bundle.target_versions, {
+                    "expense_participants": self.participants,
                     "expense": {str(newest.id): {
                         "type": "expense", "id": str(newest.id), "updated_at": newest.updated_at.isoformat(),
                         "title": newest.title, "total_amount": str(newest.total_amount),

@@ -60,10 +60,11 @@ export function AIActionCard({ tripId, draft: remote, onDraftChanged }: CardProp
   const [closed, setClosed] = useState(false);
   const readOnly = closed || data?.trip.status === "COMPLETED" || data?.trip.status === "CANCELLED";
   const lostCaptaincy = snapshot.required_confirmation === "CAPTAIN" && data?.my_membership?.role === "MEMBER";
-  const draft = lostCaptaincy ? { ...snapshot, can_confirm: false } : snapshot;
+  const splitUnavailable = snapshot.action_type === "expense.create" && snapshot.preview.split_unavailable === true;
+  const draft = lostCaptaincy || splitUnavailable ? { ...snapshot, can_confirm: false } : snapshot;
   const open = isOpen(draft) && !readOnly;
   const conflict = editing !== null && (editing !== draft.updated_at || !draft.can_edit);
-  const editable = draft.status === "NEEDS_INFO" && draft.can_edit;
+  const editable = draft.status === "NEEDS_INFO" && draft.can_edit && !splitUnavailable;
   const busy = pending !== null;
 
   useLayoutEffect(() => {
@@ -145,6 +146,7 @@ export function AIActionCard({ tripId, draft: remote, onDraftChanged }: CardProp
   const hint = pending ? progress[pending]
     : readOnly && isOpen(draft) ? "This trip is read-only."
     : error ? null
+    : open && splitUnavailable ? "Ask GoPlanAI for a new expense draft."
     : editing && open ? "Unsaved changes. Save before confirming."
     : reviewHint(draft);
 
@@ -175,7 +177,7 @@ export function AIActionCard({ tripId, draft: remote, onDraftChanged }: CardProp
             onCancel={() => submit("cancel")}
           />
         )}
-        {open && !busy && (error || (!draft.can_confirm && !editable)) && (
+        {open && !busy && (error || (!draft.can_confirm && !editable && !splitUnavailable)) && (
           <Button type="button" variant="outline" size="sm" className="any-pointer-coarse:min-h-10"
             onClick={() => {
               if (conflict && !blocked) {

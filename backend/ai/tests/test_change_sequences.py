@@ -15,6 +15,7 @@ from ai.agent.draft_mutations import (
     cancel_action_draft,
     patch_action_draft,
 )
+from ai.agent.expense_split import active_expense_members, expense_participants
 from ai.agent.executor import (
     AIActionDraftExpiredError,
     confirm_action_draft,
@@ -130,7 +131,7 @@ def _create_draft(
         display={"title": "Dinner"},
         summary="Create Dinner expense",
         missing_fields=missing_fields or [],
-        preconditions={},
+        preconditions={"expense_participants": expense_participants(active_expense_members(trip))},
         required_confirmation="CAPTAIN",
         expires_at=expires_at or timezone.now() + timedelta(hours=24),
     )

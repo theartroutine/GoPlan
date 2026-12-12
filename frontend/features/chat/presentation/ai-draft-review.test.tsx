@@ -83,6 +83,14 @@ it("preserves a local edit on equal snapshots and asks for review on a concurren
   expect(button("Confirm")).toBeEnabled();
 });
 
+it.each([draft(), editable])("offers cancellation for an unverifiable $status split", (value) => {
+  render(card({ ...value, action_type: "expense.create", preview: { split_unavailable: true } }));
+  expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(button("Cancel")).toBeEnabled();
+  expect(screen.getByRole("status")).toHaveTextContent("Ask GoPlanAI for a new expense draft.");
+});
+
 it("shows how to replace an invalid legacy expense draft without retrying the write", async () => {
   const detail = "Ask for a new draft with an expense name of 1 to 120 characters.";
   api.confirmAIActionDraft.mockRejectedValue({ response: { status: 409, data: { error_code: "AI_DRAFT_NOT_READY", detail } } });

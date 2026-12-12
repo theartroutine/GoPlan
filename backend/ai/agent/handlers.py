@@ -279,13 +279,17 @@ def create_expense(
     args: schemas.CreateExpenseArgs,
     target_versions: dict | None = None,
 ):
-    return _create(
+    draft = create_action_draft(
         trip=trip,
         interaction=interaction,
         action_type="expense.create",
-        args=args,
-        target_versions=target_versions,
+        payload=_to_payload(args),
+        preconditions=(
+            {"expense_participants": target_versions["expense_participants"]}
+            if target_versions is not None else None
+        ),
     )
+    return HandlerResult(draft=draft)
 
 
 def update_expense(

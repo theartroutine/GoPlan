@@ -11,6 +11,7 @@ from ai.agent.executor import AIActionDraftStaleError, confirm_action_draft
 from ai.tests.test_change_sequences import _create_interaction
 from expenses.services import create_expense, finalize_settlement, reopen_settlement, set_contribution
 from expenses.tests.test_participant_selection import make_group
+from trips.services import leave_trip
 
 
 class FinancialDraftRaces(TransactionTestCase):
@@ -83,3 +84,11 @@ class FinancialDraftRaces(TransactionTestCase):
         bill.refresh_from_db()
         self.assertIsNotNone(bill.locked_at)
         self.assertNotEqual(self.trip.settlements.get(status="FINALIZED").pk, original.pk)
+
+    def test_expense_creation_rechecks_the_group_after_a_concurrent_departure(self):
+        draft = handlers.create_expense(
+            trip=self.trip, actor=self.captain, interaction=self.interaction,
+            args=schemas.CreateExpenseArgs(title="Taxi", total_amount=Decimal("100001")),
+        ).draft
+        self.assert_stale_after_commit(draft, lambda: leave_trip(self.trip.pk, self.member))
+        self.assertFalse(self.trip.expenses.exists())

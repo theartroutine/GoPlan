@@ -9,10 +9,11 @@ from django.utils import timezone
 
 from ai.agent.context_reads import read_context_dashboard, read_context_timeline
 from ai.agent.coverage import timeline_coverage
+from ai.agent.expense_split import active_expense_members, expense_participants
 from ai.models import AIActionDraft, AIActionDraftStatus
 from chat.models import ChatMessage, ChatMessageSenderKind
 from expenses.serializers import serialize_dashboard_response
-from trips.models import MemberStatus, TripRole, TripStatus
+from trips.models import TripRole, TripStatus
 from trips.serializers import build_timeline_response
 
 
@@ -136,12 +137,7 @@ def _recent_chat_payload(*, trip, actor, limit: int) -> tuple[list[dict], bool]:
 
 
 def build_agent_context_bundle(*, trip, actor, prompt: str = "") -> AgentContextBundle:
-    memberships = list(
-        trip.memberships
-        .filter(status=MemberStatus.ACTIVE)
-        .select_related("user")
-        .order_by("joined_at", "id")
-    )
+    memberships = list(active_expense_members(trip).select_related("user"))
     now = _now_in_trip_tz(trip)
     sections, custom_types = read_context_timeline(
         trip=trip, limit=settings.GOPLAN_AI_CONTEXT_TIMELINE_ACTIVITY_LIMIT,
@@ -204,6 +200,7 @@ def build_agent_context_bundle(*, trip, actor, prompt: str = "") -> AgentContext
     return AgentContextBundle(
         context=context,
         target_versions={
+            "expense_participants": expense_participants(memberships),
             "expense": _expense_target_versions(expense_rows=dashboard["expenses"]),
             "timeline_activity": _timeline_activity_target_versions(sections=sections),
         },

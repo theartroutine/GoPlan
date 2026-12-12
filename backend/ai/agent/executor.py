@@ -23,6 +23,7 @@ from ai.action_types import (
     AI_ACTION_TIMELINE_ACTIVITY_UPDATE,
 )
 from ai.agent.drafts import can_confirm_action_draft
+from ai.agent.expense_split import matching_participant_ids
 from ai.agent.timeline_draft_validation import (
     plan_timeline_create_draft,
     plan_timeline_update_draft,
@@ -463,13 +464,21 @@ def _resolve_timeline_activity_section_id(
 def _execute(draft: AIActionDraft, *, actor) -> dict:
     payload = draft.payload
     if draft.action_type == AI_ACTION_EXPENSE_CREATE:
+        participants = matching_participant_ids(draft)
+        collector_id = payload.get("collector_id")
+        if not participants or (collector_id is not None and collector_id not in participants):
+            raise AIActionDraftStaleError(
+                "Review the current trip members and ask GoPlanAI to regenerate this expense draft."
+            )
         expense = create_expense(
             trip_id=draft.trip_id,
             actor=actor,
             title=payload["title"],
             description=payload.get("description", ""),
             total_amount=Decimal(str(payload["total_amount"])),
-            collector_id=payload.get("collector_id"),
+            collector_id=collector_id,
+            participant_ids=participants,
+            check_participant_order=True,
         )
         return {"object_type": "expense", "object_id": str(expense.id)}
 

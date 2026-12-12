@@ -349,6 +349,9 @@ def patch_action_draft(
                     next_preconditions = _timeline_activity_preconditions(
                         timeline_result.activity
                     )
+                elif draft.action_type == AI_ACTION_EXPENSE_CREATE:
+                    # Filling a missing field cannot approve a different split.
+                    next_preconditions = draft.preconditions
                 elif draft.action_type == AI_ACTION_EXPENSE_UPDATE and draft.preconditions.get("target"):
                     # Completing the name must not authorize a newer version of the expense.
                     next_preconditions = draft.preconditions
