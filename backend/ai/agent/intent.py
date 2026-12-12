@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import re
-from datetime import date, timedelta
+from datetime import date, datetime
+
+from ai.agent.itinerary_priority import single_day
 
 FINALIZE_SETTLEMENT_RE = re.compile(
     r"\b(finali[sz]e|create|make|generate|ch[ốo]t|tạo|quyết toán|settle)\b"
@@ -22,8 +24,6 @@ CREATE_EXPENSE_RE = re.compile(
     re.IGNORECASE,
 )
 
-ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")
-TRIP_DAY_RE = re.compile(r"(?:\bday|ngày)\s*(\d{1,2})\b", re.IGNORECASE)
 QUOTED_TITLE_RE = re.compile(r"['\"“”](.+?)['\"“”]")
 MONEY_AMOUNT_RE = re.compile(
     r"(?:\bsố\s*tiền\b|\bamount\b|\bcost\b|\bgiá\b)?\s*"
@@ -63,46 +63,15 @@ def prompt_has_split_instructions(prompt: str) -> bool:
     return len(re.findall(r"\d+(?:[.,]\d+)*", prompt)) > 1
 
 
-def _parse_iso_date(prompt: str) -> date | None:
-    match = ISO_DATE_RE.search(prompt)
-    if not match:
-        return None
-    try:
-        return date.fromisoformat(match.group(1))
-    except ValueError:
-        return None
-
-
-def trip_day_date(start_date: date, day_number: int) -> date | None:
-    if day_number < 1:
-        return None
-    try:
-        return start_date + timedelta(days=day_number - 1)
-    except OverflowError:
-        return None
-
-
-def _parse_trip_day_date(prompt: str, *, trip_start_date: str | None) -> date | None:
-    if not trip_start_date:
-        return None
-    match = TRIP_DAY_RE.search(prompt)
-    if not match:
-        return None
-    try:
-        start_date = date.fromisoformat(trip_start_date)
-    except ValueError:
-        return None
-    return trip_day_date(start_date, int(match.group(1)))
-
-
 def requested_activity_date(*, prompt: str, context: dict) -> date | None:
-    trip = context.get("trip")
-    if not isinstance(trip, dict):
-        return None
-    return _parse_iso_date(prompt) or _parse_trip_day_date(
-        prompt,
-        trip_start_date=trip.get("start_date"),
+    trip = context["trip"]
+    day, _ = single_day(
+        prompt=prompt,
+        start=date.fromisoformat(trip["start_date"]),
+        end=date.fromisoformat(trip["end_date"]),
+        today=datetime.fromisoformat(context["now"]).date(),
     )
+    return day
 
 
 def _format_clock(text: str) -> str:
