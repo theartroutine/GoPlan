@@ -4,13 +4,15 @@ import threading
 import time
 from decimal import Decimal
 from queue import Queue
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from django.db import IntegrityError, close_old_connections, connection, connections, transaction
 from django.test import TransactionTestCase
 
 from expenses.services import create_expense, finalize_settlement, reopen_settlement, set_contribution
 from friends.models import Friendship
+from notifications.models import Notification
+from notifications.services import create_notification
 from test_helpers import create_completed_user
 from trips.models import InvitationStatus, MemberStatus, Trip, TripInvitation, TripMember, TripRole, TripStatus
 from trips.services import (
@@ -129,6 +131,32 @@ class TripServiceConcurrencyTests(TransactionTestCase):
             trip, captain, lambda: reopen_settlement(trip_id=trip.id, actor=captain),
         )
 
+    def test_invitation_and_notification_roll_back_together_before_retry(self):
+        captain = create_completed_user("cap@example.com", "captain", "CAP001")
+        invitee = create_completed_user("inv@example.com", "invitee", "INV001")
+        trip = _make_trip(captain)
+        _make_friendship(captain, invitee)
+
+        def interrupt_after_notification(**kwargs):
+            create_notification(**kwargs)
+            raise RuntimeError("interrupted")
+
+        with patch("notifications.services.get_channel_layer") as channel:
+            push = channel.return_value.group_send = AsyncMock()
+            with patch("trips.services.invitations.create_notification", side_effect=interrupt_after_notification):
+                with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                    send_trip_invitations(trip, captain, [invitee.pk])
+            self.assertFalse(TripInvitation.objects.filter(trip=trip).exists())
+            self.assertFalse(Notification.objects.filter(recipient=invitee).exists())
+            push.assert_not_awaited()
+
+            with transaction.atomic():
+                invitation, = send_trip_invitations(trip, captain, [invitee.pk])
+                notification = Notification.objects.get(recipient=invitee)
+                self.assertEqual(notification.payload["invitation_id"], str(invitation.pk))
+                push.assert_not_awaited()
+            push.assert_awaited_once()
+
     def test_send_trip_invitations_waits_for_terminal_trip_transition(self):
         captain = create_completed_user("cap@example.com", "captain", "CAP001")
         invitee = create_completed_user("inv@example.com", "invitee", "INV001")
@@ -150,7 +178,7 @@ class TripServiceConcurrencyTests(TransactionTestCase):
         close_thread, close_outcome = self._run_in_thread(close_trip_worker)
         self.assertTrue(transition_started.wait(timeout=5))
 
-        with patch("trips.services.create_notification"):
+        with patch("trips.services.invitations.create_notification") as notify:
             invite_thread, invite_outcome = self._run_in_thread(
                 lambda: send_trip_invitations(trip=trip, captain=captain, invitee_ids=[invitee.pk])
             )
@@ -160,6 +188,7 @@ class TripServiceConcurrencyTests(TransactionTestCase):
 
             allow_commit.set()
             invite_thread.join(timeout=5)
+            notify.assert_not_called()
 
         close_thread.join(timeout=5)
 
@@ -194,8 +223,8 @@ class TripServiceConcurrencyTests(TransactionTestCase):
             return result
 
         with patch.object(Trip, "save", new=blocking_terminal_save), patch(
-            "trips.services.create_notification"
-        ):
+            "trips.services.invitations.create_notification"
+        ) as notify, patch("trips.services.lifecycle.create_notification") as cancel_notify:
             close_thread, close_outcome = self._run_in_thread(
                 lambda: transition(trip.id, captain)
             )
@@ -211,6 +240,8 @@ class TripServiceConcurrencyTests(TransactionTestCase):
             allow_commit.set()
             accept_thread.join(timeout=5)
             close_thread.join(timeout=5)
+            notify.assert_not_called()
+            cancel_notify.assert_not_called()
 
         self.assertFalse(close_thread.is_alive())
         self.assertIsNone(close_outcome.get("error"))
@@ -278,12 +309,13 @@ class TripServiceConcurrencyTests(TransactionTestCase):
         trip = _make_trip(captain)
         _make_friendship(captain, invitee)
 
-        with patch("trips.services.create_notification"), patch(
-            "trips.services.TripInvitation.objects.create",
+        with patch("trips.services.invitations.create_notification") as notify, patch(
+            "trips.services.invitations.TripInvitation.objects.create",
             side_effect=IntegrityError("duplicate key value violates unique constraint"),
         ):
             with self.assertRaises(InviteError) as exc_info:
                 send_trip_invitations(trip=trip, captain=captain, invitee_ids=[invitee.pk])
 
+        notify.assert_not_called()
         self.assertEqual(str(exc_info.exception), "Cannot invite this user.")
         self.assertEqual(exc_info.exception.error_code, "ALREADY_INVITED")

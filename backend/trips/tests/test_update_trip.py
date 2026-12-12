@@ -4,7 +4,7 @@ from rest_framework.test import APITestCase
 from accounts.tokens import AccessToken
 from test_helpers import create_completed_user
 from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
-from trips.services import TimelineSectionDateConflictError, TripTerminalError
+from trips.services import TimelineSectionDateConflictError, TripTerminalError, update_trip
 
 
 def _auth(user):
@@ -33,6 +33,16 @@ class UpdateTripTests(APITestCase):
         res = self.client.patch(self._url(), {"name": "New Name"}, format="json", **_auth(self.captain))
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.data["trip"]["name"], "New Name")
+
+    def test_omitted_budget_is_preserved_but_explicit_none_clears_it(self):
+        update_trip(self.trip, budget_estimate=500)
+        renamed = update_trip(self.trip, name="New Name")
+        self.assertEqual(renamed.budget_estimate, 500)
+
+        update_trip(self.trip, budget_estimate=None)
+        self.trip.refresh_from_db()
+        self.assertIsNone(self.trip.budget_estimate)
+        self.assertEqual(self.trip.name, "New Name")
 
     def test_member_cannot_update_403(self):
         res = self.client.patch(self._url(), {"name": "Hacked"}, format="json", **_auth(self.member))
