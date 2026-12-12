@@ -6,6 +6,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime, parse_time
+from pydantic import ValidationError as PydanticValidationError
 
 from ai.action_types import (
     AI_ACTION_EXPENSE_CONTRIBUTION_SET,
@@ -32,6 +33,7 @@ from ai.agent.payload_validation import (
     normalize_expense_title,
 )
 from ai.agent.preconditions import expected_precondition_target
+from ai.agent.schemas import ReopenSettlementArgs
 from ai.chat_changes import (
     lock_active_trip_member_for_ai_action,
     lock_trip_for_ai_chat_change,
@@ -40,6 +42,7 @@ from ai.chat_changes import (
 from ai.models import AIActionDraft, AIActionDraftStatus
 from expenses.models import EXPENSE_TITLE_MAX_LENGTH, Expense
 from expenses.services import (
+    SettlementNotFinalizedError,
     confirm_transfer_received,
     create_expense,
     delete_expense,
@@ -585,7 +588,15 @@ def _execute(draft: AIActionDraft, *, actor) -> dict:
         return {"object_type": "settlement", "object_id": str(settlement.id)}
 
     if draft.action_type == AI_ACTION_SETTLEMENT_REOPEN:
-        settlement = reopen_settlement(trip_id=draft.trip_id, actor=actor)
+        try:
+            target = ReopenSettlementArgs.model_validate(payload)
+            settlement = reopen_settlement(
+                trip_id=draft.trip_id, actor=actor, expected_settlement_id=target.settlement_id,
+            )
+        except (PydanticValidationError, SettlementNotFinalizedError) as exc:
+            raise AIActionDraftStaleError(
+                "Review the current settlement and ask GoPlanAI to regenerate this draft."
+            ) from exc
         return {
             "object_type": "settlement",
             "object_id": str(settlement.id),

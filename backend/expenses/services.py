@@ -1119,7 +1119,7 @@ def finalize_settlement(*, trip_id, actor) -> TripSettlement:
 
 
 @transaction.atomic
-def reopen_settlement(*, trip_id, actor) -> TripSettlement:
+def reopen_settlement(*, trip_id, actor, expected_settlement_id: UUID | None = None) -> TripSettlement:
     trip, membership = _get_member_trip(trip_id, actor, for_update=True)
     if membership.role != TripRole.CAPTAIN:
         raise TripPermissionError("Only the trip captain can perform this action.")
@@ -1128,6 +1128,8 @@ def reopen_settlement(*, trip_id, actor) -> TripSettlement:
     settlement = _active_settlement(trip, for_update=True)
     if settlement is None:
         raise SettlementNotFinalizedError("This trip does not have a finalized settlement.")
+    if expected_settlement_id is not None and settlement.pk != expected_settlement_id:
+        raise SettlementNotFinalizedError("The requested settlement is no longer active.")
 
     # Sending and confirming also lock the trip first, so neither can race this check.
     if settlement.transfers.filter(
