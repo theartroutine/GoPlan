@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type { RefObject } from "react";
 
+import { useReducedMotion } from "@/shared/hooks/browser-preferences";
+
 function findScrollableAncestor(node: Element | null): HTMLElement | null {
   let current: Element | null = node ?? null;
   while (current && current !== document.body) {
@@ -13,18 +15,12 @@ function findScrollableAncestor(node: Element | null): HTMLElement | null {
   return (document.scrollingElement as HTMLElement | null) ?? null;
 }
 
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return false;
-  }
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
 export function useMainScroll<T extends Element>(elementRef: RefObject<T | null>): number {
+  const reducedMotion = useReducedMotion();
   const [scrollY, setScrollY] = useState(0);
 
   useEffect(() => {
-    if (prefersReducedMotion()) return;
+    if (reducedMotion) return;
     const el = elementRef.current;
     const scroller = findScrollableAncestor(el ?? null);
     if (!scroller) return;
@@ -46,7 +42,7 @@ export function useMainScroll<T extends Element>(elementRef: RefObject<T | null>
       scroller.removeEventListener("scroll", handleScroll);
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [elementRef]);
+  }, [elementRef, reducedMotion]);
 
-  return scrollY;
+  return reducedMotion ? 0 : scrollY;
 }

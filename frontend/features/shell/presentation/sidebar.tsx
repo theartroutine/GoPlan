@@ -6,6 +6,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import {
   LayoutDashboard,
   LogOut,
+  Settings,
   UserCircle,
   Users,
   WalletCards,
@@ -34,6 +35,7 @@ const NAV_ITEMS: NavigationItem[] = [
   { key: "payments", label: "My payments", href: "/payments", icon: WalletCards },
   { key: "friends", label: "Friends", href: "/friends", icon: Users },
   { key: "profile", label: "Profile", href: "/profile", icon: UserCircle },
+  { key: "settings", label: "Settings", href: "/settings", icon: Settings },
 ];
 
 function SidebarContent({ isMobile }: { isMobile: boolean }) {
@@ -77,7 +79,7 @@ function SidebarContent({ isMobile }: { isMobile: boolean }) {
   return (
     <>
       <div className="flex h-14 items-center border-b border-border">
-        <SidebarLogo />
+        <SidebarLogo isCollapsed={collapsed} />
         {isMobile && (
           <Button
             variant="ghost"
@@ -106,7 +108,7 @@ function SidebarContent({ isMobile }: { isMobile: boolean }) {
 
       <div className={cn("pb-3", collapsed ? "px-2" : "px-3")}>
         <Separator className="mb-3" />
-        <SidebarUserSection />
+        <SidebarUserSection isCollapsed={collapsed} />
         <div className={cn("mt-2", collapsed ? "px-0" : "px-1")}>
           {collapsed && !isMobile ? (
             <Tooltip>
