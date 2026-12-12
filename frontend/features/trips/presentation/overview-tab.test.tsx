@@ -38,6 +38,7 @@ const tripContextValue = {
   error: null,
   notFound: false,
   refresh: vi.fn(),
+  syncBudget: vi.fn(),
 };
 
 vi.mock("@/features/trips/presentation/trip-context", () => ({
@@ -46,6 +47,14 @@ vi.mock("@/features/trips/presentation/trip-context", () => ({
 
 vi.mock("./trip-tab-data", () => ({
   useTimelineData: () => ({ data: null, loading: true }),
+  useExpensesData: () => ({
+    data: {
+      ...tripContextValue.data.trip,
+      summary: { total_amount: "0" },
+      permissions: { can_manage_expenses: true },
+    },
+    loading: false, preview: false, error: null,
+  }),
 }));
 
 import { OverviewTab } from "./overview-tab";

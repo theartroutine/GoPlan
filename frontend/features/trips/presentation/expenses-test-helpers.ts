@@ -89,6 +89,7 @@ export function buildExpenseDashboardResponse(
 
   return {
     currency_code: overrides.currency_code ?? "VND",
+    budget_estimate: overrides.budget_estimate ?? null,
     summary: buildExpenseSummary(overrides.summary),
     permissions: { can_manage_expenses: false, ...overrides.permissions },
     my_balance: { balance: "-300000.00", ...overrides.my_balance },

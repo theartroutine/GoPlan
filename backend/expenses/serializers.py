@@ -156,6 +156,7 @@ def _expense_status(financials: dict[str, object]) -> str:
 
 def serialize_dashboard_response(dashboard: dict[str, object], *, request_user) -> dict[str, object]:
     currency_code = dashboard["currency_code"]
+    budget = dashboard["trip"].budget_estimate
     member_balances = {
         user_id: {"balance": format_decimal(row["balance"], currency_code)}
         for user_id, row in dashboard["member_balances"].items()
@@ -175,6 +176,7 @@ def serialize_dashboard_response(dashboard: dict[str, object], *, request_user) 
 
     return {
         "currency_code": currency_code,
+        "budget_estimate": format_decimal(budget, currency_code) if budget is not None else None,
         "summary": {
             "total_amount": format_decimal(dashboard["summary"]["total_amount"], currency_code),
             "paid_amount": format_decimal(dashboard["summary"]["paid_amount"], currency_code),

@@ -163,6 +163,7 @@ describe("expense money helpers", () => {
 describe("viewer expense balance", () => {
   const dashboard: ExpenseDashboardResponse = {
     currency_code: "USD",
+    budget_estimate: null,
     summary: {
       total_amount: "500.50",
       paid_amount: "500.50",

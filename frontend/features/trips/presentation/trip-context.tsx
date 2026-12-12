@@ -14,6 +14,7 @@ type TripContextValue = {
   loading: boolean;
   error: string | null;
   notFound: boolean;
+  syncBudget: (estimate: string | null, currency: string) => void;
   refresh: (options?: { background?: boolean }) => Promise<void>;
 };
 
@@ -80,8 +81,9 @@ export function TripProvider({
   }, [load]);
 
   useEffect(() => {
+    const readsExpenses = pathname === `/trips/${tripId}/expenses` || pathname === `/trips/${tripId}/overview`;
     const tab = pathname === `/trips/${tripId}/timeline` ? initialTab.timeline
-      : pathname === `/trips/${tripId}/expenses` ? initialTab.expenses : null;
+      : readsExpenses ? initialTab.expenses : null;
     if (!tab || !initialLoading.current) return;
     let disposed = false;
     queueMicrotask(() => {
@@ -99,9 +101,19 @@ export function TripProvider({
     await load(background);
   }, [initialTab, load]);
 
+  // The edit form mounts from this layout after a live Overview update.
+  const syncBudget = useCallback((estimate: string | null, currency: string) => {
+    setData((current) => {
+      if (!current || (current.trip.budget_estimate === estimate && current.trip.currency_code === currency)) {
+        return current;
+      }
+      return { ...current, trip: { ...current.trip, budget_estimate: estimate, currency_code: currency } };
+    });
+  }, []);
+
   return (
     <TripContext.Provider
-      value={{ initialTab, tripId, data, loading, error, notFound, refresh }}
+      value={{ initialTab, tripId, data, loading, error, notFound, refresh, syncBudget }}
     >
       {children}
     </TripContext.Provider>
