@@ -25,6 +25,7 @@ export function EmojiPicker({
   onOpenChange,
   onSelect,
 }: Props) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   // Outside click/touch closes the picker.
@@ -48,15 +49,27 @@ export function EmojiPicker({
 
   const handleSelect = (emoji: string) => {
     onOpenChange(false);
+    triggerRef.current?.focus();
     onSelect(emoji);
   };
 
   return (
-    <div ref={containerRef} className="relative flex-shrink-0">
+    <div
+      ref={containerRef}
+      className="relative flex-shrink-0"
+      onKeyDown={(event) => {
+        if (open && event.key === "Escape") {
+          event.preventDefault();
+          onOpenChange(false);
+          triggerRef.current?.focus();
+        }
+      }}
+    >
       {/* Trigger button: always present for layout stability; hidden via opacity when inactive. */}
       <button
         type="button"
         onClick={() => onOpenChange(!open)}
+        ref={triggerRef}
         aria-label="Add reaction"
         aria-expanded={open}
         aria-hidden={showTrigger || open ? undefined : true}

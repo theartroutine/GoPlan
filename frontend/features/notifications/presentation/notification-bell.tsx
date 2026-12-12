@@ -39,6 +39,7 @@ export function NotificationBell() {
         </button>
       </PopoverTrigger>
       <PopoverContent
+        aria-label="Notifications"
         align="end"
         sideOffset={8}
         collisionPadding={16}

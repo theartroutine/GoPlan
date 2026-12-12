@@ -33,6 +33,7 @@ type Props = {
    */
   onRawInputChange?: (text: string) => void;
   required?: boolean;
+  errorId?: string;
 };
 
 export function DestinationPicker({
@@ -41,6 +42,7 @@ export function DestinationPicker({
   onChange,
   onRawInputChange,
   required,
+  errorId,
 }: Props) {
   const [inputValue, setInputValue] = useState(initialValue);
   const [suggestions, setSuggestions] = useState<LocationSuggestion[]>([]);
@@ -256,7 +258,10 @@ export function DestinationPicker({
           required={required}
           aria-autocomplete="list"
           aria-expanded={isOpen}
-          aria-controls="destination-listbox"
+          aria-invalid={errorId ? true : undefined}
+          aria-describedby={errorId}
+          aria-controls={isOpen ? "destination-listbox" : undefined}
+          aria-activedescendant={isOpen && activeIndex >= 0 ? `destination-option-${activeIndex}` : undefined}
           role="combobox"
           autoComplete="off"
           className="pr-8"
@@ -277,6 +282,7 @@ export function DestinationPicker({
           {suggestions.map((s, i) => (
             <li
               key={s.provider_id}
+              id={`destination-option-${i}`}
               role="option"
               aria-selected={i === activeIndex}
               className={[

@@ -67,6 +67,13 @@ describe("PhotoLightbox", () => {
     expect(within(dialog).getByText("May 24")).toBeInTheDocument();
   });
 
+  it("reveals keyboard controls without pointer movement", () => {
+    renderLightbox();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Tab" });
+    expect(screen.getByRole("button", { name: "Close photo viewer" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("button", { name: /Download photo/ })).toBeVisible();
+  });
+
   it("uses a viewport-sized viewer instead of the compact dialog width", () => {
     renderLightbox({
       photo: {

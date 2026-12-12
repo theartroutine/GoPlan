@@ -45,7 +45,7 @@ function CaptainSpotlight({ member }: { member: TripMemberItem }) {
           <p className="truncate text-sm font-semibold leading-tight">
             {member.user.display_name}
           </p>
-          <p className="mt-1 text-[10px] font-bold uppercase tracking-[0.2em] text-amber-700/90">
+          <p className="mt-1 text-[10px] font-bold uppercase tracking-[0.2em] text-amber-700">
             Captain
           </p>
         </div>

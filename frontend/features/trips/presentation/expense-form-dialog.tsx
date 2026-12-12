@@ -61,6 +61,7 @@ export function ExpenseFormDialog({
   const [totalAmount, setTotalAmount] = useState("");
   const [collectorId, setCollectorId] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [invalidField, setInvalidField] = useState<"title" | "amount" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const isEditMode = mode === "edit";
 
@@ -75,6 +76,7 @@ export function ExpenseFormDialog({
     setDescription(expense.description);
     setTotalAmount(apiBudgetToInputValue(expense.total_amount, expense.currency_code));
     setCollectorId(expense.collector.id);
+    setInvalidField(null);
     setError(null);
   }, [expense, isEditMode, open]);
 
@@ -84,8 +86,10 @@ export function ExpenseFormDialog({
     const cleanDescription = description.trim();
     const normalizedAmount = normalizeExpenseMoneyInput(totalAmount, currencyCode);
 
+    setError(null);
     if (!cleanTitle) {
-      setError("Enter an expense name.");
+      setInvalidField("title");
+      document.getElementById(titleId)?.focus();
       return;
     }
     if (
@@ -93,12 +97,13 @@ export function ExpenseFormDialog({
       Number(normalizedAmount.value) <= 0 ||
       Number.isNaN(Number(normalizedAmount.value))
     ) {
-      setError("Enter a valid total amount.");
+      setInvalidField("amount");
+      document.getElementById(totalAmountId)?.focus();
       return;
     }
 
     setSubmitting(true);
-    setError(null);
+    setInvalidField(null);
     try {
       if (isEditMode) {
         if (!expense) {
@@ -156,6 +161,7 @@ export function ExpenseFormDialog({
     setDescription("");
     setTotalAmount("");
     setCollectorId("");
+    setInvalidField(null);
     setError(null);
   }
 
@@ -190,12 +196,20 @@ export function ExpenseFormDialog({
             <Input
               id={titleId}
               value={title}
-              onChange={(event) => setTitle(event.target.value)}
+              aria-invalid={invalidField === "title"}
+              aria-describedby={invalidField === "title" ? `${titleId}-error` : undefined}
+              onChange={(event) => {
+                setTitle(event.target.value);
+                if (invalidField === "title") setInvalidField(null);
+              }}
               maxLength={120}
               disabled={submitting}
               required
               aria-required="true"
             />
+            {invalidField === "title" && (
+              <p id={`${titleId}-error`} role="alert" className="text-sm text-destructive">Enter an expense name.</p>
+            )}
           </div>
 
           <div className="space-y-2">
@@ -214,7 +228,12 @@ export function ExpenseFormDialog({
               <Input
                 id={totalAmountId}
                 value={totalAmount}
-                onChange={(event) => setTotalAmount(event.target.value)}
+                aria-invalid={invalidField === "amount"}
+                aria-describedby={invalidField === "amount" ? `${totalAmountId}-error` : undefined}
+                onChange={(event) => {
+                  setTotalAmount(event.target.value);
+                  if (invalidField === "amount") setInvalidField(null);
+                }}
                 inputMode="decimal"
                 disabled={submitting}
                 required
@@ -224,6 +243,9 @@ export function ExpenseFormDialog({
                 {currencyCode}
               </span>
             </div>
+            {invalidField === "amount" && (
+              <p id={`${totalAmountId}-error`} role="alert" className="text-sm text-destructive">Enter a valid total amount.</p>
+            )}
           </div>
 
           {members.length > 0 && (

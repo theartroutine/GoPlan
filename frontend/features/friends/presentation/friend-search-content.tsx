@@ -107,15 +107,16 @@ export function FriendSearchContent() {
 
   return (
     <div className="space-y-4 p-4 lg:p-6">
-      <Link href="/friends">
-        <Button variant="ghost" size="sm">
+      <Button asChild variant="ghost" size="sm">
+        <Link href="/friends">
           <ArrowLeft className="mr-1.5 h-4 w-4" />
           Back to Friends
-        </Button>
-      </Link>
+        </Link>
+      </Button>
 
       <div className="flex gap-2">
         <Input
+          aria-label="Identify tag"
           placeholder="Enter identify tag (e.g. name#CODE)"
           value={query}
           onChange={(e) => {

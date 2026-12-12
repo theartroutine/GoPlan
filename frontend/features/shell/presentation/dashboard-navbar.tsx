@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { Search } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -11,10 +12,16 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 
 export function DashboardNavbar() {
+  const input = useRef<HTMLInputElement>(null);
   const router = useRouter();
   const searchParams = useSearchParams();
   const status = getDashboardFilterStatus(searchParams.get("status"));
   const query = searchParams.get("q")?.trim() ?? "";
+
+  // Keep the input mounted when submitting, resetting or navigating back.
+  useEffect(() => {
+    if (input.current) input.current.value = query;
+  }, [query, status]);
 
   return (
     <form
@@ -27,7 +34,7 @@ export function DashboardNavbar() {
       }}
     >
       <Input
-        key={dashboardHref(status, query)}
+        ref={input}
         name="q"
         type="search"
         enterKeyHint="search"

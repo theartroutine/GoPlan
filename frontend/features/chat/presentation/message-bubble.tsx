@@ -1,7 +1,7 @@
 "use client";
 
 import { CheckCircle2, Circle, CircleDashed, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type FocusEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import type {
   ChatMessage,
@@ -143,6 +143,7 @@ export function MessageBubble({
   onToggleSelected,
 }: Props) {
   const effectiveTripId = tripId ?? message.trip_id;
+  const [keyboardActive, setKeyboardActive] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteMode, setDeleteMode] = useState<DeleteChatMessageMode>("for_me");
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -214,7 +215,7 @@ export function MessageBubble({
     setDeleteDialogOpen(false);
   };
 
-  const actionsVisible = isHovered || deleteDialogOpen;
+  const actionsVisible = isHovered || keyboardActive || deleteDialogOpen;
 
   const selectTriggerBtn = canSelect ? (
     <button
@@ -303,7 +304,7 @@ export function MessageBubble({
     )
   );
 
-  const emojiPickerEl = canReact && (isHovered || isReactionPickerOpen) ? (
+  const emojiPickerEl = canReact && (isHovered || keyboardActive || isReactionPickerOpen) ? (
     <EmojiPicker
       showTrigger
       isOwn={isOwn}
@@ -321,7 +322,7 @@ export function MessageBubble({
   const hoverOverlayEl =
     actionControlsEl !== null || emojiPickerEl !== null ? (
       <div
-        className={`absolute top-0 bottom-0 flex items-center gap-1.5 ${
+        className={keyboardActive ? "flex items-center gap-1.5 py-1" : `absolute top-0 bottom-0 flex items-center gap-1.5 ${
           isOwn ? "right-full pr-1.5" : "left-full pl-1.5"
         }`}
       >
@@ -351,6 +352,18 @@ export function MessageBubble({
   // revealed icons. Enter behavior lives on the visible bubble surface only;
   // hidden icon slots must not activate hover.
   const bubbleInteractionProps = {
+    role: "group",
+    "aria-label": `Message from ${senderLabel(message)} at ${time}`,
+    tabIndex: !isSelectionMode && (canReact || canSelect || canRemove) ? 0 : undefined,
+    onFocus: (event: FocusEvent<HTMLDivElement>) => {
+      if (event.target.matches(":focus-visible")) setKeyboardActive(true);
+    },
+    onBlur: (event: FocusEvent<HTMLDivElement>) => {
+      if (!event.currentTarget.contains(event.relatedTarget) && !deleteDialogOpen) {
+        setKeyboardActive(false);
+        if (isReactionPickerOpen) handleReactionPickerOpenChange(false);
+      }
+    },
     "data-chat-message-hover-region": message.id,
     "data-chat-message-active":
       isHovered || isReactionPickerOpen ? "true" : undefined,
@@ -427,7 +440,7 @@ export function MessageBubble({
             {/* Hover icons (Select/Trash/Emoji) float in an absolute overlay
                 to the LEFT of the own bubble so the bubble keeps its full
                 max width when icons appear on hover. */}
-            <div {...bubbleInteractionProps} className="relative flex items-center">
+            <div {...bubbleInteractionProps} className={keyboardActive ? "relative flex flex-col items-end" : "relative flex items-center"}>
               {bubbleEl}
               {hoverOverlayEl}
             </div>
@@ -516,7 +529,7 @@ export function MessageBubble({
                   max width when icons appear on hover. */}
               <div
                 {...bubbleInteractionProps}
-                className={`relative flex items-center ${isAIActionMessage ? "w-full" : ""}`}
+                className={`relative flex ${keyboardActive ? "flex-col items-start" : "items-center"} ${isAIActionMessage ? "w-full" : ""}`}
               >
                 {bubbleEl}
                 {hoverOverlayEl}

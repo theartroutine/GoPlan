@@ -3,7 +3,7 @@
 /* eslint-disable @next/next/no-img-element -- Blob object URLs cannot be optimized by next/image. */
 
 import { ChevronLeft, ChevronRight, Download, Loader2, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import type { TripPhoto } from "@/features/trips/domain/photo-types";
 import { Button } from "@/shared/ui/button";
@@ -56,6 +56,7 @@ export function PhotoLightbox({
   onNavigatePrevious,
   onNavigateNext,
 }: PhotoLightboxProps) {
+  const closeButton = useRef<HTMLButtonElement>(null);
   const [controlsVisible, setControlsVisible] = useState(false);
 
   const showControls = useCallback(() => {
@@ -74,6 +75,13 @@ export function PhotoLightbox({
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.key === "Tab" && !controlsVisible) {
+        event.preventDefault();
+        showControls();
+        requestAnimationFrame(() => closeButton.current?.focus());
+        return;
+      }
+
       if (event.key === "ArrowLeft") {
         event.preventDefault();
         if (canNavigatePrevious) onNavigatePrevious();
@@ -85,7 +93,7 @@ export function PhotoLightbox({
         if (canNavigateNext) onNavigateNext();
       }
     },
-    [canNavigateNext, canNavigatePrevious, onNavigateNext, onNavigatePrevious],
+    [canNavigateNext, canNavigatePrevious, controlsVisible, onNavigateNext, onNavigatePrevious, showControls],
   );
 
   const handleClose = useCallback(() => {
@@ -110,7 +118,9 @@ export function PhotoLightbox({
             className="relative flex h-[100dvh] max-h-[100dvh] w-screen items-center justify-center overflow-hidden bg-black"
             onMouseEnter={showControls}
             onMouseMove={showControls}
-            onMouseLeave={hideControls}
+            onMouseLeave={(event) => {
+              if (!event.currentTarget.querySelector("button:focus-visible")) hideControls();
+            }}
           >
             {loading ? (
               <div className="flex min-h-72 w-full items-center justify-center text-white">
@@ -153,6 +163,7 @@ export function PhotoLightbox({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
+                  ref={closeButton}
                   aria-label="Close photo viewer"
                   tabIndex={controlsVisible ? 0 : -1}
                   onClick={handleClose}

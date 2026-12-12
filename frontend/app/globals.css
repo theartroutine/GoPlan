@@ -20,10 +20,10 @@
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
+  --muted-foreground: oklch(0.54 0 0);
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
+  --destructive: oklch(0.535 0.22 27.325);
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
@@ -121,6 +121,21 @@ body {
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+}
+
+/* Keep keyboard focus distinct from translucent hover and validation rings. */
+:where(a, button, input, select, textarea, video, [contenteditable="true"], [data-chat-message-hover-region]):focus-visible {
+  outline: 2px solid var(--foreground);
+  outline-offset: 1px;
+}
+
+#main-content:focus-visible,
+#trip-nav-portal :focus-visible {
+  outline-offset: -2px;
+}
+
+[data-photo-lightbox-controls] button:focus-visible {
+  outline-color: white;
 }
 
 @keyframes ring-expand {
