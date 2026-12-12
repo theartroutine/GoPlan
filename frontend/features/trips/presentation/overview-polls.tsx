@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ChartNoAxesColumn, Check, ChevronDown, Plus, RefreshCcw } from "lucide-react";
 
 import { pollLeaders, type TripPoll } from "@/features/trips/domain/polls";
@@ -17,12 +18,31 @@ import { FormErrorBanner } from "@/shared/ui/form-error-banner";
 type Props = { tripId: string; terminal: boolean };
 
 export function OverviewPolls(props: Props) {
-  const [expanded, setExpanded] = useState(false);
+  const focused = useSearchParams()?.get("polls") === "1";
+  const [open, setOpen] = useState(false);
+  const expanded = open || focused;
+  const toggle = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!focused) return;
+    toggle.current?.focus({ preventScroll: true });
+    toggle.current?.scrollIntoView?.({ block: "start" });
+  }, [focused]);
+
+  function togglePolls() {
+    if (focused) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("polls");
+      url.hash = "";
+      window.history.replaceState(null, "", url);
+    }
+    setOpen(!expanded);
+  }
+
   return (
-    <section aria-label="Trip polls" className="min-w-0 rounded-xl border border-border/60 bg-card text-sm shadow-xs">
+    <section id="polls" aria-label="Trip polls" className="min-w-0 scroll-mt-28 rounded-xl border border-border/60 bg-card text-sm shadow-xs">
       <h2>
-        <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-          className="flex w-full items-center gap-3 rounded-xl p-4 text-left hover:bg-muted/50 focus-visible:ring-2 sm:p-5">
+        <button ref={toggle} type="button" aria-expanded={expanded} onClick={togglePolls}
+          className="flex w-full scroll-mt-28 items-center gap-3 rounded-xl p-4 text-left hover:bg-muted/50 focus-visible:ring-2 sm:p-5">
           <span className="rounded-lg bg-primary/10 p-2 text-primary"><ChartNoAxesColumn className="size-5" /></span>
           <span className="flex-1">
             <span className="block font-semibold">Polls</span>
@@ -31,18 +51,30 @@ export function OverviewPolls(props: Props) {
           <ChevronDown className={`size-4 transition-transform motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`} />
         </button>
       </h2>
-      {expanded && <PollPanel {...props} />}
+      {expanded && <PollPanel {...props} focusFrom={focused ? toggle : null} />}
     </section>
   );
 }
 
-function PollPanel({ tripId, terminal }: Props) {
+function PollPanel({ tripId, terminal, focusFrom }: Props & {
+  focusFrom: RefObject<HTMLButtonElement | null> | null;
+}) {
   const { data, busy, error, feedback, load, save, creating, toggleForm } = usePolls(tripId);
   const writable = data?.can_vote && !terminal;
   const manage = writable && data?.can_manage;
+  const panel = useRef<HTMLDivElement>(null);
+
+  // The list can add several screens below the initial fragment scroll.
+  useEffect(() => {
+    const root = panel.current;
+    if (!data || !root || document.activeElement !== focusFrom?.current) return;
+    const target = root.querySelector<HTMLElement>("[data-awaiting-vote]");
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "start" });
+  }, [data, focusFrom]);
 
   return (
-    <div className="space-y-3 px-4 pb-4 sm:px-5 sm:pb-5">
+    <div ref={panel} className="space-y-3 px-4 pb-4 sm:px-5 sm:pb-5">
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="lg" disabled={!!busy} onClick={() => void load()}>
           <RefreshCcw className={busy === "loading" ? "animate-spin motion-reduce:animate-none" : ""} />
@@ -94,7 +126,8 @@ function PollCard({ poll, busy, writable, manage, onVote, onClose }: {
   const leaders = pollLeaders(poll);
   const open = !poll.closed && writable;
   return (
-    <article className="space-y-3 border-t pt-4 [overflow-wrap:anywhere]">
+    <article tabIndex={-1} data-awaiting-vote={open && !poll.my_choice_id ? "" : undefined}
+      className="scroll-mt-28 space-y-3 border-t pt-4 [overflow-wrap:anywhere] focus-visible:outline-2">
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-medium text-muted-foreground">
           {poll.closed ? "Closed" : open ? "Open" : "Read-only"} · {poll.total} {poll.total === 1 ? "vote" : "votes"}

@@ -10,6 +10,7 @@ import { TripTabDataProvider } from "@/features/trips/presentation/trip-tab-data
 import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 import { Spinner } from "@/shared/ui/spinner";
 import { TripProvider, useTripContext } from "@/features/trips/presentation/trip-context";
+import { OverviewAttention, TripAttentionProvider } from "./trip-attention";
 import { TripTabBar } from "@/features/trips/presentation/trip-tab-bar";
 import { OverviewHero } from "@/features/trips/presentation/overview-hero";
 import { OverviewActionStrip } from "@/features/trips/presentation/overview-action-strip";
@@ -67,7 +68,9 @@ function TripShell({ children }: { children: React.ReactNode }) {
   return (
     <TripPreviewProvider key={data.my_membership.role} onRoleDenied={refresh}>
       <TripTabDataProvider>
-        <TripContent>{children}</TripContent>
+        <TripAttentionProvider>
+          <TripContent>{children}</TripContent>
+        </TripAttentionProvider>
       </TripTabDataProvider>
     </TripPreviewProvider>
   );
@@ -116,6 +119,7 @@ function TripContent({ children }: { children: React.ReactNode }) {
             coverImageUrl={trip.cover_image_url}
             status={trip.status}
           />
+          <OverviewAttention tripId={tripId} />
           <OverviewActionStrip
             tripId={tripId}
             role={my_membership.role}

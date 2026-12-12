@@ -71,6 +71,7 @@ from trips.services import (
     get_dashboard_action,
     get_invitable_friends,
     get_pending_invitations,
+    get_trip_attention,
     get_trip_close_out,
     get_trip_detail,
     get_trip_timeline,
@@ -383,6 +384,18 @@ class StartTripAPIView(APIView):
         except StatusTransitionError as exc:
             return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
         return Response({"status": trip.status}, status=status.HTTP_200_OK)
+
+
+class TripAttentionAPIView(APIView):
+    permission_classes = TRIP_PERMISSIONS
+    throttle_scope = "trips_attention"
+
+    def get(self, request, trip_id):
+        try:
+            counts = get_trip_attention(trip_id, request.user)
+        except TripNotFoundError:
+            return _trip_not_found_response()
+        return Response(counts, headers={"Cache-Control": "private, no-store"})
 
 
 class TripCloseOutAPIView(APIView):

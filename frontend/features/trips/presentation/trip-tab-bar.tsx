@@ -17,6 +17,7 @@ import { toast } from "sonner";
 
 import { getApiErrorCode } from "@/shared/http/api-errors";
 
+import { pendingAction, useTripAttention } from "./trip-attention";
 import { bffLeaveTrip } from "@/features/trips/infrastructure/trips-api";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import {
@@ -42,7 +43,7 @@ const TABS = [
 ] as const;
 
 const itemClass =
-  "flex min-h-11 min-w-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg whitespace-nowrap transition-colors motion-reduce:transition-none @min-[32rem]:min-w-max @min-[51rem]:flex-none @min-[51rem]:flex-row @min-[51rem]:gap-1.5 @min-[51rem]:px-3";
+  "flex min-h-11 min-w-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg whitespace-nowrap focus-visible:outline-2 focus-visible:-outline-offset-2 transition-colors motion-reduce:transition-none @min-[32rem]:min-w-max @min-[51rem]:flex-none @min-[51rem]:flex-row @min-[51rem]:gap-1.5 @min-[51rem]:px-3";
 
 // Keep direct links and keyboard focus visible even at extreme zoom.
 function revealItem(item: Element | null) {
@@ -51,6 +52,7 @@ function revealItem(item: Element | null) {
 
 export function TripTabBar() {
   const { tripId, data, refresh } = useTripContext();
+  const attention = useTripAttention();
   const pathname = usePathname();
   const router = useRouter();
   const [confirmLeave, setConfirmLeave] = useState(false);
@@ -95,12 +97,14 @@ export function TripTabBar() {
     >
       {TABS.map((tab) => {
         const href = `/trips/${tripId}/${tab.path}`;
+        const action = pendingAction(attention?.counts, tab.path);
         const isActive = pathname.startsWith(href);
         return (
           <Link
             key={tab.path}
             ref={isActive ? revealItem : undefined}
             href={href}
+            aria-describedby={action ? `pending-${tab.path}` : undefined}
             aria-current={isActive ? "page" : undefined}
             className={`${itemClass} ${
               isActive
@@ -108,7 +112,15 @@ export function TripTabBar() {
                 : "font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
             }`}
           >
-            <tab.icon aria-hidden="true" className="size-4" />
+            <span className="relative">
+              <tab.icon aria-hidden="true" className="size-4" />
+              {action && (
+                <>
+                  <span aria-hidden="true" className="absolute -top-1 -right-1.5 size-2 rounded-full bg-emerald-700 ring-2 ring-background dark:bg-emerald-400" />
+                  <span id={`pending-${tab.path}`} hidden>{action.description}: {action.count}</span>
+                </>
+              )}
+            </span>
             {tab.label}
           </Link>
         );

@@ -75,6 +75,7 @@ def seed():
     sys.path.insert(0, str(BACKEND))
     django.setup()
     from django.utils import timezone
+    from e2e.attention import seed_attention
     from e2e.budget import seed_budget
     from e2e.captaincy import seed_captaincy
     from e2e.chat_history import seed_chat_history
@@ -98,6 +99,7 @@ def seed():
     seed_checklist(2, "contract")
     seed_captaincy(2, "contracts")
     for index, device in enumerate(("desktop", "phone")):
+        seed_attention(index, device)
         seed_budget(index, device)
         seed_captaincy(index, device)
         seed_chat_history(index, device)
