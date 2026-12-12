@@ -99,13 +99,13 @@ def _active_drafts_payload(*, trip) -> list[dict]:
     ]
 
 
-def _now_in_trip_tz(trip) -> str:
+def _now_in_trip_tz(trip) -> datetime:
     tz_name = trip.timezone or "UTC"
     try:
         tz = ZoneInfo(tz_name)
     except Exception:
         tz = ZoneInfo("UTC")
-    return datetime.now(tz=tz).isoformat()
+    return datetime.now(tz=tz)
 
 
 def _recent_chat_payload(*, trip, actor, limit: int) -> tuple[list[dict], bool]:
@@ -130,15 +130,17 @@ def _recent_chat_payload(*, trip, actor, limit: int) -> tuple[list[dict], bool]:
     ], len(messages) > limit
 
 
-def build_agent_context_bundle(*, trip, actor) -> AgentContextBundle:
+def build_agent_context_bundle(*, trip, actor, prompt: str = "") -> AgentContextBundle:
     memberships = list(
         trip.memberships
         .filter(status=MemberStatus.ACTIVE)
         .select_related("user")
         .order_by("joined_at", "id")
     )
+    now = _now_in_trip_tz(trip)
     sections, custom_types = read_context_timeline(
         trip=trip, limit=settings.GOPLAN_AI_CONTEXT_TIMELINE_ACTIVITY_LIMIT,
+        prompt=prompt, today=now.date(),
     )
     is_captain = any(
         membership.user_id == actor.id and membership.role == TripRole.CAPTAIN
@@ -191,7 +193,7 @@ def build_agent_context_bundle(*, trip, actor) -> AgentContextBundle:
         "expenses": expenses,
         "sections": _sections_payload(trip_sections=sections),
         "active_drafts": _active_drafts_payload(trip=trip),
-        "now": _now_in_trip_tz(trip),
+        "now": now.isoformat(),
         "recent_chat": recent_chat,
     }
     return AgentContextBundle(
