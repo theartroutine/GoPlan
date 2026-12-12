@@ -4,11 +4,13 @@ import re
 from datetime import date, datetime
 
 from ai.agent.intent import (
+    EXPENSE_TITLE_RE,
     prompt_requests_expense_creation,
     prompt_requests_settlement_finalization,
     prompt_requests_timeline_activity_creation,
 )
 from ai.agent.itinerary_priority import requested_dates
+from expenses.models import EXPENSE_TITLE_MAX_LENGTH
 
 
 COVERAGE_GUIDANCE = (
@@ -43,17 +45,29 @@ def timeline_coverage(timeline: dict, section_totals: dict[str, int]) -> dict:
     }
 
 
-def _english(prompt: str) -> bool:
+def _english(prompt: str, *, expense_title: bool = False) -> bool:
     if re.search(
         r"\b(ngày|có|mình|tôi|hãy|chi phí|khoản|hoạt động|tin nhắn|lịch|xóa|sửa|thêm)\b",
         prompt, re.I,
     ):
         return False
+    if expense_title and re.search(
+        r"\b(create|review|rename|title|name|set|call|please|use|cost)\b", prompt, re.I,
+    ):
+        return True
     return bool(re.search(
         r"\b(day|what|when|is|are|show|list|any|all|schedule|itinerary|activities|"
         r"activity|expenses?|messages?|remove|delete|edit|update|change|move|add)\b",
         prompt, re.I,
     ))
+
+
+def expense_title_reply(prompt: str) -> str:
+    limit = EXPENSE_TITLE_MAX_LENGTH
+    request = EXPENSE_TITLE_RE.sub(" ", prompt)
+    if _english(request, expense_title=True):
+        return f"Please enter an expense name of 1 to {limit} characters before confirming."
+    return f"Bạn nhập tên khoản chi từ 1 đến {limit} ký tự trước khi xác nhận nhé."
 
 
 def unavailable_target_reply(prompt: str) -> str:

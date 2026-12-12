@@ -83,6 +83,16 @@ it("preserves a local edit on equal snapshots and asks for review on a concurren
   expect(button("Confirm")).toBeEnabled();
 });
 
+it("shows how to replace an invalid legacy expense draft without retrying the write", async () => {
+  const detail = "Ask for a new draft with an expense name of 1 to 120 characters.";
+  api.confirmAIActionDraft.mockRejectedValue({ response: { status: 409, data: { error_code: "AI_DRAFT_NOT_READY", detail } } });
+  render(card(draft()));
+  fireEvent.click(button("Confirm"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+  expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+  expect(api.confirmAIActionDraft).toHaveBeenCalledTimes(1);
+});
+
 it("reconciles an ambiguous confirmation by GET without resubmitting", async () => {
   api.confirmAIActionDraft.mockRejectedValue(new Error("offline"));
   api.getAIActionDraft.mockResolvedValue({ draft: draft({ status: "CONFIRMED", updated_at: later }) });

@@ -16,6 +16,7 @@ from ai.action_types import (
     AI_ACTION_TIMELINE_ACTIVITY_STATUS_UPDATE,
     AI_ACTION_TIMELINE_ACTIVITY_UPDATE,
 )
+from expenses.models import EXPENSE_TITLE_MAX_LENGTH
 from expenses.services import (
     ExpenseServiceError,
     normalize_currency_amount,
@@ -463,6 +464,21 @@ def _timeline_update_invalid_field_names(data: dict) -> list[str]:
     return names
 
 
+def invalid_expense_title(action_type: str, payload: dict) -> bool:
+    if action_type == AI_ACTION_EXPENSE_UPDATE and "title" not in payload:
+        return False
+    if action_type not in {AI_ACTION_EXPENSE_CREATE, AI_ACTION_EXPENSE_UPDATE}:
+        return False
+    title = payload.get("title")
+    return not isinstance(title, str) or not 1 <= len(title.strip()) <= EXPENSE_TITLE_MAX_LENGTH
+
+
+def normalize_expense_title(action_type: str, payload: dict) -> dict:
+    if action_type in {AI_ACTION_EXPENSE_CREATE, AI_ACTION_EXPENSE_UPDATE} and isinstance(payload.get("title"), str):
+        return {**payload, "title": payload["title"].strip()}
+    return payload
+
+
 def missing_payload_field_names(
     *,
     action_type: str,
@@ -478,7 +494,8 @@ def missing_payload_field_names(
             allowed_names={"title", "total_amount"},
             payload=payload,
         )
-        _require_field(names, payload, "title")
+        if invalid_expense_title(action_type, payload):
+            _append_once(names, "title")
         _require_field(names, payload, "total_amount")
         _append_invalid_money_field(
             names,
@@ -495,7 +512,7 @@ def missing_payload_field_names(
             payload=payload,
         )
         _require_field(names, payload, "expense_id")
-        if not _has_any_expense_update_field(payload):
+        if invalid_expense_title(action_type, payload) or not _has_any_expense_update_field(payload):
             _append_once(names, "title")
         _append_invalid_money_field(
             names,

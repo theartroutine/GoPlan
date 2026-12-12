@@ -23,8 +23,14 @@ test("a captain splits a taxi among three riders and a member sees their shares"
   const checkbox = (name: RegExp) => page.getByRole("checkbox", { name });
   await openExpenses(page, 0);
   await activate(button("Add expense").first());
-  await page.getByLabel("Expense name").fill("Taxi");
+  const name = page.getByLabel("Expense name");
+  const longName = "ế".repeat(119) + "🚕x";
+  await name.fill(longName);
+  await expect(name).toHaveValue(longName);
   await page.getByLabel("Total amount").fill("100000");
+  await activate(button("Create expense"));
+  await expect(page.getByRole("alert")).toContainText("120 characters");
+  await name.fill("Taxi");
   await expect(page.getByText("6 of 6 selected")).toBeVisible();
   await activate(button("Clear all"));
   await expect(button("Create expense")).toBeDisabled();

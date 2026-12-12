@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from expenses.models import ExpenseProposal
+from expenses.models import EXPENSE_TITLE_MAX_LENGTH, ExpenseProposal
 from expenses.serializers import ParticipantSelectionSerializer, format_decimal, serialize_user
 
 
@@ -15,7 +15,7 @@ class ProposalInputSerializer(serializers.Serializer):
 
 class SubmitProposalSerializer(ProposalInputSerializer, ParticipantSelectionSerializer):
     request_id = serializers.UUIDField()
-    title = serializers.CharField(max_length=120)
+    title = serializers.CharField(max_length=EXPENSE_TITLE_MAX_LENGTH)
     description = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
     total_amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("0.01"))
     currency_code = serializers.CharField(min_length=3, max_length=3)

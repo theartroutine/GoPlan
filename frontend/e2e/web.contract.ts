@@ -126,7 +126,10 @@ test("omitted participants split across all members, explicit ids select only th
   expect(ids).toHaveLength(3);
   const payload = { title: "Tickets", total_amount: "10.01" };
   await expectError(createExpense(id, { ...payload, participant_ids: [] }), 400, "participant_ids");
+  const name = "ế".repeat(119) + "🚕";
+  await expectError(createExpense(id, { ...payload, title: name + "x" }), 400, "title");
   const all = await createExpense(id, payload);
+  await expectError(updateExpense(id, all.id, { title: name + "x" }), 400, "title");
   expect(all.id).toEqual(expect.any(String));
   expect(all.created_at).toEqual(expect.any(String));
   expect(all).toMatchObject({
@@ -153,7 +156,8 @@ test("omitted participants split across all members, explicit ids select only th
   await expectError(updateExpense(id, all.id, {
     split_mode: "EQUAL", expected_updated_at: detail.updated_at,
   }), 409, "PARTICIPANT_CONFLICT");
-  const duplicate = await createExpense(id, { ...payload, title: "Duplicate tickets" });
+  const duplicate = await createExpense(id, { ...payload, title: " " + name + " " });
+  expect(duplicate.title).toBe(name);
   const deleted = await bff.delete(`/api/trips/${id}/expenses/${duplicate.id}`);
   expect(deleted.status).toBe(204);
   expect(deleted.data).toBe("");
@@ -177,6 +181,7 @@ test("a private proposal becomes one paid expense only after captain approval", 
   const id = await tripId("Member proposal");
   const fare = { title: "Bus", description: "Airport", currency_code: "USD", total_amount: "5.01" };
   const payload = { ...fare, participant_ids: [payer, captain], request_id: randomUUID() };
+  await expectError(submitProposal(id, { ...payload, title: "🚕".repeat(121) }), 400, "title");
   const pending = await submitProposal(id, payload);
   expect(pending).toMatchObject({
     ...fare, split_mode: "EQUAL", status: "PENDING", decided_by: null, decided_at: null, expense_id: null,

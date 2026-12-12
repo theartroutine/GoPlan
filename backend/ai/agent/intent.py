@@ -25,6 +25,9 @@ CREATE_EXPENSE_RE = re.compile(
 )
 
 QUOTED_TITLE_RE = re.compile(r"['\"“”](.+?)['\"“”]")
+# A word-final apostrophe can belong to the name ('James' taxi').
+# Stop before another opening quote, e.g. a separately quoted note.
+EXPENSE_TITLE_RE = re.compile(r"""(?:“[^”]*”|"[^"]*"|(?<!\w)'(?:[^']|(?<=\w)')*'(?!\w)|‘[^‘]*’(?!\w))""")
 MONEY_AMOUNT_RE = re.compile(
     r"(?:\bsố\s*tiền\b|\bamount\b|\bcost\b|\bgiá\b)?\s*"
     r"(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{1,2})?)"
@@ -170,8 +173,10 @@ def _expense_collector_arguments(*, prompt: str, context: dict) -> dict:
 def expense_create_repair_arguments(*, prompt: str, context: dict) -> dict | None:
     if not prompt_requests_expense_creation(prompt):
         return None
+    quoted = EXPENSE_TITLE_RE.search(prompt)
+    request = EXPENSE_TITLE_RE.sub(" ", prompt)
     return {
-        **_activity_title_arguments(prompt),
-        **_expense_amount_arguments(prompt, context=context),
-        **_expense_collector_arguments(prompt=prompt, context=context),
+        **({"title": quoted[0][1:-1]} if quoted else {}),
+        **_expense_amount_arguments(request, context=context),
+        **_expense_collector_arguments(prompt=request, context=context),
     }

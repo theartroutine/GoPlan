@@ -9,6 +9,7 @@ import type {
   ExpenseResponse,
   UpdateExpensePayload,
 } from "@/features/trips/domain/expenses-types";
+import { expenseTitleError } from "@/features/trips/domain/expense-title";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
 import { expenseSelection, initialSplit, previewSplit } from "@/features/trips/domain/expense-split";
 import { normalizeExpenseMoneyInput } from "@/features/trips/domain/expenses-money";
@@ -111,7 +112,7 @@ function ExpenseForm({
     const normalizedAmount = normalizeExpenseMoneyInput(totalAmount, currencyCode);
 
     setError(null);
-    if (!cleanTitle) {
+    if (expenseTitleError(cleanTitle)) {
       setInvalidField("title");
       document.getElementById(titleId)?.focus();
       return;
@@ -210,13 +211,14 @@ function ExpenseForm({
               setTitle(event.target.value);
               if (invalidField === "title") setInvalidField(null);
             }}
-            maxLength={120}
             disabled={submitting}
             required
             aria-required="true"
           />
           {invalidField === "title" && (
-            <p id={`${titleId}-error`} role="alert" className="text-sm text-destructive">Enter an expense name.</p>
+            <p id={`${titleId}-error`} role="alert" className="text-sm text-destructive">
+              {expenseTitleError(title.trim())}
+            </p>
           )}
         </div>
 

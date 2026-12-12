@@ -29,6 +29,7 @@ from ai.agent.timeline_draft_validation import (
 from ai.agent.payload_validation import (
     TIMELINE_ACTIVITY_DATA_FIELDS,
     missing_payload_field_names,
+    normalize_expense_title,
 )
 from ai.agent.preconditions import expected_precondition_target
 from ai.chat_changes import (
@@ -37,7 +38,7 @@ from ai.chat_changes import (
     mark_ai_response_message_changed,
 )
 from ai.models import AIActionDraft, AIActionDraftStatus
-from expenses.models import Expense
+from expenses.models import EXPENSE_TITLE_MAX_LENGTH, Expense
 from expenses.services import (
     confirm_transfer_received,
     create_expense,
@@ -184,6 +185,10 @@ def _validate_action_payload_ready(draft: AIActionDraft) -> None:
         payload=draft.payload,
         currency_code=draft.trip.currency_code,
     )
+    if draft.action_type in {AI_ACTION_EXPENSE_CREATE, AI_ACTION_EXPENSE_UPDATE} and "title" in missing_names:
+        raise AIActionDraftNotReadyError(
+            f"Ask for a new draft with an expense name of 1 to {EXPENSE_TITLE_MAX_LENGTH} characters."
+        )
     if missing_names:
         raise AIActionDraftNotReadyError(
             f"Draft is missing required field: {missing_names[0]}."
@@ -692,6 +697,7 @@ def confirm_action_draft(*, draft_id, trip_id, actor) -> AIActionDraft:
                 action_type=draft.action_type,
                 payload=draft.payload,
             )
+            normalized_payload = normalize_expense_title(draft.action_type, normalized_payload)
             if normalized_payload != draft.payload:
                 draft.payload = normalized_payload
             _validate_action_payload_ready(draft)

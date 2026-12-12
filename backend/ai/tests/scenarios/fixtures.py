@@ -101,6 +101,7 @@ class ScenarioCase(TestCase):
         ):
             result = runner.run_goplan_ai_agent(interaction=interaction)
 
+        self.last_reply = result.message_text
         self.assertEqual(provider.call_count, 1)
         actual = [call.args[0] for call in resolve.call_args_list]
         self.assertEqual(actual, expected_tools, "unexpected tool sequence")
