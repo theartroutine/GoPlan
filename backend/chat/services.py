@@ -10,7 +10,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Exists, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -142,28 +142,18 @@ def _ensure_message_visible_to_user(message: ChatMessage, user) -> None:
         raise TripNotFoundError("Trip not found.")
 
 
-def is_chat_message_hidden_for_user(*, user, trip_id, message_id) -> bool:
-    try:
-        normalized_message_id = UUID(str(message_id))
-    except (TypeError, ValueError):
-        return False
-
-    return ChatMessageHiddenForUser.objects.filter(
-        message_id=normalized_message_id,
-        message__trip_id=trip_id,
-        user=user,
-    ).exists()
-
-
-def _get_active_chat_trip(trip_id, user, *, for_update: bool = False) -> Trip:
+def _chat_trip_id_for_user(trip_id, user) -> UUID:
     if not _is_profile_completed_for_chat(user):
         raise TripNotFoundError("Trip not found.")
 
     try:
-        normalized_trip_id = UUID(str(trip_id))
+        return UUID(str(trip_id))
     except (TypeError, ValueError) as exc:
         raise TripNotFoundError("Trip not found.") from exc
 
+
+def _get_active_chat_trip(trip_id, user, *, for_update: bool = False) -> Trip:
+    normalized_trip_id = _chat_trip_id_for_user(trip_id, user)
     if for_update:
         # Keep lock order aligned with trip membership mutations
         # (Trip -> TripMember) to avoid deadlocks during send/remove races.
@@ -372,6 +362,48 @@ def personalize_chat_event_payload_for_viewer(event_payload: dict, viewer) -> di
             viewer,
         )
     return personalized
+
+
+def build_visible_chat_event_for_viewer(event_payload: dict, viewer) -> dict | None:
+    """Recheck membership and hiding together, before personalizing a queued push."""
+    trip_id = _chat_trip_id_for_user(event_payload["trip_id"], viewer)
+    message = event_payload.get("message")
+    if event_payload["type"] == "chat.reaction_update":
+        message_id = event_payload.get("message_id")
+    else:
+        message_id = message.get("id") if isinstance(message, dict) else None
+
+    try:
+        normalized_id = UUID(str(message_id))
+    except (TypeError, ValueError):
+        # Preserve the existing fallback for events without a persisted message ID.
+        hidden = ChatMessageHiddenForUser.objects.none()
+    else:
+        hidden = ChatMessageHiddenForUser.objects.filter(
+            message_id=normalized_id, message__trip_id=trip_id, user=viewer,
+        )
+
+    # A missing row means kick the socket. A hidden row only suppresses this push.
+    try:
+        is_hidden = (
+            Trip.objects.filter(
+                pk=trip_id,
+                memberships__user=viewer,
+                memberships__status=MemberStatus.ACTIVE,
+            )
+            .values_list(Exists(hidden), flat=True)
+            .get()
+        )
+    except Trip.DoesNotExist as exc:
+        raise TripNotFoundError("Trip not found.") from exc
+    if is_hidden:
+        return None
+
+    if event_payload["type"] == "chat.reaction_update":
+        return event_payload
+    if event_payload["type"] == "chat.message_deleted":
+        return personalize_chat_event_payload_for_viewer(event_payload, viewer)
+    return build_personalized_chat_event_payload_for_viewer(event_payload, viewer)
 
 
 def build_personalized_chat_event_payload_for_viewer(

@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
+from asgiref.sync import async_to_sync
 from channels.db import database_sync_to_async
 from channels.layers import get_channel_layer
 from channels.routing import URLRouter
 from channels.testing import WebsocketCommunicator
 from django.conf import settings
+from django.db import connection
 from django.test import TransactionTestCase, override_settings
 from django.urls import re_path
 from django.utils import timezone
@@ -24,6 +28,12 @@ from ai.models import (
     AIInteractionStatus,
 )
 from chat.models import ChatMessage, ChatMessageHiddenForUser, ChatMessageSenderKind
+from chat.services import (
+    add_reaction,
+    delete_message_for_everyone,
+    list_chat_messages,
+    send_chat_message,
+)
 from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
 
 TEST_CHANNEL_LAYERS = {
@@ -164,6 +174,139 @@ async def _connect(user):
 
 @override_settings(CHANNEL_LAYERS=TEST_CHANNEL_LAYERS)
 class ChatConsumerTests(TransactionTestCase):
+
+    async def _subscribe(self, user, trip):
+        socket, connected = await _connect(user)
+        self.assertTrue(connected)
+        await socket.send_json_to({"type": "chat.subscribe", "trip_id": str(trip.id)})
+        self.assertEqual((await socket.receive_json_from())["type"], "chat.subscribed")
+        return socket
+
+    def test_delivery_query_counts(self):
+        # async_to_sync routes Channels' thread-sensitive ORM calls back to
+        # this thread. Count SQL here, including across connection reopens.
+        queries = []
+
+        def record(execute, sql, params, many, context):
+            queries.append(sql)
+            return execute(sql, params, many, context)
+
+        with connection.execute_wrapper(record):
+            async_to_sync(self._check_delivery_queries)(queries)
+
+    async def _check_delivery_queries(self, queries):
+        captain = await _create_user("sender@example.com", "sender", "SND001")
+        member = await _create_user("viewer@example.com", "viewer", "VWR001")
+        trip = await _make_trip(captain)
+        await _add_member(trip, member)
+        message = await _make_chat_message(trip, captain)
+        ai = await _make_ai_message_with_draft(trip, captain)
+        socket = await self._subscribe(member, trip)
+        trip_id = str(trip.id)
+        events = [
+            ("chat_message_push", "chat.message", {"message": {"id": str(message.id)}}, 5),
+            ("chat_message_push", "chat.message", {"message": {"id": str(ai.id)}}, 7),
+            ("chat_reaction_update_push", "chat.reaction_update", {"message_id": str(message.id)}, 2),
+            ("chat_message_deleted_push", "chat.message_deleted", {"message": {"id": str(message.id)}}, 2),
+        ]
+        try:
+            for handler, kind, fields, expected in events:
+                with self.subTest(kind=kind, expected=expected):
+                    queries.clear()
+                    await get_channel_layer().group_send(
+                        f"trip_chat_{trip_id}",
+                        {"type": handler, "data": {"type": kind, "trip_id": trip_id, **fields}},
+                    )
+                    self.assertEqual((await socket.receive_json_from())["type"], kind)
+                    self.assertEqual(len(queries), expected)
+        finally:
+            await socket.disconnect()
+
+    async def test_queued_reaction_rechecks_each_viewer_at_delivery(self):
+        captain = await _create_user("sender@example.com", "sender", "SND001")
+        trip = await _make_trip(captain)
+        message = await _make_chat_message(trip, captain)
+        hidden = await _create_user("hidden@example.com", "hidden", "HID001")
+        removed = await _create_user("removed@example.com", "removed", "REM001")
+        revoked = await _create_user("revoked@example.com", "revoked", "REV001")
+        for user in (hidden, removed, revoked):
+            await _add_member(trip, user)
+        sender, muted, kicked, expired = [
+            await self._subscribe(user, trip) for user in (captain, hidden, removed, revoked)
+        ]
+        # Hold dispatch until after the real reaction has committed and published.
+        ready = asyncio.Event()
+        deliver = RealtimeConsumer.chat_reaction_update_push
+
+        async def delayed_delivery(consumer, event):
+            await ready.wait()
+            await deliver(consumer, event)
+
+        try:
+            with patch.object(RealtimeConsumer, "chat_reaction_update_push", delayed_delivery):
+                reaction = await database_sync_to_async(add_reaction)(
+                    user=captain, trip_id=trip.id, message_id=message.id, emoji="👍",
+                )
+                await _hide_chat_message_for_user(message, hidden)
+                await _remove_member(trip, removed)
+                revoked.auth_version += 1
+                await database_sync_to_async(revoked.save)(update_fields=["auth_version"])
+                ready.set()
+
+                self.assertEqual(await sender.receive_json_from(), {
+                    "type": "chat.reaction_update",
+                    "trip_id": str(trip.id),
+                    "message_id": str(message.id),
+                    **reaction,
+                })
+                self.assertEqual((await kicked.receive_json_from())["type"], "chat.kicked")
+                self.assertEqual((await expired.receive_json_from())["type"], "auth_error")
+                self.assertEqual((await expired.receive_output())["code"], 4001)
+                self.assertTrue(await muted.receive_nothing(timeout=0.2))
+        finally:
+            ready.set()
+            for socket in (sender, muted, kicked, expired):
+                await socket.disconnect()
+
+    async def test_replayed_message_matches_reconciliation_after_deletion(self):
+        captain = await _create_user("sender@example.com", "sender", "SND001")
+        trip = await _make_trip(captain)
+        socket = await self._subscribe(captain, trip)
+        message, _ = await database_sync_to_async(send_chat_message)(
+            user=captain, trip_id=trip.id, content="Original", client_message_id=uuid4(),
+        )
+        original = await socket.receive_json_from()
+        self.assertTrue(original["message"]["can_delete_for_everyone"])
+        with (
+            patch("chat.services.build_chat_message_payload", side_effect=RuntimeError),
+            self.assertLogs("realtime.consumers", level="ERROR"),
+        ):
+            await get_channel_layer().group_send(
+                f"trip_chat_{trip.id}", {"type": "chat_message_push", "data": original},
+            )
+            # A lost update must trigger reconnect and reconciliation.
+            close = await socket.receive_output()
+            self.assertEqual(close["type"], "websocket.close")
+            self.assertEqual(close["code"], settings.WS_CLOSE_CODES["SERVER_ERROR"])
+        await socket.disconnect()
+        await database_sync_to_async(delete_message_for_everyone)(
+            user=captain, trip_id=trip.id, message_id=message.id,
+        )
+        socket = await self._subscribe(captain, trip)
+        try:
+            await get_channel_layer().group_send(
+                f"trip_chat_{trip.id}", {"type": "chat_message_push", "data": original},
+            )
+            latest = (await socket.receive_json_from())["message"]
+            changes = await database_sync_to_async(list_chat_messages)(
+                user=captain, trip_id=trip.id, changed_since=message.change_sequence,
+            )
+            self.assertEqual(changes["results"], [latest])
+            self.assertEqual(latest["content"], "")
+            self.assertTrue(latest["is_deleted_for_everyone"])
+            self.assertFalse(latest["can_delete_for_everyone"])
+        finally:
+            await socket.disconnect()
 
     async def test_subscribe_unsubscribe_ack(self):
         captain = await _create_user("ws-chat-cap@example.com", "wscap", "WCA001")
