@@ -21,6 +21,8 @@ export function buildExpensePerson(overrides: Partial<ExpensePerson> = {}): Expe
 export function buildExpenseListItem(overrides: Partial<ExpenseListItem> = {}): ExpenseListItem {
   return {
     id: "expense-food",
+    split_mode: "EQUAL",
+    updated_at: "2026-05-01T12:00:00Z",
     title: "Dinner in Da Nang",
     description: "Seafood dinner for the group",
     currency_code: "VND",

@@ -10,13 +10,14 @@ import type {
   UpdateExpensePayload,
 } from "@/features/trips/domain/expenses-types";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
-import { expenseSelection, previewShares } from "@/features/trips/domain/expense-split";
-import { formatExpenseMoney, normalizeExpenseMoneyInput } from "@/features/trips/domain/expenses-money";
+import { expenseSelection, initialSplit, previewSplit } from "@/features/trips/domain/expense-split";
+import { normalizeExpenseMoneyInput } from "@/features/trips/domain/expenses-money";
 import { apiBudgetToInputValue } from "@/features/trips/domain/money";
 import {
   createExpense,
   updateExpense,
 } from "@/features/trips/infrastructure/expenses-api";
+import { ExpenseSplitEditor } from "@/features/trips/presentation/expense-split-editor";
 import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import {
@@ -61,7 +62,7 @@ export function ExpenseFormDialog(props: ExpenseFormDialogProps) {
 
 function ExpenseForm({
   tripId,
-  currencyCode,
+  currencyCode: initialCurrency,
   onOpenChange,
   readOnly,
   changed,
@@ -75,6 +76,8 @@ function ExpenseForm({
 }: ExpenseFormDialogProps & { submitting: boolean; setSubmitting: (value: boolean) => void }) {
   const checkWriteAccess = useTripWriteAccessCheck();
   const isEditMode = mode === "edit";
+  const [currencyCode] = useState(initialCurrency);
+  const [draft, setDraft] = useState(() => initialSplit(expense));
   const [title, setTitle] = useState(expense?.title ?? "");
   const [description, setDescription] = useState(expense?.description ?? "");
   const [totalAmount, setTotalAmount] = useState(() =>
@@ -91,7 +94,7 @@ function ExpenseForm({
   const [invalidField, setInvalidField] = useState<"title" | "amount" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const split = expenseSelection(roster, expense, selected, collectorId);
-  const shares = previewShares(totalAmount, currencyCode, split.ids);
+  const preview = previewSplit(totalAmount, currencyCode, split.ids, draft);
   const allSelected = split.activeIds.every((id) => selected.has(id));
   const people = [
     ...roster.map(({ user }) => ({ ...user, departed: false })),
@@ -102,7 +105,7 @@ function ExpenseForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (readOnly || submitting || split.error) return;
+    if (readOnly || submitting || split.error || preview.error) return;
     const cleanTitle = title.trim();
     const cleanDescription = description.trim();
     const normalizedAmount = normalizeExpenseMoneyInput(totalAmount, currencyCode);
@@ -113,7 +116,7 @@ function ExpenseForm({
       document.getElementById(titleId)?.focus();
       return;
     }
-    if (!normalizedAmount.value || !shares.size) {
+    if (!normalizedAmount.value || !preview.shares.size) {
       setInvalidField("amount");
       document.getElementById(totalAmountId)?.focus();
       return;
@@ -133,7 +136,9 @@ function ExpenseForm({
           description: cleanDescription,
           total_amount: normalizedAmount.value,
           expected_participant_ids: split.original,
-          ...(split.changed ? { participant_ids: split.ids } : {}),
+          expected_updated_at: expense.updated_at,
+          ...(draft.mode === "EQUAL" && expense.split_mode !== "EQUAL" ? { split_mode: draft.mode } : preview.payload),
+          ...(split.changed ? { participant_ids: split.ids, check_participant_order: true } : {}),
         };
         if (collectorId && collectorId !== expense.collector.id) {
           payload.collector_id = collectorId;
@@ -146,8 +151,10 @@ function ExpenseForm({
           title: cleanTitle,
           description: cleanDescription,
           total_amount: normalizedAmount.value,
+          currency_code: currencyCode,
+          ...preview.payload,
           collector_id: collectorId,
-          participant_ids: split.ids,
+          participant_ids: split.ids, check_participant_order: true,
         };
         const createdExpense = await createExpense(tripId, payload);
         await onCreated?.(createdExpense);
@@ -273,48 +280,31 @@ function ExpenseForm({
         </div>
 
         <fieldset disabled={submitting} className="min-w-0 space-y-1">
-          <legend className="text-sm font-medium">Split equally</legend>
-          <div className="flex items-center justify-between gap-2">
-            <span role="status" className="text-sm text-muted-foreground">
-              {selected.size} of {people.length} selected
-            </span>
-            <Button type="button" variant="ghost" className="min-h-11" onClick={() => {
-              setSelected(new Set(allSelected ? [] : [...selected, ...split.activeIds]));
+          <legend className="sr-only">Split method and participants</legend>
+          <ExpenseSplitEditor
+            draft={draft}
+            onChange={(next) => { setDraft(next); setError(null); }}
+            currency={currencyCode} preview={preview} people={people} selected={selected}
+            onToggle={(id, checked) => {
+              const next = new Set(selected);
+              if (checked) next.add(id);
+              else next.delete(id);
+              setSelected(next);
               setError(null);
-            }}>
-              {allSelected ? "Clear all" : split.departed.length ? "Add all active" : "Select all"}
-            </Button>
-          </div>
-          <div className="max-h-52 divide-y overflow-y-auto rounded-md border">
-            {people.map((person) => {
-              const share = shares.get(person.id);
-              return (
-                <label key={person.id} className="flex min-h-12 cursor-pointer items-center gap-3 px-3 py-2 text-sm hover:bg-muted/50 focus-within:bg-muted">
-                  <input
-                    type="checkbox"
-                    className="size-5 shrink-0 accent-primary"
-                    checked={selected.has(person.id)}
-                    onChange={(event) => {
-                      const next = new Set(selected);
-                      if (event.target.checked) next.add(person.id);
-                      else next.delete(person.id);
-                      setSelected(next);
-                      setError(null);
-                    }}
-                  />
-                  <span className="min-w-0 flex-1 break-words">
-                    {person.display_name}{person.departed && " (left trip)"}
-                    <span className="block text-xs text-muted-foreground">{person.identify_tag}</span>
-                  </span>
-                  {share && (
-                    <span className="max-w-1/2 break-words text-right font-medium tabular-nums">
-                      {formatExpenseMoney(share, currencyCode)}
-                    </span>
-                  )}
-                </label>
-              );
-            })}
-          </div>
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span role="status" className="text-sm text-muted-foreground">
+                {selected.size} of {people.length} selected
+              </span>
+              <Button type="button" variant="ghost" className="min-h-11" onClick={() => {
+                setSelected(new Set(allSelected ? [] : [...selected, ...split.activeIds]));
+                setError(null);
+              }}>
+                {allSelected ? "Clear all" : split.departed.length ? "Add all active" : "Select all"}
+              </Button>
+            </div>
+          </ExpenseSplitEditor>
           {split.error && <p id={splitErrorId} role="alert" className="text-sm text-destructive">{split.error}</p>}
         </fieldset>
 
@@ -323,7 +313,7 @@ function ExpenseForm({
           <Button type="button" className="min-h-11" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button type="submit" className="min-h-11" disabled={readOnly || submitting || Boolean(split.error)}>
+          <Button type="submit" className="min-h-11" disabled={readOnly || submitting || Boolean(split.error || preview.error)}>
             {submitting ? (
               <Loader2 className="size-4 animate-spin" />
             ) : isEditMode ? (

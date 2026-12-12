@@ -4,9 +4,11 @@ import { type FormEvent, useState } from "react";
 
 import type { ExpenseProposal } from "@/features/trips/domain/expense-proposals";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
+import { initialSplit, previewSplit, splitLabel } from "@/features/trips/domain/expense-split";
 import { normalizeExpenseMoneyInput } from "@/features/trips/domain/expenses-money";
 import type { TripMemberItem } from "@/features/trips/domain/types";
 import { submitProposal } from "@/features/trips/infrastructure/expense-proposals-api";
+import { ExpenseSplitEditor } from "@/features/trips/presentation/expense-split-editor";
 import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import {
@@ -45,21 +47,25 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
   const [selected, setSelected] = useState(() => members.map((member) => member.membership_id));
   const participants = members.filter((member) => selected.includes(member.membership_id));
   const splitChanged = participants.length !== selected.length;
+  const ids = participants.map(({ user }) => user.id);
+  const [total, setTotal] = useState("");
+  const [draft, setDraft] = useState(() => initialSplit());
+  const preview = previewSplit(total, currencyCode, ids, draft);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || readOnly || splitChanged) return;
+    if (saving || readOnly || splitChanged || preview.error) return;
     const form = new FormData(event.currentTarget);
     const title = String(form.get("title")).trim();
-    const amount = normalizeExpenseMoneyInput(String(form.get("amount")), currencyCode);
+    const amount = normalizeExpenseMoneyInput(total, currencyCode);
     if (!title) {
       setError("Enter an expense name.");
       document.getElementById("proposal-title")?.focus();
       return;
     }
-    if (!amount.value || Number(amount.value) <= 0) {
+    if (!amount.value || !preview.shares.size) {
       setError(`Enter a valid amount greater than zero in ${currencyCode}.`);
       document.getElementById("proposal-amount")?.focus();
       return;
@@ -70,7 +76,7 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
       onSent(await submitProposal(tripId, {
         request_id: requestId, title, total_amount: amount.value, currency_code: currencyCode,
         description: String(form.get("notes")).trim(),
-        participant_ids: participants.map(({ user }) => user.id),
+        participant_ids: ids, check_participant_order: true, ...preview.payload,
       }));
     } catch (err) {
       checkAccess(err, "role");
@@ -81,7 +87,7 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }}>
-      <DialogContent showCloseButton={!saving}>
+      <DialogContent showCloseButton={!saving} className="grid-cols-[minmax(0,1fr)] gap-3 p-4 sm:px-6">
         <DialogHeader>
           <DialogTitle>Propose an expense</DialogTitle>
           <DialogDescription>
@@ -89,39 +95,36 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={submit}>
-          <fieldset className="min-w-0 space-y-4" disabled={saving}>
+          <fieldset className="min-w-0 space-y-3" disabled={saving}>
             <div className="space-y-2">
               <Label htmlFor="proposal-title">Expense name</Label>
               <Input id="proposal-title" name="title" maxLength={120} required />
             </div>
             <div className="space-y-2">
               <Label htmlFor="proposal-amount">Amount you paid ({currencyCode})</Label>
-              <Input id="proposal-amount" name="amount" inputMode="decimal" required />
+              <Input id="proposal-amount" name="amount" inputMode="decimal" value={total} onChange={(event) => setTotal(event.target.value)} required />
             </div>
             <div className="space-y-2">
               <Label htmlFor="proposal-notes">Notes (optional)</Label>
               <Textarea id="proposal-notes" name="notes" maxLength={2000} />
             </div>
-            <fieldset>
-              <legend className="mb-1 text-sm font-medium">Split equally ({participants.length} selected)</legend>
-              <div className="max-h-52 divide-y overflow-y-auto rounded-lg border px-3">
-                {members.map(({ user, membership_id }) => (
-                  <label key={membership_id} className="flex min-h-11 items-center gap-3 text-sm">
-                    <input
-                      type="checkbox"
-                      className="size-4 shrink-0 accent-primary"
-                      checked={selected.includes(membership_id)}
-                      disabled={user.id === userId}
-                      onChange={(event) => setSelected(event.target.checked
-                        ? [...selected, membership_id] : selected.filter((id) => id !== membership_id))}
-                    />
-                    <span className="min-w-0 [overflow-wrap:anywhere]">
-                      {user.display_name}{user.id === userId && " (you, payer)"}
-                      <span className="block text-xs text-muted-foreground">{user.identify_tag}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
+            <fieldset className="min-w-0 space-y-2">
+              <legend className="sr-only">Split method and participants</legend>
+              <ExpenseSplitEditor
+                draft={draft} onChange={(next) => { setDraft(next); setError(null); }}
+                currency={currencyCode} preview={preview} people={members.map(({ user }) => user)}
+                selected={new Set(ids)} payerId={userId}
+                onToggle={(id, checked) => {
+                  const member = members.find(({ user }) => user.id === id);
+                  if (!member) return;
+                  setSelected(checked ? [...selected, member.membership_id]
+                    : selected.filter((key) => key !== member.membership_id));
+                }}
+              >
+                <p className="text-sm font-medium">
+                  {draft.mode === "EQUAL" ? "Split equally" : splitLabel[draft.mode]} ({participants.length} selected)
+                </p>
+              </ExpenseSplitEditor>
             </fieldset>
             {splitChanged && (
               <div role="alert" className="space-y-2 text-sm">
@@ -136,9 +139,9 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
               </div>
             )}
             {error && <FormErrorBanner>{error}</FormErrorBanner>}
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={onClose}>Cancel</Button>
-              <Button type="submit" disabled={readOnly || splitChanged}>{saving ? "Sending..." : "Send proposal"}</Button>
+            <DialogFooter className="flex-row flex-wrap justify-end">
+              <Button type="button" className="min-h-11" variant="outline" onClick={onClose}>Cancel</Button>
+              <Button type="submit" className="min-h-11" disabled={readOnly || splitChanged || !!preview.error}>{saving ? "Sending..." : "Send proposal"}</Button>
             </DialogFooter>
           </fieldset>
         </form>

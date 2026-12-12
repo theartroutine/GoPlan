@@ -240,6 +240,31 @@ class RunnerTests(TestCase):
         )
 
     @patch("ai.agent.runner.complete_with_tools")
+    def test_custom_split_guidance_cannot_be_repaired_into_an_equal_expense_or_settlement(self, mock_complete):
+        reply = "Use Expenses to choose the shares."
+        for prompt, calls in [
+            ('Tạo chi phí "Taxi" 100000 VND chia 70% và 30%', [
+                ToolCallParsed(id="c1", name="respond_to_user", arguments_json='{"message":"' + reply + '"}'),
+            ]),
+            ('Tạo chi phí "Taxi" 100000 VND chia 70% và 30%', []),
+            ('Tạo chi phí "Taxi" 100000 VND, An 70k, Bình 30k', []),
+            ('Make an expense "Taxi" for 100 USD, split 70% and 30%', []),
+            ('Create expense "Lunch" with exact shares for Jo and Lee', []),
+            ('Create expense "Lunch" with seventy percent for Jo', []),
+            ('Create expense "Ride" 100 USD, Jo 60 and Lee 40', []),
+        ]:
+            with self.subTest(prompt=prompt, calls=bool(calls)):
+                self.interaction.prompt = prompt
+                mock_complete.return_value = DeepSeekToolResult(
+                    text=None if calls else reply, tool_calls=calls, usage=DeepSeekUsage(1, 1, 2),
+                    finish_reason="tool_calls" if calls else "stop",
+                )
+                result = run_goplan_ai_agent(interaction=self.interaction)
+                self.assertEqual(result.drafts_created, 0)
+                self.assertEqual(result.message_text, reply)
+        self.assertFalse(AIActionDraft.objects.filter(interaction=self.interaction).exists())
+
+    @patch("ai.agent.runner.complete_with_tools")
     def test_text_only_provider_response_is_recorded_as_respond_to_user_tool(
         self,
         mock_complete,

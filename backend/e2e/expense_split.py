@@ -17,3 +17,7 @@ def seed_expense_group(index, device):
                        start_date=day, end_date=day)
     for user in travelers[1:]:
         TripMember.objects.create(trip=trip, user=user, role=TripRole.MEMBER)
+
+    museum = create_trip(captain=travelers[4], name="Museum weekend", destination="Hue",
+                         start_date=day, end_date=day, currency_code="USD")
+    TripMember.objects.create(trip=museum, user=travelers[5], role=TripRole.MEMBER)

@@ -22,7 +22,7 @@ const props = {
   locked: false, reloadDashboard: vi.fn().mockResolvedValue(undefined),
 };
 const pending: ExpenseProposal = {
-  id: "proposal", status: "PENDING", total_amount: "9.99", currency_code: "USD",
+  id: "proposal", split_mode: "EQUAL", status: "PENDING", total_amount: "9.99", currency_code: "USD",
   title: "Taxi", description: "Arrival", proposer: members[1].user,
   participants: members.slice(0, 2).map(({ user }, index) => ({ ...user, share_amount: index ? "4.99" : "5.00" })),
   created_at: "2026-10-01", decided_by: null, decided_at: null, expense_id: null,
@@ -57,7 +57,7 @@ describe("Expense proposals", () => {
     expect(submitProposal).toHaveBeenCalledTimes(2);
     expect(submitProposal).toHaveBeenCalledWith("trip", {
       title: "Taxi", total_amount: "9.99", currency_code: "USD", description: "Arrival",
-      participant_ids: ["user-0", "user-1"], request_id: expect.any(String),
+      participant_ids: ["user-0", "user-1"], check_participant_order: true, request_id: expect.any(String),
     });
     expect(vi.mocked(submitProposal).mock.calls[0]).toEqual(vi.mocked(submitProposal).mock.calls[1]);
     expect(props.reloadDashboard).not.toHaveBeenCalled();

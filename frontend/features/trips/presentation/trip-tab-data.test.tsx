@@ -374,6 +374,25 @@ describe("trip tab revisits", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("keeps a draft visible but blocks a concurrent split-only change", async () => {
+    const permissions = { can_manage_expenses: true };
+    api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({ permissions }));
+    render(visit("expenses"));
+    fireEvent.click(await screen.findByRole("button", { name: "Open Dinner in Da Nang" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit expense" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Percentages" }));
+    fireEvent.change(screen.getByLabelText(/Percentage for Minh/), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText(/Percentage for Linh/), { target: { value: "90" } });
+    expect(screen.getByRole("button", { name: "Save expense" })).toBeEnabled();
+    api.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      permissions, expenses: [buildExpenseListItem({ updated_at: "2026-05-01T12:00:01Z", split_mode: "AMOUNT" })],
+    }));
+    invalidate("expenses");
+    await screen.findByText(/This expense changed/);
+    expect(screen.getByLabelText(/Percentage for Linh/)).toHaveValue("90");
+    expect(screen.getByRole("button", { name: "Save expense" })).toBeDisabled();
+  });
+
   it("cancels deletion when the expense changes under the confirmation", async () => {
     const permissions = { can_manage_expenses: true };
     api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({ permissions }));

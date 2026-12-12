@@ -31,7 +31,9 @@ from ai.models import (
 )
 from chat.models import ChatMessage, ChatMessageSenderKind
 from expenses.models import Expense, ExpenseContribution
-from expenses.services import create_expense, finalize_settlement, mark_transfer_sent, set_contribution
+from expenses.services import (
+    ParticipantConflictError, create_expense, finalize_settlement, mark_transfer_sent, set_contribution,
+)
 from test_helpers import create_completed_user
 from trips.models import (
     MemberStatus,
@@ -545,6 +547,36 @@ class ActionExecutorTests(TestCase):
         )
 
         self.assertEqual(Expense.objects.count(), 1)
+
+    def test_expense_draft_preserves_percentages_and_cannot_rebalance_fixed_amounts(self):
+        guest = create_completed_user("guest@example.test", "guest", "GST001")
+        TripMember.objects.create(trip=self.trip, user=guest, role=TripRole.MEMBER)
+        for mode in ["PERCENTAGE", "AMOUNT"]:
+            expense = create_expense(
+                trip_id=self.trip.pk, actor=self.captain, title="Dinner", total_amount=Decimal("100"),
+                split_mode=mode, split_values={self.captain.pk: Decimal("25"), guest.pk: Decimal("75")},
+            )
+            draft = AIActionDraft.objects.create(
+                trip=self.trip, interaction=self.interaction, response_message=self.response,
+                requested_by=self.captain, action_type="expense.update", status=AIActionDraftStatus.READY,
+                required_confirmation=AI_CONFIRMATION_CAPTAIN,
+                payload={"expense_id": str(expense.pk), "total_amount": "201"},
+                preview={"total_amount": "201"}, missing_fields=[],
+                preconditions={"target": {
+                    "type": "expense", "id": str(expense.pk), "updated_at": expense.updated_at.isoformat(),
+                }},
+                expires_at=timezone.now() + timedelta(hours=1),
+            )
+            if mode == "PERCENTAGE":
+                confirm_action_draft(draft_id=draft.pk, trip_id=self.trip.pk, actor=self.captain)
+                expected = [50, 151]
+            else:
+                with self.assertRaises(ParticipantConflictError):
+                    confirm_action_draft(draft_id=draft.pk, trip_id=self.trip.pk, actor=self.captain)
+                expected = [25, 75]
+            expense.refresh_from_db()
+            self.assertEqual(expense.split_mode, mode)
+            self.assertEqual(list(expense.participants.values_list("share_amount", flat=True)), expected)
 
     def test_stale_expense_update_draft_is_rejected(self):
         expense = create_expense(

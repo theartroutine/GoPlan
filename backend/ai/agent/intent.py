@@ -54,6 +54,15 @@ def prompt_requests_expense_creation(prompt: str) -> bool:
     return bool(CREATE_EXPENSE_RE.search(prompt))
 
 
+def prompt_has_split_instructions(prompt: str) -> bool:
+    # Both money fallbacks can match a request for a split. Neither can
+    # distinguish a total from individual amounts, including "70k, 30k".
+    if re.search(r"%|\b(chia|split|shares?|per person|mỗi người|t[ỷỉ] lệ|phần trăm|percent(?:ages?)?)\b",
+                 prompt, re.IGNORECASE):
+        return True
+    return len(re.findall(r"\d+(?:[.,]\d+)*", prompt)) > 1
+
+
 def _parse_iso_date(prompt: str) -> date | None:
     match = ISO_DATE_RE.search(prompt)
     if not match:

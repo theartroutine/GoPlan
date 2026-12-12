@@ -24,12 +24,19 @@ class SettlementStatus(models.TextChoices):
     REOPENED = "REOPENED", "Reopened"
 
 
+class SplitMode(models.TextChoices):
+    EQUAL = "EQUAL", "Equal"
+    PERCENTAGE = "PERCENTAGE", "Percentage"
+    AMOUNT = "AMOUNT", "Exact amounts"
+
+
 class Expense(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE, related_name="expenses")
     title = models.CharField(max_length=120)
     description = models.TextField(blank=True, default="")
     total_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    split_mode = models.CharField(max_length=10, choices=SplitMode.choices, default=SplitMode.EQUAL)
     currency_code = models.CharField(max_length=3)
     collector = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -72,6 +79,7 @@ class ExpenseParticipant(models.Model):
     display_name_snapshot = models.CharField(max_length=161)
     identify_tag_snapshot = models.CharField(max_length=32, null=True, blank=True)
     share_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    percentage = models.DecimalField(max_digits=5, decimal_places=2, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -225,6 +233,7 @@ class ExpenseProposal(models.Model):
     total_amount = models.DecimalField(max_digits=14, decimal_places=2)
     currency_code = models.CharField(max_length=3)
     participants = models.JSONField()
+    split_mode = models.CharField(max_length=10, choices=SplitMode.choices, default=SplitMode.EQUAL)
     status = models.CharField(max_length=8, choices=Status.choices, default=Status.PENDING)
     created_at = models.DateTimeField(auto_now_add=True)
     decided_by = models.ForeignKey(

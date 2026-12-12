@@ -116,6 +116,12 @@ test("member outlay is private until the captain records one verified payment", 
   await expect(proposals(payer)).toContainText("Approved");
 
   await fillProposal(payer, "Later ride");
+  await payer.getByText("Amounts", { exact: true }).click();
+  await payer.getByLabel(/Amount for Ari Park/).fill("0");
+  await payer.getByLabel(/Amount for Jo Kim/).fill("60000");
+  await expect(button(payer, "Send proposal")).toBeDisabled();
+  await payer.getByLabel(/Amount for Robin Lee/).fill("40000");
+  await expect(payer.getByText("Shares match the total.")).toBeVisible();
   const later = payer.waitForResponse((response) => new URL(response.url()).pathname === path);
   await activate(button(payer, "Send proposal"));
   await expect(proposals(payer)).toContainText("1 pending");
@@ -126,6 +132,7 @@ test("member outlay is private until the captain records one verified payment", 
   await expect(button(page, "Reopen settlement")).toBeVisible();
   await page.reload();
   await activate(proposals(page).getByRole("button", { name: /Later ride/ }));
+  await expect(page.getByRole("dialog")).toContainText(/Exact amounts.*Jo Kim.*60[.,]000.*Robin Lee.*40[.,]000/);
   await expect(button(page, "Approve and record payment")).toHaveCount(0);
   await expect(button(page, "Reject proposal")).toHaveCount(0);
   expect((await page.request.post(`${path}/${laterProposal.id}/decision`, { ...approval, headers: captainHeaders })).status()).toBe(409);

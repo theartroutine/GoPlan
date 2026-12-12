@@ -4,6 +4,7 @@ import { ChevronRight, RefreshCcw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ExpenseProposal, ProposalDecision } from "@/features/trips/domain/expense-proposals";
+import { splitLabel } from "@/features/trips/domain/expense-split";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
 import { formatExpenseMoney } from "@/features/trips/domain/expenses-money";
 import type { TripMemberItem } from "@/features/trips/domain/types";
@@ -210,7 +211,7 @@ function ProposalDetails({ proposal, tripId, canReview, onClose, onDecided }: {
             <span className="text-xl font-semibold tabular-nums">{amount}</span>
           </div>
           {proposal.description && <p className="whitespace-pre-wrap">{proposal.description}</p>}
-          <h3 className="pt-2 font-medium">Equal split ({proposal.participants.length})</h3>
+          <h3 className="pt-2 font-medium">{splitLabel[proposal.split_mode]} ({proposal.participants.length})</h3>
           <ul className="divide-y">
             {proposal.participants.map((person) => (
               <li key={person.id} className="flex flex-wrap justify-between gap-2 py-2">
@@ -218,7 +219,7 @@ function ProposalDetails({ proposal, tripId, canReview, onClose, onDecided }: {
                   {person.display_name}{person.id === payer.id && " (payer)"}
                   <span className="block text-xs text-muted-foreground">{person.identify_tag}</span>
                 </span>
-                <span className="font-medium tabular-nums">{formatExpenseMoney(person.share_amount, proposal.currency_code)}</span>
+                <span className="font-medium tabular-nums">{person.percentage && `${person.percentage}% · `}{formatExpenseMoney(person.share_amount, proposal.currency_code)}</span>
               </li>
             ))}
           </ul>

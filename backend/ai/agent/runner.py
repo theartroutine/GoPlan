@@ -12,6 +12,7 @@ from pydantic import ValidationError as PydanticValidationError
 from ai.agent.context import build_agent_context_bundle
 from ai.agent.intent import (
     expense_create_repair_arguments,
+    prompt_has_split_instructions,
     prompt_requests_settlement_finalization,
     prompt_requests_timeline_activity_creation,
     timeline_activity_repair_arguments,
@@ -164,6 +165,11 @@ def _maybe_repair_provider_result(
                 ],
             )
 
+    # Preserve explicit guidance. "Create expense" also matches the settlement
+    # fallback, so skip both repairs when a split needs the Expenses form.
+    if provider_result.tool_calls or prompt_has_split_instructions(prompt):
+        return provider_result
+
     repair_arguments = expense_create_repair_arguments(
         prompt=prompt,
         context=context,
@@ -179,9 +185,6 @@ def _maybe_repair_provider_result(
                 ),
             ],
         )
-
-    if provider_result.tool_calls:
-        return provider_result
 
     if prompt_requests_settlement_finalization(prompt):
         return _with_usage_from(
