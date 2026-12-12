@@ -29,15 +29,19 @@ export function subscribeTripTabs(
     if (event.trip_id === tripId) loseAccess();
   });
   const resume = () => {
-    if (document.visibilityState === "visible" && !subscribe()) reconcile();
+    if (!document.hidden) reconcile();
   };
   subscribe();
-  document.addEventListener("visibilitychange", resume);
+  // Queue first so Today's immediate foreground reload can consume the same
+  // invalidation. Waiting for another socket acknowledgment would fetch twice.
+  document.addEventListener("visibilitychange", resume, true);
   // Recover silently dropped hints and renew long-lived Channels memberships.
-  const renewal = setInterval(resume, 5 * 60_000);
+  const renewal = setInterval(() => {
+    if (!document.hidden && !subscribe()) reconcile();
+  }, 5 * 60_000);
   return () => {
     clearInterval(renewal);
-    document.removeEventListener("visibilitychange", resume);
+    document.removeEventListener("visibilitychange", resume, true);
     offReady();
     offHint();
     offDenied();

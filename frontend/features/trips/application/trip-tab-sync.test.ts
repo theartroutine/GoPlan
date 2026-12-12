@@ -49,6 +49,28 @@ describe("trip tab synchronization", () => {
     expect(send).toHaveBeenCalledTimes(3);
   });
 
+  it("shares a single foreground read with Today without rejoining the socket", async () => {
+    const send = vi.spyOn(wsManager, "send").mockReturnValue(true);
+    const fetch = vi.fn().mockResolvedValue("itinerary");
+    const read = new TripTabRead<string>(fetch, () => "failed");
+    const today = subscriber();
+    const leave = read.subscribe(today);
+    await vi.advanceTimersByTimeAsync(0);
+    const foreground = () => void read.reload(today.result);
+    document.addEventListener("visibilitychange", foreground);
+    const stop = subscribeTripTabs("one", (tab) => {
+      if (tab === "timeline") read.invalidate();
+    }, vi.fn());
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledOnce();
+    document.removeEventListener("visibilitychange", foreground);
+    stop();
+    leave();
+    read.clear();
+  });
+
   it("coalesces bursts for shared consumers and never accepts a superseded result", async () => {
     const old = Promise.withResolvers<string>();
     const fetch = vi.fn().mockReturnValueOnce(old.promise).mockResolvedValue("new");
