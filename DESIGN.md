@@ -63,7 +63,7 @@ components:
 
 ## Overview
 
-Make the next group decision easy to find. The owner chose the day ruler and desktop layout B, with global commands at the top and trip destinations on the left. The mobile layout remains open. In Planning, help the organizer fill an open day. In Ongoing, show the group the next meeting time, place and host.
+Make the next group decision easy to find. The owner chose the day ruler and desktop layout B, with global commands at the top and trip destinations on the left. The compact mobile menu is a trial. In Planning, help the organizer fill an open day. In Ongoing, show the group the next meeting time, place and host.
 
 The [Phase 2D navigation pilot](tools/navigation/index.html) is the current interaction reference. The [Phase 1 lab](tools/design-system/index.html) preserves earlier experiments and supplies the [reference tokens](tools/design-system/tokens.css). Exact type, dark colors and motion remain under review. Both prototypes use synthetic data. Production web and native behavior remain unchanged. See [product constraints](PRODUCT.md).
 
@@ -100,7 +100,11 @@ Use the 4px rhythm for related items and larger gaps between tasks. Let the work
 1. Overview, Timeline, Expenses, Chat, Members
 2. Polls, Checklist, Documents, Photos, Memories
 
-**Mobile choice open.** A puts the first five at the bottom and the second five at the top. B puts both rows at the top. The 5+5 split, 184px desktop rail and 850px transition are trial values. Compare at 375px with long labels, a short viewport, the keyboard open and device safe areas. Watch whether people find a tool, reach the composer and return to a draft. Equal click counts cannot settle the choice.
+**Mobile decision reopened.** The owner rejected both versions that displayed all ten destinations at once. Splitting them above and below the content or stacking two rows at the top made it hard to scan a simple trip. Do not reinstate either arrangement as the default.
+
+**Compact trial, pending owner review.** Keep Overview, Timeline, Expenses and Chat immediately reachable. Put a labeled Menu within thumb reach. Open one dismissible sheet with all six other destinations, each named and selectable directly. Keep the current task identifiable after closing it. Preserve drafts, focus and reading position. The menu placement, four direct choices, 184px desktop rail and 850px transition are trial values.
+
+At 375px, check the time to find Polls, Checklist and Documents without prompting. Compare that effort against reading space, one-handed switching and composer access with the keyboard open. Include device safe areas, text zoom, reduced motion and accidental taps. Reachability alone cannot settle the choice.
 
 ## Elevation & Depth
 
@@ -138,6 +142,6 @@ Use 140ms for quick feedback, 200ms for state changes and 300ms for slower compa
 ### Don't
 
 - **Don't** repeat the same meeting in a cover, shortcut grid and schedule.
-- **Don't** hide trip tools behind an overflow menu or put Chat in a drawer.
+- **Don't** bury trip tools behind unlabeled icons or nested menus. Keep Chat in the main workspace.
 - **Don't** repeat navigation as shortcut lists or add tiny instructions to explain ambiguous controls.
 - **Don't** copy prototype accounting or synthetic role assumptions into production.

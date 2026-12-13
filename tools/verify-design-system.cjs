@@ -105,24 +105,70 @@ async function exercise(browser, width, dark) {
   assert.match(await page.textContent('#ledger'), /846.000/);
   assert.equal(await href('.sample-link'), pilot + '#/hoi-an/expenses');
   await chapter('navigation');
-  const tabs = ['Overview', 'Timeline', 'Expenses', 'Chat', 'Members', 'Polls', 'Checklist', 'Documents', 'Photos', 'Memories'];
+  const tabs = [
+    'Overview',
+    'Timeline',
+    'Expenses',
+    'Chat',
+    'Members',
+    'Polls',
+    'Checklist',
+    'Documents',
+    'Photos',
+    'Memories',
+  ];
   assert.deepEqual(
     await page.locator('.nav-draft a').evaluateAll((links) => links.map((a) => [a.textContent, a.href])),
     tabs.map((tab) => [tab, pilot + '#/hoi-an/' + tab.toLowerCase()]),
   );
   assert.equal(await href('#specimens > .sample-link'), pilot + '#/hoi-an/overview');
-  for (const layout of ['a', 'b']) {
-    const selector = `.nav-guide a[href*="?phone=${layout}"]`;
-    assert.equal(await href(selector), pilot + '?phone=' + layout + '#/hoi-an/chat');
+  assert.equal(await page.locator('.nav-draft').isVisible(), width > 850);
+  assert.equal(await page.locator('.nav-guide a[href*="?phone="]').count(), 2);
+  if (width > 850) {
+    await tap('[data-id="phone"]');
+    assert.equal(await page.locator('.nav-draft').isVisible(), false);
+    assert.equal(await href('.sys-link'), pilot + '?phone=compact#/hoi-an/overview');
+    await tap('[data-id="phone"]');
+  }
+  const labels = (selector) =>
+    page
+      .locator(selector + ' a:visible')
+      .evaluateAll((links) => links.map((a) => a.getAttribute('aria-label')));
+  for (const tab of ['Overview', 'Chat']) {
+    const suffix = '?phone=compact#/hoi-an/' + tab.toLowerCase();
+    const selector = `.nav-guide a[href$="${suffix}"]`;
+    assert.equal(await href(selector), pilot + suffix);
     await tap(selector);
-    await page.locator(`#device.phone[data-layout="${layout}"] [role=log]`).waitFor();
-    assert.equal(await page.locator('#device').evaluate((el) => el.clientWidth), 375);
+    await page.locator('#device.phone[data-layout="compact"] #menu-toggle').waitFor();
+    // A wide browser simulates a phone. Narrow windows keep their native width.
+    assert.equal(await page.locator('#device').evaluate((el) => el.clientWidth), width > 850 ? 375 : width);
+    assert.equal(await page.getAttribute('#frequent [aria-current=page]', 'aria-label'), tab);
+    assert.deepEqual(await labels('#frequent'), ['Overview', 'Timeline', 'Expenses', 'Chat']);
+    if (tab === 'Chat') await page.locator('#view [role=log]').waitFor();
+    assert.equal(await page.locator('#trip-menu').isVisible(), false);
+    await tap('#menu-toggle');
+    await page.locator('#trip-menu[open]').waitFor();
+    assert.deepEqual(await labels('#trip-menu'), [
+      'Polls',
+      'Checklist',
+      'Documents',
+      'Members',
+      'Photos',
+      'Memories',
+    ]);
+    await page.keyboard.press('Escape');
+    await page.locator('#trip-menu').waitFor({ state: 'hidden' });
     await page.goBack();
   }
-  await page.locator('.nav-draft').getByRole('link', { name: 'Chat' }).press('Enter');
+  if (width > 850) {
+    await page.locator('.nav-draft').getByRole('link', { name: 'Chat' }).press('Enter');
+  } else {
+    await page.locator('.sys-link').press('Enter');
+    await page.locator('#frequent').getByRole('link', { name: 'Chat' }).press('Enter');
+  }
   await page.locator('#view [role=log]').waitFor();
   assert.equal(await page.getAttribute('#destinations [aria-current=page]', 'aria-label'), 'Chat');
-  if (width > 850) assert.equal(await page.getAttribute('#device', 'data-layout'), 'b');
+  assert.equal(await page.getAttribute('#device', 'data-layout'), width > 850 ? 'b' : 'compact');
 
   // The bookmarked Phase 1 archive retains its own seven-tab regression cases.
   await chapter('trip');

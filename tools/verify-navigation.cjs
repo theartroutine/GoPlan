@@ -4,18 +4,9 @@ const { createRequire } = require('node:module');
 const { resolve } = require('node:path');
 const { chromium } = createRequire(resolve(__dirname, '../frontend/package.json'))('@playwright/test');
 const url = 'http://127.0.0.1:41871/navigation/';
-const sections = [
-  'Overview',
-  'Timeline',
-  'Expenses',
-  'Chat',
-  'Members',
-  'Polls',
-  'Checklist',
-  'Documents',
-  'Photos',
-  'Memories',
-];
+const direct = ['Overview', 'Timeline', 'Expenses', 'Chat'];
+const secondary = ['Polls', 'Checklist', 'Documents', 'Members', 'Photos', 'Memories'];
+const sections = [...direct, 'Members', 'Polls', 'Checklist', 'Documents', 'Photos', 'Memories'];
 
 async function compareLayouts(browser) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -26,15 +17,19 @@ async function compareLayouts(browser) {
     await page.locator(`#device[data-layout="${layout}"]`).waitFor();
     assert.equal(await page.locator('#device').evaluate((el) => el.clientWidth), width);
     assert.equal(await page.getAttribute('#width', 'aria-pressed'), String(preview));
-    assert.deepEqual(await page.locator('.variants [aria-pressed=true]').allInnerTexts(), [layout.toUpperCase()]);
+    const compact = layout === 'compact';
+    assert.equal(await page.locator('#menu-toggle').isVisible(), compact);
+    assert.deepEqual(
+      await page.locator('.variants [aria-pressed=true]:visible').allInnerTexts(),
+      compact ? [] : [layout.toUpperCase()],
+    );
   }
 
   try {
     await page.goto(url + '#/hoi-an/chat');
     await expectLayout('b', 1280);
     await page.click('#width');
-    await expectLayout('a', 375, true);
-    await choose('b');
+    await expectLayout('compact', 375, true);
     await page.click('#width');
     await expectLayout('b', 1280);
     await choose('a');
@@ -42,28 +37,37 @@ async function compareLayouts(browser) {
     const message = page.getByRole('textbox', { name: 'Message' });
     await message.fill('Draft across sizes');
     await resize(850);
-    await expectLayout('b', 850);
+    await expectLayout('compact', 850);
     await resize(851);
     await expectLayout('a', 851);
     assert(await message.evaluate((el) => el === document.activeElement));
     assert.equal(await message.inputValue(), 'Draft across sizes');
-    await page.click('#width');
-    await expectLayout('b', 375, true);
+    await choose('b');
+    await resize(375);
+    await expectLayout('compact', 375);
+    await page.click('#menu-toggle');
+    await resize(1280);
+    await expectLayout('b', 1280);
+    await page.locator('#trip-menu').waitFor({ state: 'hidden' });
+    await resize(375);
+    await expectLayout('compact', 375);
+    assert.equal(await message.inputValue(), 'Draft across sizes');
 
-    for (const layout of ['a', 'b']) {
-      const link = url + '?phone=' + layout + '#/hoi-an/overview';
-      await page.goto(link);
-      await expectLayout(layout, 375, true);
-      assert.equal(page.url(), link);
-      await page.click('#frequent a[href="#/hoi-an/timeline"]');
-      const other = layout === 'a' ? 'b' : 'a';
-      await choose(other);
-      await page.goBack();
-      await expectLayout(other, 375, true);
-      assert.equal(page.url(), url + '?phone=' + other + '#/hoi-an/overview');
-      await page.click('#width');
-      await expectLayout('b', 851);
-      assert.equal(page.url(), url + '#/hoi-an/overview');
+    for (const width of [375, 1280]) {
+      await resize(width);
+      for (const alias of ['compact', 'a', 'b']) {
+        await page.goto(url + '?phone=' + alias + '#/hoi-an/overview');
+        await expectLayout('compact', 375, true);
+        await page.click('#frequent a[href="#/hoi-an/timeline"]');
+        await page.goBack();
+        await page.waitForURL(url + '?phone=compact#/hoi-an/overview');
+        await expectLayout('compact', 375, true);
+        if (width === 1280) {
+          await page.click('#width');
+          await expectLayout('b', 1280);
+          assert.equal(page.url(), url + '#/hoi-an/overview');
+        }
+      }
     }
     await page.goto(url + '#/da-lat/overview');
     await page.locator('#trip-chooser summary', { hasText: 'Đà Lạt' }).waitFor();
@@ -73,8 +77,35 @@ async function compareLayouts(browser) {
   }
 }
 
-async function exercise(browser, layout, width) {
-  const phone = width === 375;
+async function checkChoices(controls, names, viewport) {
+  assert.deepEqual(await controls.allInnerTexts(), names);
+  const boxes = await controls.evaluateAll((items) =>
+    items.map((item) => {
+      const { left, right, top, bottom } = item.getBoundingClientRect();
+      const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+      return { left, right, top, bottom, reachable: item.contains(hit) };
+    }),
+  );
+  for (const [index, box] of boxes.entries()) {
+    assert(
+      box.reachable &&
+        box.left >= 0 &&
+        box.right <= viewport.width &&
+        box.top >= 0 &&
+        box.bottom <= viewport.height,
+      names[index] + ' not immediately reachable',
+    );
+    if (viewport.width === 375) {
+      assert(box.right - box.left >= 44 && box.bottom - box.top >= 44, names[index] + ' touch target');
+    }
+  }
+  return boxes;
+}
+
+async function exercise(browser, layout) {
+  const phone = layout === 'compact';
+  const width = phone ? 375 : 1280;
+  const label = phone ? 'Compact' : layout.toUpperCase();
   const viewport = { width, height: phone ? 812 : 800 };
   const page = await browser.newPage({ viewport, hasTouch: phone });
   page.setDefaultTimeout(4000);
@@ -85,6 +116,8 @@ async function exercise(browser, layout, width) {
   });
   const view = page.locator('#view');
   const nav = page.locator('#destinations');
+  const menu = page.locator('dialog#trip-menu');
+  const toggle = page.locator('#menu-toggle');
   const role = page.locator('#role');
   const message = view.getByRole('textbox', { name: 'Message' });
   const bill = view.locator('[data-form="bill"]');
@@ -100,7 +133,25 @@ async function exercise(browser, layout, width) {
     else await control.click();
     clicks++;
   }
-  const visit = (name) => press(nav.locator(`a[href$="/${name.toLowerCase()}"]`));
+  async function openMenu() {
+    const before = page.url();
+    await press(toggle);
+    await page.locator('dialog#trip-menu:modal').waitFor();
+    assert.equal(page.url(), before);
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    assert(await menu.evaluate((el) => el.contains(document.activeElement)));
+  }
+  async function visit(name) {
+    const viaMenu = phone && secondary.includes(name);
+    if (viaMenu) await openMenu();
+    const target = viaMenu ? menu : nav;
+    await press(target.getByRole('link', { name, exact: true }));
+    if (viaMenu) {
+      assert(await menu.isHidden());
+      assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      assert(await view.evaluate((el) => el === document.activeElement));
+    }
+  }
   const submit = () => press(view.locator('form button.primary'));
   const fill = (name, value) => view.locator(`[name="${name}"]`).fill(value);
   const numbers = async (selector) =>
@@ -127,18 +178,34 @@ async function exercise(browser, layout, width) {
     assert.equal(await control.getAttribute('aria-expanded'), 'false');
     assert(await panel.isHidden());
   }
-  async function start(number, path, expectedRole = 'member') {
+  async function openTools() {
+    if (!phone) return;
+    if (await toggle.isVisible()) await openMenu();
+    else await press(page.locator('#account summary'));
+    const prototype = page.locator('#lab-toggle');
+    if ((await prototype.getAttribute('aria-expanded')) === 'false') await press(prototype);
+    assert(await role.isVisible());
+  }
+  async function openGuide() {
+    await openTools();
     await press(page.locator('#guide'));
+  }
+  async function start(number, path, expectedRole = 'member') {
+    await openGuide();
     await press(page.locator(`#missions [data-start="${number - 1}"]`));
+    await page.locator('#missions').waitFor({ state: 'hidden' });
+    await menu.waitFor({ state: 'hidden' });
     route(path);
     assert.equal(await role.inputValue(), expectedRole);
-    if (number === 2 || number === 6) {
-      await page.locator('#guide').click();
-      const prompt = await page.locator('#missions li[aria-current=step]').innerText();
-      assert.doesNotMatch(prompt, /21:30|Cầu An Hội|Nam Trần|settlement|outstanding work/i);
-      await page.locator('[data-continue]').click();
-    }
     clicks = 0;
+  }
+  async function checkPrompt(number, expectedRole) {
+    await start(number, 'hoi-an/overview', expectedRole);
+    await openGuide();
+    const prompt = await page.locator('#missions li[aria-current=step]').innerText();
+    assert.doesNotMatch(prompt, /21:30|Cầu An Hội|Nam Trần|settlement|outstanding work/i);
+    await press(page.locator('[data-continue]'));
+    await menu.waitFor({ state: 'hidden' });
   }
   async function finish(number) {
     const status = await page.innerText('#progress');
@@ -148,34 +215,33 @@ async function exercise(browser, layout, width) {
 
   try {
     await page.goto(url);
-    assert.equal(await page.getAttribute('#device', 'data-layout'), phone ? 'a' : 'b');
-    await press(page.locator(`button[data-layout="${layout}"]`));
-    assert.equal(await page.getAttribute('#device', 'data-layout'), layout);
-    const labels = await nav.locator('a:visible').allInnerTexts();
-    assert.deepEqual(
-      labels.map((label) => (phone && label === 'Docs' ? 'Documents' : label)),
-      sections,
-    );
-    assert(await nav.getByRole('link', { name: 'Documents', exact: true }).isVisible());
-    const boxes = await nav.locator('a:visible').evaluateAll((links) =>
-      links.map((link) => {
-        const { left, right, top, bottom } = link.getBoundingClientRect();
-        const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-        return { left, right, top, bottom, reachable: link.contains(hit) };
-      }),
-    );
-    for (const [index, box] of boxes.entries()) {
-      assert(
-        box.reachable && box.left >= 0 && box.right <= width && box.top >= 0 && box.bottom <= viewport.height,
-        sections[index] + ' not immediately reachable',
-      );
+    assert.equal(await page.getAttribute('#device', 'data-layout'), phone ? 'compact' : 'b');
+    if (phone) {
+      assert(await page.locator('#lab').isHidden());
+      assert(await page.getByRole('button', { name: 'Menu', exact: true }).isVisible());
+      const dock = await checkChoices(nav.locator('a:visible, #menu-toggle'), [...direct, 'Menu'], viewport);
+      const bottom = await view.evaluate((el) => el.getBoundingClientRect().bottom);
+      assert(dock.every((box) => box.top >= bottom && box.top === dock[0].top));
+      await openMenu();
+      await checkChoices(menu.locator('a:visible'), secondary, viewport);
+      assert(await page.locator('#guide').isHidden());
+      await page.keyboard.press('Escape');
+      await page.locator('#menu-toggle:focus').waitFor();
+      assert(await menu.isHidden());
+      route('hoi-an/overview');
+    } else {
+      await press(page.locator(`button[data-layout="${layout}"]`));
+      assert.equal(await page.getAttribute('#device', 'data-layout'), layout);
+      const boxes = await checkChoices(nav.locator('a:visible'), sections, viewport);
+      assert.equal(boxes[0].left === boxes[1].left, layout === 'b');
     }
-    if (phone) assert.equal(boxes[0].top > boxes[5].top, layout === 'a');
-    else assert.equal(boxes[0].left === boxes[1].left, layout === 'b');
     for (const name of sections) {
       await visit(name);
       route('hoi-an/' + name.toLowerCase());
-      const current = nav.locator('[aria-current=page]');
+      const viaMenu = phone && secondary.includes(name);
+      if (phone) assert.equal(await toggle.evaluate((el) => el.hasAttribute('data-active')), viaMenu);
+      if (viaMenu) assert.equal(await page.innerText('#trip-chooser summary small'), name);
+      const current = (viaMenu ? menu : nav).locator('a[aria-current=page]');
       assert.equal(await current.getAttribute('href'), '#/hoi-an/' + name.toLowerCase());
       if (name === 'Chat') {
         assert(await view.getByRole('log').isVisible());
@@ -217,6 +283,35 @@ async function exercise(browser, layout, width) {
       assert(await view.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), name + ' overflows');
     }
 
+    if (phone) {
+      await page.setViewportSize({ width, height: 420 });
+      await visit('Overview');
+      await press(action('earlier'));
+      const offset = await view.evaluate((el) => {
+        el.scrollTop = 120;
+        return el.scrollTop;
+      });
+      assert(offset > 0);
+      await openMenu();
+      await page.goBack();
+      await page.locator('#menu-toggle:focus').waitFor();
+      route('hoi-an/overview');
+      assert(await menu.isHidden());
+      assert.equal(await view.evaluate((el) => el.scrollTop), offset);
+      await visit('Documents');
+      await openMenu();
+      assert.equal(await menu.locator('a[aria-current=page]').innerText(), 'Documents');
+      await press(page.locator('#menu-close'));
+      await page.locator('#menu-toggle:focus').waitFor();
+      await page.goBack();
+      await page.waitForURL(url + '#/hoi-an/overview');
+      assert.equal(await view.evaluate((el) => el.scrollTop), offset);
+      await page.setViewportSize(viewport);
+      await press(page.locator('#my-trips'));
+      route('trips');
+      assert(await toggle.isHidden());
+    }
+
     await start(1, 'trips');
     await press(action('trip/hoi-an'));
     await visit('Timeline');
@@ -227,6 +322,7 @@ async function exercise(browser, layout, width) {
     assert(await view.getByRole('checkbox', { name: /Confirm the Sơn Trà pickup/ }).isDisabled());
     await finish(1);
 
+    await checkPrompt(2);
     await start(2, 'hoi-an/overview');
     assert.match(await view.locator('.nt-feature').innerText(), /21:30.*Cầu An Hội.*Nam Trần/s);
     await visit('Chat');
@@ -290,7 +386,10 @@ async function exercise(browser, layout, width) {
     await visit('Members');
     await press(action('members/invite'));
     assert(await view.locator('select[name=friend]').isVisible());
+    await openTools();
     await role.selectOption('member');
+    await page.waitForURL(url + '#/da-lat/members');
+    await menu.waitFor({ state: 'hidden' });
     route('da-lat/members');
     assert.equal(await view.locator('form, [data-action="members/invite"]').count(), 0);
     assert.doesNotMatch(await view.innerText(), /Manage trip|Pending invitations|Linh Võ/);
@@ -319,16 +418,52 @@ async function exercise(browser, layout, width) {
     await start(5, 'hoi-an/chat');
     const draft = 'Meet at the bridge?';
     await message.fill(draft);
-    await page.locator('#guide').click();
+    await openGuide();
     assert.equal(await page.locator('#missions .step .done').count(), 1);
-    await page.locator('#missions [data-continue]').click();
+    await press(page.locator('#missions [data-continue]'));
+    await menu.waitFor({ state: 'hidden' });
     assert.equal(await message.inputValue(), draft);
+    // Reopening the guide on a phone includes a Menu tap. Score a clean run without reminders.
+    await start(5, 'hoi-an/chat');
+    await message.fill(draft);
     await visit('Timeline');
     assert.match(await view.innerText(), /21:30/);
     await visit('Chat');
     assert.equal(await message.inputValue(), draft);
     assert(!(await view.getByRole('log').innerText()).includes(draft));
     await finish(5);
+
+    if (phone) {
+      // Simulate a shrinking viewport without assuming a specific software keyboard.
+      const log = view.getByRole('log');
+      await message.focus();
+      for (const height of [540, 400]) {
+        await page.setViewportSize({ width, height });
+        await page.waitForFunction((h) => {
+          const el = document.querySelector('#view [role=log]');
+          return (
+            innerHeight === h &&
+            el.scrollHeight > el.clientHeight &&
+            el.scrollHeight - el.clientHeight - el.scrollTop < 2
+          );
+        }, height);
+        assert(await message.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight));
+      }
+      await log.evaluate(
+        (el) =>
+          new Promise((resolve) => {
+            el.addEventListener('scroll', () => resolve(), { once: true });
+            el.scrollTop = 50;
+          }),
+      );
+      await page.setViewportSize({ width, height: 460 });
+      await log.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+      assert.equal(await log.evaluate((el) => el.scrollTop), 50);
+      assert.equal(await message.inputValue(), draft);
+      await page.setViewportSize(viewport);
+    }
 
     // Check return and trip isolation before the next task resets the sample.
     await visit('Timeline');
@@ -346,6 +481,7 @@ async function exercise(browser, layout, width) {
       assert.equal(await message.inputValue(), trip === 'hoi-an' ? draft : '');
     }
 
+    await checkPrompt(6, 'captain');
     await start(6, 'hoi-an/overview', 'captain');
     await visit('Expenses');
     await press(action('review'));
@@ -363,14 +499,14 @@ async function exercise(browser, layout, width) {
     assert.equal(await proposals.locator('strong').innerText(), '0');
     await finish(6);
 
-    await press(page.locator('#guide'));
+    await openGuide();
     assert.deepEqual(
       await page.locator('#missions li small').allInnerTexts(),
-      counts.map((n) => `${layout.toUpperCase()} · ${n} action${n === 1 ? '' : 's'}`),
+      counts.map((n) => `${label} · ${n} action${n === 1 ? '' : 's'}`),
     );
     await page.keyboard.press('Escape');
 
-    // Exercise the account policy once. All four routes already check layout and reachability.
+    // Exercise the account policy once. All layouts already check reachability.
     if (!phone && layout === 'a') {
       // The inline editor keeps a draft and delays range guidance until invalid input.
       await visit('Expenses');
@@ -409,6 +545,7 @@ async function exercise(browser, layout, width) {
       await start(2, 'hoi-an/overview');
       await visit('Chat');
       await finish(2);
+      await page.click('#width');
       await page.click('button[data-layout="b"]');
       await start(2, 'hoi-an/overview');
       await visit('Chat');
@@ -416,20 +553,15 @@ async function exercise(browser, layout, width) {
       await page.click('#guide');
       const result = await page.locator('#missions li').nth(1).innerText();
       for (const expected of [
-        'A · 1 action at 375 px',
-        'B · 1 action at 375 px',
+        'Compact · 1 action at 375 px',
         'A · 1 action at 1280 px',
+        'B · 1 action at 1280 px',
       ]) {
         assert(result.includes(expected), result);
       }
     }
     assert.deepEqual(errors, []);
-    console.log(
-      layout.toUpperCase(),
-      viewport,
-      'Tasks 1-6, scripted clicks/taps (proxy only)',
-      counts.slice(0, 6),
-    );
+    console.log(label, viewport, 'Tasks 1-6, scripted clicks/taps (proxy only)', counts.slice(0, 6));
   } catch (error) {
     console.error(layout, viewport, page.url(), errors);
     throw error;
@@ -442,9 +574,7 @@ async function exercise(browser, layout, width) {
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
     await compareLayouts(browser);
-    for (const layout of ['a', 'b']) {
-      for (const width of [1280, 375]) await exercise(browser, layout, width);
-    }
+    for (const layout of ['a', 'b', 'compact']) await exercise(browser, layout);
   } finally {
     await browser.close();
   }

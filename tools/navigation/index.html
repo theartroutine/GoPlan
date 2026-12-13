@@ -18,8 +18,8 @@
     <button id="lab-toggle" aria-label="Prototype controls" aria-controls="tools" aria-expanded="true">Prototype</button>
     <div id="tools">
       <div class="variants" role="group" aria-label="Navigation layout">
-        <button data-layout="a" aria-pressed="false" title="Horizontal tabs on desktop, split tabs on phones">A</button>
-        <button data-layout="b" aria-pressed="true" title="Left rail on desktop, two top rows on phones">B</button>
+        <button data-layout="a" aria-pressed="false" title="Horizontal tabs">A</button>
+        <button data-layout="b" aria-pressed="true" title="Left rail">B</button>
       </div>
       <select id="role" aria-label="Preview role">
         <option value="member">Member</option>
@@ -37,8 +37,9 @@
         <svg viewBox="0 0 32 32" width="29" height="29" fill="currentColor" aria-hidden="true">
           <path d="M29 3 19 29l-5-11-11-5 26-10Z"/><path d="M14 18 29 3 15.5 21Z" fill="var(--paper)"/>
         </svg>
-        <strong>GoPlan</strong><small>My trips</small>
+        <strong>GoPlan</strong>
       </a>
+      <a href="#/trips" id="my-trips" aria-label="Back to My trips"></a>
       <details id="trip-chooser">
         <summary></summary>
         <nav class="floating-links" aria-label="Switch trip"></nav>
@@ -52,18 +53,36 @@
       </a>
       <details id="account">
         <summary aria-label="Account" title="Account"></summary>
-        <nav class="floating-links" aria-label="Account"></nav>
+        <div class="floating-links"><nav aria-label="Account"></nav></div>
       </details>
     </header>
     <div id="trip-space">
       <div id="destinations">
-        <nav id="frequent" aria-label="Trip"></nav>
+        <nav id="frequent" aria-label="Trip">
+          <button id="menu-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="trip-menu">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M3 5h18M3 12h18M3 19h18"/>
+            </svg>
+            Menu
+          </button>
+        </nav>
         <nav id="group" aria-label="Trip tools and media"></nav>
       </div>
       <main id="view" tabindex="-1">
         <noscript>Enable JavaScript to try the navigation prototype.</noscript>
       </main>
     </div>
+    <dialog id="trip-menu" aria-labelledby="menu-title">
+      <header>
+        <h2 id="menu-title">Trip menu</h2>
+        <button id="menu-close" aria-label="Close menu" autofocus></button>
+      </header>
+      <h3 id="organize">Organize</h3>
+      <nav aria-labelledby="organize"></nav>
+      <h3 id="media">Media</h3>
+      <nav aria-labelledby="media"></nav>
+    </dialog>
   </div>
   <dialog id="missions" aria-labelledby="guide-title">
     <header>
@@ -71,7 +90,7 @@
       <button id="guide-close" aria-label="Close task guide" autofocus></button>
     </header>
     <p><strong>Desktop · B selected.</strong> Global links stay at the top. B puts the ten trip tabs on the left. Compare with A to see them across the top.</p>
-    <p><strong>Phone · undecided.</strong> A is the temporary default, with five tabs at the top and five at the bottom. B puts both rows at the top.</p>
+    <p><strong>Compact phone preview.</strong> Four shortcuts stay at the bottom. Menu opens the other six trip destinations.</p>
     <p><strong>Start and Restart clear sample edits and drafts for the task’s trip.</strong> Changing layout, preview width or role ends a run and keeps your edits.</p>
     <p>Counts include control clicks and form submissions. They exclude typing and browser commands. Compare completed runs at the same width.</p>
     <ol></ol>

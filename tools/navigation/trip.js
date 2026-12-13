@@ -468,6 +468,10 @@ function sizeComposer(field) {
   field.form.querySelector('button').disabled = !field.value.trim();
 }
 
+function atLatest(log) {
+  return log.scrollHeight - log.scrollTop - log.clientHeight < 2;
+}
+
 export function renderTrip(root, ctx) {
   const { key, detail, trip, role } = ctx;
   const state = trips[trip];
@@ -542,7 +546,7 @@ export function renderTrip(root, ctx) {
     field.setCustomValidity('');
     if (field.name === 'message') {
       const log = page.querySelector('[role=log]');
-      const atEnd = log.scrollHeight - log.scrollTop - log.clientHeight < 2;
+      const atEnd = atLatest(log);
       sizeComposer(field);
       if (atEnd) log.scrollTop = log.scrollHeight;
       if (field.value.trim()) ctx.mission('chat-draft');
@@ -572,9 +576,20 @@ export function renderTrip(root, ctx) {
     field.value = state.message;
     sizeComposer(field);
     log.scrollTop = state.readAt ?? log.scrollHeight;
+    // Remember the reader's position before the keyboard changes the available height.
+    let following = atLatest(log);
+    log.onscroll = () => {
+      following = atLatest(log);
+    };
+    const resize = new ResizeObserver(() => {
+      if (following) log.scrollTop = log.scrollHeight;
+    });
+    resize.observe(log);
     if (state.message.trim()) ctx.mission('draft-restored');
     return () => {
-      state.readAt = log.scrollHeight - log.scrollTop - log.clientHeight < 2 ? null : log.scrollTop;
+      resize.disconnect();
+      log.onscroll = null;
+      state.readAt = atLatest(log) ? null : log.scrollTop;
     };
   }
 }

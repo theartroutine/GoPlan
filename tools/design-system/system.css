@@ -103,10 +103,15 @@ strong,b { font-weight:600 }
 .symbols span { display:inline-flex; align-items:center; gap:9px; font-size:.875rem }
 .nav-guide { display:grid; grid-template-columns:12rem minmax(0,1fr); gap:var(--space-xl); margin-bottom:var(--space-lg) }
 .nav-guide h2 { font-size:1.125rem; margin-bottom:8px }
-.nav-guide section + section { margin-top:var(--space-lg) }
+.nav-guide section:not(:last-child) { margin-bottom:var(--space-lg) }
 .nav-guide p { color:var(--muted); font-size:.875rem; max-width:70ch; margin-bottom:12px }
 .nav-guide .sample-link { min-height:44px; padding-block:8px; font-size:.875rem; overflow-wrap:anywhere }
 .nav-draft { display:grid; align-content:start; gap:var(--space-md) }
+#shell.phone .desktop-guide { display:none }
+@media(max-width:850px){
+ .desktop-guide { display:none }
+ .nav-guide { display:block }
+}
 .sample-link:active { background:var(--soft); color:var(--accent) }
 @media(hover:hover){
  .btn:not(:disabled):hover,.sys-link:hover { filter:brightness(.94) }

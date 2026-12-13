@@ -37,7 +37,7 @@ body {
 #lab select { border:1px solid var(--edge); padding-right:4px }
 #lab [aria-pressed=true] { background:var(--ink); color:var(--paper) }
 #lab #guide { font-weight:500; text-decoration:underline; text-underline-offset:3px }
-#lab #tools[hidden], #progress:empty, #device [hidden] { display:none }
+#lab [hidden], #progress:empty, #device [hidden] { display:none }
 #lab-toggle { font-weight:500 }
 #progress { font-weight:500; text-align:center; overflow-wrap:anywhere }
 #missions {
@@ -74,8 +74,10 @@ body {
   container:device / inline-size;
   background:var(--paper);
 }
-#device.phone { width:min(375px,100%); margin-inline:auto; outline:1px solid var(--line) }
-body:has(#device.phone) { background:var(--soft) }
+@media (width > 850px) {
+  #device.phone { width:375px; margin-inline:auto; outline:1px solid var(--line) }
+  body:has(#device.phone) { background:var(--soft) }
+}
 #masthead, #trip-space {
   width:min(100%,1280px);
   margin-inline:auto;
@@ -107,7 +109,7 @@ body:has(#device.phone) { background:var(--soft) }
 }
 #masthead :is(summary,a) { border-radius:var(--radius) }
 #masthead .brand { color:var(--ink); gap:4px }
-#masthead .brand small { display:none }
+#masthead #my-trips { display:none }
 #masthead summary { cursor:pointer; list-style:none; padding-inline:8px }
 #masthead summary::-webkit-details-marker { display:none }
 #masthead summary svg:last-child { transition:transform var(--fast) var(--ease) }
@@ -141,7 +143,6 @@ body:has(#device.phone) { background:var(--soft) }
 #account .floating-links { right:32px; width:min(218px,100% - 32px) }
 #masthead #trip-chooser nav a { justify-content:space-between }
 #masthead #trip-chooser nav a:last-child { margin-top:8px; border-top:1px solid var(--line); border-radius:0 }
-.phone-links { display:none }
 
 #trip-space { flex:1; min-height:0; flex-direction:column }
 #view {
@@ -166,7 +167,7 @@ body:has(#device.phone) { background:var(--soft) }
   width:1px;
   background:var(--line);
 }
-#destinations .short-name { display:none }
+
 #destinations a {
   flex:1 1 auto;
   position:relative;
@@ -217,61 +218,149 @@ body:has(#device.phone) { background:var(--soft) }
   [data-layout="a"] #destinations a { flex-direction:column; min-height:56px; font-size:var(--caption); gap:2px }
 }
 @container device (width <= 850px) {
-  #masthead { min-height:56px; flex-wrap:wrap; gap:0; padding:4px 12px }
+  #masthead { flex:none; min-height:56px; flex-wrap:wrap; gap:0; padding:4px 12px }
   #masthead .brand { margin-right:auto }
-  #masthead #trip-chooser { border:0; margin:0 auto 0 0; padding:0; flex:1; min-width:0 }
-  #masthead #trip-chooser summary { justify-content:flex-start; padding-inline:4px; font-size:.9375rem; gap:4px }
+  #masthead #trip-chooser { border:0; margin:auto; padding:0; flex:1; min-width:0 }
+  #masthead #trip-chooser summary { padding-inline:4px; font-size:.9375rem; gap:4px }
   #masthead .floating-links { left:16px; top:100% }
   #account .floating-links { left:auto; right:12px }
-  #account summary :is(span,svg:last-child), .in-trip #global-links, .in-trip .brand strong { display:none }
-  #device.in-trip .brand { margin-right:8px; gap:2px }
-  #device.in-trip .brand svg { width:20px }
-  #device.in-trip .brand small { display:inline; font-size:var(--caption) }
-  .in-trip .phone-links { display:block; border-bottom:1px solid var(--line); margin-bottom:6px }
+  #account summary :is(span,svg:last-child), .in-trip :is(#global-links,#account), #device.in-trip .brand { display:none }
+  #device.in-trip #my-trips { display:flex; gap:4px; font-size:var(--caption) }
   #global-links { width:100%; order:1 }
   #global-links a { flex:1; padding-inline:4px }
   #masthead #account summary { padding:0 }
-  #destinations { display:contents }
-  #destinations #group::before { content:none }
-  #destinations nav {
-    flex:none;
-    padding-inline:4px;
-    border-bottom:1px solid var(--line);
-  }
-  #destinations a { flex:1; min-width:0; min-height:44px; font-size:var(--caption); line-height:1.3 }
-  [data-layout="a"] #destinations #frequent {
+
+  #destinations {
     order:1;
+    flex:none;
+    border:0;
     border-top:1px solid var(--line);
-    border-bottom:none;
+    padding-inline:4px;
     background:var(--surface);
   }
-  [data-layout="a"] #destinations a { flex-direction:column; gap:3px; min-height:54px }
-  [data-layout="a"] #frequent a[aria-current]::after { bottom:auto; top:-1px }
-  [data-layout="b"] #destinations #frequent { border-bottom:0 }
-  [data-layout="b"] #destinations a svg { display:none }
-  [data-layout="b"] #destinations a { border-radius:var(--radius) }
-  [data-layout="b"] #destinations [aria-current] { background:var(--soft) }
-  [data-layout="b"] #destinations [aria-current]::after { content:none }
+  #destinations #group { display:none }
+  #destinations #frequent > * {
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    flex-direction:column;
+    flex:1;
+    min-width:0;
+    min-height:60px;
+    padding-block:6px;
+    gap:4px;
+    font-size:var(--caption);
+    line-height:1.3;
+    outline-offset:-3px;
+    overflow-wrap:anywhere;
+  }
+  #destinations svg { width:21px; height:21px }
+  #menu-toggle { position:relative; color:var(--muted); font-weight:500 }
+  #menu-toggle[data-active] { color:var(--accent); font-weight:600 }
+  #destinations [aria-current]::after, #menu-toggle[data-active]::after {
+    content:"";
+    position:absolute;
+    top:-1px;
+    height:3px;
+    inset-inline:calc(50% - 16px);
+    background:currentColor;
+    border-radius:0 0 3px 3px;
+  }
 }
 @container device (width < 450px) {
-  #destinations .full-name { display:none }
-  #destinations .short-name { display:inline }
-  #destinations a { font-size:.75rem }
+  #destinations #frequent > * { font-size:.75rem }
 }
 @container device (width < 370px) {
   #masthead { padding-inline:4px }
 }
-@media (max-width:680px) {
-  #lab { gap:0 4px; padding:2px 4px }
-  #lab-toggle span, #lab #width { display:none }
-  #lab :is(button,select) { padding-inline:5px; min-height:40px }
-  #lab :is(#tools,.variants) { gap:2px }
-  #progress { width:100%; padding:2px 0 }
+
+#trip-menu {
+  width:min(100%,520px);
+  max-width:none;
+  max-height:calc(100dvh - 16px - env(safe-area-inset-top));
+  margin:auto auto 0;
+  padding:0 max(16px,env(safe-area-inset-right)) max(20px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+  border:0;
+  border-radius:18px 18px 0 0;
+  background:var(--surface);
+  color:var(--ink);
+  overscroll-behavior:contain;
+  scroll-padding-top:60px;
+}
+#trip-menu::backdrop { background:rgb(15 18 16 / .38) }
+#trip-menu[open] { animation:reveal-menu var(--duration) var(--ease) }
+#trip-menu[open]::backdrop { animation:dim-menu var(--fast) var(--ease) }
+@keyframes reveal-menu { from { transform:translateY(24px); opacity:.5 } }
+@keyframes dim-menu { from { opacity:0 } }
+@media (width > 850px) {
+  #device.phone #trip-menu { width:375px; max-height:calc(100dvh - var(--device-top) - 16px) }
+  #device.phone #trip-menu::backdrop { width:375px; margin-inline:auto; top:var(--device-top) }
+}
+#trip-menu header {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  position:sticky;
+  top:0;
+  padding:8px 0 8px 8px;
+  background:var(--surface);
+}
+#trip-menu h2 { font-size:1.125rem }
+#menu-close { width:44px; height:44px; border-radius:var(--radius) }
+#trip-menu h3 {
+  margin:4px 8px;
+  color:var(--muted);
+  font-size:var(--caption);
+  letter-spacing:0;
+  font-weight:500;
+}
+#trip-menu nav + h3 { margin-top:20px }
+#trip-menu nav {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:4px 8px;
+}
+@container device (width < 21rem) {
+  #trip-menu nav { grid-template-columns:1fr }
+}
+#trip-menu a {
+  display:flex;
+  align-items:center;
+  min-height:48px;
+  gap:10px;
+  padding:8px;
+  font-weight:500;
+  border-radius:var(--radius);
+  text-decoration:none;
+  overflow-wrap:anywhere;
+  transition:background var(--fast);
+}
+#trip-menu a svg { width:20px; height:20px }
+#trip-menu a[aria-current] { background:var(--soft); color:var(--accent); font-weight:600 }
+#trip-menu a[aria-current]::after { content:""; margin-left:auto; width:6px; height:6px; background:currentColor; border-radius:50% }
+#trip-menu a:active, #menu-toggle:active, #menu-close:active { background:var(--soft) }
+
+@media (width <= 850px) {
+  #lab {
+    justify-content:flex-start;
+    gap:4px;
+    margin-top:12px;
+    padding:4px 0 0;
+    background:none;
+    border:0;
+    border-top:1px solid var(--line);
+  }
+  #lab :is(button,select) { min-height:44px; min-width:44px }
+  #lab #width, #lab #tools[hidden] ~ * { display:none }
+  #lab-toggle { color:var(--muted) }
+  #tools { flex-wrap:wrap }
+  #progress { width:100%; text-align:left; padding-inline:8px }
+  #lab select { font-size:1rem }
 }
 @media (max-height:500px) {
-  #lab, #masthead, #destinations { flex-shrink:0 }
-  #lab { max-height:25vh; overflow:auto }
-  #lab :is(button,select) { min-height:32px }
+  body > #lab, #masthead, #destinations { flex-shrink:0 }
+  body > #lab { max-height:25vh; overflow:auto }
+  body > #lab :is(button,select) { min-height:32px }
 }
 @media (hover:hover) {
   #masthead a:hover, #masthead summary:hover, #guide-close:hover, #lab :is(button,select):not([aria-pressed=true]):hover {
@@ -280,4 +369,5 @@ body:has(#device.phone) { background:var(--soft) }
   }
   #lab :is(button,select):not([aria-pressed=true]):hover { background:var(--surface) }
   #destinations a:hover { color:var(--ink); background:var(--soft) }
+  #menu-close:hover, #menu-toggle:hover, #trip-menu a:hover { background:var(--soft) }
 }

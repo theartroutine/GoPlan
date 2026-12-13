@@ -20,21 +20,20 @@ Open [the navigation prototype](http://127.0.0.1:41871/navigation/). Stop the se
 | Area | Evidence in the current web app | Prototype decision |
 | --- | --- | --- |
 | Personal space | [Sidebar](../../frontend/features/shell/presentation/sidebar.tsx) contains Dashboard, My payments, Friends, Profile and Settings. The [top bar](../../frontend/features/shell/presentation/top-navbar.tsx) reserves the home shortcut for installed mode. | Keep My trips available on every trip. Separate personal payments across trips from group expenses. Keep the trip name and switcher visible. Group account destinations separately. |
-| Trip workspace | [Trip tabs](../../frontend/features/trips/presentation/trip-tab-bar.tsx) put Member before Timeline and include Leave Trip in the navigation. | Give the seven existing destinations and three previously buried tools named tabs. Put leaving and management inside trip settings. |
+| Trip workspace | [Trip tabs](../../frontend/features/trips/presentation/trip-tab-bar.tsx) put Member before Timeline and include Leave Trip in the navigation. | Keep ten named destinations. On a phone, use four persistent links and one clearly labeled Menu. Put leaving and management inside trip settings. |
 | Planning and Ongoing | [Overview](../../frontend/features/trips/presentation/overview-tab.tsx) owns polls and documents. [Timeline](../../frontend/features/trips/presentation/timeline-tab.tsx) owns the checklist, documents and offline entry. | At planning time prioritize open dates, invitations and group decisions. On the road prioritize the next time, meeting place and host. Keep trip-wide polls accessible outside stops. Use one destination for a tool reached from multiple places. |
 | Money | [Trip rules](../../README.md#roles-and-expenses) distinguish contributions, proposals, settlement and transfers. | A member proposes an expense. A captain records it. A proposal leaves spending unchanged. Review settlement separately from outstanding invitations and tasks. |
 | Return paths | The [shell](../../frontend/features/shell/presentation/app-shell.tsx) uses one main scroll area. [Timeline jumps](../../frontend/features/trips/presentation/use-timeline-navigation.ts) scroll to targets. | Give each trip and destination its own remembered position. Preserve drafts when consulting another page. Keep the caller when following an explicit link. |
 
 ## 2B. Desktop decision and phone trial
 
-The [current desktop preview](http://127.0.0.1:41871/navigation/#/hoi-an/overview) opens in B. A remains for comparison. The compact preview starts in A unless a link selects B. Settings are independent within the page, so testing a phone layout leaves the desktop choice intact. Reload to reset.
+The [desktop preview](http://127.0.0.1:41871/navigation/#/hoi-an/overview) opens in B with a left rail. A remains available for desktop comparison. Both old phone designs were rejected because ten persistent choices crowded the screen.
 
-Try [Chat in A](http://127.0.0.1:41871/navigation/?phone=a#/hoi-an/chat) and [Chat in B](http://127.0.0.1:41871/navigation/?phone=b#/hoi-an/chat). On a phone, type with one hand, consult Timeline, return to Chat and locate Polls. Record any accidental taps and whether the keyboard hides the composer. A 375 px window simulates width only.
+Open the [compact phone trial](http://127.0.0.1:41871/navigation/?phone=compact#/hoi-an/overview) or [Chat at 375 px](http://127.0.0.1:41871/navigation/?phone=compact#/hoi-an/chat). Older phone links open this trial too. It is a candidate for review, not a production commitment.
 
-- **A.** A horizontal trip menu on desktop. On phones, keep Overview, Timeline, Expenses, Chat and Members near the thumb. Place Polls, Checklist, Documents (Docs on small phones), Photos and Memories above the content. Check the space left for the conversation.
-- **B.** A narrow trip menu on desktop. On phones, group the same ten labels in two rows at the top to free the bottom for the composer. Check whether the second row slows scanning and whether one-handed navigation is comfortable.
-
-Keep the ten labels visible at the reference widths. A horizontally scrolling strip would hide destinations at 375 px. The comparison only changes navigation. Chat and other large tasks keep the main workspace.
+- Overview, Timeline, Expenses and Chat are one tap away.
+- Menu opens a single sheet with Polls, Checklist, Documents, Members, Photos and Memories. Press Back or Escape to dismiss without leaving the current task.
+- On a phone, find your packing list, consult the booking and change your vote. Type a message, switch to Timeline and return to the draft. Notice any mistaken taps or hesitation about where to look. A desktop simulation does not exercise a physical keyboard or device insets.
 
 ## 2C. Rules for interactions
 
@@ -58,7 +57,7 @@ Use the available height for Chat. Keep navigation in the shell and remove the r
 
 ## 2D. Review one task at a time
 
-Open **Task guide**. Use the same width for A and B. Start with 5 and 2, then 3, 1, 4 and 6. Switch the order of A and B between tasks. Complete one run before switching layout. Starting a task resets its sample trip. The guide keeps the latest result per task, layout and width. Reopening the guide during a task shows the remaining steps. Choose Continue to keep the current draft. Reloading clears local results.
+Open **Task guide** from the prototype controls. On a phone, open Menu inside a trip or Account outside it to find the controls. Start with 1 and 5, then try 2, 3, 4 and 6. Desktop A and B can still be compared at the same width. Complete one run before switching layout. Starting a task resets its sample trip. The guide keeps the latest result per task, layout and width. Reopening the guide during a task shows the remaining steps. Choose Continue to keep the current draft. Reloading clears local results.
 
 | Task | Observe first | Completion evidence |
 | --- | --- | --- |

@@ -36,7 +36,7 @@ const chapters = {
   navigation: [
     'Navigation',
     'Route',
-    'Open any of the ten trip tabs in the Phase 2D prototype. The trip name stays visible as you move between tasks.',
+    'Try the Phase 2D prototype. Check that the trip name stays visible as you move between tasks.',
   ],
   data: ['Data & amounts', 'Wallet', 'Compare group costs with one person’s share across three expenses.'],
   trip: ['Phase 1 archive', 'ArrowUpRight', ''],
@@ -81,9 +81,10 @@ const switcher = (items, selected) =>
   '</div>';
 const row = (heading, hint, body) =>
   '<section class="sys-row"><div><h3>' + heading + '</h3><p>' + hint + '</p></div>' + body + '</section>';
-const pilot = location.port === '41861' ? 'http://' + location.hostname + ':41871/navigation/' : '../navigation/';
-const preview = (tab = 'Overview', layout = '') =>
-  pilot + (layout ? '?phone=' + layout : '') + '#/hoi-an/' + tab.toLowerCase();
+const pilot =
+  location.port === '41861' ? 'http://' + location.hostname + ':41871/navigation/' : '../navigation/';
+const preview = (tab = 'Overview', compact = false) =>
+  pilot + (compact ? '?phone=compact' : '') + '#/hoi-an/' + tab.toLowerCase();
 const link = (text, href) =>
   '<a class="sample-link" href="' + href + '">' + text + icon('ChevronRight') + '</a>';
 const named = (name, text) => '<span>' + icon(name, 18) + text + '</span>';
@@ -108,7 +109,7 @@ function toolbar() {
     (phone ? 'Full width' : '375 px') +
     '</button>' +
     '<a class="sys-link" href="' +
-    (trip ? '#' + previous : preview()) +
+    (trip ? '#' + previous : preview('Overview', phone)) +
     '">' +
     (trip ? icon('ArrowLeft', 16) + 'Design system' : 'Trip preview' + icon('ArrowUpRight', 16)) +
     '</a>';
@@ -509,19 +510,20 @@ function navigationPage(root) {
   ];
   root.innerHTML = `
     <div class="nav-guide">
-      <nav class="nav-draft" aria-label="Hội An trip preview">
+      <nav class="nav-draft desktop-guide" aria-label="Hội An trip preview">
         ${groups.map((tabs) => '<div>' + tabs.map((tab) => link(tab, preview(tab))).join('') + '</div>').join('')}
       </nav>
       <div>
-        <section>
+        <section class="desktop-guide">
           <h2>Desktop B is approved</h2>
           <p>Keep global links at the top and trip tabs in the left rail. Mark the current tab. Give Chat the full workspace and keep its draft when someone checks Timeline.</p>
         </section>
         <section>
-          <h2>Mobile is still under review</h2>
-          <p>Compare Chat at 375 px. Check how much of the conversation stays visible and how easily you can reach Timeline.</p>
-          ${link('A · Split tabs between top and bottom', preview('Chat', 'a'))}
-          ${link('B · Two rows at the top', preview('Chat', 'b'))}
+          <h2>Compact mobile trial</h2>
+          <p>Overview, Timeline, Expenses and Chat stay visible. Open Menu to find the other six destinations in one sheet.</p>
+          <p>Start a draft in Chat, check Timeline and return. Can you still see your draft?</p>
+          ${link('Try compact Overview', preview('Overview', true))}
+          ${link('Try compact Chat', preview('Chat', true))}
         </section>
         <section>
           <h2>Interaction cues</h2>

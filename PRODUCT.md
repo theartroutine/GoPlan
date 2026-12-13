@@ -34,7 +34,7 @@ Keep the GoPlan name and the project's English interface. Keep real place names,
 
 The [Phase 1 reference](tools/design-system/index.html) preserves the Hội An example for 13 to 15 December 2026, five travelers and a 21:30 meeting at Cầu An Hội at a simulated 20:03 local time. The original audit found inconsistent next stops and unrelated scroll positions leaking across tabs.
 
-The owner chose the day ruler and desktop layout B. The [Phase 2D pilot](tools/navigation/index.html) tests ten named destinations and two mobile layouts. The mobile choice remains open. A completed route shows that a task is reachable. Click counts alone cannot show whether someone understood the result.
+The owner chose the day ruler and desktop layout B. The owner rejected both phone layouts that kept all ten destinations on screen. The [Phase 2D pilot](tools/navigation/index.html) now tests a compact menu. The final mobile choice remains open. A completed route shows that a task is reachable. Click counts alone cannot show whether someone understood the result.
 
 ## Product Principles
 

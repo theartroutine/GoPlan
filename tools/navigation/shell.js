@@ -9,13 +9,20 @@ const view = $('#view');
 const role = $('#role');
 const chooser = $('#trip-chooser');
 const guide = $('#missions');
+const menu = $('#trip-menu');
+const menuToggle = $('#menu-toggle');
+const lab = $('#lab');
+const narrowWindow = matchMedia('(max-width: 850px)');
 const trips = {
   'hoi-an': [hoiAn, 'Ongoing'],
   'da-lat': ['Cuối tuần ở Đà Lạt', 'Planning'],
 };
 const globalKeys = ['trips', 'friends', 'payments', 'notifications', 'profile', 'settings', 'create'];
-const frequent = ['overview', 'timeline', 'expenses', 'chat', 'members'];
-const group = ['polls', 'checklist', 'documents', 'photos', 'memories'];
+const shortcuts = ['overview', 'timeline', 'expenses', 'chat'];
+const tools = ['polls', 'checklist', 'documents'];
+const media = ['photos', 'memories'];
+const frequent = [...shortcuts, 'members'];
+const group = [...tools, ...media];
 const parentSection = { review: 'expenses', manage: 'members' };
 const localKeys = [...frequent, ...group, ...Object.keys(parentSection)];
 const tripKeys = Object.keys(routes).map((name) => name.toLowerCase());
@@ -73,22 +80,47 @@ function sectionLink(key) {
 function link(key, symbol = '') {
   const active = (parentSection[current.key] ?? current.key) === key ? ' aria-current="page"' : '';
   const detail = key === 'timeline' ? timelineDays.get(current.trip) : '';
-  const text =
-    key === 'documents'
-      ? '<span class="full-name">Documents</span><span class="short-name">Docs</span>'
-      : label(key);
-  return `<a href="${path(current.trip, key, detail)}" aria-label="${label(key)}"${active}>${symbol}${text}</a>`;
+  return `<a href="${path(current.trip, key, detail)}" aria-label="${label(key)}"${active}>${symbol}${label(key)}</a>`;
+}
+
+function destinations() {
+  const compact = device.dataset.layout === 'compact';
+  const section = parentSection[current.key] ?? current.key;
+  const secondary = !shortcuts.includes(section);
+  $('#frequent').innerHTML = (compact ? shortcuts : frequent).map(sectionLink).join('');
+  $('#group').innerHTML = compact ? '' : group.map(sectionLink).join('');
+  $('#organize + nav').innerHTML = compact ? [...tools, 'members'].map(sectionLink).join('') : '';
+  $('#media + nav').innerHTML = compact ? media.map(sectionLink).join('') : '';
+  if (compact) {
+    menuToggle.toggleAttribute('data-active', secondary);
+    $('#frequent').append(menuToggle);
+  }
+  // A secondary destination stays identifiable even when its heading scrolls away.
+  const [name, status] = trips[current.trip];
+  const subtitle = compact && secondary ? label(section) : status;
+  $('#trip-chooser summary').innerHTML =
+    `<span>${name}<small>${subtitle}</small></span>${icon('ChevronDown', 16)}`;
+  $('#trip-chooser summary').setAttribute('aria-label', `Switch trip, ${name}, ${subtitle}`);
+}
+
+function placeLab() {
+  const host = narrowWindow.matches
+    ? device.classList.contains('in-trip')
+      ? menu
+      : $('#account .floating-links')
+    : document.body;
+  if (host === lab.parentElement) return;
+  if (host === document.body) host.insertBefore(lab, device);
+  else host.append(lab);
+  setTools(host === document.body);
 }
 
 function masthead() {
   const { trip, key } = current;
   const local = localKeys.includes(key);
-  const [name, status] = trips[trip];
+  const [name] = trips[trip];
   device.classList.toggle('in-trip', local);
   chooser.hidden = $('#destinations').hidden = !local;
-  $('#trip-chooser summary').innerHTML =
-    `<span>${name}<small>${status}</small></span>${icon('ChevronDown', 16)}`;
-  $('#trip-chooser summary').setAttribute('aria-label', `Switch trip, ${name}, ${status}`);
   $('#trip-chooser nav').innerHTML =
     Object.entries(trips)
       .map(
@@ -104,13 +136,13 @@ function masthead() {
     .map((key) => link(key))
     .join('');
   $('#global-links').innerHTML = globalLinks;
-  $('#account nav').innerHTML = `<div class="phone-links">${globalLinks}</div>
-    ${link('profile', icon('UserRound'))}${link('settings', icon('SlidersHorizontal'))}`;
+  $('#account nav').innerHTML =
+    link('profile', icon('UserRound')) + link('settings', icon('SlidersHorizontal'));
   if (key === 'notifications') $('#alerts').setAttribute('aria-current', 'page');
   else $('#alerts').removeAttribute('aria-current');
   $('#account').classList.toggle('selected', ['profile', 'settings'].includes(key));
-  $('#frequent').innerHTML = frequent.map(sectionLink).join('');
-  $('#group').innerHTML = group.map(sectionLink).join('');
+  if (local) destinations();
+  placeLab();
   const title = pageLabel(current) + (local ? ' · ' + name : '');
   document.title = title + ' · GoPlan';
   view.setAttribute('aria-label', title);
@@ -157,6 +189,12 @@ function mount({ redraw = false, returning = false, reset = false } = {}) {
 function navigate(target, { returning = false, replace = false, reset = false } = {}) {
   const { trip, key, detail = '' } = target;
   const hash = path(trip, key, detail);
+  if (menu.open && (replace || current.hash === hash)) {
+    // Role changes and restarts should not leave a second copy of the current page.
+    window.addEventListener('popstate', () => navigate(target, { replace, reset }), { once: true });
+    history.back();
+    return;
+  }
   if (current) {
     positions.set(current.hash, {
       scroll: view.scrollTop,
@@ -165,7 +203,11 @@ function navigate(target, { returning = false, replace = false, reset = false } 
   }
   closeMenus();
   if (guide.open) guide.close();
-  if (returning || replace || current?.hash === hash) {
+  if (menu.open) {
+    // A choice replaces the temporary menu entry. Back returns directly to the caller.
+    hideMenu();
+    history.replaceState({ trip, caller: current.hash }, '', hash);
+  } else if (returning || replace || current?.hash === hash) {
     history.replaceState({ trip, caller: history.state?.caller }, '', hash);
   } else {
     history.pushState({ trip, caller: current?.hash }, '', hash);
@@ -205,6 +247,38 @@ function closeMenus(except) {
   }
 }
 
+function showMenu() {
+  closeMenus();
+  if (narrowWindow.matches) setTools(false);
+  menuToggle.setAttribute('aria-expanded', 'true');
+  menu.showModal();
+  menu.scrollTop = 0;
+}
+
+function hideMenu() {
+  menu.close();
+  menuToggle.setAttribute('aria-expanded', 'false');
+  const target = menuToggle.isConnected ? menuToggle : $('#destinations [aria-current]');
+  target?.focus({ preventScroll: true });
+}
+
+$('#my-trips').innerHTML = icon('ArrowLeft', 20) + 'My trips';
+$('#menu-close').innerHTML = icon('X', 20);
+menuToggle.onclick = () => {
+  history.pushState({ ...history.state, menu: true }, '', current.hash);
+  showMenu();
+};
+$('#menu-close').onclick = () => history.back();
+menu.oncancel = (event) => {
+  event.preventDefault();
+  history.back();
+};
+menu.onclick = (event) => {
+  if (event.target !== menu) return;
+  const rect = menu.getBoundingClientRect();
+  if (event.clientY < rect.top || event.clientX < rect.left || event.clientX > rect.right) history.back();
+};
+
 document.addEventListener('pointerdown', (event) => closeMenus(event.target.closest('#masthead details')));
 document.addEventListener('focusin', (event) => closeMenus(event.target.closest('#masthead details')));
 document.addEventListener('keydown', (event) => {
@@ -219,15 +293,26 @@ $('.skip').addEventListener('click', (event) => {
   view.focus();
 });
 device.addEventListener('click', (event) => {
-  const anchor = event.target.closest('#masthead a, #destinations a');
+  const anchor = event.target.closest('#masthead a, #destinations a, #trip-menu a');
   if (!anchor || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
     return;
   event.preventDefault();
-  navigate(route(anchor.hash));
+  if (menu.open && current.hash === anchor.hash) history.back();
+  else navigate(route(anchor.hash));
 });
 history.scrollRestoration = 'manual';
 window.addEventListener('popstate', () => {
   syncPhoneLink();
+  if (menu.open) {
+    if (guide.open) guide.close();
+    hideMenu();
+    if (location.hash === current.hash) return;
+  }
+  if (history.state?.menu && device.dataset.layout === 'compact') {
+    if (location.hash !== current.hash) navigate(route(location.hash), { returning: true });
+    showMenu();
+    return;
+  }
   navigate(route(location.hash), { returning: true });
 });
 
@@ -319,7 +404,7 @@ function mission(eventName) {
 }
 
 function countAction(event) {
-  if (!run || run.done) return;
+  if (!run || run.done || lab.contains(event.target)) return;
   if (event.type === 'click') {
     const control = event.target.closest('a, button, summary, input, select, textarea, [role="button"]');
     if (!control || (control.type === 'submit' && control.form)) return;
@@ -348,11 +433,11 @@ function renderGuide() {
       const pending = active && !run.done;
       const scores = Object.entries(results[index])
         .flatMap(([width, counts]) =>
-          ['a', 'b']
+          ['a', 'b', 'compact']
             .filter((layout) => layout in counts)
             .map((layout) => {
               const count = counts[layout];
-              return `<p><small>${layout.toUpperCase()} · ${count} action${count === 1 ? '' : 's'}</small> at ${width} px</p>`;
+              return `<p><small>${layout === 'compact' ? 'Compact' : layout.toUpperCase()} · ${count} action${count === 1 ? '' : 's'}</small> at ${width} px</p>`;
             }),
         )
         .join('');
@@ -364,6 +449,8 @@ function renderGuide() {
 }
 $('#guide').onclick = () => {
   renderGuide();
+  // The account popover closes when focus leaves it. Return to its visible trigger.
+  if ($('#account').open) $('#account summary').focus();
   guide.showModal();
   const resume = $('#missions [data-continue]');
   if (resume) {
@@ -372,7 +459,11 @@ $('#guide').onclick = () => {
   } else guide.scrollTop = 0;
 };
 $('#missions ol').onclick = (event) => {
-  if (event.target.closest('[data-continue]')) return guide.close();
+  if (event.target.closest('[data-continue]')) {
+    guide.close();
+    if (menu.open) history.back();
+    return;
+  }
   const button = event.target.closest('[data-start]');
   if (!button) return;
   const index = Number(button.dataset.start);
@@ -386,32 +477,34 @@ $('#guide-close').innerHTML = icon('X');
 $('#guide-close').onclick = () => guide.close();
 
 $('#lab-toggle').innerHTML = icon('SlidersHorizontal', 16) + '<span>Prototype</span>';
-$('#lab-toggle').onclick = (event) => {
-  $('#tools').hidden = !$('#tools').hidden;
-  event.currentTarget.setAttribute('aria-expanded', String(!$('#tools').hidden));
+function setTools(expanded) {
+  $('#tools').hidden = !expanded;
+  $('#lab-toggle').setAttribute('aria-expanded', String(expanded));
+}
+$('#lab-toggle').onclick = () => {
+  setTools($('#tools').hidden);
+  if (narrowWindow.matches && !$('#tools').hidden) lab.scrollIntoView({ block: 'nearest' });
 };
 // The preview can be narrower than the window. Match the device container query in shell.css.
 const layoutMode = () => (device.getBoundingClientRect().width <= 850 ? 'phone' : 'desktop');
-const layouts = { desktop: 'b', phone: 'a' };
+let desktopLayout = 'b';
 const choices = document.querySelectorAll('.variants button');
 const phone = new URLSearchParams(location.search).get('phone');
-const linkedPhone = phone === 'a' || phone === 'b';
-if (linkedPhone) {
-  layouts.phone = phone;
-  device.classList.add('phone');
-}
+const linkedPhone = ['a', 'b', 'compact'].includes(phone);
+if (linkedPhone) device.classList.add('phone');
 let previousWidth = device.clientWidth;
 
 function syncPhoneLink() {
   if (!linkedPhone) return;
   const url = new URL(location.href);
-  if (device.classList.contains('phone')) url.searchParams.set('phone', layouts.phone);
+  if (device.classList.contains('phone')) url.searchParams.set('phone', 'compact');
   else url.searchParams.delete('phone');
   if (url.href !== location.href) history.replaceState(history.state, '', url);
 }
 
 function syncLayout() {
   const width = device.clientWidth;
+  menu.style.setProperty('--device-top', device.getBoundingClientRect().top + 'px');
   if (width !== previousWidth) {
     previousWidth = width;
     if (run) {
@@ -422,8 +515,14 @@ function syncLayout() {
       }
     }
   }
-  const layout = layouts[layoutMode()];
-  device.dataset.layout = layout;
+  const layout = layoutMode() === 'phone' ? 'compact' : desktopLayout;
+  if (device.dataset.layout !== layout) {
+    device.dataset.layout = layout;
+    if (layout !== 'compact' && menu.open) history.back();
+    if (current && device.classList.contains('in-trip')) destinations();
+  }
+  placeLab();
+  $('.variants').hidden = layout === 'compact';
   for (const choice of choices) {
     choice.setAttribute('aria-pressed', String(choice.dataset.layout === layout));
   }
@@ -446,7 +545,7 @@ $('#theme').onclick = (event) => {
 for (const button of choices) {
   button.onclick = () => {
     if (device.dataset.layout === button.dataset.layout) return;
-    layouts[layoutMode()] = button.dataset.layout;
+    desktopLayout = button.dataset.layout;
     syncLayout();
     syncPhoneLink();
     endRun();
@@ -458,6 +557,19 @@ role.onchange = () => {
   navigate({ trip: current.trip, key }, { replace: true });
 };
 $('#account summary').innerHTML = icon('UserRound', 20) + '<span>Account</span>' + icon('ChevronDown', 14);
+
+// Some phone keyboards resize only the visible viewport. Keep the composer and dock
+// above the keyboard without changing layout when someone pinch-zooms.
+function fitKeyboard() {
+  const viewport = window.visualViewport;
+  if (viewport?.scale === 1 && viewport.height < window.innerHeight) {
+    document.body.style.maxHeight = viewport.height + 'px';
+  } else document.body.style.removeProperty('max-height');
+}
+window.visualViewport?.addEventListener('resize', fitKeyboard);
+fitKeyboard();
+syncPhoneLink();
 syncLayout();
+narrowWindow.addEventListener('change', syncLayout);
 new ResizeObserver(syncLayout).observe(device);
 navigate(route(location.hash), { replace: true });
