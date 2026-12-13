@@ -1,0 +1,283 @@
+/* Keep the review controls outside the app viewport. */
+body {
+  display:flex;
+  flex-direction:column;
+  height:100vh;
+  height:100dvh;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  overflow:hidden;
+}
+#lab {
+  font-size:var(--caption);
+  background:var(--soft);
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  gap:4px 12px;
+  flex-wrap:wrap;
+  padding:4px 8px;
+  border-bottom:1px solid var(--line);
+}
+#lab :is(button,select), #tools, .variants, #missions header, #missions li>div, #guide-close {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+}
+#lab :is(button,select) {
+  min-height:34px;
+  min-width:34px;
+  padding:4px 8px;
+  border:0;
+  border-radius:var(--radius);
+  background:transparent;
+  cursor:pointer;
+  transition:background var(--fast),color var(--fast);
+}
+#lab select { border:1px solid var(--edge); padding-right:4px }
+#lab [aria-pressed=true] { background:var(--ink); color:var(--paper) }
+#lab #guide { font-weight:500; text-decoration:underline; text-underline-offset:3px }
+#lab #tools[hidden], #progress:empty, #device [hidden] { display:none }
+#lab-toggle { font-weight:500 }
+#progress { font-weight:500; text-align:center; overflow-wrap:anywhere }
+#missions {
+  width:min(550px,94%);
+  padding:0 24px 8px;
+  border:none;
+  border-radius:14px;
+  background:var(--surface);
+  color:var(--ink);
+  max-height:90vh;
+  max-height:90dvh;
+  scroll-padding-top:76px;
+  overscroll-behavior:contain;
+  box-shadow:0 12px 48px #0002;
+}
+#missions::backdrop { background:rgb(15 18 16 / .38) }
+#missions header, #missions li>div { justify-content:space-between }
+#missions header { background:var(--surface); position:sticky; top:0; padding-block:12px }
+#guide-close { width:44px; height:44px; border-radius:var(--radius) }
+#missions p { color:var(--muted); font-size:.875rem; margin:6px 0 }
+#missions p strong { color:var(--ink) }
+#missions ol { padding-left:24px }
+#missions li { border-top:1px solid var(--line); padding-block:12px }
+#missions small, #missions .done { color:var(--success); font-size:var(--caption) }
+#missions .step { display:flex; align-items:baseline; color:var(--ink) }
+#missions .step b { flex:0 0 56px; font-size:var(--caption) }
+#missions [data-continue] { margin-block:8px }
+
+#device {
+  display:flex;
+  flex-direction:column;
+  min-height:0;
+  flex:1;
+  container:device / inline-size;
+  background:var(--paper);
+}
+#device.phone { width:min(375px,100%); margin-inline:auto; outline:1px solid var(--line) }
+body:has(#device.phone) { background:var(--soft) }
+#masthead, #trip-space {
+  width:min(100%,1280px);
+  margin-inline:auto;
+  display:flex;
+  min-width:0;
+}
+#masthead {
+  position:relative;
+  z-index:3;
+  align-items:center;
+  padding:8px 32px;
+  min-height:68px;
+  gap:8px;
+  border-bottom:1px solid var(--line);
+}
+#masthead :is(a,summary), #destinations a {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  text-decoration:none;
+  min-height:44px;
+  min-width:44px;
+  gap:8px;
+  font-size:.875rem;
+  font-weight:500;
+  color:var(--muted);
+  transition:color var(--fast),background var(--fast);
+  overflow-wrap:anywhere;
+}
+#masthead :is(summary,a) { border-radius:var(--radius) }
+#masthead .brand { color:var(--ink); gap:4px }
+#masthead .brand small { display:none }
+#masthead summary { cursor:pointer; list-style:none; padding-inline:8px }
+#masthead summary::-webkit-details-marker { display:none }
+#masthead summary svg:last-child { transition:transform var(--fast) var(--ease) }
+#masthead details[open] summary svg:last-child { transform:rotate(180deg) }
+#masthead summary:active, #masthead a:active, #destinations a:active { background:var(--soft) }
+#masthead #trip-chooser { margin-left:12px; padding-left:12px; border-left:1px solid var(--line) }
+#trip-chooser summary {
+  color:var(--ink);
+  text-align:left;
+  font-weight:600;
+  font-size:1rem;
+  letter-spacing:-.025em;
+  line-height:1.4;
+}
+#trip-chooser small { display:block; color:var(--muted); font-size:var(--caption); font-weight:400 }
+#global-links { display:flex; align-items:center; margin-left:auto }
+#global-links a { padding:0 12px }
+#masthead :is([aria-current],.selected summary,details[open] summary) { color:var(--ink); background:var(--soft) }
+#masthead .floating-links {
+  position:absolute;
+  top:calc(100% - 4px);
+  background:var(--surface);
+  box-shadow:0 8px 32px #0002;
+  border-radius:14px;
+  width:min(290px,100% - 32px);
+  max-height:min(400px,60vh);
+  overflow:auto;
+  padding:8px;
+}
+#masthead .floating-links a { justify-content:flex-start; color:var(--ink); padding:8px 12px }
+#account .floating-links { right:32px; width:min(218px,100% - 32px) }
+#masthead #trip-chooser nav a { justify-content:space-between }
+#masthead #trip-chooser nav a:last-child { margin-top:8px; border-top:1px solid var(--line); border-radius:0 }
+.phone-links { display:none }
+
+#trip-space { flex:1; min-height:0; flex-direction:column }
+#view {
+  container-type:inline-size;
+  flex:1;
+  min-width:0;
+  min-height:0;
+  overflow:auto;
+  overscroll-behavior:contain;
+  outline:none;
+  scroll-padding:12px;
+}
+#destinations, #destinations nav { display:flex }
+#destinations { border-bottom:1px solid var(--line); padding-inline:24px }
+#destinations nav { flex:1; min-width:0 }
+#destinations #group { position:relative }
+#destinations #group::before {
+  content:"";
+  position:absolute;
+  left:0;
+  inset-block:14px;
+  width:1px;
+  background:var(--line);
+}
+#destinations .short-name { display:none }
+#destinations a {
+  flex:1 1 auto;
+  position:relative;
+  min-height:52px;
+  gap:6px;
+  text-align:center;
+  outline-offset:-3px;
+}
+#destinations a[aria-current] { color:var(--accent); font-weight:600 }
+#destinations a:focus-visible { background:var(--soft) }
+#destinations [aria-current]::after {
+  position:absolute;
+  content:"";
+  height:2px;
+  bottom:-1px;
+  inset-inline:12px;
+  background:currentColor;
+}
+
+@container device (width > 850px) {
+  [data-layout="b"] #trip-space { flex-direction:row }
+  [data-layout="b"] #destinations {
+    border-bottom:0;
+    border-right:1px solid var(--line);
+    flex-direction:column;
+    justify-content:flex-start;
+    gap:12px;
+    overflow:auto;
+    padding:16px;
+    width:184px;
+  }
+  [data-layout="b"] #destinations nav { flex:none; flex-direction:column; gap:2px }
+  [data-layout="b"] #destinations #group { padding-top:12px; border-top:1px solid var(--line) }
+  [data-layout="b"] #destinations #group::before { content:none }
+  [data-layout="b"] #destinations a {
+    flex:none;
+    min-height:44px;
+    justify-content:flex-start;
+    padding:6px 12px;
+    gap:12px;
+    border-radius:var(--radius);
+  }
+  [data-layout="b"] #destinations a[aria-current] { background:var(--soft) }
+  [data-layout="b"] #destinations a::after { content:none }
+}
+@container device (850px < width < 1100px) {
+  [data-layout="a"] #destinations { padding-inline:8px }
+  [data-layout="a"] #destinations a { flex-direction:column; min-height:56px; font-size:var(--caption); gap:2px }
+}
+@container device (width <= 850px) {
+  #masthead { min-height:56px; flex-wrap:wrap; gap:0; padding:4px 12px }
+  #masthead .brand { margin-right:auto }
+  #masthead #trip-chooser { border:0; margin:0 auto 0 0; padding:0; flex:1; min-width:0 }
+  #masthead #trip-chooser summary { justify-content:flex-start; padding-inline:4px; font-size:.9375rem; gap:4px }
+  #masthead .floating-links { left:16px; top:100% }
+  #account .floating-links { left:auto; right:12px }
+  #account summary :is(span,svg:last-child), .in-trip #global-links, .in-trip .brand strong { display:none }
+  #device.in-trip .brand { margin-right:8px; gap:2px }
+  #device.in-trip .brand svg { width:20px }
+  #device.in-trip .brand small { display:inline; font-size:var(--caption) }
+  .in-trip .phone-links { display:block; border-bottom:1px solid var(--line); margin-bottom:6px }
+  #global-links { width:100%; order:1 }
+  #global-links a { flex:1; padding-inline:4px }
+  #masthead #account summary { padding:0 }
+  #destinations { display:contents }
+  #destinations #group::before { content:none }
+  #destinations nav {
+    flex:none;
+    padding-inline:4px;
+    border-bottom:1px solid var(--line);
+  }
+  #destinations a { flex:1; min-width:0; min-height:44px; font-size:var(--caption); line-height:1.3 }
+  [data-layout="a"] #destinations #frequent {
+    order:1;
+    border-top:1px solid var(--line);
+    border-bottom:none;
+    background:var(--surface);
+  }
+  [data-layout="a"] #destinations a { flex-direction:column; gap:3px; min-height:54px }
+  [data-layout="a"] #frequent a[aria-current]::after { bottom:auto; top:-1px }
+  [data-layout="b"] #destinations #frequent { border-bottom:0 }
+  [data-layout="b"] #destinations a svg { display:none }
+  [data-layout="b"] #destinations a { border-radius:var(--radius) }
+  [data-layout="b"] #destinations [aria-current] { background:var(--soft) }
+  [data-layout="b"] #destinations [aria-current]::after { content:none }
+}
+@container device (width < 450px) {
+  #destinations .full-name { display:none }
+  #destinations .short-name { display:inline }
+  #destinations a { font-size:.75rem }
+}
+@container device (width < 370px) {
+  #masthead { padding-inline:4px }
+}
+@media (max-width:680px) {
+  #lab { gap:0 4px; padding:2px 4px }
+  #lab-toggle span, #lab #width { display:none }
+  #lab :is(button,select) { padding-inline:5px; min-height:40px }
+  #lab :is(#tools,.variants) { gap:2px }
+  #progress { width:100%; padding:2px 0 }
+}
+@media (max-height:500px) {
+  #lab, #masthead, #destinations { flex-shrink:0 }
+  #lab { max-height:25vh; overflow:auto }
+  #lab :is(button,select) { min-height:32px }
+}
+@media (hover:hover) {
+  #masthead a:hover, #masthead summary:hover, #guide-close:hover, #lab :is(button,select):not([aria-pressed=true]):hover {
+    background:var(--soft);
+    color:var(--ink);
+  }
+  #lab :is(button,select):not([aria-pressed=true]):hover { background:var(--surface) }
+  #destinations a:hover { color:var(--ink); background:var(--soft) }
+}

@@ -1,0 +1,230 @@
+.spec-set {
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.spec-row {
+  display: grid;
+  gap: 18px;
+  border-top: 1px solid var(--line);
+  padding-block: 26px;
+}
+
+.spec-row h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 550;
+  letter-spacing: -.025em;
+  line-height: 1.3;
+}
+
+.spec-row p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  max-width: 46ch;
+}
+
+.spec-demo { min-width: 0; }
+.spec-demo button, .spec-demo label, .spec-demo select { cursor: pointer; }
+.spec-demo button:is(:disabled, [aria-disabled="true"]) { cursor: default; }
+.spec-demo button[aria-disabled="true"] { opacity: .65; }
+
+.spec-form,
+.spec-form label,
+.spec-pair,
+.spec-modal label {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.spec-form label, .spec-modal label { font-size: 14px; }
+.spec-form { gap: 16px; }
+.spec-set :is(input:not([type=checkbox]), select) { width: 100%; min-width: 0; font-size: 16px; }
+.spec-set input[aria-invalid=true] { border-color: var(--danger); }
+.spec-set #place-error,
+.spec-set p.spec-error { color: var(--danger); }
+.spec-set #place-error { font-size: 14px; margin-top: -10px; }
+.spec-form output { overflow-wrap: anywhere; color: var(--success); font-size: 14px; }
+.spec-form #place-error:empty, .spec-form output:empty { display: none; }
+.spec-pair { gap: 14px; }
+
+.spec-summary,
+.spec-actions,
+.spec-heading,
+.spec-toggle,
+.spec-check,
+.spec-host,
+.spec-toast,
+.spec-order li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.spec-actions { flex-wrap: wrap; gap: 8px; }
+.spec-summary { flex-wrap: wrap; justify-content: space-between; }
+.spec-summary > div { flex: 1 1 145px; min-width: 0; overflow-wrap: anywhere; }
+.spec-summary p { margin: 2px 0 0; }
+.spec-check, .spec-toggle { min-height: 46px; }
+.spec-toggle { justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 4px; }
+.spec-check:has(:checked) { color: var(--muted); text-decoration: line-through; }
+.spec-check input[type=checkbox], .spec-toggle input[type=checkbox] {
+  accent-color: var(--ink);
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  flex: none;
+  cursor: pointer;
+}
+
+.spec-toggle input[role=switch] {
+  appearance: none;
+  display: grid;
+  align-items: center;
+  width: 42px;
+  height: 24px;
+  background: var(--muted);
+  border-radius: 30px;
+  border: none;
+  transition: background-color var(--duration) var(--ease);
+}
+
+.spec-toggle input[role=switch]::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: var(--paper);
+  border-radius: 50%;
+  transform: translateX(3px);
+  transition: transform var(--duration) var(--ease);
+}
+
+.spec-toggle input[role=switch]:checked { background: var(--ink); }
+.spec-toggle input[role=switch]:checked::before { transform: translateX(21px); }
+.spec-order { list-style: none; padding: 0; margin: 12px 0 0; }
+.spec-order li { min-height: 42px; gap: 23px; }
+.spec-order li + li, .spec-host + .spec-host { border-top: 1px solid var(--line); }
+.spec-order time { font-variant-numeric: tabular-nums; color: var(--muted); }
+
+.spec-modal, .spec-pop {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 14px 44px #0002, 0 2px 8px #0001;
+  padding: 22px;
+  border: 0;
+  border-radius: 14px;
+  width: min(420px, 100vw - 32px);
+  max-height: calc(100dvh - 32px);
+  max-width: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+  text-align: left;
+}
+
+.spec-modal { margin: auto; }
+.spec-modal::backdrop { background: rgb(15 18 16 / .38); }
+.spec-modal form { display: block; margin: 0; }
+.spec-modal .spec-heading { margin: -8px -10px 14px 0; justify-content: space-between; }
+.spec-modal .spec-heading h2 { font-size: 21px; }
+.spec-modal .spec-actions { margin-top: 24px; justify-content: flex-end; }
+.spec-modal button.spec-close, .spec-modal .spec-host, .spec-pop button {
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+}
+
+.spec-modal button.spec-close {
+  width: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius);
+}
+
+.spec-modal.spec-sheet {
+  margin: auto auto 0;
+  width: min(500px, 100vw);
+  border-radius: 18px 18px 0 0;
+  padding-bottom: calc(18px + env(safe-area-inset-bottom));
+}
+
+.spec-modal .spec-host {
+  width: 100%;
+  min-height: 52px;
+  justify-content: space-between;
+  padding: 0 8px;
+}
+
+.spec-host[aria-pressed=false] svg { visibility: hidden; }
+.spec-pop { position: fixed; padding: 16px; inset: auto; margin: 0; width: min(272px, 100vw - 24px); }
+.spec-pop#stop-sort { width: min(192px, 100vw - 24px); padding: 6px; }
+.spec-pop button { width: 100%; padding-inline: 12px; text-align: left; border-radius: var(--radius); }
+.spec-pop button:hover, .spec-modal button.spec-close:hover, .spec-modal .spec-host:hover { background: var(--soft); }
+
+.spec-toast {
+  position: fixed;
+  z-index: 10;
+  bottom: max(22px, env(safe-area-inset-bottom));
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  min-height: 48px;
+  padding: 12px 18px;
+  pointer-events: none;
+  color: var(--paper);
+  background: var(--ink);
+  border-radius: var(--radius);
+}
+
+.spec-bones {
+  width: min(136px, 100%);
+  height: 14px;
+  margin: 6px 0 3px;
+  border-radius: 4px;
+  background: var(--line);
+}
+
+@container (min-width: 410px) {
+  .spec-pair { grid-template-columns: 1fr 1.25fr; }
+}
+
+@container (min-width: 660px) {
+  .spec-row {
+    grid-template-columns: minmax(200px, .72fr) minmax(350px, 1.28fr);
+    gap: clamp(28px, 6cqw, 72px);
+    padding-block: 32px;
+    align-items: start;
+  }
+  .spec-row p { max-width: 34ch; }
+  .spec-demo { width: 100%; max-width: 510px; }
+}
+
+@keyframes spec-entry {
+  from { opacity: 0; transform: translateY(var(--offset, 8px)); }
+}
+@keyframes spec-pulse { to { opacity: .45; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .spec-modal[open], .spec-pop:popover-open, .spec-toast {
+    animation: spec-entry var(--duration) var(--ease);
+  }
+  .spec-modal.spec-sheet { --offset: 44px; }
+  .spec-bones { animation: spec-pulse .65s ease-in-out alternate infinite; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spec-toggle input[role=switch], .spec-toggle input[role=switch]::before { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .spec-toggle input[role=switch] { appearance: auto; }
+  .spec-toggle input[role=switch]::before { display: none; }
+}
