@@ -44,3 +44,9 @@ report/
 docs/
 .codegraph/
 output/
+
+# Local Impeccable runtime only. The provider skill distributions are tracked.
+/.impeccable/runtime/
+/.impeccable/config.local.json
+/.impeccable/review/
+/.impeccable/reports/

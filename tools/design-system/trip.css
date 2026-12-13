@@ -1,0 +1,238 @@
+#trip .t-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: min(730px, calc(100dvh - 120px));
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#trip button:not(.btn), #trip .t-meta, #trip .t-meta span, #trip .t-line span,
+#trip nav, #trip .t-top, #trip .t-head, #trip .t-share, #trip .t-tabs, #trip .t-toggle,
+#trip .t-inset, #trip .t-days, #trip .t-marker, #trip .t-poll summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+#trip button:not(.btn) {
+  min-height: 44px;
+  text-align: left;
+  transition: color var(--fast), background var(--fast);
+}
+#trip :is(small,.t-quiet,.t-meta,.t-back,.t-line>time) {
+  color: var(--muted);
+  font-size: var(--caption);
+}
+#trip .t-top, #trip .t-head, #trip .t-share { justify-content:space-between }
+#trip .t-top { border-bottom:1px solid var(--line); min-height:62px }
+#trip .t-top h2 { font-size:1.06rem; letter-spacing:-.036em }
+#trip nav { gap:clamp(12px,2.5cqw,29px) }
+#trip nav button {
+  color:var(--muted);
+  position:relative;
+  font-size:var(--caption);
+  min-height:60px;
+}
+#trip nav button[aria-current] { color:var(--ink); font-weight:600 }
+#trip .t-top button[aria-current]::after, #trip .t-tabs [aria-pressed=true]::after {
+  content:"";
+  position:absolute;
+  bottom:-1px;
+  inset-inline:0;
+  height:2px;
+  background:currentColor;
+}
+#trip nav svg, #trip .t-top nav:last-child, #trip .t-dock { display:none }
+#trip .t-content {
+  flex:1;
+  min-width:0;
+  padding:clamp(12px,3.6cqw,40px) 0 var(--space-md);
+  outline:none;
+}
+#trip .t-head { min-height:44px; margin-bottom:16px; flex-wrap:wrap }
+#trip .t-head h3 { font-size:var(--heading) }
+#trip .t-head>span { font-weight:500 }
+#trip .t-toggle { gap:2px; padding:3px; border-radius:var(--radius); background:var(--soft) }
+#trip .t-toggle button {
+  font-size:var(--caption);
+  padding:0 12px;
+  min-height:36px;
+  color:var(--muted);
+  border-radius:calc(var(--radius) - 2px);
+}
+#trip .t-toggle [aria-pressed=true] { color:var(--ink); background:var(--surface); font-weight:500 }
+#trip .t-ruler { position:relative; margin:24px 10px 0; height:78px }
+#trip .t-ruler svg { position:absolute; width:100%; height:56px; top:0; left:0 }
+#trip .t-hour, #trip .t-now, #trip .t-dot {
+  position:absolute;
+  transform:translateX(-50%);
+  font-size:var(--caption);
+}
+#trip .t-hour { white-space:nowrap; top:49px; color:var(--muted) }
+#trip .t-now { top:-9px; color:var(--accent); font-weight:500; white-space:nowrap }
+#trip .t-dot { top:10px; width:44px; justify-content:center }
+#trip .t-dot::before {
+  content:"";
+  width:8px;
+  height:8px;
+  border-radius:50%;
+  background:var(--ink);
+  box-shadow:0 0 0 4px var(--paper);
+  transition:transform var(--duration) var(--ease);
+}
+#trip .t-pointer {
+  position:absolute;
+  top:26px;
+  z-index:1;
+  pointer-events:none;
+  width:12px;
+  height:12px;
+  transform:translateX(-50%);
+  background:var(--accent);
+  border-radius:50%;
+}
+#trip button.t-feature {
+  width:100%;
+  gap:clamp(24px,5cqw,56px);
+  padding:clamp(16px,3cqw,36px) 0 clamp(24px,4cqw,50px);
+}
+#trip .t-feature time {
+  font-size:clamp(3rem,9cqw,5.5rem);
+  line-height:1.18;
+  letter-spacing:-.04em;
+  font-weight:500;
+}
+#trip .t-feature strong {
+  display:block;
+  letter-spacing:-.04em;
+  line-height:1.36;
+  font-size:clamp(1.5rem,4cqw,2.4rem);
+}
+#trip .t-changed {
+  animation:trip-in var(--duration) var(--ease);
+}
+@keyframes trip-in { from { opacity:.55; transform:translateY(4px) } }
+#trip .t-meta { flex-wrap:wrap; gap:6px 18px; margin-top:7px; font-size:.875rem }
+#trip .t-meta span { min-width:0; gap:5px }
+#trip :is(.t-feature,.t-line,.t-poll summary)>svg, #trip .t-line>span {
+  margin-left:auto;
+  color:var(--muted);
+  flex:none;
+}
+#trip button.t-line, #trip .t-poll summary, #trip .t-share {
+  width:100%;
+  gap:16px;
+  border-top:1px solid var(--line);
+  min-height:58px;
+  padding:7px 0;
+}
+#trip .t-line>:is(small,time), #trip .t-poll small { min-width:82px }
+#trip .t-line[aria-expanded=true]:has(time) { font-weight:600 }
+#trip .t-poll summary { cursor:pointer; list-style:none }
+#trip .t-poll summary::-webkit-details-marker { display:none }
+#trip .t-poll>div { display:flex; gap:8px; flex-wrap:wrap }
+#trip .t-poll button { border-radius:var(--radius); padding:0 14px; background:var(--soft) }
+#trip .t-poll [aria-pressed=true] { background:var(--ink); color:var(--paper) }
+#trip .t-days { margin:24px 0 40px }
+#trip .t-days button { flex:1; display:grid; border-top:1px solid currentColor; padding-top:12px }
+#trip .t-days button.t-open-day { color:var(--accent) }
+#trip .t-plan { margin:32px 0 }
+#trip .t-plan h3 { font-size:clamp(1.75rem,4.5cqw,2.75rem); margin-bottom:16px }
+#trip .t-tabs { gap:28px; margin:12px 0 16px; flex-wrap:wrap; border-bottom:1px solid var(--line) }
+#trip .t-tabs button { position:relative; color:var(--muted) }
+#trip .t-tabs [aria-pressed=true] { color:var(--ink); font-weight:600 }
+#trip .t-inset { margin:-6px 0 12px 98px; justify-content:space-between; flex-wrap:wrap; font-size:var(--caption) }
+#trip .t-inset .t-meta { margin:0 }
+#trip .t-marker { color:var(--accent); font-size:var(--caption); font-weight:500 }
+#trip .t-marker::after { content:""; height:1px; background:currentColor; flex:1; opacity:.6 }
+#trip .t-marker+button.t-line { border:0 }
+#trip .t-marker+button time { color:var(--ink) }
+#trip .t-totals { display:flex; flex-wrap:wrap; gap:16px 9cqw; margin:30px 0 }
+#trip .t-totals strong { display:block; font-size:clamp(1.12rem,3.6cqw,2.25rem); letter-spacing:-.04em; line-height:1.4 }
+#trip .t-bill, #trip button.t-bill {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 23% 23% 16px;
+  text-align:right;
+  align-items:center;
+  width:100%;
+  gap:16px;
+  min-height:46px;
+  border-bottom:1px solid var(--line);
+}
+#trip button.t-bill { min-height:64px; padding:8px 0 }
+#trip .t-bill>:first-child { text-align:left }
+#trip .t-bill svg { color:var(--muted) }
+#trip .t-share { min-height:48px }
+#trip .t-share b { white-space:nowrap; font-weight:500 }
+#trip .t-content>p { margin:18px 0; color:var(--muted) }
+#trip .t-form { display:grid; gap:14px; max-width:540px }
+#trip .t-form label { display:grid; gap:5px; font-size:.875rem; font-weight:500 }
+#trip .t-form input, #trip textarea { font-size:1rem; width:100%; font-weight:400 }
+#trip .t-form p { font-size:.875rem }
+#trip .t-form .btn { justify-self:start }
+#trip .t-chat { display:flex; flex-direction:column; max-width:730px; height:clamp(360px,calc(100dvh - 256px),720px); margin:auto }
+#trip .t-chat [role=log] {
+  flex:1;
+  overflow:auto;
+  border-top:1px solid var(--line);
+  padding:16px 6px 0 0;
+  margin-bottom:10px;
+}
+#trip .t-message { width:fit-content; max-width:85%; margin-bottom:16px }
+#trip .t-message small { display:block; margin-bottom:4px }
+#trip .t-message p { border-radius:4px 16px 16px 16px; padding:10px 14px; background:var(--soft); white-space:pre-wrap }
+#trip .t-message button { font-size:var(--caption); margin-left:auto }
+#trip .t-mine { margin-left:auto }
+#trip .t-mine small { text-align:right }
+#trip .t-mine p { color:var(--paper); background:var(--ink); border-radius:16px 4px 16px 16px }
+#trip .t-chat form { display:flex; gap:10px; align-items:end }
+#trip textarea { resize:vertical; min-height:46px; max-height:120px; line-height:1.45 }
+#trip .t-chat .btn { width:46px; height:46px; padding:0; border-radius:50%; flex:none }
+@media (hover:hover) {
+  #trip button:not(.btn,[aria-pressed=true]):hover, #trip summary:hover { color:var(--accent) }
+  #trip .t-dot:hover::before { outline:1px solid var(--accent); outline-offset:4px }
+}
+@container (max-width:850px) {
+  #trip .t-top nav:first-of-type { display:none }
+  #trip .t-top nav:last-child, #trip .t-dock, #trip nav svg { display:flex }
+  #trip .t-top nav:last-child { gap:8px }
+  #trip nav button { flex-direction:column; justify-content:center; gap:3px; min-width:44px; font-size:.75rem }
+  #trip .t-dock {
+    position:sticky;
+    bottom:0;
+    z-index:1;
+    justify-content:space-around;
+    gap:2px;
+    border-top:1px solid var(--line);
+    background:var(--paper);
+    padding:4px 0 calc(4px + env(safe-area-inset-bottom));
+  }
+  #trip .t-dock button { min-height:50px; flex:1 }
+  #trip .t-dock [aria-current] svg { stroke-width:2.25 }
+  #trip .t-content button, #trip .t-content input { scroll-margin-block:12px 76px }
+  #trip .t-top h2 { font-size:.9375rem }
+  #trip .t-inset { margin-left:72px }
+  #trip .t-line>:is(small,time), #trip .t-poll small { min-width:56px }
+}
+@container (max-width:580px) {
+  #trip .t-shell { font-size:.875rem }
+  #trip .t-top h2 { font-size:.875rem }
+  #trip .t-top nav:last-child { gap:5px }
+  #trip .t-top nav button { font-size:.6875rem }
+  #trip .t-head { gap:8px; margin-bottom:10px }
+  #trip .t-head h3 { font-size:1.25rem }
+  #trip .t-head>span { font-size:var(--caption) }
+  #trip .t-toggle button { padding:0 7px; font-size:.75rem }
+  #trip button.t-feature { position:relative; display:block }
+  #trip .t-feature time { display:block; font-size:3.375rem; margin-bottom:7px }
+  #trip .t-feature>span { display:block }
+  #trip .t-feature>svg { position:absolute; top:36px; right:0 }
+  #trip .t-meta { font-size:var(--caption); gap:6px 14px }
+  #trip button.t-line, #trip .t-poll summary { gap:10px; min-height:53px }
+  #trip .t-line time { min-width:48px }
+  #trip .t-line>span { gap:3px; font-size:var(--caption) }
+  #trip .t-inset { margin:1px 0 8px 58px; gap:0 }
+  #trip .t-totals { gap:15px; justify-content:space-between }
+  #trip .t-bill, #trip button.t-bill { grid-template-columns:minmax(0,1fr) 7.75em 7.75em 15px; gap:5px; font-size:var(--caption) }
+  #trip .t-bill span:not(:first-child) { white-space:nowrap }
+  #trip .t-chat { height:clamp(340px,calc(100dvh - 255px),580px) }
+  #trip .t-chat .t-head { margin-bottom:6px }
+}

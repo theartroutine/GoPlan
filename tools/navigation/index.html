@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <title>GoPlan · Navigation prototype</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../design-system/tokens.css">
+  <link rel="stylesheet" href="../design-system/system.css">
+  <link rel="stylesheet" href="./trip.css">
+  <link rel="stylesheet" href="./pages.css">
+  <link rel="stylesheet" href="./shell.css">
+  <script type="module" src="./shell.js"></script>
+</head>
+<body>
+  <a href="#view" class="skip">Skip to content</a>
+  <aside id="lab" aria-label="Prototype controls">
+    <button id="lab-toggle" aria-label="Prototype controls" aria-controls="tools" aria-expanded="true">Prototype</button>
+    <div id="tools">
+      <div class="variants" role="group" aria-label="Navigation layout">
+        <button data-layout="a" aria-pressed="false" title="Horizontal tabs">A</button>
+        <button data-layout="b" aria-pressed="true" title="Left rail">B</button>
+      </div>
+      <select id="role" aria-label="Preview role">
+        <option value="member">Member</option>
+        <option value="captain">Captain</option>
+      </select>
+      <button id="width" aria-pressed="false" aria-label="Preview at 375 pixels"></button>
+      <button id="theme" aria-pressed="false" aria-label="Dark mode"></button>
+    </div>
+    <button id="guide" aria-haspopup="dialog">Task guide</button>
+    <span id="progress" role="status"></span>
+  </aside>
+  <div id="device" data-layout="b">
+    <header id="masthead">
+      <a href="#/trips" class="brand" aria-label="GoPlan home, My trips">
+        <svg viewBox="0 0 32 32" width="29" height="29" fill="currentColor" aria-hidden="true">
+          <path d="M29 3 19 29l-5-11-11-5 26-10Z"/><path d="M14 18 29 3 15.5 21Z" fill="var(--paper)"/>
+        </svg>
+        <strong>GoPlan</strong>
+      </a>
+      <a href="#/trips" id="my-trips" aria-label="Back to My trips"></a>
+      <details id="trip-chooser">
+        <summary></summary>
+        <nav class="floating-links" aria-label="Switch trip"></nav>
+      </details>
+      <nav id="global-links" aria-label="Global"></nav>
+      <a href="#/notifications" id="alerts" aria-label="Notifications" title="Notifications">
+        <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round"
+             stroke-linejoin="round" stroke-width="1.7" fill="none" aria-hidden="true">
+          <path d="M5.5 9a6.5 6.5 0 1 1 13 0c0 5 2.5 6 2.5 8H3c0-2 2.5-3 2.5-8ZM10 20a2.5 2.5 0 0 0 4 0"/>
+        </svg>
+      </a>
+      <details id="account">
+        <summary aria-label="Account" title="Account"></summary>
+        <div class="floating-links"><nav aria-label="Account"></nav></div>
+      </details>
+    </header>
+    <div id="trip-space">
+      <div id="destinations">
+        <nav id="frequent" aria-label="Trip">
+          <button id="menu-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="trip-menu">
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M3 5h18M3 12h18M3 19h18"/>
+            </svg>
+            Menu
+          </button>
+        </nav>
+        <nav id="group" aria-label="Trip tools and media"></nav>
+      </div>
+      <main id="view" tabindex="-1">
+        <noscript>Enable JavaScript to try the navigation prototype.</noscript>
+      </main>
+    </div>
+    <dialog id="trip-menu" aria-labelledby="menu-title">
+      <header>
+        <h2 id="menu-title">Trip menu</h2>
+        <button id="menu-close" aria-label="Close menu" autofocus></button>
+      </header>
+      <h3 id="organize">Organize</h3>
+      <nav aria-labelledby="organize"></nav>
+      <h3 id="media">Media</h3>
+      <nav aria-labelledby="media"></nav>
+    </dialog>
+  </div>
+  <dialog id="missions" aria-labelledby="guide-title">
+    <header>
+      <h2 id="guide-title">Task guide</h2>
+      <button id="guide-close" aria-label="Close task guide" autofocus></button>
+    </header>
+    <p><strong>Desktop · B selected.</strong> Global links stay at the top. B puts the ten trip tabs on the left. Compare with A to see them across the top.</p>
+    <p><strong>Compact phone preview.</strong> Four shortcuts stay at the bottom. Menu opens the other six trip destinations.</p>
+    <p><strong>Start and Restart clear sample edits and drafts for the task’s trip.</strong> Changing layout, preview width or role ends a run and keeps your edits.</p>
+    <p>Counts include control clicks and form submissions. They exclude typing and browser commands. Compare completed runs at the same width.</p>
+    <ol></ol>
+  </dialog>
+</body>
+</html>

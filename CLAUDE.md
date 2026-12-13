@@ -4,6 +4,7 @@
 
 - This root manual covers cross-layer defaults and backend work. Apply the scoped [frontend](frontend/CLAUDE.md) or [mobile](mobile/CLAUDE.md) manual first in its directory. See [backend service checks](backend/OPERATIONS.md) for local diagnostics.
 - Keep runtime truth, architecture invariants, and security rules aligned with `AGENTS.md`. Do not let only one manual introduce a feature-specific exception.
+- For web UI work, including design prototypes, start with [product priorities](PRODUCT.md) and [design decisions](DESIGN.md). Use the [navigation pilot](tools/navigation/README.md) as an experiment. Keep unresolved choices separate from decisions the owner confirmed.
 
 ## 2. Project Context
 
