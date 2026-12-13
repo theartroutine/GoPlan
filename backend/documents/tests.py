@@ -128,6 +128,19 @@ class DocumentsTests(APITestCase):
             self.assertEqual(self.upload().status_code, status)
             self.assertEqual(self.client.get(self.original).status_code, status)
 
+    def test_list_binds_offline_copies_to_one_membership(self):
+        self.save(shared=True)
+        self.client.force_authenticate(self.captain)
+        self.assertEqual(self.client.get(self.url).data["viewer_id"], self.captain.pk)
+        self.client.force_authenticate(self.owner)
+        before = self.client.get(self.url)
+        self.assertIn("no-store", before["Cache-Control"])
+        self.assertEqual(before.data["membership_id"], self.member.pk)
+        leave_trip(self.trip.id, self.owner)
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+        rejoined = TripMember.objects.create(trip=self.trip, user=self.owner, role=TripRole.MEMBER)
+        self.assertEqual(self.client.get(self.url).data["membership_id"], rejoined.pk)
+
     def test_departure_revokes_and_rejoin_does_not_restore_sharing(self):
         self.save(shared=True)
         leave_trip(self.trip.id, self.owner)

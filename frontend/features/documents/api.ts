@@ -13,6 +13,8 @@ export type TripDocument = {
 };
 
 export type Vault = {
+  viewer_id: string;
+  membership_id: string;
   documents: TripDocument[];
   activities: { id: string; title: string; date: string }[];
   terminal: boolean;

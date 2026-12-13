@@ -42,9 +42,58 @@ async function scan(page: Page, src: string) {
   return Buffer.from(result.png.split(",")[1], "base64");
 }
 
+const phrase = "synthetic local ticket phrase";
+
+async function saveOffline(page: Page, update = false) {
+  await activate(button(page, update ? "Update offline copy" : "Save for offline"));
+  await page.getByRole("dialog").getByLabel("Offline passphrase").fill(phrase);
+  await activate(button(page, "Encrypt and save"));
+  await expect(page.getByText(/Saved on this device/)).toBeVisible();
+  await expect(button(page, "Update offline copy")).toBeVisible();
+}
+
+async function savedCount(page: Page) {
+  return page.evaluate(async () => {
+    const open = indexedDB.open("goplan-offline-documents");
+    return new Promise<number>((resolve, reject) => {
+      open.onerror = () => reject();
+      open.onsuccess = () => {
+        const read = open.result.transaction("files").objectStore("files").get("index");
+        read.onsuccess = () => resolve(read.result?.copies.length ?? 0);
+        open.result.close();
+      };
+    });
+  });
+}
+
+async function launchOffline(page: Page) {
+  await page.evaluate(async () => { await navigator.serviceWorker.ready; });
+  expect(await page.evaluate(async () => {
+    for (const key of await caches.keys()) {
+      const requests = await (await caches.open(key)).keys();
+      if (requests.some((request) => new URL(request.url).pathname.startsWith("/api/"))) return false;
+    }
+    return true;
+  })).toBe(true);
+  const context = page.context();
+  await page.close();
+  await context.setOffline(true);
+  const reader = await context.newPage();
+  await reader.goto("/");
+  await expect(reader.getByText(/pass.png|voucher.pdf/)).toHaveCount(0);
+  await expect(reader.locator("#offline-documents").getByLabel("Offline passphrase")).toBeVisible();
+  expect(await reader.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  return reader;
+}
+
+async function unlock(reader: Page, passphrase = phrase) {
+  await reader.locator("#offline-documents").getByLabel("Offline passphrase").fill(passphrase);
+  await activate(button(reader, "Unlock document"));
+}
+
 test("private check-in documents preserve originals and revoke access", async ({ page, browser }, info) => {
   const ip = info.project.use.hasTouch ? 214 : 216;
-  await page.setExtraHTTPHeaders({ "X-Real-IP": `192.0.2.${ip}` });
+  await page.context().setExtraHTTPHeaders({ "X-Real-IP": `192.0.2.${ip}` });
   const captain = await browser.newPage({ extraHTTPHeaders: { "X-Real-IP": `192.0.2.${ip + 1}` } });
   await signIn(page, "guest");
   await signIn(captain, "lead");
@@ -78,11 +127,30 @@ test("private check-in documents preserve originals and revoke access", async ({
   expect((await response.body()).equals(png)).toBe(true);
   await expect(preview(captain)).toBeVisible();
   await scan(captain, (await preview(captain).getAttribute("src"))!);
+  await saveOffline(captain);
   await activate(button(page, "Stop sharing"));
   await activate(button(page, "Make private"));
   await expect(captain.getByText("No documents yet.")).toBeVisible();
   await expect(preview(captain)).toHaveCount(0);
+  await expect.poll(() => savedCount(captain)).toBe(0);
   expect((await captain.request.get(response.url())).status()).toBe(404);
+
+  // A disconnected reader can only learn about an unshare on reconnect.
+  await activate(button(page, "Share"));
+  await activate(button(page, "Share with trip"));
+  await saveOffline(captain);
+  const overview = captain.url();
+  await captain.context().setOffline(true);
+  await captain.goto("/");
+  await unlock(captain);
+  await expect(preview(captain)).toBeVisible();
+  await activate(button(page, "Stop sharing"));
+  await activate(button(page, "Make private"));
+  await expect(button(page, "Share")).toBeVisible();
+  await captain.context().setOffline(false);
+  await expect(preview(captain)).toHaveCount(0);
+  await captain.goto(overview);
+  await expect.poll(() => savedCount(captain)).toBe(0);
   await page.keyboard.press("Escape");
   await activate(page.getByRole("link", { name: "Timeline", exact: true }));
   await expect(page.getByRole("heading", { name: "Timeline", exact: true })).toBeVisible();
@@ -93,11 +161,79 @@ test("private check-in documents preserve originals and revoke access", async ({
   await expect(preview(page)).toBeVisible();
   const dialog = page.getByRole("dialog", { name: "Trip documents" });
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const timeline = page.url();
+  await saveOffline(page);
+  await saveOffline(page, true);
+  const held = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await page.route("**/original", async (route) => {
+    started.resolve();
+    await held.promise;
+    await route.abort();
+  }, { times: 1 });
+  await activate(button(page, "Update offline copy"));
+  await page.getByRole("dialog").getByLabel("Offline passphrase").fill(phrase);
+  await activate(button(page, "Encrypt and save"));
+  await started.promise;
+  await activate(button(page, "Cancel"));
+  held.resolve();
+  await expect(button(page, "Update offline copy")).toBeVisible();
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (key === "index" && this.name === "files") {
+        IDBObjectStore.prototype.put = put;
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      return put.call(this, value, key);
+    };
+  });
+  await activate(button(page, "Update offline copy"));
+  await page.getByRole("dialog").getByLabel("Offline passphrase").fill("replacement test phrase");
+  await activate(button(page, "Encrypt and save"));
+  await expect(page.getByText(/Could not save/)).toBeVisible();
+  page = await launchOffline(page);
+  await unlock(page, "incorrect phrase");
+  await expect(page.getByText(/Could not unlock/)).toBeVisible();
+  await unlock(page);
+  await expect(preview(page)).toBeVisible();
+  await scan(page, (await preview(page).getAttribute("src"))!);
+  await activate(button(page, "Lock documents"));
+  await expect(preview(page)).toHaveCount(0);
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open("goplan-offline-documents");
+    open.onsuccess = () => {
+      const tx = open.result.transaction("files", "readwrite");
+      open.result.close();
+      const store = tx.objectStore("files");
+      const index = store.get("index");
+      index.onsuccess = () => {
+        const id = index.result.copies[0].id;
+        const read = store.get(id);
+        read.onsuccess = () => {
+          new Uint8Array(read.result.ciphertext)[0] ^= 1;
+          store.put(read.result, id);
+        };
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject();
+    };
+  }));
+  await unlock(page);
+  await expect(page.getByText(/Could not unlock/)).toBeVisible();
+  await expect(preview(page)).toHaveCount(0);
+  page.once("dialog", (dialog) => dialog.accept());
+  await activate(button(page, "Remove offline copy"));
+  await expect(page.getByText(/No offline documents/)).toBeVisible();
+  await page.context().setOffline(false);
+  await page.goto(timeline);
+  await activate(vault(page));
+  await page.getByLabel("Activity", { exact: true }).selectOption({ index: 1 });
   await activate(button(page, "Remove"));
   await activate(button(page, "Remove permanently"));
   await expect(page.getByText("No documents for this activity.")).toBeVisible();
   const pdf = join(tmpdir(), "voucher.pdf");
-  await input.setInputFiles(pdf);
+  await page.getByLabel("Add a private file").setInputFiles(pdf);
   await activate(button(page, "Upload voucher.pdf"));
   await expect(page.getByText(/trusted reader/)).toBeVisible();
   await expect(button(page, "Preview")).toHaveCount(0);
@@ -108,11 +244,24 @@ test("private check-in documents preserve originals and revoke access", async ({
   expect(download.suggestedFilename()).toBe("voucher.pdf");
   expect((await readFile(await download.path())).equals(await readFile(pdf))).toBe(true);
   const url = (await stream).url();
+  await saveOffline(page);
+  page = await launchOffline(page);
+  await unlock(page);
+  const downloaded = page.waitForEvent("download");
+  await activate(page.getByRole("link", { name: "Download PDF" }));
+  expect((await readFile(await (await downloaded).path())).equals(await readFile(pdf))).toBe(true);
+  await expect(page.locator("embed,iframe,object")).toHaveCount(0);
+  await page.context().setOffline(false);
+  await expect(page.getByRole("link", { name: "Download PDF" })).toHaveCount(0);
+  await page.goto(timeline);
+  await activate(vault(page));
+  await expect(button(page, "Update offline copy")).toBeVisible();
   await page.keyboard.press("Escape");
   if (info.project.use.hasTouch) await activate(button(page, "Open sidebar"));
   await activate(button(page, "Log out"));
   await expect(page).toHaveURL(/\/login$/);
   expect((await page.request.get(url)).status()).toBe(401);
+  await expect.poll(() => savedCount(page)).toBe(0);
   await signIn(page, "lead");
   await activate(vault(page));
   await expect(page.getByText("No documents yet.")).toBeVisible();

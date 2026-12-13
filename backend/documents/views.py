@@ -35,7 +35,7 @@ class Documents(DocumentView):
     def post(self, request, trip_id):
         if int(request.META.get("CONTENT_LENGTH") or 0) > MAX_BODY_BYTES:
             raise TooLarge()
-        services.active_trip(trip_id, request.user)
+        services.active_membership(trip_id, request.user)
         request._request.upload_handlers = [TemporaryFileUploadHandler(request._request)]
         if list(request.FILES) != ["file"] or len(request.FILES.getlist("file")) != 1:
             raise ValidationError({"detail": "Choose one document."})

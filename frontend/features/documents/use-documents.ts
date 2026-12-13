@@ -2,7 +2,9 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTripInvalidation } from "@/features/trips/presentation/trip-invalidation";
 import { useTripListAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { extractApiErrorMessage, getApiErrorData, getApiErrorStatus } from "@/shared/http/api-errors";
-import { listDocuments, original, type TripDocument, type Vault } from "./api";
+import { checkCopies, deniedDocuments } from "./offline";
+import { removeDocuments } from "@/public/offline-document-store";
+import { changeDocument, listDocuments, original, type TripDocument, type Vault } from "./api";
 
 export function useDocuments(tripId: string) {
   const [data, setData] = useState<Vault | null>(null);
@@ -33,10 +35,12 @@ export function useDocuments(tripId: string) {
     try {
       const result = await listDocuments(tripId, signal);
       if (signal.aborted) return;
+      void checkCopies(tripId, result).catch(() => {});
       setData(result);
       setError(message);
     } catch (err) {
       if (signal.aborted) return;
+      void deniedDocuments(tripId, err).catch(() => {});
       checkAccess(err);
       setError("Could not load documents. Check your connection and retry.");
     } finally {
@@ -77,6 +81,14 @@ export function useDocuments(tripId: string) {
     }
   }
 
+  function change(item: TripDocument, action: "remove" | "toggle") {
+    return write(async (signal) => {
+      await changeDocument(tripId, item, action, signal);
+      // A successful mutation invalidates the saved version even if the next list fails.
+      if (globalThis.indexedDB) await removeDocuments(tripId, item.id);
+    });
+  }
+
   async function open(item: TripDocument, download: boolean) {
     if (busy || !data) return;
     const signal = begin();
@@ -106,5 +118,5 @@ export function useDocuments(tripId: string) {
     }
   }
 
-  return { data, busy, error, setError, write, open, refresh, preview, hide: () => setPreview(null) };
+  return { data, busy, error, setError, write, change, open, refresh, preview, hide: () => setPreview(null) };
 }

@@ -1,17 +1,21 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TripInvalidations, type TripListener } from "@/features/trips/presentation/trip-invalidation";
-import { listDocuments, original, type TripDocument } from "./api";
+import { removeDocuments } from "@/public/offline-document-store";
+import { changeDocument, listDocuments, original, type TripDocument } from "./api";
 import { TripDocuments } from "./trip-documents";
 import { useDocuments } from "./use-documents";
 
-vi.mock("./api", () => ({ listDocuments: vi.fn(), original: vi.fn() }));
+vi.mock("@/public/offline-document-store", () => ({
+  accountHash: vi.fn(), reconcileDocuments: vi.fn(), removeDocuments: vi.fn(),
+}));
+vi.mock("./api", () => ({ changeDocument: vi.fn(), listDocuments: vi.fn(), original: vi.fn() }));
 
 const item: TripDocument = {
   id: "one", name: "boarding.png", content_type: "image/png", size: 1,
   activity_id: null, shared: true, is_owner: false, version: 1,
 };
-const vault = { documents: [item], activities: [], terminal: false };
+const vault = { viewer_id: "viewer", membership_id: "membership", documents: [item], activities: [], terminal: false };
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -64,4 +68,15 @@ it("keeps the selected file but requires a new decision when its activity disapp
   expect(upload()).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Activity"), { target: { value: "" } });
   expect(upload()).toBeEnabled();
+});
+
+it("drops a changed copy even when the follow-up read fails", async () => {
+  vi.stubGlobal("indexedDB", {});
+  vi.mocked(changeDocument).mockResolvedValue(undefined);
+  vi.mocked(listDocuments).mockResolvedValueOnce(vault).mockRejectedValueOnce(new Error("offline"));
+  const view = renderHook(() => useDocuments("trip"));
+  await act(async () => {});
+  await act(async () => view.result.current.change(item, "remove"));
+  expect(removeDocuments).toHaveBeenCalledWith("trip", item.id);
+  expect(view.result.current.data).toBeNull();
 });

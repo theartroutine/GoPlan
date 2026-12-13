@@ -6,8 +6,9 @@ import { ChevronRight, Download, FileText, LockKeyhole, Share2, Ticket, Trash2 }
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/shared/ui/dialog";
 import { Input } from "@/shared/ui/input";
-import { changeDocument, uploadDocument, type TripDocument } from "./api";
+import { uploadDocument, type TripDocument } from "./api";
 import { DOCUMENT_TYPES, MAX_DOCUMENT_BYTES } from "./limits";
+import { OfflineControls, useOfflineCopies } from "./offline-controls";
 import { useDocuments } from "./use-documents";
 
 export function TripDocuments({ tripId }: { tripId: string }) {
@@ -32,6 +33,7 @@ export function TripDocuments({ tripId }: { tripId: string }) {
 function VaultDialog({ tripId }: { tripId: string }) {
   const vault = useDocuments(tripId);
   const { data, busy, error, preview, hide, write, open } = vault;
+  const copies = useOfflineCopies(tripId, data);
   const [activity, setActivity] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [confirm, setConfirm] = useState<{ item: TripDocument; action: "remove" | "toggle" } | null>(null);
@@ -124,11 +126,13 @@ function VaultDialog({ tripId }: { tripId: string }) {
                     <Button variant="outline" className="h-11" disabled={!!busy} onClick={() => setConfirm(null)}>Cancel</Button>
                     <Button variant={pending === "remove" ? "destructive" : "default"} className="h-11" disabled={!!busy} onClick={() => {
                       setConfirm(null);
-                      void write((signal) => changeDocument(tripId, item, pending, signal));
+                      void vault.change(item, pending);
                     }}>{pending === "remove" ? "Remove permanently" : item.shared ? "Make private" : "Share with trip"}</Button>
                   </div>
                 </div>
               )}
+              {!data.terminal && <OfflineControls trip={tripId} vault={data} item={item} disabled={!!busy}
+                copy={copies.find((copy) => copy.id === item.id && copy.version === item.version)} />}
             </article>
           );
         })}
