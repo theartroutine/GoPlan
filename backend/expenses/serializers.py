@@ -50,6 +50,8 @@ class ParticipantSelectionSerializer(serializers.Serializer):
 
 
 class CreateExpenseSerializer(ParticipantSelectionSerializer):
+    request_id = serializers.UUIDField(required=False)
+    participant_membership_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False, required=False)
     currency_code = serializers.CharField(min_length=3, max_length=3, required=False)
     title = serializers.CharField(max_length=EXPENSE_TITLE_MAX_LENGTH)
     description = serializers.CharField(required=False, allow_blank=True, default="")

@@ -15,6 +15,7 @@ class ProposalInputSerializer(serializers.Serializer):
 
 class SubmitProposalSerializer(ProposalInputSerializer, ParticipantSelectionSerializer):
     request_id = serializers.UUIDField()
+    participant_membership_ids = serializers.ListField(child=serializers.UUIDField(), allow_empty=False, required=False)
     title = serializers.CharField(max_length=EXPENSE_TITLE_MAX_LENGTH)
     description = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
     total_amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("0.01"))
@@ -37,6 +38,10 @@ class ProposalSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         return {
             **super().to_representation(instance),
+            "participants": [
+                {key: value for key, value in row.items() if key != "membership_id"}
+                for row in instance.participants
+            ],
             "total_amount": format_decimal(instance.total_amount, instance.currency_code),
             "proposer": serialize_user(instance.proposer),
             "decided_by": serialize_user(instance.decided_by) if instance.decided_by_id else None,

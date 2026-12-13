@@ -92,6 +92,10 @@ WebSocket ticket flow to Django ASGI.
   The captain rejects that fare, then reviews a new one with exact shares and
   verifies the member's full contribution. A third proposal stays pending
   and locked outside the settlement. Both accounts reload to check permissions.
+- The [receipt journey](receipt-scan.journey.ts) draws fictional JPEG and PNG receipts, runs
+  the local Vietnamese and English models and retries a failed model load. It checks a corrected
+  three-person split, lost responses, transfer of private review to the new captain, direct creation
+  and cancellation. Chromium supplies files to the camera picker without using physical hardware.
 - A captain creates a poll, retries after a lost response, votes and closes it.
   A second account votes, breaks a tie, reconnects and loses access after removal.
   A separate HTTP contract checks the tallies and denies a nonmember.

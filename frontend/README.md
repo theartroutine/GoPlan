@@ -59,3 +59,13 @@ pnpm build
 ```
 
 Keep Vitest cases next to the code they cover. The [trip JSON tests](app/api/trips/_lib/trip-json.test.ts) exercise named handlers at the fetch boundary. For a real request through Next.js and Django, follow the [Playwright setup](e2e/README.md) and run `pnpm test:e2e`. The runner supplies its own origins and credentials. Check keyboard use, touch, loading, denial and retry behavior on both viewport sizes.
+
+## Local receipt recognition
+
+**Scan a receipt** in Add expense or Propose expense accepts a JPEG or PNG (10 MiB, 20 megapixels and 8192 pixels per side at most). The camera option uses the browser's file picker. The [scanner](features/trips/presentation/receipt-scanner.tsx) previews a canvas and sends only resized pixels to a dedicated [worker](public/receipt-worker.js) after a click. A scan has 30 seconds. Closing the form or cancelling terminates the job. The [build](app/receipt-ocr/%5Basset%5D/route.ts) serves pinned Tesseract WebAssembly and English and Vietnamese models from the web origin. Only the worker permits WebAssembly compilation. No provider key, separate installation or retained original is needed.
+
+The [parser](features/trips/domain/receipt.ts) looks for a merchant and a labeled total in the trip currency. Review the suggestions, correct them and check the split before submitting. A missing, ambiguous or different currency needs manual entry. There is no expense date field or exchange rate. Only submitted form values become trip data. The ordinary visibility rules apply to titles and notes. Never include private receipt details in a shared title.
+
+Reviewed creates send ordered `participant_membership_ids` alongside user IDs. Keep the same `request_id` when retrying a draft. The server checks the membership snapshot under the trip lock and uses the existing proposal or creation event for replay. The optional direct-create key does not deduplicate a separate new form. Older proposals without membership IDs retain the user and order checks.
+
+The [metrics endpoint](../backend/expenses/receipts.py) accepts only `outcome`, `latency_ms` and `retry` via authenticated `POST /api/trips/{tripId}/receipt-scans`. Count one `goplan.receipts` event per reported attempt. Group by outcome (read, uncertain, failed, cancelled or timeout), count retries and measure latency separately from chat. Local work has zero provider calls and cost. These client-reported events are best effort, can be dropped on disconnect or throttling and are unsuitable for billing.

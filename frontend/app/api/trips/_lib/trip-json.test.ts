@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as cancel from "../[tripId]/cancel/route";
 import * as decision from "../[tripId]/expense-proposals/[proposalId]/decision/route";
 import * as proposals from "../[tripId]/expense-proposals/route";
+import * as scans from "../[tripId]/receipt-scans/route";
 import * as contribution from "../[tripId]/expenses/[expenseId]/contributions/[userId]/route";
 import * as expense from "../[tripId]/expenses/[expenseId]/route";
 import * as expenses from "../[tripId]/expenses/route";
@@ -62,6 +63,7 @@ it.each([
   ["GET", "/invitations/invitable-friends", friends.GET, 200, false],
   ["GET", "/expense-proposals", proposals.GET, 200, false],
   ["POST", "/expense-proposals", proposals.POST, 201, true],
+  ["POST", "/receipt-scans", scans.POST, 200, true],
   ["POST", "/expense-proposals/p%23/decision", decision.POST, 200, true],
   ["GET", "/expenses", expenses.GET, 200, false],
   ["POST", "/expenses", expenses.POST, 201, true],

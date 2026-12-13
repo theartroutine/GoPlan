@@ -58,7 +58,7 @@ def _snapshot_values(proposal):
 @transaction.atomic
 def submit_proposal(
     *, trip_id, actor, request_id, title, description, currency_code, total_amount, participant_ids,
-    split_mode=SplitMode.EQUAL, split_values=None, check_participant_order=False,
+    split_mode=SplitMode.EQUAL, split_values=None, check_participant_order=False, participant_membership_ids=None,
 ):
     trip, membership = _get_member_trip(trip_id, actor, for_update=True)
     if membership.role != TripRole.MEMBER:
@@ -77,6 +77,10 @@ def submit_proposal(
     if previous:
         if (
             matching.filter(pk=previous.pk).exists() and set(_snapshot_ids(previous)) == ids
+            and (participant_membership_ids is None or (
+                _snapshot_ids(previous) == participant_ids
+                and [row.get("membership_id") for row in previous.participants] == list(map(str, participant_membership_ids))
+            ))
             and previous.split_mode == split_mode and _snapshot_values(previous) == split_values
         ):
             return previous
@@ -85,13 +89,17 @@ def submit_proposal(
         raise ProposalConflict("A similar proposal is already pending. Refresh your proposals.")
 
     try:
-        members = _selected_members(trip, participant_ids, check_participant_order=check_participant_order)
+        members = _selected_members(
+            trip, participant_ids, check_participant_order=check_participant_order,
+            participant_membership_ids=participant_membership_ids,
+        )
     except ExpenseServiceError as exc:
         raise ProposalConflict("A selected person is unavailable. Reload the trip and check participants.") from exc
     shares = split_expense_amount(amount, currency_code, [member.user_id for member in members], split_mode, split_values)
     participants = [
         {
             "id": str(member.user_id),
+            "membership_id": str(member.pk),
             "display_name": member.user.display_name,
             "identify_tag": member.user.identify_tag,
             "share_amount": format(share, "f"),
@@ -115,6 +123,8 @@ def _approve(trip, proposal, actor):
     if (
         trip.currency_code != proposal.currency_code
         or [member.user_id for member in members] != ids
+        or any(row.get("membership_id", str(member.pk)) != str(member.pk)
+               for row, member in zip(proposal.participants, members, strict=True))
         or not any(member.user_id == proposal.proposer_id and member.role == TripRole.MEMBER for member in members)
     ):
         raise ProposalConflict(stale)

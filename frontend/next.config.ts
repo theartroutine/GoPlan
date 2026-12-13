@@ -39,6 +39,13 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        source: "/receipt-worker.js",
+        headers: [{
+          key: "Content-Security-Policy",
+          value: "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'",
+        }],
+      },
     ];
   },
   async rewrites() {

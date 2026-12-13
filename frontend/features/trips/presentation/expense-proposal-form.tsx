@@ -3,6 +3,7 @@
 import { type FormEvent, useState } from "react";
 
 import type { ExpenseProposal } from "@/features/trips/domain/expense-proposals";
+import { newRequestId } from "@/features/trips/domain/expense-request";
 import { expenseTitleError } from "@/features/trips/domain/expense-title";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
 import { initialSplit, previewSplit, splitLabel } from "@/features/trips/domain/expense-split";
@@ -10,6 +11,7 @@ import { normalizeExpenseMoneyInput } from "@/features/trips/domain/expenses-mon
 import type { TripMemberItem } from "@/features/trips/domain/types";
 import { submitProposal } from "@/features/trips/infrastructure/expense-proposals-api";
 import { ExpenseSplitEditor } from "@/features/trips/presentation/expense-split-editor";
+import { ReceiptReview, ReceiptScanner } from "@/features/trips/presentation/receipt-scanner";
 import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import {
@@ -30,15 +32,6 @@ type Props = {
   onSent: (proposal: ExpenseProposal) => void;
 };
 
-function newRequestId() {
-  if (crypto.randomUUID) return crypto.randomUUID();
-  // Local HTTP can still generate random bytes. DRF accepts compact UUID hex.
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
 export function ExpenseProposalForm({ tripId, userId, members, currencyCode: initialCurrency, readOnly, onClose, onSent }: Props) {
   const checkAccess = useTripWriteAccessCheck();
   // Keep the amount in the unit the payer saw. The server rejects stale currency.
@@ -49,6 +42,8 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
   const participants = members.filter((member) => selected.includes(member.membership_id));
   const splitChanged = participants.length !== selected.length;
   const ids = participants.map(({ user }) => user.id);
+  const [scanned, setScanned] = useState(false);
+  const [title, setTitle] = useState("");
   const [total, setTotal] = useState("");
   const [draft, setDraft] = useState(() => initialSplit());
   const preview = previewSplit(total, currencyCode, ids, draft);
@@ -59,9 +54,9 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
     event.preventDefault();
     if (saving || readOnly || splitChanged || preview.error) return;
     const form = new FormData(event.currentTarget);
-    const title = String(form.get("title")).trim();
+    const cleanTitle = title.trim();
     const amount = normalizeExpenseMoneyInput(total, currencyCode);
-    const nameError = expenseTitleError(title);
+    const nameError = expenseTitleError(cleanTitle);
     if (nameError) {
       setError(nameError);
       document.getElementById("proposal-title")?.focus();
@@ -76,8 +71,9 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
     setError(null);
     try {
       onSent(await submitProposal(tripId, {
-        request_id: requestId, title, total_amount: amount.value, currency_code: currencyCode,
+        request_id: requestId, title: cleanTitle, total_amount: amount.value, currency_code: currencyCode,
         description: String(form.get("notes")).trim(),
+        ...(scanned && { participant_membership_ids: participants.map((member) => member.membership_id) }),
         participant_ids: ids, check_participant_order: true, ...preview.payload,
       }));
     } catch (err) {
@@ -98,9 +94,16 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
         </DialogHeader>
         <form onSubmit={submit}>
           <fieldset className="min-w-0 space-y-3" disabled={saving}>
+            <ReceiptScanner tripId={tripId} currency={currencyCode} disabled={!!readOnly || saving} onApply={(result) => {
+              setScanned(true);
+              setTitle(result.title);
+              setTotal(result.amount);
+              setError(null);
+              document.getElementById("proposal-title")?.focus();
+            }} />
             <div className="space-y-2">
               <Label htmlFor="proposal-title">Expense name</Label>
-              <Input id="proposal-title" name="title" required />
+              <Input id="proposal-title" name="title" value={title} onChange={(event) => setTitle(event.target.value)} required />
             </div>
             <div className="space-y-2">
               <Label htmlFor="proposal-amount">Amount you paid ({currencyCode})</Label>
@@ -140,6 +143,7 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
                 </Button>
               </div>
             )}
+            {scanned && <ReceiptReview key={JSON.stringify([title, total, selected, ids, draft])} currency={currencyCode} />}
             {error && <FormErrorBanner>{error}</FormErrorBanner>}
             <DialogFooter className="flex-row flex-wrap justify-end">
               <Button type="button" className="min-h-11" variant="outline" onClick={onClose}>Cancel</Button>

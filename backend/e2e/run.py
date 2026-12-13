@@ -89,6 +89,7 @@ def seed():
     from e2e.itinerary import seed_itinerary
     from e2e.poll_fixtures import seed_poll_trip
     from e2e.proposal_fixtures import seed_proposal_trip
+    from e2e.receipt_fixtures import seed_receipt_trip
     from e2e.today import seed_today
     from e2e.web_contracts import seed_web_contracts
     from friends.models import Friendship
@@ -114,6 +115,7 @@ def seed():
         seed_itinerary(index, device)
         seed_poll_trip(index, device)
         seed_proposal_trip(index, device)
+        seed_receipt_trip(index, device)
         seed_today(index, device)
         users = [
             create_completed_user(
