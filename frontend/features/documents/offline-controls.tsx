@@ -11,7 +11,7 @@ type Copies = Awaited<ReturnType<typeof documentIndex>>["copies"];
 export function useOfflineCopies(trip: string, vault: Vault | null) {
   const [copies, setCopies] = useState<Copies>([]);
   useEffect(() => {
-    if (!vault || !globalThis.indexedDB || !globalThis.BroadcastChannel) return;
+    if (!vault || !globalThis.BroadcastChannel) return;
     let stopped = false;
     let timer: number;
     async function read() {

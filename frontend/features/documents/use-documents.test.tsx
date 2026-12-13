@@ -7,6 +7,7 @@ import { TripDocuments } from "./trip-documents";
 import { useDocuments } from "./use-documents";
 
 vi.mock("@/public/offline-document-store", () => ({
+  watchDocuments: () => vi.fn(), documentIndex: async () => ({ copies: [] }),
   accountHash: vi.fn(), reconcileDocuments: vi.fn(), removeDocuments: vi.fn(),
 }));
 vi.mock("./api", () => ({ changeDocument: vi.fn(), listDocuments: vi.fn(), original: vi.fn() }));
@@ -79,4 +80,16 @@ it("drops a changed copy even when the follow-up read fails", async () => {
   await act(async () => view.result.current.change(item, "remove"));
   expect(removeDocuments).toHaveBeenCalledWith("trip", item.id);
   expect(view.result.current.data).toBeNull();
+});
+
+it("distinguishes local cleanup failure from a successful server change", async () => {
+  vi.stubGlobal("indexedDB", {});
+  vi.mocked(changeDocument).mockResolvedValue(undefined);
+  vi.mocked(listDocuments).mockResolvedValueOnce(vault).mockResolvedValue({ ...vault, documents: [] });
+  vi.mocked(removeDocuments).mockRejectedValueOnce(new Error("Storage blocked"));
+  const view = renderHook(() => useDocuments("trip"));
+  await act(async () => {});
+  await act(async () => view.result.current.change(item, "remove"));
+  expect(view.result.current.error).toContain("Original updated");
+  expect(view.result.current.data?.documents).toEqual([]);
 });

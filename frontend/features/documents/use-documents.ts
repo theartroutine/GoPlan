@@ -64,14 +64,14 @@ export function useDocuments(tripId: string) {
     if (["documents", "trip", "timeline", "all"].includes(domain)) void refresh();
   });
 
-  async function write(action: (signal: AbortSignal) => Promise<void>) {
+  async function write(action: (signal: AbortSignal) => Promise<void | string>) {
     if (busy || saving.current || !data) return;
     const signal = begin();
     setBusy("saving");
     saving.current = true;
     let message = "";
     try {
-      await action(signal);
+      message = await action(signal) ?? "";
     } catch (err) {
       message = extractApiErrorMessage(getApiErrorData(err)) ??
         "Could not confirm the change. Check the list before trying again.";
@@ -85,7 +85,11 @@ export function useDocuments(tripId: string) {
     return write(async (signal) => {
       await changeDocument(tripId, item, action, signal);
       // A successful mutation invalidates the saved version even if the next list fails.
-      if (globalThis.indexedDB) await removeDocuments(tripId, item.id);
+      try {
+        if (globalThis.indexedDB) await removeDocuments(tripId, item.id);
+      } catch {
+        return "Original updated. Could not check offline copies. Clear site data on this device.";
+      }
     });
   }
 
@@ -111,6 +115,7 @@ export function useDocuments(tripId: string) {
     } catch (err) {
       if (signal.aborted) return;
       if ([401, 403, 404].includes(getApiErrorStatus(err) ?? 0)) {
+        void deniedDocuments(tripId, err, item.id).catch(() => {});
         void refresh("This document is no longer available.");
       } else setError("Could not open the file. Try again or download the original.");
     } finally {
