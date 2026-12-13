@@ -177,6 +177,16 @@ describe("TripTabBar", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("does not offer a transient menu on the redirect from a trip card", () => {
+    navigation.pathname = "/trips/trip-1";
+    const view = render(<TripTabBar />);
+    expect(screen.queryByRole("button", { name: "Menu" })).toBeNull();
+    navigation.pathname += "/overview";
+    view.rerender(<TripTabBar />);
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    expect(screen.getByRole("link", { name: "Photos" })).toBeVisible();
+  });
+
   it("drops the sheet on a route change and all navigation when membership is lost", () => {
     const { rerender } = render(<TripTabBar />);
     fireEvent.click(screen.getByRole("button", { name: "Menu" }));

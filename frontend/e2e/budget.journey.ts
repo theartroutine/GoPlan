@@ -101,7 +101,7 @@ test("Overview compares current spending across accounts and retires stale total
   const removed = page.waitForResponse((result) => result.request().method() === "DELETE"
     && new URL(result.url()).pathname.includes("/members/"));
   await activate(button(page, "Remove"));
-  expect((await removed).ok()).toBe(true);
+  expect((await removed).status()).toBe(200);
   await expect(member.getByText(/Trip access lost|Trip not found/)).toBeVisible();
   await expect(budget).toHaveCount(0);
   await member.close();

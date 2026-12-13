@@ -240,5 +240,8 @@ export function TripTabBar() {
   const { tripId, data } = useTripContext();
   const pathname = usePathname();
   if (data?.my_membership.status !== "ACTIVE" || data.trip.id !== tripId) return null;
+  // The trip root redirects to Overview. A menu opened on that short-lived
+  // entry would lose its history entry and close as the redirect resolves.
+  if (pathname === `/trips/${tripId}`) return null;
   return <TripNavigation key={pathname} tripId={tripId} pathname={pathname} />;
 }

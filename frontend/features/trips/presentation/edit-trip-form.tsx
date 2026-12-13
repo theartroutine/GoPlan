@@ -36,7 +36,7 @@ export function EditTripForm({
   onRefresh,
 }: {
   trip: TripDetail;
-  onRefresh?: () => Promise<void> | void;
+  onRefresh?: (options?: { background: boolean }) => Promise<void> | void;
 }) {
   const router = useRouter();
   const initialBudgetEstimate = apiBudgetToInputValue(trip.budget_estimate, trip.currency_code);
@@ -154,7 +154,9 @@ export function EditTripForm({
 
     try {
       await bffUpdateTrip(trip.id, payload);
-      await onRefresh?.();
+      // A successful edit needs fresh trip data, not a new socket subscription
+      // and another round of reads for every tab. Denials below still reset access.
+      await onRefresh?.({ background: true });
       router.push(`/trips/${trip.id}/overview`);
     } catch (err) {
       const response = axios.isAxiosError<{ error_code?: string }>(err) ? err.response : undefined;

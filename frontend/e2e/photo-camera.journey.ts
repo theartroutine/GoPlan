@@ -21,6 +21,8 @@ test("review camera photos and retry after a lost upload response", async ({ pag
   await activate(button("Sign in"));
   const trip = page.getByRole("heading", { name: "Taxi weekend", exact: true });
   await activate(page.getByRole("link").filter({ has: trip }));
+  await expect(page).toHaveURL(/\/trips\/[^/]+\/overview$/);
+  await expect(page.getByRole("link", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "page");
   await openTripSection(page, "Photos");
   await expect(button("Take photo")).toBeVisible();
 
