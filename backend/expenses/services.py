@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from collections import defaultdict, deque
 from collections.abc import Sequence, Sized
 from datetime import timedelta
@@ -770,7 +772,7 @@ def build_expense_detail(*, trip_id, expense_id, actor) -> dict[str, object]:
 _OMITTED = object()
 
 
-def _selected_members(trip, participant_ids, *, check_participant_order=False):
+def _selected_members(trip, participant_ids, *, check_participant_order=False, participant_membership_ids=None):
     # The trip lock serializes this read with joining, leaving and removal.
     members = list(
         TripMember.objects.select_related("user")
@@ -778,6 +780,8 @@ def _selected_members(trip, participant_ids, *, check_participant_order=False):
         .order_by("joined_at", "id")
     )
     if participant_ids is _OMITTED:
+        if participant_membership_ids is not None:
+            raise ExpenseServiceError("Select the reviewed participants.")
         return members
     if not isinstance(participant_ids, (list, tuple)) or not participant_ids:
         raise ExpenseServiceError("Select at least one participant.")
@@ -791,7 +795,10 @@ def _selected_members(trip, participant_ids, *, check_participant_order=False):
     members = [member for member in members if member.user_id in selected]
     if len(members) != len(selected):
         raise ExpenseServiceError("Select only active trip members. Refresh the trip to check who is still active.")
-    if check_participant_order and ordered != [member.user_id for member in members]:
+    if (
+        (check_participant_order or participant_membership_ids is not None)
+        and ordered != [member.user_id for member in members]
+    ) or (participant_membership_ids is not None and participant_membership_ids != [m.pk for m in members]):
         raise ParticipantConflictError("The group changed. Reload the trip and review the split.")
     return members
 
@@ -849,6 +856,8 @@ def create_expense(
     collector=None,
     collector_id=None,
     participant_ids=_OMITTED,
+    participant_membership_ids: list[UUID] | None = None,
+    request_id: UUID | None = None,
     check_participant_order: bool = False,
     currency_code: str | None = None,
     split_mode: str = SplitMode.EQUAL,
@@ -863,7 +872,10 @@ def create_expense(
     if currency_code is not None and currency_code != trip.currency_code:
         raise ParticipantConflictError("The trip currency changed. Reload the trip and check the amount.")
 
-    members = _selected_members(trip, participant_ids, check_participant_order=check_participant_order)
+    members = _selected_members(
+        trip, participant_ids, check_participant_order=check_participant_order,
+        participant_membership_ids=participant_membership_ids,
+    )
     normalized_total_amount = normalize_currency_amount(total_amount, trip.currency_code)
     if collector_id is not None:
         collector = _get_active_member_user(trip, collector_id)
@@ -871,6 +883,25 @@ def create_expense(
         collector = collector or actor
     if collector.id not in {member.user_id for member in members}:
         raise CollectorNotParticipantError("Select the collector as a participant or choose another collector.")
+
+    # The trip lock serializes retries. The creation event survives deletion and
+    # a digest binds the original request without copying names or notes into it.
+    replay = {}
+    if request_id is not None:
+        fields = [
+            title, description, normalized_total_amount, trip.currency_code, collector.id,
+            [member.pk for member in members], split_mode, sorted((split_values or {}).items()),
+        ]
+        digest = hashlib.sha256(json.dumps(fields, default=str).encode()).hexdigest()
+        previous = ExpenseLedgerEntry.objects.filter(
+            trip=trip, actor=actor, event_type=ExpenseLedgerEventType.EXPENSE_CREATED,
+            payload__request_id=str(request_id),
+        ).select_related("expense").first()
+        if previous:
+            if previous.expense_id and previous.payload.get("request_digest") == digest:
+                return previous.expense
+            raise ParticipantConflictError("This submission was already received. Refresh expenses.")
+        replay = {"request_id": str(request_id), "request_digest": digest}
 
     expense = Expense.objects.create(
         trip=trip,
@@ -896,6 +927,7 @@ def create_expense(
             "currency_code": expense.currency_code,
             "participant_ids": [str(member.user_id) for member in members],
             "split": split,
+            **replay,
         },
     )
 

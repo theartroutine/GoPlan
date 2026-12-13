@@ -98,6 +98,8 @@ export type ExpenseReport = Pick<ExpenseDashboardResponse, "currency_code" | "su
 };
 
 export type CreateExpensePayload = SplitPayload & {
+  request_id?: string;
+  participant_membership_ids?: string[];
   title: string;
   currency_code?: string;
   description?: string;
@@ -106,7 +108,7 @@ export type CreateExpensePayload = SplitPayload & {
   participant_ids?: string[];
 };
 
-export type UpdateExpensePayload = Partial<Omit<CreateExpensePayload, "currency_code">> & {
+export type UpdateExpensePayload = Partial<Omit<CreateExpensePayload, "currency_code" | "request_id" | "participant_membership_ids">> & {
   expected_participant_ids?: string[];
   expected_updated_at?: string;
 };

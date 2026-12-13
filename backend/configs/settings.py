@@ -411,6 +411,7 @@ REST_FRAMEWORK = {
         'trips_timeline_custom_types': '60/hour',
         'trips_timeline_custom_type_detail': '60/hour',
         'expenses_list_create': '120/hour',
+        'receipt_scans': '60/hour',
         'expense_report': '120/hour',
         'expense_proposals': '120/hour',
         'expense_proposal_decision': '120/hour',
@@ -576,6 +577,11 @@ LOGGING = {
         "goplan.http": {
             "handlers": ["json_console"],
             "level": "ERROR" if TESTING else "INFO",
+            "propagate": False,
+        },
+        "goplan.receipts": {
+            "handlers": ["json_console"],
+            "level": "INFO",
             "propagate": False,
         },
         "ai.agent": {

@@ -11,6 +11,7 @@ type ProposalDetails = {
 
 export type SubmitProposal = ProposalDetails & SplitPayload & {
   request_id: string;
+  participant_membership_ids?: string[];
   participant_ids: string[];
 };
 

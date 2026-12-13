@@ -9,6 +9,7 @@ import type {
   ExpenseResponse,
   UpdateExpensePayload,
 } from "@/features/trips/domain/expenses-types";
+import { newRequestId } from "@/features/trips/domain/expense-request";
 import { expenseTitleError } from "@/features/trips/domain/expense-title";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
 import { expenseSelection, initialSplit, previewSplit } from "@/features/trips/domain/expense-split";
@@ -19,6 +20,7 @@ import {
   updateExpense,
 } from "@/features/trips/infrastructure/expenses-api";
 import { ExpenseSplitEditor } from "@/features/trips/presentation/expense-split-editor";
+import { ReceiptReview, ReceiptScanner } from "@/features/trips/presentation/receipt-scanner";
 import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import {
@@ -78,6 +80,7 @@ function ExpenseForm({
   const checkWriteAccess = useTripWriteAccessCheck();
   const isEditMode = mode === "edit";
   const [currencyCode] = useState(initialCurrency);
+  const [scanId, setScanId] = useState("");
   const [draft, setDraft] = useState(() => initialSplit(expense));
   const [title, setTitle] = useState(expense?.title ?? "");
   const [description, setDescription] = useState(expense?.description ?? "");
@@ -154,6 +157,10 @@ function ExpenseForm({
           total_amount: normalizedAmount.value,
           currency_code: currencyCode,
           ...preview.payload,
+          ...(scanId && {
+            request_id: scanId,
+            participant_membership_ids: roster.filter(({ user }) => selected.has(user.id)).map((m) => m.membership_id),
+          }),
           collector_id: collectorId,
           participant_ids: split.ids, check_participant_order: true,
         };
@@ -197,6 +204,16 @@ function ExpenseForm({
       </DialogHeader>
 
       <form className="space-y-3" onSubmit={handleSubmit}>
+        {!isEditMode && (
+          <ReceiptScanner tripId={tripId} currency={currencyCode} disabled={!!readOnly || submitting} onApply={(result) => {
+            setScanId((id) => id || newRequestId());
+            setTitle(result.title);
+            setTotalAmount(result.amount);
+            setInvalidField(null);
+            setError(null);
+            document.getElementById(titleId)?.focus();
+          }} />
+        )}
         {changed && !submitting && (
           <FormErrorBanner>This expense changed. Copy your draft and reopen the expense to review it.</FormErrorBanner>
         )}
@@ -310,6 +327,7 @@ function ExpenseForm({
           {split.error && <p id={splitErrorId} role="alert" className="text-sm text-destructive">{split.error}</p>}
         </fieldset>
 
+        {scanId && <ReceiptReview key={JSON.stringify([title, totalAmount, split.ids, draft, collectorId])} currency={currencyCode} direct />}
         {error && <FormErrorBanner>{error}</FormErrorBanner>}
         <DialogFooter className="flex-row flex-wrap justify-end">
           <Button type="button" className="min-h-11" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>
