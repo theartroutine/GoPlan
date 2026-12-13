@@ -56,10 +56,10 @@ it("keeps a successful leave successful even when local storage is blocked", asy
 it("scopes original denials to that copy and removes all files on confirmed session loss", async () => {
   const denied = { response: { status: 404 } };
   await checkOfflineDenial(denied, "get", "/api/trips/ab/documents/cd/original");
-  expect(files.removeDocuments).toHaveBeenCalledExactlyOnceWith("ab", "cd");
+  expect(files.removeDocuments).toHaveBeenCalledExactlyOnceWith("ab", "cd", undefined);
   expect(storage.forgetOffline).not.toHaveBeenCalled();
-  await checkOfflineDenial(denied, "get", "/api/trips/ab/documents");
-  expect(files.removeDocuments).toHaveBeenCalledWith("ab");
+  await checkOfflineDenial(denied, "get", "/api/trips/ab/documents/cd/original", "previous");
+  expect(files.removeDocuments).toHaveBeenCalledOnce();
   await checkOfflineDenial({ response: { status: 401, data: { code: "refresh_auth_soft_failed" } } });
   expect(files.clearDocuments).not.toHaveBeenCalled();
   await checkOfflineDenial({ response: { status: 401 } });

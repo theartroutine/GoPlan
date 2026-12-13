@@ -4,7 +4,7 @@ import { deriveOfflineKey, lifetime, notifyOfflineChange } from "./offline-store
 export const database = "goplan-offline-documents";
 const encoder = new TextEncoder();
 
-/** @typedef {{id: string, trip: string, membership: string, version: number, saved: number, revision: string, locked: boolean}} Copy */
+/** @typedef {{id: string, trip: string, membership: string, version: number, saved: number, revision: string, locked: boolean, check?: string}} Copy */
 /** @typedef {{account: string, generation: string, copies: Copy[]}} Index */
 
 export function expires(copy) {
@@ -60,7 +60,6 @@ function transaction(action, signal) {
           });
           result = action(index, store);
           dirty = before !== JSON.stringify(index);
-          if (dirty) index.generation = crypto.randomUUID();
           if (dirty || !read.result) store.put(index, "index");
         } catch (error) {
           reject(error);
@@ -76,6 +75,7 @@ function transaction(action, signal) {
 export function bindDocuments(account, newLogin = false) {
   return transaction((index, store) => {
     if (!account || index.account !== account) {
+      index.generation = crypto.randomUUID();
       store.clear();
       index.account = account;
       index.copies = [];
@@ -86,7 +86,10 @@ export function bindDocuments(account, newLogin = false) {
 
 export function lockDocuments() {
   return transaction((index) => {
-    for (const copy of index.copies) copy.locked = true;
+    for (const copy of index.copies) {
+      copy.locked = true;
+      delete copy.check;
+    }
   });
 }
 
@@ -98,9 +101,10 @@ export function clearDocuments() {
   return bindDocuments("", true);
 }
 
-/** @param {string} trip @param {string} [id] */
-export function removeDocuments(trip, id) {
+/** @param {string} trip @param {string} [id] @param {string} [account] */
+export function removeDocuments(trip, id, account) {
   return transaction((index, store) => {
+    if (account && account !== index.account) return;
     index.copies = index.copies.filter((copy) => {
       if (copy.trip !== trip || (id && copy.id !== id)) return true;
       store.delete(copy.id);
@@ -111,16 +115,35 @@ export function removeDocuments(trip, id) {
   });
 }
 
+// Tag only the copies present when this read starts. A newer hint, a new
+// save or an account switch makes an earlier response ineligible to unlock.
+export function beginDocumentCheck(trip, account, lock) {
+  return transaction((index) => {
+    if (!account || index.account !== account) return null;
+    const check = crypto.randomUUID();
+    for (const copy of index.copies) {
+      if (copy.trip !== trip) continue;
+      copy.check = check;
+      if (lock) copy.locked = true;
+    }
+    return check;
+  });
+}
+
 /** @param {string} trip @param {string} account
- * @param {{membership_id: string, terminal: boolean, documents: {id: string, version: number}[]}} [vault] */
-export function reconcileDocuments(trip, account, vault) {
+ * @param {{membership_id: string, terminal: boolean, documents: {id: string, version: number}[]} | null} vault
+ * @param {string} check */
+export function reconcileDocuments(trip, account, vault, check) {
   return transaction((index, store) => {
     if (index.account !== account) return;
     index.copies = index.copies.filter((copy) => {
-      if (copy.trip !== trip) return true;
-      copy.locked = !vault;
-      if (!vault || (!vault.terminal && vault.membership_id === copy.membership &&
-          vault.documents.some((item) => item.id === copy.id && item.version === copy.version))) return true;
+      if (copy.trip !== trip || copy.check !== check) return true;
+      delete copy.check;
+      if (vault && !vault.terminal && vault.membership_id === copy.membership &&
+          vault.documents.some((item) => item.id === copy.id && item.version === copy.version)) {
+        copy.locked = false;
+        return true;
+      }
       store.delete(copy.id);
       return false;
     });
@@ -149,8 +172,10 @@ export async function encryptDocument(account, trip, membership, item, blob, pas
 
 export function commitDocument(snapshot, encrypted, signal) {
   return transaction((index, store) => {
+    const current = index.copies.find((copy) => copy.id === encrypted.copy.id);
+    const previous = snapshot.copies.find((copy) => copy.id === encrypted.copy.id);
     if (!index.account || index.account !== snapshot.account || index.generation !== snapshot.generation ||
-        !valid(encrypted.copy)) throw new Error("Save interrupted.");
+        current?.revision !== previous?.revision || current?.locked || !valid(encrypted.copy)) throw new Error("Save interrupted.");
     index.copies = index.copies.filter((copy) => copy.id !== encrypted.copy.id);
     index.copies.push(encrypted.copy);
     store.put(encrypted.body, encrypted.copy.id);

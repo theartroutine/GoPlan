@@ -1,29 +1,42 @@
 import { bffMe } from "@/features/auth/infrastructure/auth-api";
 import { accountId } from "@/public/offline-store";
 import {
-  commitDocument, documentIndex, encryptDocument, reconcileDocuments, removeDocuments,
+  beginDocumentCheck, commitDocument, documentIndex, encryptDocument, reconcileDocuments,
 } from "@/public/offline-document-store";
 import { requireOfflineShell } from "@/shared/offline/register";
-import { bindOfflineAccount } from "@/shared/offline/session";
+import { getApiErrorStatus } from "@/shared/http/api-errors";
+import { bindOfflineAccount, offlineOwner } from "@/shared/offline/session";
 import { listDocuments, original, type TripDocument, type Vault } from "./api";
 
-export async function checkCopies(trip: string, vault: Vault) {
-  await reconcileDocuments(trip, await accountId(vault.viewer_id), vault);
+export async function readVault(trip: string, signal: AbortSignal, background = false) {
+  const owner = offlineOwner();
+  const check = owner && await beginDocumentCheck(trip, owner, background).catch(() => null);
+  if (background && !check) throw new Error("Account changed.");
+  signal.throwIfAborted();
+  let vault: Vault;
+  try {
+    vault = await listDocuments(trip, signal);
+  } catch (error) {
+    if (owner && check && [403, 404].includes(getApiErrorStatus(error) ?? 0)) {
+      await reconcileDocuments(trip, owner, null, check).catch(() => {});
+    }
+    throw error;
+  }
+  if (owner && check && !signal.aborted && await accountId(vault.viewer_id) === owner) {
+    await reconcileDocuments(trip, owner, vault, check).catch(() => {});
+  }
+  return vault;
 }
 
-// Hints only lock copies and trigger a fresh list. The BFF client handles
-// confirmed denials. An outage keeps ciphertext locked until a successful read.
-export async function revalidateCopies(signal: AbortSignal, onlyTrip?: string) {
+// Only recheck this tab's account. Never download originals in the background.
+export async function revalidateCopies(userId: string, signal: AbortSignal, onlyTrip?: string) {
   const { account, copies } = await documentIndex();
+  if (account !== await accountId(userId)) return;
   const trips = new Set(copies.map((copy) => copy.trip).filter((id) => !onlyTrip || id === onlyTrip));
   for (const trip of trips) {
     if (signal.aborted) return;
-    await reconcileDocuments(trip, account);
     if (!/^[a-f0-9-]{36}$/i.test(trip)) continue;
-    const vault = await listDocuments(trip, signal).catch(() => null);
-    if (vault && !signal.aborted && await accountId(vault.viewer_id) === account) {
-      await reconcileDocuments(trip, account, vault);
-    }
+    await readVault(trip, signal, true).catch(() => null);
   }
 }
 
@@ -42,11 +55,10 @@ export async function saveCopy(
   }
   async function authorize() {
     signal.throwIfAborted();
-    const fresh = await listDocuments(trip, signal);
+    const fresh = await readVault(trip, signal);
     signal.throwIfAborted();
     if (vault.viewer_id !== fresh.viewer_id || vault.membership_id !== fresh.membership_id ||
         fresh.terminal || !fresh.documents.some((doc) => doc.id === item.id && doc.version === item.version)) {
-      await removeDocuments(trip, item.id);
       throw new Error("Access changed.");
     }
   }

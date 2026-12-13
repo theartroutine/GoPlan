@@ -222,8 +222,10 @@ test("offline QR survives interrupted updates and is revoked on reconnect", asyn
   await expect(button(page, "Update offline copy")).toBeVisible();
   await page.evaluate(() => {
     const put = IDBObjectStore.prototype.put;
+    let staged = false;
     IDBObjectStore.prototype.put = function (value, key) {
-      if (key === "index" && this.name === "files") {
+      if (this.name === "files" && key !== "index") staged = true;
+      if (staged && key === "index" && this.name === "files") {
         IDBObjectStore.prototype.put = put;
         throw new DOMException("Full", "QuotaExceededError");
       }
@@ -299,4 +301,32 @@ test("offline PDF downloads stay byte-exact and logout removes the copy", async 
   await activate(vault(page));
   await expect(page.getByText("No documents yet.")).toBeVisible();
   await expect.poll(() => savedCount(page)).toBe(0);
+});
+
+test("concurrent document saves and late access checks stay scoped to their own copies", async ({ page }) => {
+  await page.goto("/login");
+  const result = await page.evaluate(async () => {
+    const path = "/offline-document-store.js";
+    const store: typeof import("../public/offline-document-store") = await import(path);
+    const signal = new AbortController().signal;
+    await store.bindDocuments("viewer");
+    const snapshot = await store.documentIndex();
+    const save = async (id: string) => {
+      const encrypted = await store.encryptDocument("viewer", "trip", "member", { id, name: id, version: 1 },
+        new Blob(["sample"], { type: "application/pdf" }), crypto.randomUUID());
+      await store.commitDocument(snapshot, encrypted, signal);
+    };
+    await save("first");
+    const old = await store.beginDocumentCheck("trip", "viewer", true);
+    if (!old) throw new Error("Missing check.");
+    await save("second");
+    const current = await store.beginDocumentCheck("trip", "viewer", true);
+    if (!current) throw new Error("Missing current check.");
+    const vault = { membership_id: "member", terminal: false, documents: [{ id: "first", version: 1 }] };
+    await store.reconcileDocuments("trip", "viewer", vault, old);
+    const locked = (await store.documentIndex()).copies.filter((copy) => copy.locked).length;
+    await store.reconcileDocuments("trip", "viewer", { ...vault, membership_id: "rejoined" }, current);
+    return { locked, remaining: (await store.documentIndex()).copies.length };
+  });
+  expect(result).toEqual({ locked: 2, remaining: 0 });
 });

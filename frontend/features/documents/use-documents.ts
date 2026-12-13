@@ -2,9 +2,9 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTripInvalidation } from "@/features/trips/presentation/trip-invalidation";
 import { useTripListAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { extractApiErrorMessage, getApiErrorData, getApiErrorStatus } from "@/shared/http/api-errors";
-import { checkCopies } from "./offline";
+import { readVault } from "./offline";
 import { removeDocuments } from "@/public/offline-document-store";
-import { changeDocument, listDocuments, original, type TripDocument, type Vault } from "./api";
+import { changeDocument, original, type TripDocument, type Vault } from "./api";
 
 export function useDocuments(tripId: string) {
   const [data, setData] = useState<Vault | null>(null);
@@ -33,9 +33,8 @@ export function useDocuments(tripId: string) {
     setBusy("loading");
     setData(null);
     try {
-      const result = await listDocuments(tripId, signal);
+      const result = await readVault(tripId, signal);
       if (signal.aborted) return;
-      void checkCopies(tripId, result).catch(() => {});
       setData(result);
       setError(message);
     } catch (err) {

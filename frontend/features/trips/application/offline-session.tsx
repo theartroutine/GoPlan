@@ -33,7 +33,7 @@ export function OfflineSession() {
         if (!viewer || membership !== await accountId(viewer.membership_id)) await clearOfflineTrip(tripId);
       }
     };
-    const documents = (tripId?: string) => void revalidateCopies(signal, tripId).catch(() => {});
+    const documents = (tripId?: string) => void revalidateCopies(user.id, signal, tripId).catch(() => {});
     void bindOfflineAccount(user.id).then((records) => {
       if (!signal.aborted) documents();
       return check(records);
