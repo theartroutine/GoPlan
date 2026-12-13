@@ -1,6 +1,5 @@
 // Shared by the online vault and the static offline reader. No HTTP or Cache Storage.
 const database = "goplan-offline-documents";
-const binding = "goplan-document-account";
 const lifetime = 7 * 24 * 60 * 60 * 1000;
 const encoder = new TextEncoder();
 
@@ -56,20 +55,16 @@ function transaction(action, signal) {
       };
       tx.oncomplete = () => {
         signal?.removeEventListener("abort", cancel);
-        if (dirty) changed();
         resolve(result);
+        if (dirty) {
+          try { changed(); } catch { /* A blocked channel cannot undo a committed transaction. */ }
+        }
       };
       read.onsuccess = () => {
         try {
           signal?.throwIfAborted();
-          const account = localStorage.getItem(binding) ?? "";
-          const index = read.result ?? { account, generation: crypto.randomUUID(), copies: [] };
+          const index = read.result ?? { account: "", generation: crypto.randomUUID(), copies: [] };
           const before = JSON.stringify(index);
-          if (!account || index.account !== account) {
-            store.clear();
-            index.account = account;
-            index.copies = [];
-          }
           index.copies = index.copies.filter((copy) => {
             if (valid(copy)) return true;
             store.delete(copy.id);
@@ -93,13 +88,17 @@ export async function accountHash(userId) {
   return Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("");
 }
 
-export async function bindDocuments(userId) {
-  const account = await accountHash(userId);
-  if (localStorage.getItem(binding) !== account) {
-    localStorage.setItem(binding, account);
-    changed();
-  }
-  await documentIndex();
+// The account binding and copies change together. A new sign-in also cancels
+// any pending first save, including when the same account signs in again.
+export function bindDocuments(account, newLogin = false) {
+  return transaction((index, store) => {
+    if (!account || index.account !== account) {
+      store.clear();
+      index.account = account;
+      index.copies = [];
+    }
+    if (newLogin) index.generation = crypto.randomUUID();
+  });
 }
 
 export function lockDocuments() {
@@ -113,12 +112,7 @@ export function documentIndex() {
 }
 
 export function clearDocuments() {
-  localStorage.removeItem(binding);
-  changed();
-  return transaction((index, store) => {
-    store.clear();
-    index.copies = [];
-  });
+  return bindDocuments("", true);
 }
 
 /** @param {string} trip @param {string} [id] */
