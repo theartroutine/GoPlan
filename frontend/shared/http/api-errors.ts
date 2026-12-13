@@ -90,7 +90,7 @@ function isJsonContentType(value: string | null): boolean {
   return contentType.includes("application/json") || contentType.includes("+json");
 }
 
-async function parseJsonErrorBlob(
+export async function parseJsonErrorBlob(
   data: unknown,
   headers: unknown,
 ): Promise<unknown | null> {

@@ -119,3 +119,9 @@ no retries. Failures identify the project, test and failing assertion.
 The job has a 15-minute limit. The separate Web and Django jobs still run
 their own checks. Use `*.journey.ts` for browser tests and `*.contract.ts`
 for HTTP contracts so Vitest and Playwright collect different files.
+
+[Offline itinerary journeys](offline.journey.ts) use the existing Tokyo trips
+and a real service worker. Playwright disconnects the browser context, closes
+tabs and opens new ones at the manifest start URL and Timeline. The tests
+inspect the public cache allowlist, locked storage, expiry and account boundaries.
+Standalone mode and connectivity are simulated. This does not install an OS app.

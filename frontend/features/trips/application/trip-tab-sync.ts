@@ -1,3 +1,4 @@
+import { clearOfflineTrip } from "@/shared/offline/session";
 import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 
 export type TripInvalidation = "timeline" | "expenses" | "trip" | "polls" | "checklist" | "documents" | "all";
@@ -30,7 +31,10 @@ export function subscribeTripTabs(
     }
   });
   const offDenied = wsManager.on("trip.denied", (event) => {
-    if (event.trip_id === tripId) loseAccess();
+    if (event.trip_id === tripId) {
+      void clearOfflineTrip(tripId);
+      loseAccess();
+    }
   });
   const resume = () => {
     if (!document.hidden) reconcile();

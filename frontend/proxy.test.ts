@@ -25,6 +25,7 @@ describe("proxy", () => {
 
 describe("install metadata", () => {
   it.each([
+    "/sw.js", "/offline.html", "/offline-reader.js", "/offline-store.js",
     "/manifest.webmanifest",
     "/favicon.ico",
     "/apple-touch-icon.png",
@@ -36,6 +37,7 @@ describe("install metadata", () => {
   });
 
   it.each([
+    "/sw.js.bak", "/offline.html/private", "/offline-reader.js.map", "/offline-store.js.bak",
     "/", "/settings", "/join/private", "/manifest.webmanifest/private",
     "/goplan-512.png.bak", "/trips/goplan-192.png", "/another.png", "/favicon.ico.bak",
   ])("still protects %s", (path) => {

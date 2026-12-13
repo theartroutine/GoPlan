@@ -4,6 +4,10 @@ const AUTH_PAGES = ["/login", "/register", "/verify-email", "/setup-profile", "/
 const PUBLIC_PAGES = ["/share/memories/"];
 const INSTALL_ASSETS = new Set([
   "/manifest.webmanifest",
+  "/sw.js",
+  "/offline.html",
+  "/offline-reader.js",
+  "/offline-store.js",
   "/favicon.ico",
   "/apple-touch-icon.png",
   "/goplan-192.png",

@@ -117,6 +117,9 @@ def seed():
         seed_proposal_trip(index, device)
         seed_receipt_trip(index, device)
         seed_today(index, device)
+        # Keep each offline journey within the normal per-user request budget.
+        for scenario, offset in (("read", 2), ("tabs", 4), ("session", 6)):
+            seed_today(index + offset, f"offline-{scenario}-{device}")
         users = [
             create_completed_user(
                 f"{role}-{device}@example.test", role, f"WEB{index}{i}0",
