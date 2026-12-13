@@ -1,0 +1,9 @@
+# Review imported Impeccable separately from GoPlan's design decisions.
+.agent/skills/impeccable/** linguist-vendored -text
+.agents/skills/impeccable/** linguist-vendored -text
+.claude/skills/impeccable/** linguist-vendored -text
+
+# Preserve Windows launcher CRLF bytes on checkout for upstream verification.
+.agent/skills/impeccable/scripts/impeccable.cmd text eol=crlf
+.agents/skills/impeccable/scripts/impeccable.cmd text eol=crlf
+.claude/skills/impeccable/scripts/impeccable.cmd text eol=crlf
