@@ -95,7 +95,7 @@ def seed():
     from friends.models import Friendship
     from test_helpers import create_completed_user, create_verified_user
     from trips.models import TripInviteLink
-    from trips.services import create_trip
+    from trips.services import create_trip, send_trip_invitations
 
     seed_web_contracts()
     seed_poll_trip(2, "contract")
@@ -103,6 +103,7 @@ def seed():
     seed_captaincy(2, "contracts")
     for index, device in enumerate(("desktop", "phone")):
         seed_attention(index, device)
+        push_user = create_completed_user(f"push-{device}@example.test", "push", f"PSH{index}00")
         seed_budget(index, device)
         seed_captaincy(index, device)
         seed_chat_history(index, device)
@@ -141,6 +142,14 @@ def seed():
             trip=trip, issued_at=timezone.now() - timedelta(days=8),
             expires_at=timezone.now() - timedelta(days=1),
         )
+        push_host = create_completed_user(f"pushhost-{device}@example.test", "pushhost", f"PST{index}00")
+        low, high = sorted((push_host, push_user), key=lambda user: user.pk)
+        Friendship.objects.create(user_low=low, user_high=high)
+        push_trip = create_trip(
+            captain=push_host, name="Private getaway", destination="Hue",
+            start_date=date.today(), end_date=date.today(),
+        )
+        send_trip_invitations(push_trip, push_host, [push_user.pk])
         low, high = sorted(users, key=lambda user: user.pk)
         Friendship.objects.create(user_low=low, user_high=high)
 
@@ -170,6 +179,7 @@ def run(stack, tmp):
     redis = "redis://" + HOST + ":" + container(stack, "redis:7-alpine", 6379)
     os.environ.update(
         GOPLAN_INTERNAL_PROXY_SECRET=proxy_secret,
+        WEB_PUSH_PRIVATE_KEY=secrets.token_urlsafe(32), WEB_PUSH_SUBJECT="mailto:push@example.test",
         DJANGO_SETTINGS_MODULE="e2e.settings", DJANGO_DEBUG="1",
         DJANGO_SECRET_KEY=secrets.token_hex(48), DJANGO_ALLOWED_HOSTS=HOST,
         DB_NAME="goplan_e2e", DB_HOST=HOST, DB_PORT=db, DB_USER="postgres", DB_PASSWORD=password,

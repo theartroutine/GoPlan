@@ -35,6 +35,13 @@ export async function clearOfflineAccount(): Promise<void> {
   await cleanup(resetOffline);
 }
 
+export function clearExpiredSession() {
+  // Other device opt-ins must also be invalidated. Storage failures and a
+  // single trip denial are not evidence of a lost account session.
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("goplan:session-expired"));
+  return clearOfflineAccount();
+}
+
 export async function clearOfflineTrip(tripId: string): Promise<void> {
   await cleanup(() => forgetOffline(tripId));
 }
@@ -46,7 +53,7 @@ export async function checkOfflineDenial(error: unknown, method?: string, url?: 
     if (data === null) return;
     error = { response: { status: response.status, data } };
   }
-  if (confirmedAuthLoss(error)) return clearOfflineAccount();
+  if (confirmedAuthLoss(error)) return clearExpiredSession();
   const trip = url?.match(/^\/api\/trips\/([a-f0-9-]+)(\/.*)?$/i);
   if (!trip) return;
   const status = getApiErrorStatus(error);

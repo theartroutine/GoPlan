@@ -13,6 +13,7 @@ import axios from "axios";
 
 import type { AuthAction, AuthState, AuthUser } from "@/features/auth/domain/types";
 import { bindOfflineAccount, clearOfflineAccount } from "@/shared/offline/session";
+import { disablePush, syncPush } from "@/features/notifications/application/web-push";
 import { tokenManager } from "@/features/auth/infrastructure/token-manager";
 import { bffLogout, bffMe } from "@/features/auth/infrastructure/auth-api";
 import {
@@ -176,9 +177,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       dispatch({ type: "AUTH_LOGOUT" });
     }
 
+    // A rejected request can itself hold the push lock. Queue local cleanup
+    // without awaiting it or retrying a revoke with expired credentials.
+    const expired = () => { void disablePush(false).catch(() => {}); };
+    window.addEventListener("goplan:session-expired", expired);
     void bootstrap();
-    return () => { controller.abort(); };
+    return () => {
+      controller.abort();
+      window.removeEventListener("goplan:session-expired", expired);
+    };
   }, []);
+
+  useEffect(() => {
+    // A password change replaces the session even when the user ID stays the same.
+    const account = state.user?.id;
+    if (!account) return;
+    function sync() {
+      if (account) void syncPush(account).catch(() => {});
+    }
+    sync();
+    window.addEventListener("online", sync);
+    return () => window.removeEventListener("online", sync);
+  }, [state.user]);
 
   // Multi-tab sync
   useEffect(() => {
@@ -235,8 +255,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    // A failed network logout must not interrupt local deletion.
-    await Promise.allSettled([clearOfflineAccount(), bffLogout()]);
+    // Start offline deletion immediately. Revoke push before dropping credentials,
+    // but never let a stalled browser or provider hold the session open indefinitely.
+    async function endSession() {
+      await Promise.race([disablePush().catch(() => {}), sleep(4000)]);
+      await bffLogout();
+    }
+    await Promise.allSettled([clearOfflineAccount(), endSession()]);
     tokenManager.clear();
     dispatch({ type: "AUTH_LOGOUT" });
     broadcastLogout();

@@ -6,6 +6,10 @@ import { prefersReducedMotion } from "@/shared/hooks/browser-preferences";
 
 import SettingsPage from "./page";
 
+vi.mock("@/features/auth/application/auth-context", () => ({
+  useAuth: () => ({ user: { id: "test" } }),
+}));
+
 function SidebarToggle() {
   const { isCollapsed, toggle } = useSidebar();
   return <button aria-expanded={!isCollapsed} onClick={toggle}>Toggle sidebar</button>;

@@ -5,11 +5,15 @@ from notifications.views import (
     NotificationMarkAllReadAPIView,
     NotificationMarkReadAPIView,
     NotificationUnreadCountAPIView,
+    OpenPushAPIView,
+    PushAPIView,
 )
 
 app_name = "notifications"
 
 urlpatterns = [
+    path("push/open", OpenPushAPIView.as_view(), name="push-open"),
+    path("push", PushAPIView.as_view(), name="push"),
     path("", NotificationListAPIView.as_view(), name="list"),
     path(
         "unread-count",

@@ -32,6 +32,7 @@ describe("install metadata", () => {
     "/goplan-192.png",
     "/goplan-512.png",
     "/goplan-maskable.png",
+    "/push-worker.js",
   ])("allows unsigned requests to %s", (path) => {
     expect(proxy(requestFor(path)).status).toBe(200);
   });
@@ -39,7 +40,7 @@ describe("install metadata", () => {
   it.each([
     "/sw.js.bak", "/offline.html/private", "/offline-reader.js.map", "/offline-store.js.bak",
     "/", "/settings", "/join/private", "/manifest.webmanifest/private",
-    "/goplan-512.png.bak", "/trips/goplan-192.png", "/another.png", "/favicon.ico.bak",
+    "/goplan-512.png.bak", "/trips/goplan-192.png", "/push-worker.js/private", "/another.png", "/favicon.ico.bak",
   ])("still protects %s", (path) => {
     expect(proxy(requestFor(path)).status).toBe(307);
   });

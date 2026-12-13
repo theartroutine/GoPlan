@@ -49,3 +49,27 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.type} → {self.recipient_id}"
+
+
+class PushDevice(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    auth_version = models.PositiveIntegerField()
+    endpoint_hash = models.CharField(max_length=64, unique=True)
+    encrypted_subscription = models.BinaryField()
+    expires_at = models.DateTimeField(db_index=True)
+
+
+class PushDelivery(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    notification = models.ForeignKey(Notification, on_delete=models.CASCADE)
+    device = models.ForeignKey(PushDevice, on_delete=models.CASCADE)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    due_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["notification", "device"], name="unique_push_per_device",
+            ),
+        ]

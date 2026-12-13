@@ -1,9 +1,10 @@
 "use client";
 
 import { Bell } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { useNotifications } from "@/features/notifications/application/notifications-context";
+import { canOpenPush } from "@/features/notifications/application/web-push";
 import { NotificationDropdown } from "@/features/notifications/presentation/notification-dropdown";
 import {
   Popover,
@@ -14,6 +15,30 @@ import {
 export function NotificationBell() {
   const { unreadCount, fetchNotifications } = useNotifications();
   const [open, setOpen] = useState(false);
+
+  const loadInbox = useEffectEvent(() => void fetchNotifications());
+
+  useEffect(() => {
+    let active = true;
+    function openInbox() {
+      if (!active || location.pathname !== "/" || location.hash !== "#notifications") return;
+      history.replaceState(history.state, "", "/");
+      void canOpenPush().then((allowed) => {
+        if (active && allowed && location.pathname === "/") {
+          setOpen(true);
+          loadInbox();
+        }
+      }).catch(() => {
+        // A failed authorization check leaves the user on their home page.
+      });
+    }
+    queueMicrotask(openInbox);
+    window.addEventListener("hashchange", openInbox);
+    return () => {
+      active = false;
+      window.removeEventListener("hashchange", openInbox);
+    };
+  }, []);
 
   function handleOpenChange(nextOpen: boolean) {
     setOpen(nextOpen);
