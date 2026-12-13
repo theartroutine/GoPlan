@@ -194,7 +194,7 @@ export function RichComposer({ disabled, isSending, placeholder, onSend }: Props
             disabled={disabled || sending}
             onChange={handleChange}
             onKeyDown={handleKeyDown}
-            className="max-h-[min(10rem,35dvh)] min-h-6 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent p-0 leading-6 shadow-none focus-visible:ring-0"
+            className="max-h-[min(10rem,35dvh)] installed:max-h-[min(10rem,var(--usable-height)*0.35,var(--usable-height)_-_12rem)] min-h-6 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent p-0 leading-6 shadow-none focus-visible:ring-0"
             aria-label="Message"
           />
         </div>

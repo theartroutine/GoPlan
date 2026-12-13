@@ -84,7 +84,7 @@ function SidebarContent({ isMobile }: { isMobile: boolean }) {
           <Button
             variant="ghost"
             size="icon-sm"
-            className="mr-3 shrink-0 text-muted-foreground"
+            className="mr-3 shrink-0 text-muted-foreground installed:any-pointer-coarse:size-11"
             onClick={closeMobile}
             aria-label="Close sidebar"
           >
@@ -149,7 +149,7 @@ export function Sidebar() {
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 lg:hidden" />
         <Dialog.Content
-          className="fixed inset-y-0 left-0 z-50 flex h-full w-64 flex-col bg-background shadow-xl animate-in slide-in-from-left duration-200 motion-reduce:animate-none lg:hidden"
+          className="app-window fixed inset-y-0 left-0 z-50 flex h-full w-64 flex-col bg-background shadow-xl animate-in slide-in-from-left duration-200 motion-reduce:animate-none lg:hidden"
           aria-describedby={undefined}
         >
           <Dialog.Title className="sr-only">Navigation Menu</Dialog.Title>

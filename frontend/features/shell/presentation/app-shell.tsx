@@ -16,10 +16,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       <NotificationsProvider>
         <TooltipProvider delayDuration={0}>
           <SidebarProvider>
-            <div className="flex h-dvh overflow-hidden">
+            <div className="app-window installed:inset-x-0 flex h-dvh overflow-hidden">
               <a
                 href="#main-content"
-                className="sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:not-sr-only focus:rounded-md focus:bg-background focus:px-4 focus:py-2"
+                className="skip-main sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:not-sr-only focus:rounded-md focus:bg-background focus:px-4 focus:py-2"
               >
                 Skip to main content
               </a>

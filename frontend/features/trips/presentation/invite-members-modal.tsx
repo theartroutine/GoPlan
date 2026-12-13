@@ -53,7 +53,7 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
       <DialogContent
         aria-describedby={undefined}
         showCloseButton={false}
-        className="top-auto bottom-0 flex w-full flex-col gap-0 max-w-md translate-y-0 rounded-none rounded-t-2xl bg-card p-5 sm:top-1/2 sm:bottom-auto sm:max-w-md sm:-translate-y-1/2 sm:rounded-2xl"
+        className="invite-sheet flex w-full flex-col gap-0 max-w-md translate-y-0 rounded-none rounded-t-2xl bg-card p-5 sm:max-w-md sm:-translate-y-1/2 sm:rounded-2xl"
       >
         <DialogTitle className="mb-4 text-base">Invite friends</DialogTitle>
         {friends.length === 0 ? (
