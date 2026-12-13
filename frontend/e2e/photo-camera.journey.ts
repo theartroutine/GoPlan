@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator } from "@playwright/test";
 
+import { openTripSection } from "./responsive";
+
 test("review camera photos and retry after a lost upload response", async ({ page }, info) => {
   const touch = info.project.use.hasTouch;
   const activate = (target: Locator) => touch ? target.tap() : target.press("Enter");
@@ -19,7 +21,9 @@ test("review camera photos and retry after a lost upload response", async ({ pag
   await activate(button("Sign in"));
   const trip = page.getByRole("heading", { name: "Taxi weekend", exact: true });
   await activate(page.getByRole("link").filter({ has: trip }));
-  await activate(page.getByRole("link", { name: "Photos", exact: true }));
+  await expect(page).toHaveURL(/\/trips\/[^/]+\/overview$/);
+  await expect(page.getByRole("link", { name: "Overview", exact: true })).toHaveAttribute("aria-current", "page");
+  await openTripSection(page, "Photos");
   await expect(button("Take photo")).toBeVisible();
 
   async function choose(name: string, files: string[] | { name: string; mimeType: string; buffer: Buffer }) {

@@ -1,81 +1,18 @@
 "use client";
 
-import {
-  ChevronDown,
-  ExternalLink,
-  Link as LinkIcon,
-  MapPin,
-  Navigation,
-  Phone,
-  StickyNote,
-  Ticket,
-  UserRound,
-  type LucideIcon,
-} from "lucide-react";
+import { ArrowUpRight, Bell, ChevronDown, MapPin, Phone, Ticket, UserRound, UsersRound } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { TimelineActivity, TimelineActivityStatus } from "@/features/trips/domain/types";
 import { cn } from "@/shared/lib/utils";
-import { Button } from "@/shared/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/shared/ui/popover";
+import { activityPlaces } from "./timeline-view-model";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/shared/ui/dropdown-menu";
-
-function formatTimeRange(activity: TimelineActivity): string {
-  if (activity.time_mode === "ALL_DAY") return "All day";
-  if (activity.time_mode === "FLEXIBLE") return "Flexible";
-  const start = activity.start_time?.slice(0, 5) ?? "";
-  if (activity.time_mode === "AT_TIME") return start;
-  const end = activity.end_time?.slice(0, 5) ?? "";
-  return start && end ? `${start} – ${end}` : start || end;
-}
-
-function activityCardSurface(status: TimelineActivity["status"]): string {
-  if (status === "IN_PROGRESS")
-    return "border-sky-200/80 bg-gradient-to-br from-sky-50/80 via-white to-white";
-  if (status === "DONE")
-    return "border-emerald-200/60 bg-gradient-to-br from-emerald-50/40 via-white to-white opacity-90";
-  if (status === "CANCELLED")
-    return "border-rose-200/60 bg-gradient-to-br from-rose-50/40 via-white to-white opacity-70";
-  return "border-stone-200/70 bg-white";
-}
-
-function statusPillTone(status: TimelineActivity["status"]): string {
-  if (status === "IN_PROGRESS")
-    return "border-sky-300/60 bg-sky-100/80 text-sky-800 hover:bg-sky-200/70";
-  if (status === "DONE")
-    return "border-emerald-300/60 bg-emerald-100/80 text-emerald-800 hover:bg-emerald-200/70";
-  if (status === "CANCELLED")
-    return "border-rose-300/60 bg-rose-100/70 text-rose-800 hover:bg-rose-200/70";
-  return "border-stone-300/70 bg-white text-foreground/75 hover:bg-stone-50";
-}
-
-const TYPE_COLOR_TEXT: Record<string, string> = {
-  sky: "text-sky-700",
-  blue: "text-blue-700",
-  indigo: "text-indigo-700",
-  violet: "text-violet-700",
-  fuchsia: "text-fuchsia-700",
-  pink: "text-pink-700",
-  rose: "text-rose-700",
-  red: "text-red-700",
-  orange: "text-orange-700",
-  amber: "text-amber-700",
-  yellow: "text-yellow-700",
-  lime: "text-lime-700",
-  green: "text-green-700",
-  emerald: "text-emerald-700",
-  teal: "text-teal-700",
-  cyan: "text-cyan-700",
-};
-
-function typeColorText(token?: string | null): string {
-  if (!token) return "text-foreground/60";
-  return TYPE_COLOR_TEXT[token] ?? "text-foreground/60";
-}
 
 type Props = {
   activity: TimelineActivity;
@@ -85,30 +22,14 @@ type Props = {
   onStatusChange?: (status: TimelineActivityStatus) => void;
 };
 
-function DetailLine({
-  icon: Icon,
-  label,
-  value,
-}: {
-  icon: LucideIcon;
-  label: string;
-  value: string;
-}) {
-  if (!value) return null;
-  return (
-    <div className="flex min-w-0 items-start gap-2">
-      <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground/45" />
-      <div className="min-w-0">
-        <dt className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-          {label}
-        </dt>
-        <dd className="mt-0.5 break-words text-sm leading-5 text-foreground/85">
-          {value}
-        </dd>
-      </div>
-    </div>
-  );
-}
+const statuses: Record<TimelineActivityStatus, string> = {
+  UPCOMING: "Upcoming",
+  IN_PROGRESS: "In progress",
+  DONE: "Done",
+  CANCELLED: "Cancelled",
+};
+
+const linkStyle = "inline-flex min-h-11 min-w-0 items-center gap-1 rounded-sm font-medium text-foreground underline-offset-4 hover:underline focus-visible:outline-2";
 
 function statusButtons(activity: TimelineActivity): Array<{ label: string; status: TimelineActivityStatus }> {
   const buttons: Array<{ label: string; status: TimelineActivityStatus }> = [];
@@ -131,215 +52,183 @@ function statusButtons(activity: TimelineActivity): Array<{ label: string; statu
   return buttons;
 }
 
-function formatStatusLabel(status: TimelineActivityStatus): string {
-  return status.replace("_", " ");
-}
-
-function activityAssigneeLabel(activity: TimelineActivity): string {
-  if (activity.assignee_scope === "EVERYONE") return "Everyone";
-  return activity.assignee?.display_name ?? "";
-}
-
-function isFixedTimeMode(mode: TimelineActivity["time_mode"]): boolean {
-  return mode === "AT_TIME" || mode === "TIME_RANGE";
-}
-
-export function TimelineActivityNode({
-  activity,
-  isCurrent = false,
-  isHighlighted = false,
-  actions,
-  onStatusChange,
-}: Props) {
-  const timeText = formatTimeRange(activity);
-  const typeLabel = activity.activity_type?.label ?? null;
-  const typeColor = typeColorText(activity.activity_type?.color_token);
-  const buttons = activity.capabilities.can_update_status ? statusButtons(activity) : [];
-  const canOpenStatusMenu = Boolean(onStatusChange && buttons.length > 0);
-  const statusLabel = formatStatusLabel(activity.status);
-  const locationOpenUrl =
-    activity.location.location_mode === "STRUCTURED" ? activity.location.open_url : null;
-  const locationTitle = activity.location.place?.title || activity.location.location_label;
-  const locationAddress = activity.location.place?.address || "";
-  const locationNote = activity.location.location_note;
-  const locationSubtitle = locationAddress || locationNote;
-  const assigneeLabel = activityAssigneeLabel(activity);
-  const hasDetails = Boolean(
-    activity.note ||
-      activity.meeting_point ||
-      activity.contact_name ||
-      activity.contact_phone ||
-      activity.booking_reference ||
-      activity.external_link ||
-      assigneeLabel,
-  );
-
-  const statusControl = canOpenStatusMenu ? (
+function Status({ activity, onStatusChange }: Pick<Props, "activity" | "onStatusChange">) {
+  const label = statuses[activity.status];
+  const choices = activity.capabilities.can_update_status ? statusButtons(activity) : [];
+  if (!onStatusChange || !choices.length) {
+    return activity.status === "UPCOMING" ? null : <span className="text-sm text-muted-foreground">{label}</span>;
+  }
+  return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          aria-label="Change status"
-          className={cn(
-            "shrink-0 border font-semibold uppercase tracking-wide transition-colors",
-            statusPillTone(activity.status),
-          )}
-        >
-          {activity.status === "UPCOMING" ? "Status" : statusLabel}
-          <ChevronDown aria-hidden="true" className="size-3" />
-        </Button>
+        <button type="button" aria-label="Change status"
+          aria-describedby={`stop-name-${activity.id} stop-status-${activity.id}`}
+          className="inline-flex min-h-11 items-center gap-1 rounded-lg px-2 text-sm font-medium hover:bg-muted focus-visible:outline-2">
+          <span id={`stop-status-${activity.id}`}>{label}</span><ChevronDown aria-hidden className="size-4 shrink-0" />
+        </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent>
-        {buttons.map((button) => (
-          <DropdownMenuItem
-            key={`${button.status}-${button.label}`}
-            onSelect={() => onStatusChange?.(button.status)}
-          >
-            {button.label}
+        {choices.map((choice) => (
+          <DropdownMenuItem key={choice.status} onSelect={() => onStatusChange(choice.status)} className="min-h-11">
+            {choice.label}
           </DropdownMenuItem>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
-  ) : activity.status !== "UPCOMING" ? (
-    <span
-      className={cn(
-        "shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
-        statusPillTone(activity.status),
-      )}
-    >
-      {statusLabel}
-    </span>
-  ) : null;
+  );
+}
+
+function webLink(value: string | null) {
+  return value && /^https?:\/\//i.test(value) ? value : null;
+}
+
+function Place({ activity }: { activity: TimelineActivity }) {
+  const { destination, meeting, details } = activityPlaces(activity);
+  const { location } = activity;
+  const directions = location.location_mode === "STRUCTURED" ? webLink(location.open_url) : null;
+  if (!destination && !meeting && !details.length) return null;
 
   return (
-    <div
-      data-current={isCurrent ? "true" : undefined}
-      data-highlighted={isHighlighted ? "true" : undefined}
-      data-status={activity.status}
-      className={cn(
-        "relative overflow-hidden rounded-2xl border p-4 transition-all duration-300 ease-out",
-        activityCardSurface(activity.status),
-        isHighlighted
-          ? "ring-2 ring-amber-400/60 ring-offset-2 ring-offset-background"
-          : isCurrent
-            ? "ring-2 ring-sky-400/40"
-            : "",
-      )}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          {timeText && (
-            <p
-              className={cn(
-                isFixedTimeMode(activity.time_mode)
-                  ? "tabular-nums text-sm font-bold leading-none text-foreground"
-                  : "text-[10px] font-bold uppercase leading-none tracking-[0.18em] text-foreground/55",
-              )}
-            >
-              {timeText}
-            </p>
-          )}
-          <p className="mt-1.5 break-words text-base font-semibold leading-snug text-foreground">
-            {activity.title}
-          </p>
-          {typeLabel && (
-            <p
-              className={cn(
-                "mt-1 text-[10px] font-bold uppercase leading-none tracking-[0.16em]",
-                typeColor,
-              )}
-            >
-              {typeLabel}
-            </p>
-          )}
-        </div>
-        {(statusControl || actions) && (
-          <div className="flex shrink-0 items-center gap-1.5">
-            {statusControl}
-            {actions}
+    <div className="grid min-w-0 content-start gap-1.5 text-muted-foreground">
+      {destination && (
+        <div className="flex min-w-0 items-baseline gap-2">
+          <MapPin aria-hidden className="mt-1 size-4 shrink-0 self-start" />
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-x-1.5 leading-6">
+              {meeting && <span className="shrink-0">Destination </span>}
+              {directions ? (
+                <a href={directions} target="_blank" rel="noreferrer"
+                  className={cn(linkStyle, "-mt-2.5 py-2.5 underline decoration-foreground/30 hover:decoration-foreground")}
+                  aria-label={`Open directions to ${destination}`}>
+                  <span>{destination}</span><ArrowUpRight aria-hidden className="size-4 shrink-0" />
+                </a>
+              ) : <span className="font-medium text-foreground">{destination}</span>}
+            </div>
+            {details.map((line) => <p key={line} className="mt-0.5 text-[0.8125rem]">{line}</p>)}
           </div>
-        )}
-      </div>
+        </div>
+      )}
+      {!destination && details.map((line) => <p key={line}>Location note · {line}</p>)}
+      {meeting && (
+        <div className="flex min-w-0 items-start gap-2">
+          <UsersRound aria-hidden className="mt-1 size-4 shrink-0" />
+          <p className="leading-6"><span>Meet at</span> <span className="font-medium text-foreground">{meeting}</span></p>
+        </div>
+      )}
+    </div>
+  );
+}
 
-      {locationTitle && locationOpenUrl && (
-        <a
-          className="group/loc mt-3 flex items-center gap-3 rounded-xl bg-foreground/[0.03] px-3 py-2.5 transition-colors hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-          href={locationOpenUrl}
-          target="_blank"
-          rel="noreferrer"
-          aria-label={`Open directions to ${locationTitle}`}
-        >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-sky-500 text-white shadow-sm shadow-sky-500/30">
-            <MapPin aria-hidden="true" className="size-4" />
+function reminderOffset(minutes: number) {
+  if (minutes % 1440 === 0) return `${minutes / 1440}d`;
+  if (minutes % 60 === 0) return `${minutes / 60}h`;
+  return `${minutes}m`;
+}
+
+function Extras({ activity }: { activity: TimelineActivity }) {
+  const link = webLink(activity.external_link);
+  const name = activity.contact_name.trim();
+  const phone = activity.contact_phone.trim();
+  const booking = activity.booking_reference.trim();
+  // Keep the original formatting. Do not join multiple numbers or extensions.
+  const dial = phone.replace(/[().\s-]/g, "");
+  const callable = /^\+?\d{3,15}$/.test(dial);
+  const reminders = activity.start_time ? activity.reminder_offsets_minutes : [];
+  if (!name && !phone && !booking && !link && !reminders.length) return null;
+
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-x-5 text-sm">
+      {(name || phone) && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+          <span className="inline-flex min-h-11 items-center gap-1.5 text-muted-foreground">
+            <Phone aria-hidden className="size-4" />Contact
           </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-semibold text-foreground">
-              {locationTitle}
-            </span>
-            {locationSubtitle && (
-              <span className="mt-0.5 block truncate text-xs text-foreground/60">
-                {locationSubtitle}
-              </span>
-            )}
-          </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-sky-700 transition-transform group-hover/loc:translate-x-0.5">
-            Open map
-            <Navigation aria-hidden="true" className="size-3.5" />
-          </span>
+          {name && <span className="min-w-0 font-medium">{name}</span>}
+          {phone && (callable ? (
+            <a className={cn(linkStyle, "tabular-nums underline decoration-foreground/35 hover:decoration-foreground")}
+              href={`tel:${dial}`} aria-label={`Call ${name ? name + " " : ""}${phone}`}>{phone}</a>
+          ) : <span className="min-w-0 select-text tabular-nums">{phone}</span>)}
+        </div>
+      )}
+      {!!reminders.length && (
+        <span className="inline-flex items-start gap-2 py-2.5 text-muted-foreground">
+          <Bell className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span><span className="sr-only">Reminders: </span>{reminders.map(reminderOffset).join(", ")} before</span>
+        </span>
+      )}
+      {link && (
+        <a className={linkStyle} href={link} target="_blank" rel="noreferrer">
+          Open link <ArrowUpRight aria-hidden className="size-4 shrink-0" />
         </a>
       )}
+      {booking && (
+        <Popover>
+          <PopoverTrigger type="button" className="inline-flex min-h-11 items-center gap-1.5 rounded-sm font-medium underline-offset-4 hover:underline aria-expanded:underline">
+            <Ticket aria-hidden className="size-4" />Booking details
+          </PopoverTrigger>
+          <PopoverContent align="start" collisionPadding={12} aria-label="Booking details"
+            className="max-h-[var(--radix-popover-content-available-height)] max-w-[calc(100vw-24px)] overflow-auto rounded-xl text-sm motion-reduce:animate-none">
+            <p className="text-muted-foreground">Booking reference</p>
+            <p className="mt-1 font-medium select-text wrap-anywhere">{booking}</p>
+          </PopoverContent>
+        </Popover>
+      )}
+    </div>
+  );
+}
 
-      {locationTitle && !locationOpenUrl && (
-        <div className="mt-3 flex items-start gap-2.5">
-          <MapPin aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-foreground/55" />
-          <div className="min-w-0">
-            <p className="break-words text-sm text-foreground/85">{locationTitle}</p>
-            {locationSubtitle && (
-              <p className="mt-0.5 break-words text-xs leading-5 text-foreground/55">
-                {locationSubtitle}
-              </p>
-            )}
+export function TimelineActivityNode({ activity, isCurrent, isHighlighted, actions, onStatusChange }: Props) {
+  const { status, start_time: start, end_time: end } = activity;
+  const closed = status === "CANCELLED" || status === "DONE";
+  const assigned = activity.assignee_scope === "EVERYONE" ? "Everyone"
+    : activity.assignee_scope === "USER" ? activity.assignee?.display_name : null;
+  const current = isCurrent && !closed;
+  const type = activity.activity_type?.label;
+
+  return (
+    <div data-current={current || undefined} data-highlighted={isHighlighted || undefined} data-status={status}
+      className="grid min-w-0 grid-cols-[4.25rem_minmax(0,1fr)] text-sm wrap-anywhere @lg/day:grid-cols-[5.5rem_minmax(0,1fr)]">
+      <div className={cn("relative border-r pt-5 pr-2 font-medium tabular-nums",
+        current ? "text-[#b43c1e] dark:text-[#ff9778]" : closed && "text-muted-foreground")}>
+        <span aria-hidden className={cn("absolute top-8 right-0 size-2 translate-x-1/2 -translate-y-1/2 rounded-full ring-[3px] ring-background",
+          current ? "size-2.5 bg-current" : "bg-muted-foreground/60")} />
+        {start ? (
+          <div className="leading-6">
+            <time dateTime={start} className="text-base font-semibold">{start.slice(0, 5)}</time>
+            {end && <time dateTime={end} className="block text-[0.8125rem] text-muted-foreground">
+              <span className="sr-only">Until </span>{end.slice(0, 5)}
+            </time>}
+          </div>
+        ) : <span className="text-[0.8125rem] leading-6">{activity.time_mode === "ALL_DAY" ? "All day" : "Flexible"}</span>}
+      </div>
+
+      <div className={cn("ml-4 min-w-0 rounded-lg py-4 pr-1 pl-2 @lg/day:ml-6 @lg/day:pl-3", isHighlighted && "bg-muted/80")}>
+        <div className="flex flex-wrap items-start justify-between gap-x-4 @2xl/day:flex-nowrap">
+          <div className="grid w-full min-w-0 gap-x-5 gap-y-2 pt-1 @3xl/day:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+            <div className="min-w-0">
+              <h4 id={`stop-name-${activity.id}`} className={cn("text-base leading-6 font-semibold", closed && "text-muted-foreground", status === "CANCELLED" && "line-through")}>
+                {activity.title}
+              </h4>
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-muted-foreground empty:hidden">
+                {type && type !== activity.title && <span>{type}</span>}
+                {assigned && (
+                  <span className="inline-flex min-w-0 items-center gap-1">
+                    <UserRound aria-hidden className="size-3.5 shrink-0" />
+                    <span><span className="sr-only">Assigned to </span><span>{assigned}</span></span>
+                  </span>
+                )}
+              </div>
+              {activity.note && <p className="mt-2 max-w-prose whitespace-pre-line">{activity.note}</p>}
+            </div>
+            <Place activity={activity} />
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1 empty:hidden @2xl/day:shrink-0">
+            <Status activity={activity} onStatusChange={onStatusChange} />
+            {actions}
           </div>
         </div>
-      )}
-
-      {activity.location.location_note && !locationSubtitle && (
-        <p className="mt-2 text-xs text-foreground/55">{activity.location.location_note}</p>
-      )}
-
-      {hasDetails && (
-        <dl className="mt-3 grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
-          <DetailLine icon={StickyNote} label="Note" value={activity.note} />
-          <DetailLine icon={MapPin} label="Meeting point" value={activity.meeting_point} />
-          <DetailLine icon={UserRound} label="Contact" value={activity.contact_name} />
-          <DetailLine icon={Phone} label="Phone" value={activity.contact_phone} />
-          <DetailLine icon={Ticket} label="Booking" value={activity.booking_reference} />
-          <DetailLine icon={UserRound} label="Assigned to" value={assigneeLabel} />
-          {activity.external_link && (
-            <div className="flex min-w-0 items-start gap-2">
-              <LinkIcon aria-hidden="true" className="size-3.5" />
-              <div className="min-w-0">
-                <dt className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  Link
-                </dt>
-                <dd className="mt-0.5">
-                  <a
-                    className="inline-flex items-center gap-1.5 text-sm font-medium text-sky-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                    href={activity.external_link}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open link
-                    <ExternalLink aria-hidden="true" className="size-3.5" />
-                  </a>
-                </dd>
-              </div>
-            </div>
-          )}
-        </dl>
-      )}
+        <Extras activity={activity} />
+      </div>
     </div>
   );
 }

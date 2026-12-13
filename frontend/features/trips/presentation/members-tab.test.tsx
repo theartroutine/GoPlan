@@ -1,10 +1,12 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TripDetailResponse } from "@/features/trips/domain/types";
 
 const tripsApiMock = vi.hoisted(() => ({
   bffGetInvitations: vi.fn(),
+  bffLeaveTrip: vi.fn(),
+  push: vi.fn(),
   transfer: vi.fn(),
   bffRemoveMember: vi.fn(),
 }));
@@ -13,6 +15,7 @@ const tripContextMock = vi.hoisted(() => ({
   useTripContext: vi.fn(),
 }));
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: tripsApiMock.push }) }));
 vi.mock("@/features/trips/infrastructure/captaincy-api", () => ({ transferCaptaincy: tripsApiMock.transfer }));
 vi.mock("@/features/trips/infrastructure/trips-api", () => tripsApiMock);
 vi.mock("@/features/trips/presentation/trip-context", () => tripContextMock);
@@ -131,5 +134,77 @@ describe("MembersTab", () => {
     expect(await screen.findByText("New guest")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(tripsApiMock.bffRemoveMember).not.toHaveBeenCalled();
+  });
+});
+
+describe("Leaving from Members", () => {
+  let data: TripDetailResponse;
+  const refresh = vi.fn();
+  beforeEach(() => {
+    vi.resetAllMocks();
+    data = makeTripDetailResponse();
+    data.my_membership.role = "MEMBER";
+    tripContextMock.useTripContext.mockReturnValue({ tripId: data.trip.id, data, refresh });
+  });
+
+  it("closes a stale confirmation when the viewer becomes captain", () => {
+    const { rerender } = render(<MembersTab />);
+    fireEvent.click(screen.getByRole("button", { name: "Leave Trip" }));
+    tripsApiMock.bffGetInvitations.mockResolvedValue({ invitations: [] });
+    data.my_membership.role = "CAPTAIN";
+    rerender(<MembersTab />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Leave Trip" })).toBeNull();
+    expect(tripsApiMock.bffLeaveTrip).not.toHaveBeenCalled();
+  });
+
+  it("hides Leave for inactive members", () => {
+    data.my_membership.status = "LEFT";
+    render(<MembersTab />);
+    expect(screen.queryByRole("button", { name: "Leave Trip" })).toBeNull();
+  });
+
+  it("focuses Cancel and returns to Leave Trip without leaving on Escape", async () => {
+    render(<MembersTab />);
+    const trigger = screen.getByRole("button", { name: "Leave Trip" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("alertdialog", { name: "Leave this trip?" });
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(tripsApiMock.bffLeaveTrip).not.toHaveBeenCalled();
+  });
+
+  it("keeps the confirmation focused after a failed leave and allows a retry", async () => {
+    tripsApiMock.bffLeaveTrip.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(undefined);
+    render(<MembersTab />);
+    fireEvent.click(screen.getByRole("button", { name: "Leave Trip" }));
+    const confirm = screen.getByRole("button", { name: "Yes, leave" });
+    confirm.focus();
+    fireEvent.click(confirm);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not leave trip.");
+    expect(confirm).toHaveFocus();
+    expect(tripsApiMock.push).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(tripsApiMock.push).toHaveBeenCalledWith("/"));
+  });
+
+  it("refreshes Members in place if the viewer became captain", async () => {
+    tripsApiMock.bffLeaveTrip.mockRejectedValueOnce({
+      response: { status: 400, data: { error_code: "CAPTAIN_CANNOT_LEAVE" } },
+    });
+    render(<MembersTab />);
+    fireEvent.click(screen.getByRole("button", { name: "Leave Trip" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, leave" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(tripsApiMock.push).not.toHaveBeenCalled();
+  });
+
+  it.each(["COMPLETED", "CANCELLED"] as const)("hides Leave for %s trips", (status) => {
+    data.trip.status = status;
+    render(<MembersTab />);
+    expect(screen.queryByRole("button", { name: "Leave Trip" })).toBeNull();
   });
 });

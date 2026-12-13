@@ -1,6 +1,9 @@
 const PREVIEW_TTL_MS = 60_000;
 
+type RetryWindow = { message: string; retryAt: number };
+
 type State<T> = {
+  retryAt?: number;
   data: T | null;
   loading: boolean;
   preview: boolean;
@@ -10,12 +13,13 @@ type State<T> = {
 type Subscriber<T> = {
   result: (state: State<T>) => void;
   refreshing: (fromPreviousVisit: boolean) => void;
-  failed: (error: string) => void;
+  failed: (error: string, retryAt?: number) => void;
 };
 
 // One slot per tab in the current trip. Share a warm read across tab switches,
 // but never hand a new visit the previous visit's write permissions.
 export class TripTabRead<T> {
+  private pause?: RetryWindow;
   private cached: { data: T; expires: number } | null = null;
   private controller: AbortController | null = null;
   private checkAfterRead = false;
@@ -25,7 +29,7 @@ export class TripTabRead<T> {
 
   constructor(
     private readonly read: (signal: AbortSignal) => Promise<T>,
-    private readonly describeError: (error: unknown) => string,
+    private readonly describeError: (error: unknown) => string | RetryWindow,
   ) {}
 
   initial(): State<T> {
@@ -35,13 +39,28 @@ export class TripTabRead<T> {
 
   subscribe(listener: Subscriber<T>) {
     this.listeners.add(listener);
-    if (!this.controller && !this.pending) void this.load();
+    if (this.pause && this.pause.retryAt > Date.now()) {
+      listener.failed(this.pause.message, this.pause.retryAt);
+      this.scheduleRetry();
+    } else if (!this.controller && !this.pending) {
+      void this.load();
+    }
     return () => {
       this.listeners.delete(listener);
       if (this.listeners.size) return;
       // Preserve cold-entry cancellation when the route changes before first paint.
       if (!this.cached) this.clear();
     };
+  }
+
+  // This deadline belongs to the authorized trip, not to an individual tab.
+  // Invalidation and navigation may cancel a timer but must not bypass it.
+  private scheduleRetry() {
+    if (!this.pause || this.pending || !this.listeners.size) return;
+    this.pending = setTimeout(() => {
+      this.pending = undefined;
+      void this.reload();
+    }, Math.max(0, this.pause.retryAt - Date.now()));
   }
 
   clear() {
@@ -79,6 +98,7 @@ export class TripTabRead<T> {
 
   // A write can finish after its tab unmounts. Refresh the current visit, if any.
   async reload(source?: Subscriber<T>["result"]) {
+    if (this.pause && this.pause.retryAt > Date.now()) return this.scheduleRetry();
     // An immediate read after a local save subsumes a queued socket echo.
     this.clear();
     if (!this.listeners.size) return;
@@ -87,6 +107,7 @@ export class TripTabRead<T> {
   }
 
   private async load(background = false): Promise<T | undefined> {
+    this.pause = undefined;
     const controller = new AbortController();
     this.controller = controller;
     try {
@@ -107,8 +128,14 @@ export class TripTabRead<T> {
     } catch (error) {
       if (controller.signal.aborted) return;
       this.clear();
-      const message = this.describeError(error);
-      for (const listener of this.listeners) listener.failed(message);
+      const failure = this.describeError(error);
+      if (typeof failure === "string") {
+        for (const listener of this.listeners) listener.failed(failure);
+      } else {
+        this.pause = failure;
+        for (const listener of this.listeners) listener.failed(failure.message, failure.retryAt);
+        this.scheduleRetry();
+      }
     } finally {
       if (this.controller === controller) this.controller = null;
     }

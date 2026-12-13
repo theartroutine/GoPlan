@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { HardDriveDownload } from "lucide-react";
+import { HardDriveDownload, HardDrive, LockKeyhole } from "lucide-react";
 import { accountId, onOfflineChange } from "@/public/offline-store";
 import { documentIndex, expires, removeDocuments } from "@/public/offline-document-store";
+import { RemoveOfflineCopy } from "@/shared/offline/remove-offline-copy";
 import { Button } from "@/shared/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/shared/ui/dialog";
+import { dialogStyle } from "./document-fields";
 import { Input } from "@/shared/ui/input";
 import type { TripDocument, Vault } from "./api";
 import { saveCopy } from "./offline";
@@ -45,6 +48,7 @@ export function OfflineControls({ trip, vault, item, copy, disabled }: {
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [invalid, setInvalid] = useState(false);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => active.current?.abort(), []);
 
@@ -64,47 +68,78 @@ export function OfflineControls({ trip, vault, item, copy, disabled }: {
   }
 
   const label = copy ? "Update offline copy" : "Save for offline";
+  function close() {
+    active.current?.abort();
+    setBusy(false);
+    setEditing(false);
+    setInvalid(false);
+    setError("");
+  }
+
+  const Icon = copy?.locked ? LockKeyhole : copy ? HardDrive : HardDriveDownload;
   return (
-    <div className="border-t pt-2">
-      {copy && <p role="status" className="text-xs text-muted-foreground">
-        {copy.locked ? "Locked until access is checked" : "Saved on this device"} · Expires {new Date(expires(copy)).toLocaleString()}
-      </p>}
-      {error && <p role="alert" className="text-destructive">{error}</p>}
-      {editing ? (
-        <form className="grid min-w-0 gap-2 rounded-lg bg-muted/50 p-3" onSubmit={(event) => {
+    <Dialog open={editing} onOpenChange={(next) => next ? setEditing(true) : close()}>
+      <DialogTrigger asChild>
+        <button type="button" className="flex min-h-11 items-center gap-1.5 rounded-lg px-1 font-medium @lg/tool:px-2 hover:bg-muted disabled:opacity-50"
+          disabled={disabled} aria-label={label} title={label}
+          aria-describedby={copy ? `offline-status-${item.id}` : undefined}>
+          <Icon className="size-4 shrink-0" aria-hidden />
+          {copy ? (copy.locked ? "Locked" : "Saved") : <><span className="hidden @lg/tool:inline">Save for offline</span><span className="@lg/tool:hidden">Save offline</span></>}
+        </button>
+      </DialogTrigger>
+      {copy && <span className="sr-only" id={`offline-status-${item.id}`} role="status">
+        {copy.locked ? "Locked until access is checked" : "Saved on this device"}
+      </span>}
+      <DialogContent className={dialogStyle}>
+        <DialogHeader className="pr-8 text-left">
+          <DialogTitle>{label}</DialogTitle>
+          <DialogDescription className="wrap-anywhere">{item.name}</DialogDescription>
+        </DialogHeader>
+        {copy && <div className="grid gap-1">
+          <p className="font-medium">{copy.locked ? "Locked until access is checked" : "Saved copy"}</p>
+          <p>Expires {new Date(expires(copy)).toLocaleString()}</p>
+          <RemoveOfflineCopy kind="document" disabled={busy} remove={async () => {
+            setBusy(true);
+            try {
+              await removeDocuments(trip, item.id);
+              close();
+            } catch {
+              setBusy(false);
+              setError("Could not remove this copy. Retry or clear site data.");
+            }
+          }} />
+        </div>}
+        <p>Use a personal device. This encrypted copy lasts up to 7 days. Your browser may clear it sooner.</p>
+        <p className="text-muted-foreground">Use a separate passphrase to open it offline. We cannot check access offline or erase downloaded files.</p>
+        <form noValidate className="grid min-w-0 gap-4" onSubmit={(event) => {
           event.preventDefault();
+          if (busy || disabled) return;
           const form = event.currentTarget;
           const phrase = String(new FormData(form).get("phrase"));
+          if (phrase.trim().length < 12) {
+            setInvalid(true);
+            form.querySelector("input")?.focus();
+            return setError("Use at least 12 characters.");
+          }
           form.reset();
-          if (phrase.trim().length < 12) return setError("Use at least 12 characters.");
           void save(phrase);
         }}>
-          <p>Only on a personal device. This file stays encrypted for up to 7 days. Your browser may clear it sooner.</p>
-          <p>Open GoPlan offline with a separate passphrase. We cannot check access offline or erase downloaded files.</p>
-          <label className="grid gap-1 font-medium">Offline passphrase
+          <label className="grid gap-2 font-medium">Offline passphrase
             <Input type="password" name="phrase" autoComplete="off" autoFocus required minLength={12}
-              placeholder="At least 12 characters" disabled={busy} className="h-11 font-normal" />
+              placeholder="At least 12 characters" disabled={busy}
+              aria-invalid={invalid || undefined} aria-describedby={error ? "copy-error" : undefined}
+              onChange={() => { setInvalid(false); setError(""); }}
+              className="h-11 rounded-lg border-foreground/40 bg-card font-normal shadow-none focus-visible:border-foreground focus-visible:outline-none! focus-visible:ring-0" />
           </label>
-          <div className="flex flex-wrap gap-2">
-            <Button className="h-11" type="submit" disabled={busy || disabled}>{busy ? "Encrypting and saving..." : "Encrypt and save"}</Button>
-            <Button className="h-11" type="button" variant="outline" onClick={() => {
-              active.current?.abort();
-              setBusy(false);
-              setEditing(false);
-              setError("");
-            }}>Cancel</Button>
+          {error && <p id="copy-error" role="alert" className="text-destructive">{error}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button className="h-11" type="button" variant="ghost" onClick={close}>Cancel</Button>
+            <Button className="h-11 rounded-lg" type="submit" disabled={busy || disabled}>
+              {busy ? "Encrypting and saving..." : "Encrypt and save"}
+            </Button>
           </div>
         </form>
-      ) : (
-        <div className="flex flex-wrap gap-1">
-          <Button className="h-11" variant="ghost" disabled={disabled} onClick={() => { setError(""); setEditing(true); }}>
-            <HardDriveDownload />{label}
-          </Button>
-          {copy && <Button className="h-11" variant="ghost" onClick={() => {
-            void removeDocuments(trip, item.id).catch(() => setError("Could not remove this copy. Retry or clear site data."));
-          }}>Remove offline copy</Button>}
-        </div>
-      )}
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

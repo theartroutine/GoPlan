@@ -4,7 +4,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { Checklist } from "@/features/checklists/domain/checklist";
 import { changeChecklist, getChecklist } from "@/features/checklists/infrastructure/checklist-api";
 import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
-import { TripChecklist } from "./trip-checklist";
+import { ChecklistPanel, TripChecklist } from "./trip-checklist";
+import { TaskDraftProvider } from "./task-draft";
 
 vi.mock("@/features/checklists/infrastructure/checklist-api", () => ({
   getChecklist: vi.fn(),
@@ -18,7 +19,38 @@ const list: Checklist = {
 };
 const button = (name: string) => screen.getByRole("button", { name });
 
+function assign(name: string) {
+  fireEvent.keyDown(button("Assigned to"), { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("menuitemradio", { name }));
+}
+
 beforeEach(() => vi.resetAllMocks());
+
+it("offers an unsent task on return only after a fresh authorized read", async () => {
+  vi.mocked(getChecklist).mockResolvedValue(list);
+  const visit = (shown: boolean) => (
+    <TaskDraftProvider>{shown && <ChecklistPanel tripId="trip" terminal={false} />}</TaskDraftProvider>
+  );
+  const view = render(visit(true));
+  fireEvent.click(await screen.findByText("Add task"));
+  fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Book bus" } });
+  assign("Lee");
+  view.rerender(visit(false));
+  view.rerender(visit(true));
+  expect(screen.queryByLabelText("Task name")).toBeNull();
+  fireEvent.click(await screen.findByText("Resume task"));
+  expect(screen.getByLabelText("Task name")).toHaveValue("Book bus");
+  expect(button("Assigned to")).toHaveAccessibleDescription("Lee");
+  view.rerender(visit(false));
+  vi.mocked(getChecklist).mockResolvedValueOnce({ ...list, can_manage: false });
+  view.rerender(visit(true));
+  await screen.findByRole("checkbox");
+  expect(screen.queryByText("Resume task")).toBeNull();
+  view.rerender(visit(false));
+  view.rerender(visit(true));
+  expect(await screen.findByText("Add task")).toBeVisible();
+  expect(changeChecklist).not.toHaveBeenCalled();
+});
 
 it("loads on demand only after preview and ignores late data from a previous trip", async () => {
   const pending = Promise.withResolvers<Checklist>();
@@ -45,7 +77,7 @@ it("keeps a draft and its request id through a lost response and blocks duplicat
   fireEvent.click(button("Trip checklist"));
   fireEvent.click(await screen.findByText("Add task"));
   fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Book ferry" } });
-  fireEvent.change(screen.getByLabelText("Assigned to"), { target: { value: "me" } });
+  assign("Lee");
   fireEvent.click(button("Save task"));
   expect(button("Saving...")).toBeDisabled();
   expect(screen.getByLabelText("Task name")).toBeDisabled();
@@ -57,6 +89,26 @@ it("keeps a draft and its request id through a lost response and blocks duplicat
   const [first, retry] = vi.mocked(changeChecklist).mock.calls;
   expect(first[1]).toEqual(retry[1]);
   expect(first[1]).toMatchObject({ kind: "create", details: { title: "Book ferry", assignee_id: "me" } });
+});
+
+it("keeps the new task and requires a fresh owner if the assignee has left", async () => {
+  vi.mocked(getChecklist).mockResolvedValueOnce(list).mockResolvedValue({ ...list, members: [] });
+  vi.mocked(changeChecklist).mockRejectedValueOnce({
+    response: { status: 400, data: { error_code: "INVALID_ASSIGNEE", detail: "Choose an active member." } },
+  }).mockResolvedValueOnce(list);
+  render(<ChecklistPanel tripId="trip" terminal={false} />);
+  fireEvent.click(await screen.findByText("Add task"));
+  fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Bring tickets" } });
+  assign("Lee");
+  fireEvent.click(button("Save task"));
+  expect(await screen.findByText("Choose a new assignee")).toBeVisible();
+  expect(screen.getByLabelText("Task name")).toHaveValue("Bring tickets");
+  expect(button("Save task")).toBeDisabled();
+  assign("Unassigned");
+  fireEvent.click(button("Save task"));
+  await screen.findByText("Add task");
+  const [first, retry] = vi.mocked(changeChecklist).mock.calls;
+  expect(retry[1]).toEqual({ ...first[1], details: { title: "Bring tickets", assignee_id: null } });
 });
 
 it("refreshes after denial and removes stale editor and completion controls", async () => {
@@ -104,12 +156,52 @@ it("keeps an unsent task across a temporary refresh failure and requires a fresh
   render(<TripChecklist tripId="trip" blocked={false} initiallyOpen />);
   fireEvent.click(await screen.findByText("Add task"));
   fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Book train" } });
-  fireEvent.change(screen.getByLabelText("Assigned to"), { target: { value: "me" } });
+  assign("Lee");
   fireEvent(window, new Event("online"));
   fireEvent.click(await screen.findByText("Retry checklist"));
   await waitFor(() => expect(screen.queryByText("Retry checklist")).toBeNull());
   expect(screen.getByLabelText("Task name")).toHaveValue("Book train");
   expect(button("Save task")).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Assigned to"), { target: { value: "" } });
+  assign("Unassigned");
   expect(button("Save task")).toBeEnabled();
+});
+
+
+it("opens a quick task in Mine with the right owner and keeps group progress across filters", async () => {
+  vi.mocked(getChecklist).mockResolvedValue({ ...list, tasks: [
+    ...list.tasks, { ...list.tasks[0], id: "2", title: "Other task", assignee_id: null, completed_at: "2026-12-14" },
+  ] });
+  render(<ChecklistPanel tripId="trip" terminal={false} myTasks />);
+  expect(screen.getByRole("heading", { name: "Checklist" })).toBeVisible();
+  expect(await screen.findByRole("progressbar")).toHaveAttribute("aria-valuetext", "1 of 2 done");
+  expect(button("Mine")).toHaveFocus();
+  expect(screen.queryByText("Other task")).toBeNull();
+  fireEvent.click(button("Add task"));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByLabelText("Task name")).toHaveFocus();
+  expect(button("Assigned to")).toHaveAccessibleDescription("Lee");
+  expect(screen.getByRole("checkbox")).toBeDisabled();
+  expect(button("Edit task: Book ferry")).toBeDisabled();
+  fireEvent.keyDown(screen.getByLabelText("Task name"), { key: "Escape" });
+  expect(button("Add task")).toHaveFocus();
+  fireEvent.click(button("All"));
+  expect(screen.getByText("Other task")).toBeVisible();
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1");
+  expect(vi.mocked(changeChecklist)).not.toHaveBeenCalled();
+});
+
+it("keeps completion separate from the assignee label and moves focus when an outstanding row disappears", async () => {
+  vi.mocked(getChecklist).mockResolvedValue(list);
+  vi.mocked(changeChecklist).mockResolvedValue({
+    ...list, tasks: [{ ...list.tasks[0], completed_at: "2026-12-14" }],
+  });
+  render(<ChecklistPanel tripId="trip" terminal={false} />);
+  fireEvent.click(await screen.findByText("Lee (you)"));
+  expect(changeChecklist).not.toHaveBeenCalled();
+  fireEvent.click(button("Outstanding"));
+  fireEvent.click(screen.getByText("Book ferry"));
+  expect(await screen.findByText("All tasks done.")).toBeVisible();
+  expect(button("Outstanding")).toHaveFocus();
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "1 of 1 done");
+  expect(vi.mocked(changeChecklist).mock.calls[0][1]).toMatchObject({ kind: "complete", done: true });
 });

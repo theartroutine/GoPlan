@@ -12,11 +12,15 @@ import {
   DialogTitle,
 } from "@/shared/ui/dialog";
 import { UnsavedChangesDialog } from "@/shared/ui/unsaved-changes-dialog";
+import { useDialogFocus } from "@/shared/ui/use-dialog-focus";
 
 export type TimelineSectionModalProps = {
   open: boolean;
   mode: "create" | "edit";
   initial?: TimelineSection;
+  initialDate?: string;
+  tripStart?: string;
+  tripEnd?: string;
   submitting?: boolean;
   errorMessage?: string | null;
   unavailableSectionDates?: string[];
@@ -28,6 +32,9 @@ export function TimelineSectionModal({
   open,
   mode,
   initial,
+  initialDate,
+  tripStart,
+  tripEnd,
   submitting,
   errorMessage,
   unavailableSectionDates,
@@ -35,6 +42,7 @@ export function TimelineSectionModal({
   onSubmit,
 }: TimelineSectionModalProps) {
   const dirtyRef = useRef(false);
+  const focus = useDialogFocus();
   const [showUnsavedChanges, setShowUnsavedChanges] = useState(false);
 
   function requestClose() {
@@ -83,23 +91,38 @@ export function TimelineSectionModal({
   const title = mode === "create" ? "Add Day" : "Edit Day";
   const description =
     mode === "create"
-      ? "Add a timeline day for preparation, recovery, or side plans."
-      : "Update this day label or date while keeping timeline activities together.";
+      ? "Choose a date. A day name is optional."
+      : "Activities stay with this day when you change its date or name.";
 
   return (
     <>
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
+          className="gap-5 rounded-[14px] border-0 bg-card p-5 sm:max-w-[26rem] sm:p-6 [&>button]:top-2.5 [&>button]:right-2.5 [&>button]:size-11"
           showCloseButton={!submitting}
+          onOpenAutoFocus={(event) => {
+            focus.onOpenAutoFocus();
+            if ((mode === "create" && !initialDate) || !(event.target instanceof HTMLElement)) return;
+            const input = event.target.querySelector<HTMLInputElement>("#section-label");
+            if (input && !input.disabled) {
+              event.preventDefault();
+              input.focus();
+              if (mode === "edit") input.select();
+            }
+          }}
+          onCloseAutoFocus={focus.onCloseAutoFocus}
           onEscapeKeyDown={handleCloseInteraction}
-          onInteractOutside={handleCloseInteraction}
+          onPointerDownOutside={handleCloseInteraction}
         >
-          <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
-            <DialogDescription>{description}</DialogDescription>
+          <DialogHeader className="pr-10 text-left">
+            <DialogTitle className="text-xl leading-snug tracking-tight">{title}</DialogTitle>
+            <DialogDescription className="sr-only">{description}</DialogDescription>
           </DialogHeader>
           <TimelineSectionForm
             initial={initial}
+            initialDate={initialDate}
+            tripStart={tripStart}
+            tripEnd={tripEnd}
             submitting={submitting}
             errorMessage={errorMessage}
             unavailableSectionDates={unavailableSectionDates}

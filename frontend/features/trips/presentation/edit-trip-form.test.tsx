@@ -63,6 +63,7 @@ describe("EditTripForm", () => {
     const refresh = renderTrip();
     fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(refresh).toHaveBeenCalledWith();
     expect(routerPush).not.toHaveBeenCalled();
   });
 
@@ -144,7 +145,7 @@ describe("EditTripForm", () => {
       );
     });
     await waitFor(() => {
-      expect(onRefresh).toHaveBeenCalledTimes(1);
+      expect(onRefresh).toHaveBeenCalledExactlyOnceWith({ background: true });
     });
     expect(routerPush).toHaveBeenCalledWith("/trips/trip-1/overview");
     expect(onRefresh.mock.invocationCallOrder[0]).toBeLessThan(routerPush.mock.invocationCallOrder[0]);

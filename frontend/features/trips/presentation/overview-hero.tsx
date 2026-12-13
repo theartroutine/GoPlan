@@ -80,49 +80,40 @@ export function OverviewHero({
   coverImageUrl,
   status,
 }: Props) {
-  const compact = status === "ONGOING";
-  const cover = (
-    <TripCoverImage
-      coverUrl={coverImageUrl}
-      alt={`${tripName} cover`}
-      fill
-      loading="eager"
-      fetchPriority="high"
-      className="object-cover"
-      unoptimized
-    />
-  );
+  // The trip switcher already shows the name and state on active trips.
+  if (status === "ONGOING" || status === "PLANNING") {
+    return (
+      <>
+        <h1 className="sr-only">{tripName}</h1>
+        <span className="sr-only">{status === "ONGOING" ? "Ongoing" : "Planning"}</span>
+      </>
+    );
+  }
 
   return (
-    <section
-      className={compact
-        ? "relative flex min-h-[clamp(10rem,23svh,14rem)] flex-col items-start justify-between gap-4 overflow-hidden bg-black px-5 pt-4 pb-5 sm:min-h-[clamp(11rem,26svh,14rem)] sm:px-7 sm:pt-5 sm:pb-6"
-        : "relative h-[60vh] w-full overflow-hidden sm:h-[68vh] lg:h-[72vh]"}
-    >
-      {compact ? (
-        <>
-          {cover}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-linear-to-b from-black/20 via-black/55 via-40% to-black/75"
-          />
-        </>
-      ) : (
-        <AnimatedBackdrop>{cover}</AnimatedBackdrop>
-      )}
-
-      <div className={compact ? "relative" : "absolute left-4 top-4 z-10 sm:left-6 sm:top-6"}>
-        <TripStatusBadge status={status} variant="hero" className={compact ? "bg-black/60" : undefined} />
+    <section className="relative h-[60vh] w-full overflow-hidden sm:h-[68vh] lg:h-[72vh]">
+      <AnimatedBackdrop>
+        <TripCoverImage
+          coverUrl={coverImageUrl}
+          alt={`${tripName} cover`}
+          fill
+          loading="eager"
+          fetchPriority="high"
+          className="object-cover"
+          unoptimized
+        />
+      </AnimatedBackdrop>
+      <div className="absolute left-4 top-4 z-10 sm:left-6 sm:top-6">
+        <TripStatusBadge status={status} variant="hero" />
       </div>
-
-      <div className={compact ? "relative w-full" : "absolute inset-x-0 bottom-12 z-10 px-5 sm:bottom-14 sm:px-7"}>
+      <div className="absolute inset-x-0 bottom-12 z-10 px-5 sm:bottom-14 sm:px-7">
         <h1
           className="line-clamp-2 wrap-anywhere text-2xl font-bold leading-tight text-white sm:text-3xl lg:text-4xl"
           style={{ textShadow: "0 2px 12px rgba(0,0,0,0.5)" }}
         >
           {tripName}
         </h1>
-        {(!compact || destination?.trim()) && (
+        {destination?.trim() && (
           <p
             className="mt-1.5 flex items-center gap-1.5 text-sm text-white/85"
             style={{ textShadow: "0 1px 6px rgba(0,0,0,0.4)" }}

@@ -1,7 +1,7 @@
 "use client";
 
 import axios from "axios";
-import { PencilLine } from "lucide-react";
+import { Ban, PencilLine, Play } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -53,6 +53,7 @@ function TripAction({
   const [failed, setFailed] = useState(false);
   const { verb, pending, description, submit } = actions[action];
   const cancelling = action === "cancel";
+  const Icon = cancelling ? Ban : Play;
 
   async function handleConfirm() {
     if (loading) return;
@@ -86,11 +87,11 @@ function TripAction({
     >
       <AlertDialogTrigger asChild>
         <Button
-          variant={cancelling ? "outline" : "default"}
-          className={`min-h-11 cursor-pointer rounded-full px-3 text-xs font-semibold sm:min-h-9 ${cancelling ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 hover:text-rose-800" : ""}`}
+          variant="ghost"
+          className={`min-h-11 justify-start rounded-lg px-3 text-sm font-medium ${cancelling ? "text-destructive hover:bg-destructive/10 hover:text-destructive" : ""}`}
           disabled={loading}
         >
-          {verb} trip
+          <Icon aria-hidden />{verb} trip
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent size="sm" className="max-h-[90dvh] overflow-y-auto">
@@ -128,12 +129,12 @@ export function OverviewActionStrip({ tripId, role, status, refresh }: Props) {
   if (!canManageTrip(role, status)) return null;
 
   return (
-    <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3 sm:px-6">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t py-2 @rail/trip:flex-col @rail/trip:items-stretch @rail/trip:border-0 @rail/trip:py-0">
       <Link
         href={`/trips/${tripId}/edit`}
-        className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-border/80 bg-background px-3 text-xs font-semibold text-foreground/80 transition-colors hover:border-foreground/30 hover:bg-muted hover:text-foreground sm:min-h-9"
+        className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-medium hover:bg-muted"
       >
-        <PencilLine aria-hidden="true" className="size-3" />
+        <PencilLine aria-hidden="true" className="size-4" />
         Edit trip
       </Link>
       {status === "PLANNING" ? (

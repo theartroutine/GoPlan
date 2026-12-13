@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import type { PollSnapshot } from "@/features/trips/domain/polls";
 import { listPolls, vote } from "@/features/trips/infrastructure/polls-api";
-import { OverviewPolls } from "@/features/trips/presentation/overview-polls";
+import { PollPanel } from "@/features/trips/presentation/overview-polls";
 import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 
 vi.mock("@/features/trips/infrastructure/polls-api", () => ({ listPolls: vi.fn(), vote: vi.fn() }));
@@ -22,11 +22,10 @@ beforeEach(() => {
   vi.mocked(listPolls).mockResolvedValue(snapshot);
 });
 
-it("does not fetch collapsed polls or restore stale controls after a newer membership check", async () => {
-  render(<OverviewPolls tripId="one" terminal={false} />);
-  expect(listPolls).not.toHaveBeenCalled();
-  fireEvent.click(button(/^Polls/));
+it("loads the dedicated panel once and rejects stale controls after a newer membership check", async () => {
+  render(<PollPanel tripId="one" terminal={false} />);
   await screen.findByText("New poll");
+  expect(listPolls).toHaveBeenCalledOnce();
   let respond!: (value: PollSnapshot) => void;
   vi.mocked(listPolls).mockImplementationOnce(() => new Promise((resolve) => { respond = resolve; }))
     .mockResolvedValueOnce({ ...snapshot, can_manage: false });
@@ -43,8 +42,7 @@ it("does not fetch collapsed polls or restore stale controls after a newer membe
 
 it("removes private data when a write reveals membership loss", async () => {
   vi.mocked(vote).mockRejectedValue({ response: { status: 404, data: { error_code: "TRIP_NOT_FOUND" } } });
-  render(<TripPreviewProvider><OverviewPolls tripId="one" terminal={false} /></TripPreviewProvider>);
-  fireEvent.click(button(/^Polls/));
+  render(<TripPreviewProvider><PollPanel tripId="one" terminal={false} /></TripPreviewProvider>);
   fireEvent.click(await screen.findByText("River"));
   expect(await screen.findByRole("alert")).toHaveTextContent("Trip access lost");
   expect(screen.queryByText("Private trail?")).toBeNull();
@@ -52,8 +50,7 @@ it("removes private data when a write reveals membership loss", async () => {
 
 it("requires a fresh read after a concurrent close and keeps the final tally read-only", async () => {
   vi.mocked(vote).mockRejectedValue({ response: { status: 409, data: { detail: "Voting has closed." } } });
-  render(<OverviewPolls tripId="one" terminal={false} />);
-  fireEvent.click(button(/^Polls/));
+  render(<PollPanel tripId="one" terminal={false} />);
   fireEvent.click(await screen.findByText("River"));
   expect(await screen.findByRole("alert")).toHaveTextContent("Voting has closed.");
   expect(screen.queryByText("River")).toBeNull();
@@ -65,16 +62,14 @@ it("requires a fresh read after a concurrent close and keeps the final tally rea
 });
 
 it("keeps a terminal trip read-only even if the response still permits writes", async () => {
-  render(<OverviewPolls tripId="one" terminal />);
-  fireEvent.click(button(/^Polls/));
+  render(<PollPanel tripId="one" terminal />);
   await screen.findByText("Read-only · 0 votes");
   expect(screen.queryByText("New poll")).toBeNull();
   expect(screen.queryByRole("button", { name: /River/ })).toBeNull();
 });
 
 it("discards the captain's draft if a reconnect reveals a role change", async () => {
-  render(<OverviewPolls tripId="one" terminal={false} />);
-  fireEvent.click(button(/^Polls/));
+  render(<PollPanel tripId="one" terminal={false} />);
   fireEvent.click(await screen.findByText("New poll"));
   fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Which trail?" } });
   vi.mocked(listPolls).mockResolvedValueOnce({ ...snapshot, can_manage: false });

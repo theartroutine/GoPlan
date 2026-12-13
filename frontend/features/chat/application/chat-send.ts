@@ -1,4 +1,4 @@
-import { extractErrorCode } from "@/features/chat/application/chat-errors";
+import { extractErrorCode, isRoomAccessLostError } from "@/features/chat/application/chat-errors";
 import { canApplyConfirmedMessage } from "@/features/chat/application/chat-transcript";
 import { bffSendChatMessage } from "@/features/chat/infrastructure/chat-api";
 
@@ -6,13 +6,13 @@ import type { ChatMutationContext } from "@/features/chat/application/chat-sessi
 import type { ChatMessage, ChatSender } from "@/features/chat/domain/types";
 
 export type ChatViewer = ChatSender & { id: string };
-export type SendOutcome = "ok" | "duplicate" | "failed" | "blocked";
+export type SendOutcome = "ok" | "duplicate" | "failed" | "blocked" | "unconfirmed";
 
 function makeOptimisticId(clientMessageId: string): string {
   return `optimistic:${clientMessageId}`;
 }
 
-function generateUuid(): string {
+export function newChatMessageId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return crypto.randomUUID();
   }
@@ -91,20 +91,26 @@ export function createChatSend(room: ChatMutationContext) {
         content,
         client_message_id: clientMessageId,
       });
-      if (!canSettle()) return "failed";
-      dispatch({
-        type: "CONFIRM_PENDING",
-        clientMessageId,
-        message: result.message,
-      });
+      if (canSettle()) {
+        dispatch({
+          type: "CONFIRM_PENDING",
+          clientMessageId,
+          message: result.message,
+        });
+      }
       return result.status === 200 ? "duplicate" : "ok";
     } catch (error) {
-      if (!canSettle()) return "failed";
       if (request.confirmed) {
-        dispatch({ type: "CLEAR_FAILED", clientMessageId });
+        if (canSettle()) dispatch({ type: "CLEAR_FAILED", clientMessageId });
         return "ok";
       }
       const errorCode = extractErrorCode(error, "SEND_FAILED");
+      // A retired room cannot display the failed optimistic bubble. Let the
+      // scoped composer keep the draft without dispatching into a new room.
+      if (!canSettle()) {
+        return errorCode === "TRIP_TERMINAL" || isRoomAccessLostError(errorCode)
+          ? "failed" : "unconfirmed";
+      }
       if (errorCode === "TRIP_TERMINAL") {
         reportError(errorCode);
         return "failed";
@@ -131,8 +137,8 @@ export function createChatSend(room: ChatMutationContext) {
     }
   }
 
-  function sendMessage(user: ChatViewer, content: string) {
-    return performSend(user, content, generateUuid(), false);
+  function sendMessage(user: ChatViewer, content: string, clientMessageId = newChatMessageId()) {
+    return performSend(user, content, clientMessageId, false);
   }
 
   function retryPending(user: ChatViewer, clientMessageId: string): Promise<SendOutcome> {

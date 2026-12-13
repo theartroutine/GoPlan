@@ -44,6 +44,7 @@ vi.mock("@/features/trips/infrastructure/trips-api", () => api);
 vi.mock("@/features/trips/infrastructure/expenses-api", () => api);
 vi.mock("@/features/trips/infrastructure/expense-proposals-api", () => api);
 vi.mock("@/features/auth/application/auth-context", () => ({ useAuth: () => ({ user: api.user }) }));
+vi.mock("@/features/notifications/presentation/notification-bell", () => ({ NotificationBell: () => null }));
 vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({ wsManager: api }));
 vi.mock("next/navigation", () => ({
   usePathname: () => api.path,
@@ -307,6 +308,18 @@ describe("trip tab revisits", () => {
     await screen.findByText(/Trip access lost/);
     rerender(visit("timeline"));
     expect(screen.queryByText("Day 1")).toBeNull();
+  });
+
+  it("allows discarding a draft during a spending cooldown without sending another request", async () => {
+    await editContribution();
+    api.getExpensesDashboard.mockRejectedValueOnce({ response: { status: 429, headers: { "retry-after": "60" } } });
+    invalidate("expenses");
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("Spending will refresh automatically.");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    const attempts = api.getExpensesDashboard.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(api.getExpensesDashboard).toHaveBeenCalledTimes(attempts);
   });
 
   it.each([false, true])("keeps a new expense draft on late save (refresh fails: %s)", async (fail) => {

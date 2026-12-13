@@ -1,9 +1,10 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { checkMemberActions, checkShortComposer } from "./responsive";
+import { checkMemberActions, checkShortComposer, manageTrip, openTripActions, openTripSection, timelineLink } from "./responsive";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const link = (page: Page, name: string) => page.getByRole("link", { name, exact: true });
+const firstDay = (page: Page) => page.getByRole("link", { name: /^Open day: Day 1, / });
 const text = (page: Page, value: string) => page.getByText(value, { exact: true });
 
 async function activate(target: Locator) {
@@ -32,11 +33,16 @@ async function createTrip(page: Page, name: string, role: "captain" | "artist") 
     await expect(page.getByRole("grid")).toHaveCount(0);
   }
   await activate(button(page, "Create trip"));
-  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByRole("main").getByAltText(`${name} cover`)).toHaveCount(0);
 }
 
 async function joinTrip(page: Page, guest: Page) {
-  await activate(link(page, "Member"));
+  const invite = page.getByRole("main").getByRole("link", { name: "Invite", exact: true });
+  await expect(invite).toHaveAttribute("href", /\/trips\/[^/]+\/members$/);
+  await expect(link(page, "View all members")).toHaveCount(0);
+  await activate(invite);
+  await expect(page).toHaveURL(/\/members$/);
   await activate(button(page, "Invite"));
   await text(page, "Sam Hill").click();
   await activate(button(page, "Invite (1)"));
@@ -54,22 +60,34 @@ async function joinTrip(page: Page, guest: Page) {
 }
 
 async function schedule(page: Page, guest: Page) {
-  await activate(link(guest, "Timeline"));
-  await activate(link(guest, "Open day"));
-  await expect(button(guest, "Add activity")).toHaveCount(0);
-  await activate(link(page, "Timeline"));
-  await activate(link(page, "Open day"));
-  await activate(button(page, "Add activity"));
-  await page.getByLabel("Title *").fill("Market visit");
-  await page.getByLabel("Start time").fill("09:30");
-  await text(page, "More Details").click();
+  await activate(timelineLink(guest));
+  await activate(firstDay(guest));
+  await expect(firstDay(guest)).toHaveAttribute("aria-current", "page");
+  await expect(guest.getByRole("button", { name: /^Add activity to / })).toHaveCount(0);
+  await activate(timelineLink(page));
+  await activate(firstDay(page));
+  await expect(firstDay(page)).toHaveAttribute("aria-current", "page");
+  await activate(button(page, "Add activity to Day 1"));
+  const add = page.getByRole("dialog", { name: "Add Activity" });
+  await add.getByLabel("Title *").fill("Market visit");
+  await expect(add.getByRole("radio", { name: "At time" })).toBeChecked();
+  await add.getByLabel("Start time *").fill("09:30");
+  await add.getByLabel("Meeting point").fill("East entrance");
+  await activate(add.getByLabel("Assignee", { exact: true }));
+  await activate(page.getByRole("menuitemradio", { name: "Sam Hill", exact: true }));
+  await activate(add.getByText("More Details", { exact: true }));
   await activate(button(page, "30m"));
-  await page.getByRole("dialog").getByRole("button", { name: "Add activity" }).click();
+  await activate(add.getByRole("button", { name: "Add activity", exact: true }));
   await expect(text(page, "Market visit")).toBeVisible();
   await expect(text(guest, "Market visit")).toBeVisible();
+  await expect(button(guest, "Change status")).toBeEnabled();
+  await expect(button(guest, "Edit Market visit")).toHaveCount(0);
   await page.reload();
   await activate(button(page, "Edit Market visit"));
-  await text(page, "More Details").click();
+  const edit = page.getByRole("dialog", { name: "Edit Activity" });
+  await expect(edit.getByLabel("Meeting point")).toHaveValue("East entrance");
+  await expect(edit.getByLabel("Assignee", { exact: true })).toContainText("Sam Hill");
+  await activate(edit.getByText("More Details", { exact: true }));
   await expect(button(page, "30m")).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
 }
@@ -101,8 +119,9 @@ async function chat(page: Page, guest: Page) {
   await send(page, "Gate two");
   await expect(text(guest, "Gate two")).toBeVisible();
 
-  await activate(link(guest, "Timeline"));
-  await activate(link(guest, "Open day"));
+  await activate(timelineLink(guest));
+  await activate(firstDay(guest));
+  await expect(firstDay(guest)).toHaveAttribute("aria-current", "page");
   await expect(text(guest, "Market visit")).toBeVisible();
   await send(page, "@GoPlanAI suggest a walk");
   await expect(text(page, "Riverside walk")).toBeVisible();
@@ -113,8 +132,28 @@ async function chat(page: Page, guest: Page) {
 
 async function settle(page: Page, guest: Page) {
   await activate(link(page, "Overview"));
+  await expect(manageTrip(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(link(page, "Edit trip")).toBeHidden();
+  await expect(button(page, "Start trip")).toBeHidden();
+  await expect(button(page, "Cancel trip")).toBeHidden();
+  if (!test.info().project.use.hasTouch) {
+    const trigger = manageTrip(page);
+    await trigger.hover();
+    await expect(link(page, "Edit trip")).toBeVisible();
+    await trigger.click();
+    await page.mouse.move(0, 0);
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(trigger).toBeFocused();
+  }
+  await openTripActions(page);
+  await expect(link(page, "Edit trip")).toHaveAttribute("href", /\/trips\/[^/]+\/edit$/);
+  await expect(button(page, "Cancel trip")).toBeVisible();
   await activate(button(page, "Start trip"));
   await activate(button(page, "Yes, start"));
+  await expect(page.getByRole("main").getByText("Ongoing", { exact: true })).toBeVisible();
+  await openTripActions(page);
   await expect(button(page, "Complete trip")).toBeVisible();
   await activate(link(page, "Expenses"));
   await activate(link(guest, "Expenses"));
@@ -145,6 +184,7 @@ async function settle(page: Page, guest: Page) {
   await activate(button(guest, "Close expense details"));
   await activate(button(page, "Close expense details"));
   await activate(link(page, "Overview"));
+  await openTripActions(page);
   await activate(button(page, "Complete trip"));
   await expect(page.getByRole("alertdialog")).toContainText("Finalize the settlement in Expenses");
   await expect(button(page, "Yes, complete")).toHaveCount(0);
@@ -163,15 +203,17 @@ async function settle(page: Page, guest: Page) {
   await expect(text(page, "Received")).toBeVisible();
   await expect(text(guest, "Received")).toBeVisible();
   await activate(link(page, "Overview"));
+  await openTripActions(page);
   await activate(button(page, "Complete trip"));
   await expect(page.getByRole("alertdialog")).toContainText("No transfers outstanding");
   await expect(link(page, "View expenses")).toBeVisible();
   await activate(button(page, "Yes, complete"));
-  await expect(text(page, "Completed")).toBeVisible();
+  await expect(page.getByRole("main").getByText("Completed", { exact: true })).toBeVisible();
   await expect(text(page, "Trip summary")).toBeVisible();
   await expect(link(page, "Expense report")).toBeVisible();
   await expect(button(page, "Complete trip")).toHaveCount(0);
-  await activate(link(page, "Member"));
+  await expect(manageTrip(page)).toHaveCount(0);
+  await openTripSection(page, "Members");
   await expect(text(page, "Sam Hill")).toBeVisible();
   await expect(button(page, "Remove Sam Hill")).toHaveCount(0);
   await expect(button(page, "Invite")).toHaveCount(0);
@@ -195,6 +237,18 @@ test("two friends plan, chat, settle and complete a trip", async ({ page, browse
     };
   });
   await test.step("Sign in and create a trip", () => createTrip(page, "Market day", "captain"));
+  await test.step("Open the first free day from Overview without saving a stop", async () => {
+    const itinerary = page.getByRole("region", { name: "Itinerary", exact: true });
+    const day = itinerary.getByRole("link", { name: /Free day/ });
+    await expect(day).toHaveAttribute("href", /\/timeline\?day=[^&]+$/);
+    const href = await day.evaluate((el: HTMLAnchorElement) => el.pathname + el.search);
+    await expect(itinerary.getByRole("link", { name: "Open Timeline" })).toHaveAttribute("href", href);
+    await activate(itinerary.getByRole("button", { name: "Add activity", exact: true }));
+    const dialog = page.getByRole("dialog", { name: "Add Activity" });
+    await expect(dialog.getByLabel("Title *")).toBeEditable();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  });
   await test.step("Invite a friend and accept as a member", () => joinTrip(page, guest));
   await test.step("Check member actions", () =>
     checkMemberActions(page, guest, !!test.info().project.use.hasTouch),
@@ -213,13 +267,36 @@ test("two friends plan, chat, settle and complete a trip", async ({ page, browse
 
 test("publish and revoke a video made from five uploaded photos", async ({ page, browser }) => {
   await createTrip(page, "Photo day", "artist");
-  await activate(link(page, "Photos"));
+  await test.step("Save About inline and reopen the confirmed description", async () => {
+    const overview = page.url();
+    const description = "Five views of Hội An";
+    const editor = page.getByRole("textbox", { name: "Description", exact: true });
+    await activate(button(page, "Add a description"));
+    await expect(editor).toBeFocused();
+    await editor.fill(description);
+    const saved = page.waitForResponse((res) =>
+      res.request().method() === "PATCH" && /\/api\/trips\/[^/]+$/.test(res.url()));
+    await activate(button(page, "Save"));
+    const response = await saved;
+    expect(response.ok()).toBe(true);
+    expect(response.request().postDataJSON()).toEqual({ description });
+    await expect(button(page, "Edit description")).toContainText(description);
+    await expect(page).toHaveURL(overview);
+    await page.reload();
+    await activate(button(page, "Edit description"));
+    await expect(editor).toHaveValue(description);
+    await editor.fill("Unsaved change");
+    await activate(button(page, "Cancel"));
+    await expect(button(page, "Edit description")).toContainText(description);
+    await expect(button(page, "Edit description")).toBeFocused();
+  });
+  await openTripSection(page, "Photos");
   const chooser = page.waitForEvent("filechooser");
   await activate(button(page, "Upload photos"));
   await (await chooser).setFiles(Array.from({ length: 5 }, (_, i) => `../${i}.jpg`));
   await activate(button(page, "Upload 5 photos"));
   await expect(page.getByAltText("Photo uploaded by Taylor Bay")).toHaveCount(5);
-  await activate(link(page, "Memories"));
+  await openTripSection(page, "Memories");
   await activate(button(page, "Create memory").first());
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Title").fill("Five views");

@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { openTripSection, tripNav } from "./responsive";
+
 const card = (page: Page) => page.getByRole("region", { name: "Trip budget" });
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -46,7 +48,8 @@ test("Overview compares current spending across accounts and retires stale total
   await expect(secondTab.getByLabel("Budget estimate")).toHaveValue("10.01");
   await secondTab.close();
 
-  await activate(card(page).getByRole("link", { name: "Review expenses" }));
+  await expect(card(page).getByRole("link", { name: "Review expenses" })).toHaveCount(0);
+  await activate(tripNav(page).getByRole("link", { name: "Expenses", exact: true }));
   await activate(button(page, "Add expense").first());
   await page.getByLabel("Expense name").fill("Entrance");
   await page.getByLabel("Total amount").fill("8");
@@ -71,11 +74,34 @@ test("Overview compares current spending across accounts and retires stale total
   release.resolve();
   await expect(budget).toContainText("Couldn’t load spending.");
   await expect(budget).not.toContainText("$8.00");
+  // A manual retry can itself be rate-limited. Wait for a single authorized
+  // GET even if the tab comes back into view during the cooldown.
+  const spendPath = "**/api/trips/*/expenses";
+  const attempts: number[] = [];
+  await member.route(spendPath, async (route) => {
+    attempts.push(Date.now());
+    if (attempts.length === 1) {
+      await route.fulfill({ status: 429, headers: { "Retry-After": "2" }, json: {} });
+    } else {
+      await route.continue();
+    }
+  });
   await activate(button(member, "Retry spending"));
+  await expect(budget).toContainText("Spending will refresh automatically.");
+  await expect(budget).not.toContainText("$8.00");
+  await expect(button(member, "Retry spending")).toHaveCount(0);
+  await member.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(budget).toContainText(/Over budget\s*\$8.00/);
-  await activate(page.getByRole("link", { name: "Member", exact: true }));
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1] - attempts[0]).toBeGreaterThanOrEqual(2000);
+  await member.unroute(spendPath);
+
+  await openTripSection(page, "Members");
   await activate(button(page, "Remove Sam West"));
+  const removed = page.waitForResponse((result) => result.request().method() === "DELETE"
+    && new URL(result.url()).pathname.includes("/members/"));
   await activate(button(page, "Remove"));
+  expect((await removed).status()).toBe(200);
   await expect(member.getByText(/Trip access lost|Trip not found/)).toBeVisible();
   await expect(budget).toHaveCount(0);
   await member.close();

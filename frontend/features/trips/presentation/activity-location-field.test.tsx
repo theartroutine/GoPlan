@@ -68,6 +68,27 @@ describe("ActivityLocationField", () => {
     } satisfies ActivityLocationValue);
   });
 
+  it("keeps keyboard selection visible and dismisses the list when focus leaves the field", async () => {
+    vi.mocked(bffSuggestLocations).mockResolvedValue([
+      { provider: "here", provider_id: "one", title: "Hội An", subtitle: "Việt Nam" },
+      { provider: "here", provider_id: "two", title: "Hội An Market", subtitle: "Việt Nam" },
+    ]);
+    render(<Harness initial={{ label: "", place: null }} onChange={vi.fn()} />);
+    const field = screen.getByRole("combobox", { name: "Location" });
+    fireEvent.change(field, { target: { value: "Hội" } });
+    const options = await screen.findAllByRole("option");
+    const scroll = vi.fn();
+    options[1].scrollIntoView = scroll;
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(field).toHaveAttribute("aria-activedescendant", options[1].id);
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    fireEvent.blur(field);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(field).not.toHaveAttribute("aria-activedescendant");
+    expect(field).toHaveValue("Hội");
+  });
+
   it("does not suggest locations for an initial manual value until the user edits it", async () => {
     vi.mocked(bffSuggestLocations).mockResolvedValue([]);
     const onChange = vi.fn();

@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { logOutFromTrip, timelineLink } from "./responsive";
+
 test("offline launch has a public shell and no saved trips by default", async ({ page, context }) => {
   await page.goto("/login");
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
@@ -14,6 +16,15 @@ test("offline launch has a public shell and no saved trips by default", async ({
   await cold.goto("/");
   await expect(cold.getByText("No saved trips on this device.")).toBeVisible();
   await expect(cold.getByText(/No offline documents/)).toBeVisible();
+  const trip = "/trips/00000000-0000-4000-8500-000000000001";
+  const tool = await context.newPage();
+  await tool.goto(trip + "/documents");
+  await expect(tool.getByRole("heading", { level: 2 }).first()).toHaveText("Offline documents");
+  await expect(tool.getByText(/No offline documents/)).toBeVisible();
+  await tool.goto(trip + "/checklist?filter=mine");
+  await expect(tool.getByRole("heading", { level: 1 })).toHaveText("Checklist needs a connection");
+  await expect(tool.getByText("No saved trips on this device.")).toBeVisible();
+  await tool.close();
   for (const url of ["/join", "/share/memories/example", "/trips/create", "/api/auth/me"]) {
     const other = await context.newPage();
     await expect(other.goto(url)).rejects.toThrow();
@@ -26,6 +37,15 @@ test("offline launch has a public shell and no saved trips by default", async ({
   await expect(cold.getByText(/Offline files unavailable/)).toBeVisible();
 });
 
+async function openOfflineItinerary(page: Page) {
+  const trigger = page.getByRole("button", { name: /^Saved? offline itinerary$/ });
+  if (test.info().project.use.hasTouch) await trigger.tap();
+  else await trigger.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Offline itinerary", exact: true });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
 async function saveTrip(page: Page, passphrase: string, scenario: "read" | "tabs" | "session") {
   const info = test.info();
   const phone = info.project.use.hasTouch;
@@ -35,17 +55,23 @@ async function saveTrip(page: Page, passphrase: string, scenario: "read" | "tabs
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   const heading = page.getByRole("heading", { name: "Kyoto mornings", exact: true });
   await page.getByRole("link").filter({ has: heading }).click();
-  await page.getByRole("link", { name: "Timeline", exact: true }).click();
-  const toggle = page.locator("summary").filter({ hasText: "Offline itinerary" });
-  if (phone) await toggle.tap();
-  else await toggle.press("Enter");
+  await timelineLink(page).click();
+  const dialog = await openOfflineItinerary(page);
+  if (scenario === "read") {
+    await dialog.getByRole("button", { name: "Save for offline" }).click();
+    const input = dialog.getByLabel(/offline passphrase/i);
+    await expect(input).toBeFocused();
+    await expect(input).toHaveAttribute("aria-invalid", "true");
+    await expect(dialog.getByRole("alert")).toHaveText("Use at least 12 characters.");
+  }
   await page.evaluate(async () => {
     for (const key of await caches.keys()) await (await caches.open(key)).delete("/offline-store.js");
   });
   await page.getByLabel(/offline passphrase/i).fill(passphrase);
   await page.getByRole("button", { name: "Save for offline" }).click();
-  await expect(toggle).toContainText("Saved");
-  return toggle;
+  await expect(dialog.getByRole("status")).toContainText("Saved.");
+  await expect(dialog.getByText(/Last sync/)).toBeVisible();
+  return dialog;
 }
 
 test("saved plans reopen locked from home and Timeline, then recheck membership", async ({ page, context }, info) => {
@@ -126,16 +152,19 @@ test("saved plans reopen locked from home and Timeline, then recheck membership"
   await expect(cold.getByRole("alert")).toContainText("Could not unlock");
   await unlock(passphrase);
   await expect(cold.getByText("Meet at South gate")).toBeVisible();
-  await expect(cold.getByText("Today · 2030-06-01")).toBeVisible();
+  await expect(cold.getByText("Today · Sat, Jun 1, 2030")).toBeVisible();
   await expect(cold.getByText("07:00–08:00")).toBeVisible();
   await expect(cold.getByText("Kyoto Station")).toBeVisible();
   await expect(cold.getByText(/Last sync .*Expires .*Asia\/Tokyo/)).toBeVisible();
+  await cold.getByRole("button", { name: "Lock trips" }).click();
+  await expect(cold.getByRole("heading", { name: "Schedule" })).toBeFocused();
+  await expect(cold.getByText("Breakfast")).toHaveCount(0);
   expect(await cold.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
   await context.clock.setFixedTime(new Date("2030-06-01T15:01:00Z"));
   await cold.goto(timeline);
   await expect(cold).toHaveURL(timeline);
   await unlock(passphrase);
-  await expect(cold.getByText("Today · 2030-06-02")).toBeVisible();
+  await expect(cold.getByText("Today · Sun, Jun 2, 2030")).toBeVisible();
   await cold.reload();
   await expect(cold.getByText("Breakfast")).toHaveCount(0);
   await unlock(passphrase);
@@ -144,7 +173,11 @@ test("saved plans reopen locked from home and Timeline, then recheck membership"
   await expect(cold).toHaveURL(timeline);
   await context.setOffline(false);
   await expect(cold).toHaveURL(timeline);
-  await expect(cold.locator("summary").filter({ hasText: "Offline itinerary" })).toContainText("Saved");
+  const restored = await openOfflineItinerary(cold);
+  await expect(restored.getByText(/Last sync/)).toBeVisible();
+  await cold.keyboard.press("Escape");
+  await expect(restored).toBeHidden();
+  await expect(cold.getByRole("button", { name: "Saved offline itinerary" })).toContainText("Saved");
   await expect(cold.getByText("South gate")).toHaveCount(0);
   await context.setOffline(true);
   await cold.reload();
@@ -161,12 +194,11 @@ test("saved plans reopen locked from home and Timeline, then recheck membership"
 test("another tab can remove a copy during update and logout invalidates saved trips", async ({ page, context }, info) => {
   await context.setExtraHTTPHeaders({ "X-Real-IP": info.project.use.hasTouch ? "198.51.100.237" : "198.51.100.238" });
   const phrase = crypto.randomUUID();
-  const toggle = await saveTrip(page, phrase, "tabs");
+  const dialog = await saveTrip(page, phrase, "tabs");
   const other = await context.newPage();
   await other.goto(page.url());
-  const otherToggle = other.locator("summary").filter({ hasText: "Offline itinerary" });
-  await expect(otherToggle).toContainText("Saved");
-  await otherToggle.click();
+  const otherDialog = await openOfflineItinerary(other);
+  await expect(otherDialog.getByText(/Last sync/)).toBeVisible();
   async function holdUpdate() {
     const waiting = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -189,14 +221,20 @@ test("another tab can remove a copy during update and logout invalidates saved t
   await expect(page.getByText(/The itinerary is refreshing/)).toBeVisible();
   const removed = await holdUpdate();
   await other.getByRole("button", { name: "Remove offline copy" }).click();
-  await expect(toggle).not.toContainText("Saved");
+  const confirm = other.getByRole("alertdialog", { name: "Remove this offline itinerary?" });
+  await confirm.getByRole("button", { name: "Cancel" }).click();
+  await expect(otherDialog.getByText(/Last sync/)).toBeVisible();
+  await other.getByRole("button", { name: "Remove offline copy" }).click();
+  await confirm.getByRole("button", { name: "Remove copy" }).click();
+  await expect(dialog.getByText(/Last sync/)).toHaveCount(0);
   removed();
   await expect(page.getByText(/Could not save\./)).toBeVisible();
   await page.getByLabel(/offline passphrase/i).fill(phrase);
   await page.getByRole("button", { name: "Save for offline" }).click();
-  await expect(otherToggle).toContainText("Saved");
-  if (info.project.use.hasTouch) await other.getByRole("button", { name: "Open sidebar" }).click();
-  await other.getByRole("button", { name: "Log out" }).click();
+  await expect(otherDialog.getByText(/Last sync/)).toBeVisible();
+  await other.keyboard.press("Escape");
+  await expect(otherDialog).toBeHidden();
+  await logOutFromTrip(other);
   await expect(page).toHaveURL(/\/login$/);
   await context.setOffline(true);
   await page.goto("/");

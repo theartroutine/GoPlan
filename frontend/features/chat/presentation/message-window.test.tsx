@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "@/features/chat/domain/types";
 import { MessageList } from "@/features/chat/presentation/message-list";
 import { messageOffsets, rowAt } from "@/features/chat/presentation/message-window";
+import { TripChatContinuityProvider } from "./trip-chat-continuity";
 
 const CURRENT_USER_ID = "user-self";
 
@@ -65,6 +66,57 @@ describe("long chat history", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it.each([false, true])("reloads earlier pages to resume a bubble unless the reader moves (scroll: %s)", (moves) => {
+    const room = props();
+    const messages = history(60);
+    const trip = (page: ChatMessage[] | null, scope = "one") => (
+      <TripChatContinuityProvider key={scope}>
+        {page && <MessageList {...room} messages={page} />}
+      </TripChatContinuityProvider>
+    );
+    function measure() {
+      const region = screen.getByRole("region");
+      Object.defineProperties(region, { clientHeight: { value: 400 }, scrollHeight: { value: 4800 } });
+      vi.spyOn(screen.getByRole("list"), "getBoundingClientRect")
+        .mockImplementation(() => new DOMRect(0, -region.scrollTop));
+      return region;
+    }
+    const view = render(trip(messages));
+    fireEvent.scroll(measure(), { target: { scrollTop: 804 } });
+    view.rerender(trip(null));
+    view.rerender(trip(messages.slice(30)));
+    expect(screen.queryByText("Stop 10")).toBeNull();
+    expect(room.onLoadOlder).toHaveBeenCalledOnce();
+    const current = measure();
+    if (moves) {
+      fireEvent.wheel(current);
+      fireEvent.scroll(current, { target: { scrollTop: 405 } });
+    }
+    view.rerender(trip([makeMessage({ id: "earlier" }), ...messages]));
+    // Either the saved bubble or the new reading position, shifted by the prepended rows.
+    expect(current.scrollTop).toBe(moves ? 405 + 31 * 80 : 804 + 80);
+    expect(room.onLoadOlder).toHaveBeenCalledOnce();
+    view.rerender(trip(messages.slice(45), "two"));
+    expect(room.onLoadOlder).toHaveBeenCalledOnce();
+  });
+
+  it("continues following the latest message on return without loading earlier pages", () => {
+    const room = props();
+    const trip = (page: ChatMessage[] | null) => (
+      <TripChatContinuityProvider>
+        {page && <MessageList {...room} messages={page} />}
+      </TripChatContinuityProvider>
+    );
+    const view = render(trip(history(30)));
+    const region = screen.getByRole("region");
+    Object.defineProperties(region, { clientHeight: { value: 400 }, scrollHeight: { value: 2400 } });
+    fireEvent.scroll(region, { target: { scrollTop: 2000 } });
+    view.rerender(trip(null));
+    view.rerender(trip(history(60).slice(30)));
+    expect(screen.getByText("Stop 59")).toBeVisible();
+    expect(room.onLoadOlder).not.toHaveBeenCalled();
   });
 
   it("looks up variable heights at exact boundaries and clamps outside the transcript", () => {

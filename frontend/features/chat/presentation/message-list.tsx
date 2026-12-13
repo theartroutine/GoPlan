@@ -73,8 +73,8 @@ function RoomMessages({
   onHideMessagesForMe,
   isAITyping = false,
 }: Props) {
-  const { scroller, list, rows, offsets, start, end, focusRow, pinDraft, showRow } =
-    useMessageWindow(messages);
+  const { scroller, list, rows, offsets, start, end, focusRow, pinDraft, showRow, cancelResume } =
+    useMessageWindow(messages, { hasMoreOlder, isLoadingOlder, onLoadOlder });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
   const [openReactionPickerMessageId, setOpenReactionPickerMessageId] =
@@ -174,6 +174,7 @@ function RoomMessages({
   };
 
   const markInput = () => {
+    cancelResume();
     userInteractedRef.current = true;
   };
 
@@ -208,6 +209,8 @@ function RoomMessages({
       role="region"
       aria-label="Chat history"
       tabIndex={0}
+      onPointerDownCapture={cancelResume}
+      onKeyDownCapture={cancelResume}
       onWheel={markInput}
       onTouchMove={markInput}
       onKeyDown={(event) => {

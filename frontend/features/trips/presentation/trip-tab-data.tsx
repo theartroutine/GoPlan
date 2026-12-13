@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
+import { getApiErrorResponse } from "@/shared/http/api-errors";
 import { subscribeTripTabs } from "@/features/trips/application/trip-tab-sync";
 import { TripTabRead } from "@/features/trips/application/trip-tab-read";
 import type { ExpenseDashboardResponse, ExpenseReport } from "@/features/trips/domain/expenses-types";
@@ -43,6 +44,17 @@ export function TripTabDataProvider({ children }: { children: ReactNode }) {
         (signal) => initialTab?.expenses.read(signal) ?? getExpensesDashboard(tripId, { signal }),
         (error) => {
           checkAccess(error);
+          const response = getApiErrorResponse(error);
+          if (response?.status === 429) {
+            const headers = response.headers;
+            const seconds = Number(headers && typeof headers === "object" && "retry-after" in headers
+              ? headers["retry-after"] : NaN);
+            // Django sends delay-seconds. Keep invalid or absent headers on
+            // the ordinary, manual retry path.
+            if (Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 86400) {
+              return { message: "Spending will refresh automatically.", retryAt: Date.now() + seconds * 1000 };
+            }
+          }
           return "Could not load the expenses dashboard.";
         },
       ),
@@ -114,14 +126,14 @@ function useTabRead<T>(read: TripTabRead<T>) {
     result: setState,
     refreshing(fromPreviousVisit) {
       setState((current) => ({
-        ...current, loading: true, error: current.data ? current.error : null,
+        ...current, retryAt: undefined, loading: true, error: current.data ? current.error : null,
       }));
       if (fromPreviousVisit) setExternalRevision((value) => value + 1);
     },
-    failed(error) {
+    failed(error, retryAt) {
       // Keep a mounted form alive behind the retry dialog. Never retain a preview on failure.
       setState((current) => ({
-        data: current.preview ? null : current.data, preview: false, loading: false, error,
+        data: current.preview ? null : current.data, preview: false, loading: false, error, retryAt,
       }));
     },
   }), [read]);
@@ -147,7 +159,7 @@ export function useExpenseReportData() {
 export function TripTabRefreshError({ error, loading, retry, discard }: {
   error: string;
   loading: boolean;
-  retry: () => Promise<void>;
+  retry?: () => Promise<void>;
   discard: () => void;
 }) {
   return (
@@ -155,13 +167,16 @@ export function TripTabRefreshError({ error, loading, retry, discard }: {
       <AlertDialogContent>
         <AlertDialogTitle>Could not refresh trip data</AlertDialogTitle>
         <AlertDialogDescription>
-          {error}<br />Retry to continue editing or discard your changes.
+          {error}
+          {retry && <><br />Retry to continue editing or discard your changes.</>}
         </AlertDialogDescription>
         <AlertDialogFooter>
           <Button variant="outline" disabled={loading} onClick={discard}>Discard changes</Button>
-          <AlertDialogCancel variant="default" disabled={loading} onClick={() => void retry()}>
-            Try again
-          </AlertDialogCancel>
+          {retry && (
+            <AlertDialogCancel variant="default" disabled={loading} onClick={() => void retry()}>
+              Try again
+            </AlertDialogCancel>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

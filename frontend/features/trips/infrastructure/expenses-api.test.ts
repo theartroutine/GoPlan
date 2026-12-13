@@ -49,7 +49,7 @@ describe("expenses-api", () => {
     await expect(getExpensesDashboard("trip_1", { signal: new AbortController().signal })).resolves.toBe(dashboard);
 
     expect(bffMock.get).toHaveBeenCalledWith("/api/trips/trip_1/expenses", {
-      signal: expect.any(AbortSignal),
+      signal: expect.any(AbortSignal), suppressThrottleToast: true,
     });
   });
 

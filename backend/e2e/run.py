@@ -114,6 +114,9 @@ def seed():
         seed_documents(index + 4, f"pdf-{device}")
         seed_draft_review(index, device)
         seed_expense_group(index, device)
+        # Switching between captain and member views must not share the
+        # active account or its read budget with settlement tests.
+        seed_expense_group(index + 2, f"installed-{device}")
         seed_expense_report(index, device)
         seed_itinerary(index, device)
         seed_poll_trip(index, device)

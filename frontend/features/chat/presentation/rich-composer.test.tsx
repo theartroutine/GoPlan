@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { RichComposer } from "@/features/chat/presentation/rich-composer";
+import { TripChatContinuityProvider } from "./trip-chat-continuity";
 
 function getEditor(): HTMLElement {
   return screen.getByLabelText("Message");
@@ -13,6 +14,66 @@ function inputText(value: string): void {
 }
 
 describe("RichComposer", () => {
+  it("resumes the exact draft and AI token after a lookup, scoped to the layout lifetime", () => {
+    const onSend = vi.fn();
+    const renderTrip = (chat: boolean, scope = "me:one:captain") => (
+      <TripChatContinuityProvider key={scope}>
+        {chat && <RichComposer disabled={false} isSending={false} onSend={onSend} />}
+      </TripChatContinuityProvider>
+    );
+    const view = render(renderTrip(true));
+    inputText("@GoPlanAI");
+    inputText("  Hội An\nngày 2 ");
+    view.rerender(renderTrip(false));
+    view.rerender(renderTrip(true));
+    expect(screen.getByText("@GoPlanAI")).toBeVisible();
+    expect(getEditor()).toHaveValue("  Hội An\nngày 2 ");
+    expect(getEditor()).not.toHaveFocus();
+    expect(onSend).not.toHaveBeenCalled();
+    view.rerender(renderTrip(true, "me:one:member"));
+    expect(screen.queryByText("@GoPlanAI")).toBeNull();
+    expect(getEditor()).toHaveValue("");
+  });
+
+  it("does not parse a token or submit when Enter commits an IME composition", () => {
+    const onSend = vi.fn();
+    render(<RichComposer disabled={false} isSending={false} onSend={onSend} />);
+    fireEvent.compositionStart(getEditor());
+    inputText("@GoPlanAI Hội An");
+    fireEvent.keyDown(getEditor(), { key: "Enter", isComposing: true });
+    expect(getEditor()).toHaveValue("@GoPlanAI Hội An");
+    fireEvent.compositionEnd(getEditor());
+    fireEvent.keyDown(getEditor(), { key: "Enter", keyCode: 229 });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(getEditor()).toHaveValue("Hội An");
+    fireEvent.keyDown(getEditor(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalledExactlyOnceWith("@GoPlanAI Hội An");
+  });
+
+  it.each(["ok", "duplicate", "failed", "blocked"] as const)(
+    "keeps the send lock across remounts and settles a %s result only once",
+    async (result) => {
+      const send = Promise.withResolvers<typeof result>();
+      const onSend = vi.fn(() => send.promise);
+      const trip = (chat: boolean) => (
+        <TripChatContinuityProvider>
+          {chat && <RichComposer disabled={false} isSending={false} onSend={onSend} />}
+        </TripChatContinuityProvider>
+      );
+      const view = render(trip(true));
+      inputText("@GoPlanAI day two");
+      fireEvent.keyDown(getEditor(), { key: "Enter" });
+      view.rerender(trip(false));
+      view.rerender(trip(true));
+      expect(getEditor()).toBeDisabled();
+      await act(async () => send.resolve(result));
+      expect(getEditor()).toBeEnabled();
+      expect(getEditor()).toHaveValue(result === "blocked" ? "day two" : "");
+      expect(!!screen.queryByText("@GoPlanAI")).toBe(result === "blocked");
+      expect(onSend).toHaveBeenCalledOnce();
+    },
+  );
+
   it("opens upward command menu when typing at sign", () => {
     render(<RichComposer disabled={false} isSending={false} onSend={vi.fn()} />);
 

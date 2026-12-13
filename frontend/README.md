@@ -72,11 +72,12 @@ The [metrics endpoint](../backend/expenses/receipts.py) accepts only `outcome`, 
 
 ## Offline itineraries
 
-On a personal device, open an active trip’s Timeline and expand **Offline itinerary**.
+On a personal device, open Schedule in an active trip and choose **Save offline**.
 Use a separate passphrase of at least 12 characters. Each save reads the current
 session, trip and timeline through the BFF. Updating is explicit and replaces the
 previous copy only after encryption succeeds. Reopen GoPlan at the root, trip,
-Overview or Timeline while disconnected. Unlock to read saved trips, then lock
+Overview, Schedule or Documents while disconnected. A direct Checklist visit
+also opens the reader and explains that tasks require a connection. Unlock to read saved trips, then lock
 or remove a copy. A device without a network cannot learn that access changed.
 After reconnecting the online app checks membership again. Saved copies expire
 after seven days by the device clock and the browser can evict them sooner.

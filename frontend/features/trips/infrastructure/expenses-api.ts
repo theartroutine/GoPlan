@@ -23,7 +23,7 @@ export async function getExpensesDashboard(
 ): Promise<ExpenseDashboardResponse> {
   const res = await bff.get<ExpenseDashboardResponse>(
     `/api/trips/${tripId}/expenses`,
-    options?.signal ? { signal: options.signal } : undefined,
+    { signal: options?.signal, suppressThrottleToast: true },
   );
   return res.data;
 }

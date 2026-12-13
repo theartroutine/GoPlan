@@ -16,6 +16,7 @@ import {
 } from "@/features/chat/domain/ai-mention";
 import { AIMentionToken } from "@/features/chat/presentation/ai-mention-token";
 import { MentionCommandMenu } from "@/features/chat/presentation/mention-command-menu";
+import { useChatDraft } from "@/features/chat/presentation/trip-chat-continuity";
 import { Textarea } from "@/shared/ui/textarea";
 
 const MAX_CONTENT_LENGTH = 2000;
@@ -23,13 +24,14 @@ const AI_MESSAGE_PREFIX = `${GOPLAN_AI_MENTION} `;
 const MAX_AI_PROMPT_LENGTH = MAX_CONTENT_LENGTH - AI_MESSAGE_PREFIX.length;
 const EMPTY_AI_PROMPT_MESSAGE = "What would you like to ask GoPlanAI?";
 
-type ComposerSendResult = void | "ok" | "duplicate" | "failed" | "blocked";
+type ComposerSendResult = void | "ok" | "duplicate" | "failed" | "blocked" | { unconfirmed: string };
 
 type Props = {
   disabled: boolean;
   isSending: boolean;
   placeholder?: string;
-  onSend: (content: string) => ComposerSendResult | Promise<ComposerSendResult>;
+  isConfirmed?: (id: string) => boolean;
+  onSend: (content: string, retryId?: string) => ComposerSendResult | Promise<ComposerSendResult>;
 };
 
 function normalizePlainText(value: string): string {
@@ -47,14 +49,15 @@ function limitDraftForMode(value: string, hasAIMention: boolean): string {
   );
 }
 
-export function RichComposer({ disabled, isSending, placeholder, onSend }: Props) {
+export function RichComposer({ disabled, isSending, placeholder, isConfirmed, onSend }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const shouldRestoreFocusRef = useRef(false);
-  const [hasMention, setHasMention] = useState(false);
-  const [draft, setDraft] = useState("");
+  const composing = useRef(false);
+  const {
+    hasMention, setHasMention, draft, setDraft, localSending, setLocalSending, retryId, setRetryId,
+  } = useChatDraft();
   const [menuOpen, setMenuOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [localSending, setLocalSending] = useState(false);
 
   const normalizedDraft = normalizePlainText(draft);
   const sending = isSending || localSending;
@@ -83,6 +86,14 @@ export function RichComposer({ disabled, isSending, placeholder, onSend }: Props
     }
   }, [disabled, restoreEditorFocus, sending]);
 
+  // A fresh history read or socket event may confirm a lost HTTP response.
+  useEffect(() => {
+    if (!retryId || sending || !isConfirmed?.(retryId)) return;
+    setRetryId(null);
+    setHasMention(false);
+    setDraft("");
+  }, [retryId, sending, isConfirmed, setRetryId, setHasMention, setDraft]);
+
   function applyInput(rawValue: string): void {
     const parsed = parseGoPlanAIMention(rawValue);
     setError(null);
@@ -101,6 +112,7 @@ export function RichComposer({ disabled, isSending, placeholder, onSend }: Props
   }
 
   function selectGoPlanAI(): void {
+    setRetryId(null);
     setHasMention(true);
     setDraft(limitDraftForMode(removeTrailingCommandTrigger(draft), true));
     setMenuOpen(false);
@@ -108,7 +120,7 @@ export function RichComposer({ disabled, isSending, placeholder, onSend }: Props
   }
 
   async function submit(): Promise<void> {
-    if (!canSubmit) return;
+    if (!canSubmit || composing.current) return;
     if (hasMention && normalizedDraft.length === 0) {
       setError(EMPTY_AI_PROMPT_MESSAGE);
       return;
@@ -125,12 +137,17 @@ export function RichComposer({ disabled, isSending, placeholder, onSend }: Props
     setMenuOpen(false);
     setError(null);
     try {
-      const result = await onSend(content);
+      const result = retryId ? await onSend(content, retryId) : await onSend(content);
+      if (typeof result === "object") {
+        setRetryId(result.unconfirmed);
+        return;
+      }
       if (result === "blocked") {
         setHasMention(submittedHasMention);
         setDraft(submittedDraft);
         return;
       }
+      setRetryId(null);
       setHasMention(false);
       setDraft("");
     } finally {
@@ -139,12 +156,21 @@ export function RichComposer({ disabled, isSending, placeholder, onSend }: Props
   }
 
   function handleChange(event: ChangeEvent<HTMLTextAreaElement>): void {
+    // An edit is a new message. A late confirmation must not erase it.
+    setRetryId(null);
+    if (composing.current) {
+      setDraft(event.target.value);
+      return;
+    }
     applyInput(event.target.value);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+    // Some keyboards end composition immediately before dispatching Enter.
+    if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (hasMention && draft.length === 0 && event.key === "Backspace") {
       event.preventDefault();
+      setRetryId(null);
       setHasMention(false);
       setError(null);
       return;
@@ -192,6 +218,11 @@ export function RichComposer({ disabled, isSending, placeholder, onSend }: Props
               placeholder ?? (hasMention ? "Ask GoPlanAI" : "Write a message")
             }
             disabled={disabled || sending}
+            onCompositionStart={() => { composing.current = true; setRetryId(null); }}
+            onCompositionEnd={(event) => {
+              composing.current = false;
+              applyInput(event.currentTarget.value);
+            }}
             onChange={handleChange}
             onKeyDown={handleKeyDown}
             className="max-h-[min(10rem,35dvh)] installed:max-h-[min(10rem,var(--usable-height)*0.35,var(--usable-height)_-_12rem)] min-h-6 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent p-0 leading-6 shadow-none focus-visible:ring-0"
@@ -213,6 +244,11 @@ export function RichComposer({ disabled, isSending, placeholder, onSend }: Props
           )}
         </button>
       </div>
+      {retryId && !sending && (
+        <p className="mt-1 text-xs text-muted-foreground" role="alert">
+          Could not confirm delivery. Check the conversation before sending again.
+        </p>
+      )}
       {error && (
         <p className="mt-1 text-xs text-destructive" role="alert">
           {error}

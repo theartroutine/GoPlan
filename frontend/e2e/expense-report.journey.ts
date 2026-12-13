@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { openTripSection } from "./responsive";
+
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const link = (page: Page, name: string) => page.getByRole("link", { name, exact: true });
 
@@ -85,7 +87,7 @@ test("an authorized download matches the trip report and a revoked reader cannot
   }, { times: 1 });
   await activate(download);
   await pending.promise;
-  await activate(link(page, "Member"));
+  await openTripSection(page, "Members");
   await activate(button(page, "Remove An Park"));
   await activate(button(page, "Remove"));
   await expect(member.getByText(/Trip access lost|Trip not found/)).toBeVisible();

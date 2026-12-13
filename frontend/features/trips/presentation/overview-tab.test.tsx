@@ -99,10 +99,10 @@ describe("OverviewTab", () => {
     expect(screen.getByText(/1 member/i)).toBeInTheDocument();
     expect(screen.getAllByText(/Not set yet/i)).toHaveLength(2);
     expect(screen.getByText(/^About$/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Set a description/i })).toHaveAttribute(
-      "href",
-      "/trips/trip-1/edit",
-    );
+    expect(screen.queryByText(/Set a description/i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Add a description" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Trip polls" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Documents/ })).toBeNull();
   });
 
   it("renders Budget total and Description when present", () => {

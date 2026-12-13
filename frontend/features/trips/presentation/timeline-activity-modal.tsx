@@ -10,6 +10,7 @@ import type {
   TimelineSystemTypeMeta,
   TripMemberItem,
 } from "@/features/trips/domain/types";
+import { formatSectionDate } from "./timeline-view-model";
 import { TimelineActivityForm } from "@/features/trips/presentation/timeline-activity-form";
 import {
   Dialog,
@@ -24,6 +25,11 @@ export type TimelineActivityModalProps = {
   open: boolean;
   mode: "create" | "edit";
   initial?: TimelineActivity;
+  date?: string;
+  tripId?: string;
+  canManageTypes?: boolean;
+  refreshing?: boolean;
+  onTypesChanged?: () => void;
   members: TripMemberItem[];
   systemTypes: TimelineSystemTypeMeta[];
   customTypes: TimelineCustomTypeMeta[];
@@ -36,6 +42,11 @@ export type TimelineActivityModalProps = {
 export function TimelineActivityModal({
   open,
   mode,
+  date,
+  tripId,
+  canManageTypes,
+  refreshing,
+  onTypesChanged,
   initial,
   members,
   systemTypes,
@@ -47,9 +58,11 @@ export function TimelineActivityModal({
 }: TimelineActivityModalProps) {
   const dirtyRef = useRef(false);
   const [showUnsavedChanges, setShowUnsavedChanges] = useState(false);
+  const [typeBusy, setTypeBusy] = useState(false);
+  const locked = submitting || typeBusy;
 
   function requestClose() {
-    if (submitting) return;
+    if (locked) return;
     if (dirtyRef.current) {
       setShowUnsavedChanges(true);
       return;
@@ -68,7 +81,7 @@ export function TimelineActivityModal({
   }
 
   function handleCloseInteraction(event: Event) {
-    if (submitting) {
+    if (locked) {
       event.preventDefault();
       return;
     }
@@ -86,31 +99,44 @@ export function TimelineActivityModal({
   }
 
   function handleDiscard() {
+    if (locked) return;
     setShowUnsavedChanges(false);
     dirtyRef.current = false;
     onOpenChange(false);
   }
 
   const title = mode === "create" ? "Add Activity" : "Edit Activity";
-  const description =
-    mode === "create"
-      ? "Add the core schedule, location, and ownership details for this activity."
-      : "Update the schedule, location, and ownership details for this activity.";
-
   return (
     <>
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
-          className="sm:max-w-2xl"
-          showCloseButton={!submitting}
-          onEscapeKeyDown={handleCloseInteraction}
-          onInteractOutside={handleCloseInteraction}
+          className="grid-cols-[minmax(0,1fr)] gap-0 scroll-pb-24 overscroll-contain rounded-[14px] p-0 sm:max-w-[38rem] [&>button]:size-11 [&>button]:top-2 [&>button]:right-2 [&_[data-slot=button]:focus-visible]:ring-0 [&_[data-slot=button]:focus-visible]:outline-1! [&_[data-slot=button]:focus-visible]:outline-foreground"
+          showCloseButton={!locked}
+          onEscapeKeyDown={(event) => {
+            // A nested picker or the location list gets the first Escape.
+            if (event.target instanceof Element && event.target.closest(
+              '[role="combobox"][aria-expanded="true"], [data-activity-type-picker], [data-activity-assignee]'
+            )) {
+              event.preventDefault();
+              return;
+            }
+            handleCloseInteraction(event);
+          }}
+          onPointerDownOutside={handleCloseInteraction}
         >
-          <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
-            <DialogDescription>{description}</DialogDescription>
+          <DialogHeader className="pt-5 pr-14 pb-4 pl-4 text-left sm:pl-6">
+            <DialogTitle className="text-xl leading-snug tracking-tight">{title}</DialogTitle>
+            <DialogDescription className={date ? "text-sm text-muted-foreground" : "sr-only"}>
+              {date && <time dateTime={date}>{formatSectionDate(date)}</time>}
+              <span className="sr-only">Times are local to the trip.</span>
+            </DialogDescription>
           </DialogHeader>
           <TimelineActivityForm
+            tripId={tripId}
+            canManageTypes={canManageTypes}
+            refreshing={refreshing}
+            onTypesChanged={onTypesChanged}
+            onBusyChange={setTypeBusy}
             members={members}
             systemTypes={systemTypes}
             customTypes={customTypes}

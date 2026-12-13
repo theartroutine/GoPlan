@@ -95,10 +95,10 @@ Use the 4px rhythm for related items and larger gaps between tasks. Let the work
 
 **2026-12-13 · Desktop B approved.** Stacked headers made it hard to distinguish global commands from trip navigation. Keep global commands and the current trip identity in one top bar. Put trip destinations in two groups on the left rail. Give the active task the remaining space without another layer of navigation or repeated headers.
 
-**Working set in the pilot.** The two groups currently contain ten named destinations. Their labels and count can evolve with task evidence.
+**2026-12-14 · Desktop Timeline.** Keep Schedule, Checklist and Documents visible together under the Timeline heading. The last two are trip-wide tools. People need to reach them even when a long schedule puts the last stop several screens away. The earlier flat pilot predates this grouping.
 
-1. Overview, Timeline, Expenses, Chat, Members
-2. Polls, Checklist, Documents, Photos, Memories
+1. Overview, Timeline (Schedule, Checklist, Documents), Expenses, Chat, Members
+2. Polls, Photos, Memories
 
 **Mobile decision reopened.** The owner rejected both versions that displayed all ten destinations at once. Splitting them above and below the content or stacking two rows at the top made it hard to scan a simple trip. Do not reinstate either arrangement as the default.
 
@@ -108,7 +108,7 @@ At 375px, check the time to find Polls, Checklist and Documents without promptin
 
 ## Elevation & Depth
 
-Keep the schedule and ledger flat. Separate rows with a fine rule. Reserve the soft shadow and dim backdrop for temporary layers that need separation.
+Keep the schedule and ledger flat. Group related controls with alignment and whitespace. Use fine rules only where a dense list needs help tracking rows. Avoid dividers between every section of Overview. Reserve the soft shadow and dim backdrop for temporary layers that need separation.
 
 ## Shapes
 
@@ -116,9 +116,17 @@ Use the 8px radius on fields and buttons, 14px for dialogs and 18px on the top c
 
 ## Components
 
-- **Day ruler.** Plot stops by trip-local time. Keep the current time labeled. Give dots a 44px touch area and an accessible name. Selecting a past stop must leave a route back to the upcoming meeting.
+- **Trip Overview.** Use one shared column width for the desktop logo and trip rail so their edges align. Keep trip dates with the desktop trip name. Place management in its own disclosure with explicit confirmation for consequential actions. Let the captain edit About in place. Put its title above the text and give the whole editor one focus treatment. Give pending actions to their named destinations, including Polls and Checklist. Avoid duplicating those destinations in the summary.
+- **Day ruler.** Plot stops by trip-local time. Keep the current time labeled. Give dots a 44px touch area and an accessible name. Selecting a past stop must leave a route back to the upcoming meeting. Expand Today by default on ongoing trips. Remember a manual collapse while the same trip is open, including through schedule refreshes and tab switches.
+- **Schedule.** Use one editable schedule for All days and individual dates. Give every date filter a visible button edge and fill the selected one. In the day heading, group the name, one edit pencil and Today on the left. Put the read-only date on the right. The pencil edits both fields. Keep offline access in the header.
+- **Activity places.** The pin and directions always refer to the destination. If the group meets elsewhere, show Destination first and Meet at separately with a people icon. Show coincident places once. Keep a location note with its place and an activity note with its title. Preserve this distinction on Overview and Timeline.
+- **Activity contacts.** Show the contact name and phone number directly on Schedule, separate from the assignee. Keep the entered format visible and offer calling only for a single unambiguous number. Reveal booking references on request. Omit contacts and booking references from offline copies.
+- **Activity editor.** Keep type search, selection and authorized creation together in the Type field. Select a new type immediately and preserve the activity draft. Keep the search field still as results change. On touch, let people browse choices before opening the keyboard. Give each field one visible focus treatment, including nested pickers.
+- **Checklist.** Keep group progress independent of the current task filter. Align the owner with each task and keep the assignee outside the completion target. Create tasks in the list. Offer to resume an unsent task after a lookup, only within the same authorized trip visit.
+- **Documents.** Separate list filters from the activity linked to a new private upload. Distinguish the original, its sharing audience and an encrypted offline copy. Label each action and disclose who gains access before sharing. Keep image download in Preview and let PDFs open in a trusted reader after download.
+- **Offline.** Preserve the destination and meeting point distinction in saved schedules. Name the device and retention period, what gets saved and what signing out does. Distinguish removing a local copy from removing the original. Never imply the checklist or an unsaved file will be available offline.
 - **Navigation.** Mark the current destination visibly and with `aria-current`. A trailing right chevron opens a named destination. Reserve cross-links for distinct tasks. Label Back with the actual return destination, restore focus and scroll there, and provide a named fallback for direct entry.
-- **Disclosure.** A leading up or down chevron folds or reveals details in place. Keep focus on the trigger and expose `aria-expanded`. Preserve the route.
+- **Disclosure.** Use a leading up or down chevron for optional details of the current task. Keep focus on the trigger, expose `aria-expanded` and preserve the route. Avoid groups of independent expanding tools that move neighboring controls when opened.
 - **Actions.** Name the result with a verb. Use a filled button for the main task and a plus for creation. Show the result beside the affected item. Keep a visible keyboard outline and pressed feedback. Disable unavailable actions.
 - **Fields.** Keep labels visible. Show limits when they help someone avoid or correct an error, without permanent fine print by default. On error, retain input, focus the field and associate it with a specific correction. Keep permission, privacy, financial and destructive warnings visible before the decision.
 - **Drafts.** Preserve edits across a lookup and offer a clear way to resume. Isolate drafts by trip and task. Keep expense proposals separate from recorded expense edits. Respect current access when restoring work.

@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/shared/http/bff-client", () => ({ bff: { get: mocks.get } }));
 vi.mock("../infrastructure/download-file", () => ({ triggerBrowserDownload: mocks.download }));
+vi.mock("@/features/notifications/presentation/notification-bell", () => ({ NotificationBell: () => null }));
 vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({ wsManager: mocks }));
 vi.mock("@/features/auth/application/auth-context", () => ({
   useAuth: () => ({ user: { id: mocks.viewer } }),
@@ -64,14 +65,14 @@ function requests() {
     path: string;
     signal: AbortSignal;
     respond: (data: unknown) => void;
-    fail: (status: number) => void;
+    fail: (status: number, retryAfter?: string) => void;
   }[] = [];
   mocks.get.mockImplementation((path: string, { signal }: { signal: AbortSignal }) =>
     new Promise((resolve, reject) => {
       pending.push({
         path, signal,
         respond: (data) => resolve({ data }),
-        fail: (status) => reject({ response: { status } }),
+        fail: (status, retryAfter) => reject({ response: { status, headers: { "retry-after": retryAfter } } }),
       });
     }),
   );
@@ -143,6 +144,40 @@ describe("authenticated trip entry", () => {
     await act(async () => pending[0].respond(detail));
     expect(await screen.findByText("Spent (VND)")).toBeVisible();
     expect(pending).toHaveLength(2);
+  });
+
+  it("waits out the spending limit across tab switches, then rechecks once without revealing stale data", async () => {
+    const pending = requests();
+    const view = render(page("overview"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => {
+      pending[0].respond(detail);
+      pending[1].respond(expenses);
+    });
+    expect(await screen.findByText("Spent (VND)")).toBeVisible();
+    vi.useFakeTimers();
+    try {
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      await act(async () => vi.advanceTimersByTimeAsync(220));
+      const spending = () => pending.filter((r) => r.path.endsWith("/expenses"));
+      expect(spending()).toHaveLength(2);
+      await act(async () => spending()[1].fail(429, "13"));
+      expect(screen.queryByText("Spent (VND)")).toBeNull();
+      expect(screen.queryByText("Retry spending")).toBeNull();
+      expect(screen.getByText(/Spending will refresh/)).toBeVisible();
+      view.rerender(page("members"));
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      view.rerender(page("overview"));
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      await act(async () => vi.advanceTimersByTimeAsync(7999));
+      expect(spending()).toHaveLength(2);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(spending()).toHaveLength(3);
+      await act(async () => spending()[2].respond(expenses));
+      expect(screen.getByText("Spent (VND)")).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("replaces only the requested GET during navigation and aborts it on exit", async () => {

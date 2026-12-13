@@ -35,20 +35,9 @@ export function TopNavbar() {
   const pathname = usePathname();
   const { isCollapsed, toggle } = useSidebar();
 
-  const isTripPage =
-    pathname.startsWith("/trips/") && pathname.split("/").length > 2;
-
-  const hasTripNav = isTripPage && pathname !== "/trips/create";
-
   return (
-    <header
-      className={`sticky top-0 z-10 flex shrink-0 items-center border-b border-border bg-background/80 backdrop-blur-sm lg:px-6 ${
-        hasTripNav
-          ? "min-h-14 px-1 md:gap-3 md:px-4"
-          : "h-14 gap-3 px-4"
-      }`}
-    >
-      <div className={`flex shrink-0 items-center ${hasTripNav ? "flex-col md:flex-row" : ""}`}>
+    <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur-sm lg:px-6">
+      <div className="flex shrink-0 items-center">
         <Dialog.Trigger asChild>
           <Button
             variant="ghost"
@@ -96,13 +85,9 @@ export function TopNavbar() {
       <div className="flex h-full min-w-0 flex-1 items-center">
         {pathname === "/" ? (
           <DashboardNavbar />
-        ) : isTripPage ? (
-          <div id="trip-nav-portal" className="@container w-full" />
-        ) : (
-          <h1 className="text-sm font-semibold">
-            {PAGE_TITLES[pathname] ?? ""}
-          </h1>
-        )}
+        ) : PAGE_TITLES[pathname] ? (
+          <h1 className="text-sm font-semibold">{PAGE_TITLES[pathname]}</h1>
+        ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-2">

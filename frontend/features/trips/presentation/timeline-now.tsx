@@ -1,7 +1,5 @@
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
-import { cn } from "@/shared/lib/utils";
 import { localDateParts } from "@/features/trips/presentation/timeline-view-model";
 
 export type TimelineNow = ReturnType<typeof useTimelineNow>;
@@ -36,41 +34,12 @@ export function useTimelineNow(timeZone: string) {
   return useMemo(() => ({ instant: now, ...localDateParts(timeZone, now) }), [now, timeZone]);
 }
 
-export function NowDivider({
-  label,
-  displayTime,
-  href,
-}: {
-  label?: string;
-  displayTime: string;
-  href?: string;
-}) {
-  const text = label ? `Now · ${label} · ${displayTime}` : `Now · ${displayTime}`;
-  const pillClassName =
-    "mx-2 shrink-0 whitespace-nowrap rounded-full bg-primary px-3 py-0.5 text-xs font-semibold text-primary-foreground transition-colors";
-
+export function NowDivider({ displayTime }: { displayTime: string }) {
   return (
-    <div
-      className="relative my-1 flex items-center pl-7"
-      role="separator"
-      aria-label={label ? `Current time: ${label} ${displayTime}` : `Current time: ${displayTime}`}
-    >
-      <span className="absolute left-0 size-4 animate-pulse rounded-full bg-primary ring-2 ring-primary/20" />
-      <span className="h-0.5 flex-1 bg-primary/70" />
-      {href ? (
-        <Link
-          href={href}
-          className={cn(
-            pillClassName,
-            "hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-          )}
-        >
-          {text}
-        </Link>
-      ) : (
-        <span className={pillClassName}>{text}</span>
-      )}
-      <span className="h-0.5 flex-1 bg-primary/70" />
+    <div className="flex min-h-8 items-center gap-3 text-[0.8125rem] font-medium tabular-nums text-[#b43c1e] dark:text-[#ff9778]">
+      <span>Now · {displayTime}</span>
+      <span role="separator" aria-label={`Current time: ${displayTime}`}
+        className="h-px flex-1 bg-linear-to-r from-current/45 to-transparent" />
     </div>
   );
 }

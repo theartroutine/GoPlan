@@ -4,17 +4,23 @@ import type { Task, TaskChange } from "@/features/checklists/domain/checklist";
 import { changeChecklist, getChecklist } from "@/features/checklists/infrastructure/checklist-api";
 import { useTripPanel } from "@/features/trips/presentation/use-trip-panel";
 import { extractApiErrorMessage, getApiErrorCode, getApiErrorData, getApiErrorStatus } from "@/shared/http/api-errors";
+import { useTaskDraft } from "./task-draft";
 
 type Editor = { kind: "create" } | { kind: "edit" | "delete"; task: Task };
 
 export function useChecklist(tripId: string) {
   const [editor, setEditor] = useState<Editor | null>(null);
-  const discard = useCallback(() => setEditor(null), []);
+  const [draft, setDraft] = useTaskDraft();
+  const discard = useCallback(() => {
+    setEditor(null);
+    setDraft(null);
+  }, [setDraft]);
   const panel = useTripPanel(tripId, "checklist", getChecklist, discard);
   const { data, busy, setError } = panel;
 
   function edit(next: Editor | null) {
     if (busy) return;
+    if (!next && editor?.kind === "create") setDraft(null);
     setError("");
     setEditor(next);
   }
@@ -24,15 +30,21 @@ export function useChecklist(tripId: string) {
     let recheck = false;
     const saved = await panel.write((signal) => changeChecklist(tripId, change, signal), (err) => {
       const status = getApiErrorStatus(err);
-      if (status === 403 || status === 404 || status === 409 || getApiErrorCode(err) === "INVALID_ASSIGNEE") {
-        // Never apply an old draft to a new owner or a newer version.
-        discard();
+      const invalidOwner = getApiErrorCode(err) === "INVALID_ASSIGNEE";
+      if (status === 403 || status === 404 || status === 409 || invalidOwner) {
+        if (status === 403 || status === 404) discard();
+        else if (change.kind !== "create") setEditor(null);
+        // Keep the creation request ID on retry. A missing assignee must
+        // be explicitly replaced against the refreshed roster.
         panel.setData(null);
         recheck = true;
       }
       setError(extractApiErrorMessage(getApiErrorData(err)) ?? "Could not save the task. Try again.");
     });
-    if (saved) discard();
+    if (saved) {
+      if (change.kind === "create") setDraft(null);
+      setEditor(null);
+    }
     if (recheck) void panel.load(true);
   }
 
@@ -42,6 +54,6 @@ export function useChecklist(tripId: string) {
     ? "This task changed. Close this draft and review the latest task." : panel.error;
   return {
     data, loading: busy === "loading", saving: busy === "saving", error, editor, edit, reload: panel.load, save,
-    stale: !!stale,
+    stale: !!stale, draft, setDraft,
   };
 }

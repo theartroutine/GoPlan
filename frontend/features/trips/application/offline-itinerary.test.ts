@@ -28,6 +28,21 @@ it("projects only trip-local display fields and sorts days and times without cha
   expect(sections[0].activities[0]).toBe(stop);
 });
 
+it("keeps a separate meeting point and ignores stale map data or a repeated destination", () => {
+  const location = {
+    location_label: "Faifo Coffee", location_note: "exclude", location_mode: "MANUAL" as const, open_url: null,
+    place: { title: "Old venue", address: "", provider: "here" as const, provider_id: "external", lat: null, lng: null },
+  };
+  const activities = ["Nhà Minh", " FAIFO   Coffee "].map((meeting_point, position) =>
+    buildTimelineActivity({ location, meeting_point, position, id: String(position) }));
+  const snapshot = itinerarySnapshot("Journey", buildTimelineResponse({
+    sections: [buildTimelineSection({ activities })],
+  }));
+  expect(snapshot.days[0].stops.map(({ place, meeting }) => [place, meeting])).toEqual([
+    ["Faifo Coffee", "Nhà Minh"], ["Faifo Coffee", ""],
+  ]);
+});
+
 it("distinguishes a confirmed session loss from transient failures and denied writes", () => {
   const failure = (status: number, code?: string) => ({ response: { status, data: { code } } });
   expect(confirmedAuthLoss(failure(401))).toBe(true);

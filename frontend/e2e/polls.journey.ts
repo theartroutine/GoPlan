@@ -1,11 +1,25 @@
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 
+import { openTripSection, tripMenu, tripNav } from "./responsive";
+
 const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });
-const polls = (page: Page) => page.getByRole("region", { name: "Trip polls" });
+const polls = (page: Page) => page.getByRole("main");
 
 async function activate(target: Locator) {
   if (test.info().project.use.hasTouch) await target.tap();
   else await target.press("Enter");
+}
+
+async function checkVoteBadge(page: Page, pending: boolean) {
+  const phone = test.info().project.use.hasTouch;
+  if (phone) await activate(tripNav(page).getByRole("button", { name: "Menu", exact: true }));
+  const link = (phone ? tripMenu(page) : tripNav(page)).getByRole("link", { name: "Polls", exact: true });
+  await expect(link).toHaveAttribute("aria-current", "page");
+  await expect(link).toHaveAccessibleDescription(pending ? "Polls awaiting your vote: 1" : "");
+  if (phone) {
+    await activate(tripMenu(page).getByRole("button", { name: "Close menu" }));
+    await expect(tripMenu(page)).toBeHidden();
+  }
 }
 
 async function openTrip(page: Page, role: "lead" | "voter") {
@@ -15,7 +29,8 @@ async function openTrip(page: Page, role: "lead" | "voter") {
   await activate(button(page, "Sign in"));
   const heading = page.getByRole("heading", { name: "Forest weekend", exact: true });
   await activate(page.getByRole("link").filter({ has: heading }));
-  await activate(button(page, /^Polls/));
+  await openTripSection(page, "Polls");
+  await expect(polls(page).getByRole("heading", { level: 1, name: "Polls" })).toBeVisible();
 }
 
 test("a captain and member decide together without changing the itinerary", async ({ page, browser }) => {
@@ -24,10 +39,10 @@ test("a captain and member decide together without changing the itinerary", asyn
   const member = await browser.newPage({ extraHTTPHeaders: { "X-Real-IP": `192.0.2.${ip + 1}` } });
   const failReads = (route: Route) => route.request().method() === "GET"
     ? route.fulfill({ status: 503, json: {} }) : route.continue();
-  await page.route("**/polls", failReads);
+  await page.route("**/api/trips/*/polls", failReads);
   await openTrip(page, "lead");
   await expect(button(page, "Retry")).toBeVisible();
-  await page.unroute("**/polls", failReads);
+  await page.unroute("**/api/trips/*/polls", failReads);
   await activate(button(page, "Retry"));
   await expect(polls(page)).toContainText("No polls yet");
   // Drop the transport with a committed vote still in flight. Only a rejoin
@@ -56,7 +71,7 @@ test("a captain and member decide together without changing the itinerary", asyn
   await page.getByLabel("Question").fill(question);
   await page.getByLabel("Choice 1").fill(long);
   await page.getByLabel("Choice 2").fill("Lake");
-  await page.route("**/polls", async (route) => {
+  await page.route("**/api/trips/*/polls", async (route) => {
     const result = await route.fetch();
     expect(result.status()).toBe(201);
     expect(result.headers()["cache-control"]).toContain("no-store");
@@ -66,12 +81,12 @@ test("a captain and member decide together without changing the itinerary", asyn
   await expect(page.getByRole("alert")).toContainText("Lost confirmation");
   // Both the committed POST's socket echo and the online event can read polls.
   // Keep reads unavailable until retry, regardless of which arrives first.
-  await page.route("**/polls", failReads);
+  await page.route("**/api/trips/*/polls", failReads);
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(page.getByRole("alert")).toContainText("Could not load polls");
   await expect(page.getByLabel("Question")).toHaveValue(question);
   await expect(button(page, "Create poll")).toBeDisabled();
-  await page.unroute("**/polls", failReads);
+  await page.unroute("**/api/trips/*/polls", failReads);
   await activate(button(page, "Retry"));
   await expect(button(page, "Create poll")).toBeEnabled();
   await activate(button(page, "Create poll"));
@@ -79,8 +94,7 @@ test("a captain and member decide together without changing the itinerary", asyn
   await expect(polls(page)).toContainText(question);
   await expect(polls(page)).toContainText("Open · 0 votes");
   await expect(polls(member)).toContainText("Open · 0 votes");
-  const pendingVote = member.getByRole("link", { name: /awaiting your vote/ });
-  await expect(pendingVote).toBeVisible();
+  await checkVoteBadge(member, true);
   await member.evaluate(() => document.body.setAttribute("data-drop-vote", ""));
   const reconnected = member.waitForEvent("websocket");
   await activate(button(page, /^Waterfall/));
@@ -93,12 +107,13 @@ test("a captain and member decide together without changing the itinerary", asyn
   await activate(button(page, "New poll"));
   const draft = page.getByLabel("Question");
   await draft.fill("Keep this draft");
+  const cleared = member.waitForResponse(async (res) => res.url().endsWith("/attention") &&
+    res.ok() && (await res.json()).unvoted_polls === 0);
   await activate(button(member, /^Lake/));
   await expect(polls(member)).toContainText("2 votes · Tie");
   await expect(page.locator("article")).toContainText("2 votes · Tie");
-  // This member has no other actions. Loading and failed reads keep the region mounted.
-  await expect(member.getByRole("region", { name: "Your pending actions" })).toHaveCount(0);
-  await expect(pendingVote).toHaveCount(0);
+  await cleared;
+  await checkVoteBadge(member, false);
   await expect(draft).toHaveValue("Keep this draft");
   await expect(draft).toBeFocused();
   await activate(button(page, "Cancel"));
@@ -125,7 +140,7 @@ test("a captain and member decide together without changing the itinerary", asyn
   await expect(polls(member)).toContainText("Closed · 2 votes");
   await expect(polls(member)).toContainText("Your vote");
   await expect(button(member, /^Lake/)).toHaveCount(0);
-  await activate(page.getByRole("link", { name: "Member", exact: true }));
+  await openTripSection(page, "Members");
   await activate(button(page, "Remove Test User"));
   await activate(button(page, "Remove"));
   await expect(page.getByText("1 member in this trip")).toBeVisible();

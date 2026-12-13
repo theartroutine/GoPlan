@@ -1,8 +1,9 @@
 # Private trip documents
 
-Overview and Timeline open the same vault. Choosing an activity filters the list
-and links the next upload to that activity. Removing the activity clears the
-link without deleting the original. Linking never changes access.
+The web app opens Documents under Timeline. The activity filter only changes
+which files are shown. Choose an optional activity separately when adding a
+private file. Removing the activity clears the link without deleting the
+original. Linking never changes access.
 
 | Actor or state | List, preview and download | Upload or share | Stop sharing or delete |
 | --- | --- | --- | --- |

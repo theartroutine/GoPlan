@@ -82,7 +82,8 @@ WebSocket ticket flow to Django ASGI.
   transfers. The parties can finish confirming a payment after completion.
 - [Captaincy](captaincy.journey.ts) verifies that management controls follow
   the confirmed successor and the former captain can leave. [Checklist](checklist.journey.ts)
-  covers preparation without itinerary days.
+  covers preparation without itinerary days, resuming an unsent task after a
+  Schedule lookup, assignment changes and retry after a lost response.
 - [Today](trip-today.journey.ts) uses the trip time zone. Other journeys cover
   [navigation](trip-navigation.journey.ts), [settings](settings.journey.ts),
   [AI draft review](ai-draft-review.journey.ts) and
@@ -99,7 +100,8 @@ WebSocket ticket flow to Django ASGI.
 - A captain creates a poll, retries after a lost response, votes and closes it.
   A second account votes, breaks a tie, reconnects and loses access after removal.
   A separate HTTP contract checks the tallies and denies a nonmember.
-- [Documents](documents.journey.ts) decodes a generated QR before upload and after online and cold offline reads.
+- [Documents](documents.journey.ts) checks private upload, activity linking and search.
+  It decodes a generated QR before upload and after online and cold offline reads.
   It compares an 8 MiB PDF byte for byte, checks revocation across browsers, switches
   accounts and exercises encrypted replacement, simulated quota failure, failed unlock,
   ciphertext corruption, manual removal and reconnect. Cold launches close all tabs in
@@ -134,6 +136,7 @@ for HTTP contracts so Vitest and Playwright collect different files.
 
 [Offline itinerary journeys](offline.journey.ts) use the existing Tokyo trips
 and a real service worker. Playwright disconnects the browser context, closes
-tabs and opens new ones at the manifest start URL and Timeline. The tests
-inspect the public cache allowlist, locked storage, expiry and account boundaries.
+tabs and opens new ones at the manifest start URL, Schedule, Documents and Checklist.
+The tests inspect the public cache allowlist, locked storage, expiry, focus on
+relocking and account boundaries. Checklist data stays online only.
 Standalone mode and connectivity are simulated. This does not install an OS app.

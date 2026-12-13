@@ -1,5 +1,6 @@
 "use client";
 
+import { useParams } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { AuthGuard } from "@/features/auth/presentation/auth-guard";
@@ -11,6 +12,7 @@ import { Sidebar } from "./sidebar";
 import { TopNavbar } from "./top-navbar";
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const { tripId } = useParams();
   return (
     <AuthGuard>
       <NotificationsProvider>
@@ -23,13 +25,19 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 Skip to main content
               </a>
-              <Sidebar />
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <TopNavbar />
-                <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">
-                  {children}
-                </main>
-              </div>
+              {tripId ? (
+                <div className="trip-shell @container/trip flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
+              ) : (
+                <>
+                  <Sidebar />
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                    <TopNavbar />
+                    <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto">
+                      {children}
+                    </main>
+                  </div>
+                </>
+              )}
             </div>
           </SidebarProvider>
         </TooltipProvider>

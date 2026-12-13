@@ -1,4 +1,3 @@
-import { getTodayDateOnly } from "@/features/trips/domain/date-only";
 import type {
   TimelineActivity,
   TimelineSection,
@@ -6,18 +5,26 @@ import type {
 
 const MINUTES_PER_DAY = 24 * 60;
 
+// A map describes the destination. A meeting point can be somewhere else.
+export function activityPlaces({ location, meeting_point }: TimelineActivity) {
+  const place = location.location_mode === "STRUCTURED" ? location.place : null;
+  const destination = place?.title.trim() || location.location_label.trim() || place?.address.trim() || "";
+  const key = (text: string) => text.trim().normalize().replace(/\s+/g, " ").toLowerCase();
+  const meeting = key(meeting_point) === key(destination) ? "" : meeting_point.trim();
+  const seen = new Set([key(destination), key(meeting)]);
+  const details: string[] = [];
+  for (const value of [place?.address, location.location_note]) {
+    if (!value?.trim() || seen.has(key(value))) continue;
+    seen.add(key(value));
+    details.push(value.trim());
+  }
+  return { destination, meeting, details };
+}
+
 type LocalDateParts = {
   displayTime: string;
   date: string;
   minutes: number;
-};
-
-export type SectionDatePosition = "Today" | "Past" | "Upcoming";
-
-export type OverviewHint = {
-  prefix: "Next" | "Last";
-  time: string;
-  title: string;
 };
 
 export type NowMarkerPlacement =
@@ -26,12 +33,6 @@ export type NowMarkerPlacement =
   | { kind: "inside"; activityId: string }
   | { kind: "between"; previousActivityId: string; nextActivityId: string }
   | { kind: "after"; activityId: string };
-
-export function sectionPositionLabel(sectionDate: string, timeZone: string): SectionDatePosition {
-  const today = getTodayDateOnly(timeZone);
-  if (sectionDate === today) return "Today";
-  return sectionDate < today ? "Past" : "Upcoming";
-}
 
 export function canDeleteDay(section: TimelineSection): boolean {
   return section.activities.length === 0;
@@ -273,27 +274,4 @@ export function formatSectionDate(sectionDate: string): string {
     day: "numeric",
     year: "numeric",
   }).format(new Date(year, month - 1, day));
-}
-
-export function getOverviewHint(
-  groups: ReturnType<typeof groupActivitiesForDay>,
-  datePosition: SectionDatePosition,
-): OverviewHint | null {
-  if (datePosition === "Past") {
-    const lastScheduled = groups.timeline[groups.timeline.length - 1];
-    if (lastScheduled) {
-      return { prefix: "Last", time: lastScheduled.start_time?.slice(0, 5) ?? "", title: lastScheduled.title };
-    }
-    const lastAllDay = groups.allDay[groups.allDay.length - 1];
-    if (lastAllDay) {
-      return { prefix: "Last", time: "", title: lastAllDay.title };
-    }
-    return null;
-  }
-
-  const nextScheduled = groups.timeline.find((a) => Boolean(a.start_time));
-  if (nextScheduled) {
-    return { prefix: "Next", time: nextScheduled.start_time?.slice(0, 5) ?? "", title: nextScheduled.title };
-  }
-  return null;
 }
