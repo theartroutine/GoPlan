@@ -34,7 +34,7 @@ export function UploadFab({ onFilesSelected, uploading, optimizing }: UploadFabP
         type="button"
         onClick={() => inputRef.current?.click()}
         disabled={busy}
-        className="fixed bottom-6 right-6 z-30 h-12 rounded-full px-5 shadow-lg"
+        className="fixed bottom-[max(1.5rem,var(--safe-bottom))] right-[max(1.5rem,var(--safe-right))] z-30 h-12 rounded-full px-5 shadow-lg"
       >
         {busy ? <Loader2 className="animate-spin" /> : <Upload />}
         {uploading ? "Uploading…" : optimizing ? "Optimizing…" : "Upload"}

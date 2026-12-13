@@ -267,3 +267,66 @@ body[data-reduce-motion] *::before,
 body[data-reduce-motion] *::after {
   animation: none !important;
 }
+
+/* Keep controls inside the safe rectangle wherever viewport-fit exposes a cutout. */
+@custom-variant installed (&:where([data-installed] *));
+
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --usable-height: calc(var(--window-height, 100dvh) - var(--safe-top) - var(--safe-bottom));
+}
+
+html[data-installed].dark {
+  color-scheme: dark;
+}
+
+body:not(:has(.app-window)),
+.app-window {
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+
+.min-h-screen {
+  min-height: calc(100vh - var(--safe-top) - var(--safe-bottom));
+}
+
+.min-h-dvh, [data-installed] .min-h-screen {
+  min-height: calc(var(--usable-height) - var(--public-bar, 0px));
+}
+
+[data-installed] body:has(.public-home) {
+  --public-bar: 2.75rem;
+}
+
+/* The shell and the two portaled side drawers share the same visible bounds. */
+[data-installed] .app-window {
+  position: fixed;
+  top: var(--window-top, 0px);
+  height: var(--window-height, 100dvh);
+}
+
+.skip-main:focus {
+  top: calc(var(--window-top, 0px) + var(--safe-top) + 0.5rem);
+  left: calc(var(--safe-left) + 0.5rem);
+}
+
+:is([data-slot="dialog-content"], [data-slot="alert-dialog-content"]):not(:has([data-photo-lightbox-stage])) {
+  top: calc(var(--window-top, 0px) + var(--safe-top) + var(--usable-height) / 2);
+  left: calc((100% + var(--safe-left) - var(--safe-right)) / 2);
+  max-height: calc(var(--usable-height) - 2rem);
+  width: calc(100% - var(--safe-left) - var(--safe-right) - 2rem);
+}
+
+@media (width < 40rem) {
+  [data-slot="dialog-content"].invite-sheet {
+    top: auto;
+    bottom: var(--safe-bottom);
+    width: calc(100% - var(--safe-left) - var(--safe-right));
+  }
+}
+
+[data-photo-lightbox-controls] {
+  inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
