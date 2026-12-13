@@ -40,6 +40,11 @@ Check the session's available skills and the project-root `.agents/skills/` dire
 ### vercel-react-best-practices (default)
 - **When**: any React/Next.js implementation, review, or refactor work — components, server/client boundaries, route handlers, data fetching, hydration, rendering performance, bundle optimization.
 
+### Impeccable (web design and review)
+- Read [product priorities](../PRODUCT.md) and [design decisions](../DESIGN.md) before web UI work. Use the [local skill and reference site](../tools/design-system/README.md) for visual or interaction changes.
+- Follow the [navigation decision](../DESIGN.md#navigation-decision) over archived examples. The [pilot](../tools/navigation/README.md) includes unapproved alternatives. Test Planning and Ongoing on desktop and at 375 px. This guidance applies to web only.
+- For owner-confirmed feedback, update the relevant shared rule and verify it in the affected flow. Keep one-off observations and experiments in the pilot notes.
+
 ### vercel-composition-patterns (add when needed)
 - **When**: component API design, refactoring boolean-prop-heavy components, compound components, context/provider structure, reusable UI primitives.
 
