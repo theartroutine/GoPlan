@@ -1,7 +1,7 @@
 import axios from "axios";
 
 import type { AuthUser, BffAuthResponse, BffRegisterResponse } from "@/features/auth/domain/types";
-import { clearOfflineAccount, confirmedAuthLoss } from "@/shared/offline/session";
+import { clearExpiredSession, confirmedAuthLoss } from "@/shared/offline/session";
 import { tokenManager } from "@/features/auth/infrastructure/token-manager";
 
 const bff = axios.create({
@@ -39,7 +39,7 @@ export async function bffMe(signal?: AbortSignal): Promise<BffAuthResponse> {
     return res.data;
   } catch (error) {
     if (confirmedAuthLoss(error) || (axios.isAxiosError(error) && error.response?.status === 403)) {
-      await clearOfflineAccount();
+      await clearExpiredSession();
     }
     throw error;
   }

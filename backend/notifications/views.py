@@ -3,10 +3,17 @@ from rest_framework.pagination import CursorPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from notifications.models import Notification
-from notifications.serializers import NotificationSerializer
+from notifications.models import Notification, PushDevice
+from notifications.push import public_key, subscribe
+from notifications.serializers import (
+    NotificationSerializer,
+    OpenPushSerializer,
+    PushDeviceSerializer,
+    PushSubscriptionSerializer,
+)
 from notifications.services import (
     NotificationNotFoundError,
+    can_open_push,
     mark_all_notifications_read,
     mark_notification_read,
     resolve_trip_invitation_statuses,
@@ -85,3 +92,39 @@ class NotificationMarkAllReadAPIView(APIView):
         return Response(
             {"updated_count": count}, status=status.HTTP_200_OK
         )
+
+
+class PushAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_scope = "notifications_push"
+
+    def get(self, request):
+        return Response({"public_key": public_key()}, headers={"Cache-Control": "no-store"})
+
+    def post(self, request):
+        if not public_key():
+            return Response({"detail": "Push unavailable."}, status=503)
+        serializer = PushSubscriptionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        device = subscribe(request.user, **serializer.validated_data)
+        if not device:
+            return Response({"detail": "Cannot register this device."}, status=409)
+        return Response({"device_id": device.pk, "expires_at": device.expires_at})
+
+    def delete(self, request):
+        serializer = PushDeviceSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        PushDevice.objects.filter(
+            pk=serializer.validated_data["device_id"], user=request.user,
+        ).delete()
+        return Response(status=204)
+
+
+class OpenPushAPIView(APIView):
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_scope = "notifications_push"
+
+    def post(self, request):
+        serializer = OpenPushSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return Response({"allowed": can_open_push(request.user, **serializer.validated_data)})

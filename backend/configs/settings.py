@@ -348,6 +348,7 @@ REST_FRAMEWORK = {
         'auth_password_change': '5/hour',
         'realtime_ws_ticket': '20/minute',
         'notifications_list': '120/hour',
+        'notifications_push': '60/hour',
         'notifications_unread_count': '300/hour',
         'notifications_mark_read': '120/hour',
         'notifications_mark_all_read': '60/hour',
@@ -482,6 +483,10 @@ EMAIL_VERIFICATION_MAX_AGE_SECONDS = 60 * 60 * 24  # 24 hours
 # MongoDB Integration
 # MONGO_URL = os.environ.get('MONGO_URL')
 # MONGO_DB = os.environ.get('MONGO_DB')
+
+# Web Push is off unless both settings are valid.
+WEB_PUSH_PRIVATE_KEY = os.environ.get("WEB_PUSH_PRIVATE_KEY", "")
+WEB_PUSH_SUBJECT = os.environ.get("WEB_PUSH_SUBJECT", "")
 
 # -------- Celery Configuration --------
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://localhost:6379/1")

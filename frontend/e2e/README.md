@@ -10,7 +10,7 @@ python3.12 -m venv .venv
 python -m pip install -r requirements.txt
 cd ../frontend
 pnpm install --frozen-lockfile
-pnpm exec playwright install --with-deps --only-shell chromium
+pnpm exec playwright install --with-deps chromium
 pnpm test:e2e
 ```
 
@@ -103,6 +103,14 @@ WebSocket ticket flow to Django ASGI.
 - A separate user uploads five generated JPEGs and creates a video. An
   anonymous visitor opens its public page and reads an MP4 byte range through
   the BFF. Disabling the link must revoke that access.
+
+[Web Push](push.journey.ts) uses the full Chromium binary in headless mode.
+The headless shell denies notification permission. The runner creates disposable
+keys. The test replaces subscription provisioning, sends a controlled Chromium
+PushEvent with GoPlan tabs closed, checks the system notification through the
+worker and dispatches a NotificationEvent. It captures the openWindow target and
+navigates there through the real session and authorization checks. It does not
+exercise an OS click, a live vendor or a physical device.
 
 The fixtures seed verified accounts, completed profiles and friendships. Mail stays in memory.
 A single Celery worker replaces only the model completion with deterministic

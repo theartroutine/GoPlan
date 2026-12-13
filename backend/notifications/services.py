@@ -7,7 +7,8 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
-from notifications.models import Notification, NotificationType
+from notifications.models import Notification, NotificationType, PushDevice
+from notifications.push import stage_push
 
 logger = logging.getLogger(__name__)
 
@@ -290,7 +291,7 @@ def build_ws_notification_message(notification):
 
 
 def create_notification(recipient, notification_type, payload=None, actor=None):
-    """Create a notification and push it via WebSocket after DB commit."""
+    """Persist once, then publish realtime and stage eligible device alerts after commit."""
     type_value = _normalize_notification_type(notification_type)
     validated_payload = validate_notification_payload(type_value, payload)
     with transaction.atomic():
@@ -317,7 +318,49 @@ def create_notification(recipient, notification_type, payload=None, actor=None):
                 )
 
         transaction.on_commit(_push_ws)
+        transaction.on_commit(lambda: stage_push(notification), robust=True)
     return notification
+
+
+def push_eligible(note, device):
+    """Recheck live access both at delivery and when opening a device alert."""
+    from trips.models import (
+        InvitationStatus,
+        MemberStatus,
+        TimelineActivity,
+        TimelineActivityStatus,
+        TripStatus,
+    )
+
+    user = device.user
+    if (
+        note.recipient_id != user.pk or note.read_at or not user.is_active
+        or not user.email_verified or not user.is_profile_completed
+        or device.auth_version != user.auth_version or device.expires_at <= timezone.now()
+    ):
+        return False
+    if note.type == NotificationType.TRIP_INVITATION:
+        statuses = resolve_trip_invitation_statuses([note], recipient_id=user.pk)
+        return statuses.get(note.pk) == InvitationStatus.PENDING
+    if note.type != NotificationType.TRIP_TIMELINE_REMINDER:
+        return False
+    try:
+        trip_id = uuid.UUID(note.payload["trip_id"])
+        activity_id = uuid.UUID(note.payload["activity_id"])
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return False
+    return TimelineActivity.objects.filter(
+        pk=activity_id, trip_id=trip_id,
+        status__in=[TimelineActivityStatus.UPCOMING, TimelineActivityStatus.IN_PROGRESS],
+        trip__status__in=[TripStatus.PLANNING, TripStatus.ONGOING],
+        trip__memberships__user=user, trip__memberships__status=MemberStatus.ACTIVE,
+    ).exists()
+
+
+def can_open_push(user, *, device_id, notification_id):
+    device = PushDevice.objects.filter(pk=device_id, user=user).first()
+    note = Notification.objects.filter(pk=notification_id, recipient=user).first()
+    return bool(device and note and push_eligible(note, device))
 
 
 def mark_notification_read(notification_id, user):

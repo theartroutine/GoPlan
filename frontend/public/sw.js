@@ -1,3 +1,5 @@
+importScripts("/push-worker.js");
+
 // Bump the shell version when any reader asset changes. Push handlers belong
 // in a separate worker script imported here, never a second registration.
 const prefix = "goplan-offline-shell-";

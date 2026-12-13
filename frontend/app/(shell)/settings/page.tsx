@@ -4,6 +4,7 @@ import { Activity, ChevronRight, KeyRound, PanelLeft, UserCircle } from "lucide-
 import Link from "next/link";
 import { toast } from "sonner";
 
+import { PushSetting } from "@/features/notifications/presentation/push-setting";
 import { InstallSetting } from "@/features/shell/presentation/install-setting";
 import { collapsedSidebar, reduceMotion, useSystemReducedMotion } from "@/shared/hooks/browser-preferences";
 import { Button } from "@/shared/ui/button";
@@ -92,6 +93,7 @@ export default function SettingsPage() {
       <section aria-labelledby="account-heading">
         <h2 id="account-heading" className="text-xl font-semibold">Account</h2>
         <div className="mt-3 divide-y rounded-xl border bg-card">
+          <PushSetting />
           {[
             { href: "/profile", label: "Edit profile", icon: UserCircle },
             { href: "/profile#security", label: "Change password", icon: KeyRound },

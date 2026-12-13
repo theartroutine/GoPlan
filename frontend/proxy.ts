@@ -13,6 +13,7 @@ const INSTALL_ASSETS = new Set([
   "/goplan-192.png",
   "/goplan-512.png",
   "/goplan-maskable.png",
+  "/push-worker.js",
 ]);
 
 export function proxy(request: NextRequest) {
