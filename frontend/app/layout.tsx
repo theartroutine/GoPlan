@@ -5,7 +5,8 @@ import { Providers } from "@/app/providers";
 
 export const metadata: Metadata = {
   title: "GoPlan",
-  description: "Plan and achieve your goals",
+  description: "Plan group trips, organize itineraries and share expenses with friends.",
+  icons: { apple: "/apple-touch-icon.png" },
 };
 
 export default function RootLayout({

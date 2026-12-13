@@ -2,9 +2,18 @@ import { NextResponse, type NextRequest } from "next/server";
 
 const AUTH_PAGES = ["/login", "/register", "/verify-email", "/setup-profile", "/forgot-password", "/reset-password"];
 const PUBLIC_PAGES = ["/share/memories/"];
+const INSTALL_ASSETS = new Set([
+  "/manifest.webmanifest",
+  "/favicon.ico",
+  "/apple-touch-icon.png",
+  "/goplan-192.png",
+  "/goplan-512.png",
+  "/goplan-maskable.png",
+]);
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+  if (INSTALL_ASSETS.has(pathname)) return NextResponse.next();
 
   const hasRefreshToken = request.cookies.has("refresh_token");
   const isAuthPage = AUTH_PAGES.includes(pathname);
@@ -20,6 +29,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!api|_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt).*)",
+    "/((?!api|_next/static|_next/image|sitemap.xml|robots.txt).*)",
   ],
 };

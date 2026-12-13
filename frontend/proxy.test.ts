@@ -22,3 +22,23 @@ describe("proxy", () => {
     expect(response.headers.get("location")).toBe("http://localhost:3000/login");
   });
 });
+
+describe("install metadata", () => {
+  it.each([
+    "/manifest.webmanifest",
+    "/favicon.ico",
+    "/apple-touch-icon.png",
+    "/goplan-192.png",
+    "/goplan-512.png",
+    "/goplan-maskable.png",
+  ])("allows unsigned requests to %s", (path) => {
+    expect(proxy(requestFor(path)).status).toBe(200);
+  });
+
+  it.each([
+    "/", "/settings", "/join/private", "/manifest.webmanifest/private",
+    "/goplan-512.png.bak", "/trips/goplan-192.png", "/another.png", "/favicon.ico.bak",
+  ])("still protects %s", (path) => {
+    expect(proxy(requestFor(path)).status).toBe(307);
+  });
+});

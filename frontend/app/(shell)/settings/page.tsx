@@ -4,6 +4,7 @@ import { Activity, ChevronRight, KeyRound, PanelLeft, UserCircle } from "lucide-
 import Link from "next/link";
 import { toast } from "sonner";
 
+import { InstallSetting } from "@/features/shell/presentation/install-setting";
 import { collapsedSidebar, reduceMotion, useSystemReducedMotion } from "@/shared/hooks/browser-preferences";
 import { Button } from "@/shared/ui/button";
 import { Checkbox } from "@/shared/ui/checkbox";
@@ -64,6 +65,7 @@ export default function SettingsPage() {
               onCheckedChange={(checked) => collapsedSidebar.set(checked === true)}
             />
           </Label>
+          <InstallSetting />
           <div className="flex flex-wrap items-center justify-between gap-3 py-3">
             <p role="status" className="min-w-40 flex-1 text-sm text-muted-foreground">
               {temporary ? "Storage unavailable. Changes may be lost on reload." : "Saved in this browser only."}
