@@ -71,12 +71,18 @@ export async function bffListTripPhotos(
 export async function bffUploadTripPhotos(
   tripId: string,
   files: File[],
+  review: { id: string; actorId: string; signal: AbortSignal },
 ): Promise<TripPhoto[]> {
   const form = new FormData();
+  form.append("review_id", review.id);
+  form.append("actor_id", review.actorId);
   for (const file of files) {
     form.append("files", file);
   }
-  const res = await bff.postForm<TripPhotoUploadResponse>(tripPhotosPath(tripId), form);
+  const res = await bff.postForm<TripPhotoUploadResponse>(tripPhotosPath(tripId), form, {
+    signal: review.signal,
+    timeout: 120_000,
+  });
   return res.data.photos;
 }
 

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import re
 import unicodedata
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PurePath
 from typing import Iterable
 
@@ -65,6 +66,7 @@ class PreparedTripPhoto:
     medium_content: ContentFile
     medium_width: int
     medium_height: int
+    upload_key: str | None = None
 
 
 @dataclass(frozen=True)
@@ -381,6 +383,7 @@ def _build_photo_records(*, trip, actor, prepared_items: list[PreparedTripPhoto]
                     uploaded_by=actor,
                     uploaded_by_display_name_snapshot=actor.display_name,
                     uploaded_by_identify_tag_snapshot=actor.identify_tag,
+                    upload_key=item.upload_key,
                     original_filename=item.original_filename,
                     original_width=item.original_width,
                     original_height=item.original_height,
@@ -406,7 +409,7 @@ def _build_photo_records(*, trip, actor, prepared_items: list[PreparedTripPhoto]
         ) from exc
 
 
-def create_trip_photos(*, trip_id, actor, files: list) -> list[TripPhoto]:
+def create_trip_photos(*, trip_id, actor, files: list, review_id: uuid.UUID | None = None) -> list[TripPhoto]:
     _validate_upload_count(files)
     _validate_upload_total_bytes(files)
     membership = _get_active_membership(trip_id, actor)
@@ -414,18 +417,39 @@ def create_trip_photos(*, trip_id, actor, files: list) -> list[TripPhoto]:
     _assert_trip_accepts_photo_mutation(trip.status)
 
     validated_uploads = _validate_image_uploads(files)
-    prepared_items = [
-        _render_trip_photo_variants(item.image_file, probe=item.probe)
-        for item in validated_uploads
-    ]
+    prepared_items = []
+    keys = set()
+    for item in validated_uploads:
+        key = None
+        if review_id is not None:
+            # Match retries even if the user reordered or edited the remaining selection.
+            digest = hashlib.sha256(f"{trip.pk}:{actor.pk}:{review_id}:".encode())
+            for chunk in item.image_file.chunks():
+                digest.update(chunk)
+            key = digest.hexdigest()
+            if key in keys:
+                continue
+            keys.add(key)
+        prepared = _render_trip_photo_variants(item.image_file, probe=item.probe)
+        prepared_items.append(replace(prepared, upload_key=key))
+
     with transaction.atomic():
         locked_membership = _get_active_membership(trip_id, actor, for_update=True)
         _assert_trip_accepts_photo_mutation(locked_membership.trip.status)
-        return _build_photo_records(
+        existing = {
+            photo.upload_key: photo for photo in TripPhoto.objects.filter(
+                trip=trip, uploaded_by=actor, upload_key__in=keys,
+            ).select_related("uploaded_by")
+        }
+        created = _build_photo_records(
             trip=locked_membership.trip,
             actor=actor,
-            prepared_items=prepared_items,
+            prepared_items=[item for item in prepared_items if item.upload_key not in existing],
         )
+        if not existing:
+            return created
+        existing.update((photo.upload_key, photo) for photo in created)
+        return [existing[item.upload_key] for item in prepared_items]
 
 
 def _get_photo_for_member(*, trip_id, photo_id, actor, for_update: bool = False):

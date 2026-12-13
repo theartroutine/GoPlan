@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import threading
 import time
+import uuid
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -145,6 +146,25 @@ class TripMemoryMutationConcurrencyTests(TransactionTestCase):
         close_thread, close_outcome = self._run_in_thread(cancel_trip_worker)
         self.assertTrue(transition_started.wait(timeout=5))
         return allow_commit, close_thread, close_outcome
+
+    def test_concurrent_review_retries_store_one_photo(self):
+        review_id = uuid.uuid4()
+        ready = threading.Barrier(2, timeout=5)
+
+        def upload():
+            file = _make_image_upload()
+            ready.wait()
+            return create_trip_photos(
+                trip_id=self.trip.pk, actor=self.member, files=[file], review_id=review_id,
+            )[0].pk
+
+        workers = [self._run_in_thread(upload) for _ in range(2)]
+        for thread, outcome in workers:
+            thread.join(timeout=10)
+            self.assertFalse(thread.is_alive())
+            self.assertNotIn("error", outcome)
+        self.assertEqual(workers[0][1]["value"], workers[1][1]["value"])
+        self.assertEqual(TripPhoto.objects.count(), 1)
 
     def test_create_trip_photos_waits_for_cancelled_trip_transition(self):
         allow_commit, close_thread, close_outcome = self._start_cancel_transition()

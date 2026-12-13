@@ -104,8 +104,12 @@ function validateFiles(files: File[]): NextResponse | null {
   return null;
 }
 
-function buildDjangoForm(files: File[]): FormData {
+function buildDjangoForm(files: File[], source: FormData): FormData {
   const form = new FormData();
+  for (const field of ["review_id", "actor_id"]) {
+    const value = source.get(field);
+    if (typeof value === "string") form.append(field, value);
+  }
   for (const file of files) {
     form.append("files", file, file.name);
   }
@@ -144,7 +148,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     path: `/api/trips/${encodeURIComponent(tripId)}/photos`,
     method: "POST",
     authorization: request.headers.get("Authorization"),
-    body: buildDjangoForm(files),
+    body: buildDjangoForm(files, formData),
   });
   if (!result.ok) return result.response;
   return buildProtectedResponse(result.data, result.refreshedAccessToken, result.status);

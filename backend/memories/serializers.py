@@ -20,10 +20,17 @@ from trips.models import TripRole
 
 
 class TripPhotoUploadSerializer(serializers.Serializer):
+    review_id = serializers.UUIDField(required=False)
+    actor_id = serializers.UUIDField(required=False)
     files = serializers.ListField(
         child=serializers.FileField(),
         allow_empty=True,
     )
+
+    def validate(self, attrs):
+        if ("review_id" in attrs) != ("actor_id" in attrs):
+            raise serializers.ValidationError("Provide both review and actor IDs.")
+        return attrs
 
 
 class TripPhotoBulkDownloadSerializer(serializers.Serializer):
