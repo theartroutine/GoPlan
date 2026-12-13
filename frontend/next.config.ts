@@ -12,6 +12,8 @@ const scriptSrc = [
 ].join(" ");
 
 const nextConfig: NextConfig = {
+  // The development badge covers the first destination in the phone dock.
+  devIndicators: false,
   allowedDevOrigins: ["127.0.0.1", "[::1]"],
   async headers() {
     return [

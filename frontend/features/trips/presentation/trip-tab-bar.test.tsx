@@ -1,120 +1,192 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const navigationMock = vi.hoisted(() => ({
+import { secondaryTripLabel, TripTabBar } from "./trip-tab-bar";
+
+const navigation = vi.hoisted(() => ({
   pathname: "/trips/trip-1/photos",
-  push: vi.fn(),
-  role: "CAPTAIN",
-  status: "PLANNING",
-  leave: vi.fn(),
-  refresh: vi.fn(),
+  membership: "ACTIVE",
+  counts: {
+    role: "CAPTAIN",
+    status: "PLANNING",
+    unvoted_polls: 2,
+    assigned_tasks: 3,
+    review_proposals: 1,
+  },
 }));
 
-vi.mock("@/features/trips/infrastructure/trips-api", () => ({ bffLeaveTrip: navigationMock.leave }));
-
-vi.mock("next/navigation", () => ({
-  usePathname: () => navigationMock.pathname,
-  useRouter: () => ({ push: navigationMock.push }),
-}));
-
-vi.mock("@/features/trips/presentation/trip-context", () => ({
+vi.mock("next/navigation", () => ({ usePathname: () => navigation.pathname }));
+vi.mock("./trip-context", () => ({
   useTripContext: () => ({
     tripId: "trip-1",
-    refresh: navigationMock.refresh,
     data: {
-      trip: { status: navigationMock.status },
-      my_membership: { role: navigationMock.role },
+      trip: { id: "trip-1", status: "PLANNING" },
+      my_membership: { status: navigation.membership, role: navigation.counts.role },
     },
   }),
 }));
-
-import { TripTabBar } from "@/features/trips/presentation/trip-tab-bar";
+vi.mock("./trip-attention", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./trip-attention")>(),
+  useTripAttention: () => ({ counts: navigation.counts }),
+}));
 
 describe("TripTabBar", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   beforeEach(() => {
-    vi.resetAllMocks();
-    navigationMock.role = "CAPTAIN";
-    navigationMock.status = "PLANNING";
-    navigationMock.pathname = "/trips/trip-1/photos";
+    navigation.pathname = "/trips/trip-1/photos";
+    navigation.membership = "ACTIVE";
+    navigation.counts.role = "CAPTAIN";
+    history.replaceState(null, "", navigation.pathname);
   });
 
-  it("includes a Photos tab inside trips", () => {
+  it("groups the ten destinations and marks the current section on a nested route", () => {
+    navigation.pathname = "/trips/trip-1/expenses/report";
     render(<TripTabBar />);
+    const nav = within(screen.getByRole("navigation", { name: "Trip" }));
+    // jsdom does not apply container queries, so exclude the dock-only Timeline.
+    const dockTimeline = nav.getByRole("link", { name: "Timeline" });
+    expect(dockTimeline).toHaveAttribute("href", "/trips/trip-1/timeline");
+    const links = nav.getAllByRole("link").filter((link) => link !== dockTimeline);
+    const labels = ["Overview", "Schedule", "Checklist", "Documents", "Expenses", "Chat", "Members", "Polls", "Photos", "Memories"];
+    expect(links).toHaveLength(labels.length);
+    labels.forEach((label, index) => {
+      expect(links[index]).toHaveAccessibleName(label);
+      const path = label === "Schedule" ? "timeline" : label.toLowerCase();
+      expect(links[index]).toHaveAttribute("href", `/trips/trip-1/${path}`);
+    });
+    expect(nav.getByRole("link", { current: "page" })).toHaveAccessibleName("Expenses");
+    expect(secondaryTripLabel("expenses")).toBeUndefined();
+    expect(nav.getByRole("button", { name: "Menu" })).not.toHaveAttribute("aria-current");
+    expect(nav.queryByRole("button", { name: "Leave Trip" })).toBeNull();
+  });
 
-    expect(screen.getByRole("navigation", { name: "Trip" })).toBeVisible();
-    expect(screen.getByRole("link", { current: "page" })).toHaveTextContent("Photos");
+  it.each([
+    ["timeline", "Schedule"],
+    ["checklist", "Checklist"],
+    ["documents", "Documents"],
+  ])("marks %s in a fixed Timeline group and keeps the compact destination", (path, label) => {
+    navigation.pathname = `/trips/trip-1/${path}`;
+    render(<TripTabBar />);
+    const group = within(screen.getByRole("group", { name: "Timeline" }));
+    expect(group.getByRole("heading", { name: "Timeline" })).toBeVisible();
+    expect(group.queryByRole("button")).toBeNull();
+    expect(group.getAllByRole("link")).toHaveLength(3);
+    expect(group.getByRole("link", { current: "page" })).toHaveAccessibleName(label);
+    const compact = path === "timeline"
+      ? screen.getByRole("link", { name: "Timeline" })
+      : screen.getByRole("button", { name: "Menu" });
+    expect(compact).toHaveAttribute("aria-current", path === "timeline" ? "page" : "true");
+  });
+
+  it("only marks the tools which own the pending work", () => {
+    const { rerender } = render(<TripTabBar />);
+    expect(screen.getByRole("link", { name: "Polls" })).toHaveAccessibleDescription("Polls awaiting your vote: 2");
+    expect(screen.getByRole("link", { name: "Checklist" })).toHaveAccessibleDescription("Incomplete tasks assigned to you: 3");
+    for (const name of ["Overview", "Timeline", "Schedule"]) {
+      expect(screen.getByRole("link", { name })).not.toHaveAttribute("aria-describedby");
+    }
+    const expenses = screen.getByRole("link", { name: "Expenses" });
+    expect(expenses).toHaveAccessibleDescription("Expense proposals to review: 1");
+    navigation.counts.role = "MEMBER";
+    rerender(<TripTabBar />);
+    expect(expenses).not.toHaveAttribute("aria-describedby");
     expect(screen.queryByRole("button", { name: "Leave Trip" })).toBeNull();
-    expect(screen.getByRole("link", { name: "Photos" })).toHaveAttribute(
-      "href",
-      "/trips/trip-1/photos",
-    );
   });
 
-  it("includes a Memories tab between Photos and Chat", () => {
+  it.each(["Escape", "Back", "Close menu"])("dismisses the single menu with %s and restores focus", async (action) => {
     render(<TripTabBar />);
-
-    const links = screen.getAllByRole("link").map((link) => ({
-      href: link.getAttribute("href"),
-      name: link.textContent,
-    }));
-
-    expect(links).toEqual(
-      expect.arrayContaining([
-        { href: "/trips/trip-1/memories", name: "Memories" },
-      ]),
-    );
-    expect(links.findIndex((link) => link.name === "Photos")).toBeLessThan(
-      links.findIndex((link) => link.name === "Memories"),
-    );
-    expect(links.findIndex((link) => link.name === "Memories")).toBeLessThan(
-      links.findIndex((link) => link.name === "Chat"),
-    );
-  });
-
-  it("focuses Cancel and returns to Leave Trip without leaving on Escape", async () => {
-    navigationMock.role = "MEMBER";
-    render(<TripTabBar />);
-    const trigger = screen.getByRole("button", { name: "Leave Trip" });
+    const trigger = screen.getByRole("button", { name: "Menu" });
+    expect(trigger).toHaveAttribute("aria-current", "true");
     trigger.focus();
     fireEvent.click(trigger);
-    const dialog = screen.getByRole("alertdialog", { name: "Leave this trip?" });
-    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
-    fireEvent.keyDown(dialog, { key: "Escape" });
-    await waitFor(() => expect(trigger).toHaveFocus());
-    expect(navigationMock.leave).not.toHaveBeenCalled();
-  });
-
-  it("keeps the confirmation focused after a failed leave and allows a retry", async () => {
-    navigationMock.role = "MEMBER";
-    navigationMock.leave.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(undefined);
-    render(<TripTabBar />);
-    fireEvent.click(screen.getByRole("button", { name: "Leave Trip" }));
-    const confirm = screen.getByRole("button", { name: "Yes, leave" });
-    confirm.focus();
-    fireEvent.click(confirm);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Could not leave trip.");
-    expect(confirm).toHaveFocus();
-    expect(navigationMock.push).not.toHaveBeenCalled();
-    fireEvent.click(confirm);
-    await waitFor(() => expect(navigationMock.push).toHaveBeenCalledWith("/"));
-  });
-
-  it("directs a newly promoted captain to Members on a stale leave attempt", async () => {
-    navigationMock.role = "MEMBER";
-    navigationMock.leave.mockRejectedValueOnce({
-      response: { status: 400, data: { error_code: "CAPTAIN_CANNOT_LEAVE" } },
+    const dialog = screen.getByRole("dialog", { name: "Trip menu" });
+    const menu = within(dialog);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const close = menu.getByRole("button", { name: "Close menu" });
+    expect(close).toHaveFocus();
+    const links = menu.getAllByRole("link");
+    const labels = ["Polls", "Checklist", "Documents", "Members", "Photos", "Memories"];
+    expect(links).toHaveLength(labels.length);
+    labels.forEach((label, index) => {
+      expect(links[index]).toHaveAccessibleName(label);
+      expect(secondaryTripLabel(label.toLowerCase())).toBe(label);
+      expect(links[index]).toHaveAttribute("href", `/trips/trip-1/${label.toLowerCase()}`);
     });
-    render(<TripTabBar />);
-    fireEvent.click(screen.getByRole("button", { name: "Leave Trip" }));
-    fireEvent.click(screen.getByRole("button", { name: "Yes, leave" }));
-    await waitFor(() => expect(navigationMock.refresh).toHaveBeenCalledOnce());
-    expect(navigationMock.push).toHaveBeenCalledWith("/trips/trip-1/members");
+    expect(menu.getByRole("link", { current: "page" })).toHaveAccessibleName("Photos");
+    expect(links[0]).toHaveAccessibleDescription("Polls awaiting your vote: 2");
+    if (action === "Back") history.back();
+    else if (action === "Escape") fireEvent.keyDown(dialog, { key: "Escape" });
+    else fireEvent.click(close);
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(location.pathname).toBe(navigation.pathname);
+    expect(history.state?.tripMenu).toBeUndefined();
   });
 
-  it.each(["COMPLETED", "CANCELLED"])("hides Leave for %s trips", (status) => {
-    navigationMock.role = "MEMBER";
-    navigationMock.status = status;
+  it("closes immediately and pops only once before the browser handles Back", () => {
+    const back = vi.spyOn(history, "back").mockImplementation(() => {});
     render(<TripTabBar />);
-    expect(screen.queryByRole("button", { name: "Leave Trip" })).toBeNull();
+    const trigger = screen.getByRole("button", { name: "Menu" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog");
+    act(() => {
+      fireEvent.keyDown(dialog, { key: "Escape" });
+      fireEvent.keyDown(dialog, { key: "Escape" });
+    });
+    expect(back).toHaveBeenCalledOnce();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes without leaving the page if another action replaced its history entry", () => {
+    const back = vi.spyOn(history, "back").mockImplementation(() => {});
+    render(<TripTabBar />);
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    history.replaceState(null, "");
+    fireEvent.click(screen.getByRole("button", { name: "Close menu" }));
+    expect(back).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("dismisses once if the trip container switches to the rail during a close", () => {
+    const back = vi.spyOn(history, "back").mockImplementation(() => {});
+    let resize = () => {};
+    vi.spyOn(window, "ResizeObserver").mockImplementation(function (callback) {
+      return {
+        observe(target: Element) {
+          if (target.matches(".trip-shell")) resize = () => callback([], this);
+        },
+        disconnect() {},
+        unobserve() {},
+      };
+    });
+    render(<div className="trip-shell"><TripTabBar /></div>);
+    const trigger = screen.getByRole("button", { name: "Menu" });
+    fireEvent.click(trigger);
+    act(resize);
+    expect(back).not.toHaveBeenCalled();
+    const close = screen.getByRole("button", { name: "Close menu" });
+    trigger.style.display = "none";
+    act(() => {
+      resize();
+      expect(back).toHaveBeenCalledOnce();
+      fireEvent.click(close);
+    });
+    expect(back).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("drops the sheet on a route change and all navigation when membership is lost", () => {
+    const { rerender } = render(<TripTabBar />);
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    navigation.pathname = "/trips/trip-1/timeline";
+    rerender(<TripTabBar />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
+    navigation.membership = "LEFT";
+    rerender(<TripTabBar />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("navigation")).toBeNull();
   });
 });

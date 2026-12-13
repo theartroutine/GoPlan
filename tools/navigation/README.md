@@ -1,6 +1,6 @@
 # GoPlan Web navigation review
 
-This is a local decision aid with synthetic data. The [desktop decision](../../DESIGN.md#navigation-decision) is approved. The mobile layout is open. The pilot uses the [component lab](../design-system/README.md) tokens, icons and motion. It leaves the production app unchanged. Phase 2E requires separate authorization.
+This is a local decision aid with synthetic data. The [desktop decision](../../DESIGN.md#navigation-decision) now groups Schedule, Checklist and Documents under Timeline in the app. This earlier pilot retains its flat layout for comparison. The mobile layout is open. The pilot uses the [component lab](../design-system/README.md) tokens, icons and motion. It leaves the production app unchanged.
 
 ## Try it
 
@@ -14,6 +14,10 @@ python3 -m http.server 41871 --bind 127.0.0.1 --directory "$site"
 ```
 
 Open [the navigation prototype](http://127.0.0.1:41871/navigation/). Stop the server with Ctrl+C. To rerun the automated routes, use `node tools/verify-navigation.cjs` with the existing frontend Playwright dependency and Chrome.
+
+## Desktop Overview under review
+
+The owner is comparing a new arrangement in the [authenticated app](../../frontend/features/trips/presentation/overview-tab.tsx) under [#223](https://github.com/theartroutine/GoPlan/issues/223). The desktop trial groups Budget and Members side by side with one vertical separator, then About in the same quiet surface. The segmented budget dial shows the proportion spent. The day ruler and Today remain on the page background below. Status sits near Manage trip. Keep the compact phone layout oriented to the next stop or planning gap. Neither the exact desktop order nor the status position is a final design decision. The prototype below records the earlier trial.
 
 ## 2A. Architecture decisions
 

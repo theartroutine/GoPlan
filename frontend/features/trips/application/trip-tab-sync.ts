@@ -10,7 +10,12 @@ export function subscribeTripTabs(
   loseAccess: () => void,
   onFirstJoin: () => void,
 ) {
-  const subscribe = () => wsManager.send({ type: "trip.subscribe", trip_id: tripId });
+  let attached = true;
+  let started = false;
+  const subscribe = () => {
+    started = true;
+    return wsManager.send({ type: "trip.subscribe", trip_id: tripId });
+  };
   const reconcile = () => invalidate("all");
   const offStatus = wsManager.onStatusChange((status) => {
     if (status === "connected") subscribe();
@@ -39,7 +44,11 @@ export function subscribeTripTabs(
   const resume = () => {
     if (!document.hidden) reconcile();
   };
-  subscribe();
+  // Ignore the abandoned Strict Mode mount. A second acknowledgement would
+  // otherwise look like a reconnect and invalidate every active read.
+  queueMicrotask(() => {
+    if (attached && !started) subscribe();
+  });
   // Queue first so Today's immediate foreground reload can consume the same
   // invalidation. Waiting for another socket acknowledgment would fetch twice.
   document.addEventListener("visibilitychange", resume, true);
@@ -48,12 +57,13 @@ export function subscribeTripTabs(
     if (!document.hidden && !subscribe()) reconcile();
   }, 5 * 60_000);
   return () => {
+    attached = false;
     clearInterval(renewal);
     document.removeEventListener("visibilitychange", resume, true);
     offReady();
     offHint();
     offDenied();
     offStatus();
-    wsManager.send({ type: "trip.unsubscribe", trip_id: tripId });
+    if (started) wsManager.send({ type: "trip.unsubscribe", trip_id: tripId });
   };
 }

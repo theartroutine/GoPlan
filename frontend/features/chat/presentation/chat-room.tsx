@@ -6,6 +6,7 @@ import { useTripAccessLost } from "@/features/trips/presentation/trip-previews";
 import { ListReadError } from "@/shared/ui/list-read-state";
 import { Spinner } from "@/shared/ui/spinner";
 
+import { newChatMessageId } from "@/features/chat/application/chat-send";
 import { useTripChat } from "@/features/chat/application/use-trip-chat";
 import { ConnectionBanner } from "@/features/chat/presentation/connection-banner";
 import { MessageList } from "@/features/chat/presentation/message-list";
@@ -168,7 +169,13 @@ function RoomSession({
         <RichComposer
           disabled={false}
           isSending={chat.isSending}
-          onSend={(content) => chat.sendMessage(content)}
+          isConfirmed={(id) => !chat.pendingClientIds.has(id) && chat.messages.some(
+            (message) => message.client_message_id === id && message.sender.id === currentUser.id,
+          )}
+          onSend={async (content, id = newChatMessageId()) => {
+            const result = await chat.sendMessage(content, id);
+            return result === "unconfirmed" ? { unconfirmed: id } : result;
+          }}
         />
       )}
     </div>

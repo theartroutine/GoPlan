@@ -7,14 +7,20 @@ import { QRCodeSVG } from "qrcode.react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { logOutFromTrip, openTripSection, timelineLink } from "./responsive";
+
 const ticket = "Synthetic ferry ticket 051";
 const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });
-const vault = (page: Page) => button(page, /^Documents/);
 const preview = (page: Page) => page.getByRole("img", { name: "Preview of pass.png" });
 
 async function activate(target: Locator) {
   if (test.info().project.use.hasTouch) await target.tap();
   else await target.press("Enter");
+}
+
+async function manage(page: Page, action: "Share" | "Stop sharing" | "Remove") {
+  await activate(button(page, "Manage pass.png"));
+  await activate(page.getByRole("menuitem", { name: action, exact: true }));
 }
 
 async function signIn(page: Page, role: "guest" | "lead", group = "") {
@@ -49,26 +55,30 @@ test("private check-in documents preserve originals and revoke access", async ({
   await signIn(page, "guest");
   await signIn(captain, "lead");
   const png = await ticketImage(page);
-  const failed = "**/documents";
+  const failed = "**/api/trips/*/documents";
   await page.route(failed, (route) => route.fulfill({ status: 503, json: {} }));
-  await activate(vault(page));
+  await openTripSection(page, "Documents");
   await expect(button(page, "Retry")).toBeVisible();
   await page.unroute(failed);
   await activate(button(page, "Retry"));
   const input = page.getByLabel("Add a private file");
-  await input.setInputFiles({ name: "fake.png", mimeType: "image/png", buffer: Buffer.from("wrong") });
+  const chooser = page.waitForEvent("filechooser");
+  await activate(button(page, "Add file"));
+  await (await chooser).setFiles({ name: "fake.png", mimeType: "image/png", buffer: Buffer.from("wrong") });
   await activate(button(page, "Upload fake.png"));
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText("readable");
-  await page.getByLabel("Activity", { exact: true }).selectOption({ index: 1 });
+  await activate(button(page, "Link to activity"));
+  await activate(page.getByRole("menuitemradio", { name: /Ferry check-in/ }));
   await input.setInputFiles({ name: "pass.png", mimeType: "image/png", buffer: png });
   await activate(button(page, "Upload pass.png"));
   const card = page.getByRole("article", { name: "pass.png" });
   await expect(card).toContainText(/Only you.*Ferry check-in/);
-  await activate(vault(captain));
+  await openTripSection(captain, "Documents");
   await expect(captain.getByText("No documents yet.")).toBeVisible();
-  await activate(button(page, "Share"));
+  await manage(page, "Share");
   await activate(button(page, "Share with trip"));
   await expect(button(captain, "Preview")).toBeVisible();
+  await expect(button(captain, "Manage pass.png")).toHaveCount(0);
   await expect(button(captain, "Remove")).toHaveCount(0);
   const file = captain.waitForResponse(/\/original$/);
   await activate(button(captain, "Preview"));
@@ -77,45 +87,61 @@ test("private check-in documents preserve originals and revoke access", async ({
   expect((await response.body()).equals(png)).toBe(true);
   await expect(preview(captain)).toBeVisible();
   await scan(captain, (await preview(captain).getAttribute("src"))!);
+  await activate(button(captain, "Close dialog"));
   await saveOffline(captain);
-  await activate(button(page, "Stop sharing"));
+  await activate(button(captain, "Preview"));
+  await expect(preview(captain)).toBeVisible();
+  await manage(page, "Stop sharing");
   await activate(button(page, "Make private"));
   await expect(captain.getByText("No documents yet.")).toBeVisible();
   await expect(preview(captain)).toHaveCount(0);
   await expect.poll(() => savedCount(captain)).toBe(0);
   expect((await captain.request.get(response.url())).status()).toBe(404);
-  await page.keyboard.press("Escape");
-  await activate(page.getByRole("link", { name: "Timeline", exact: true }));
-  await expect(page.getByRole("heading", { name: "Timeline", exact: true })).toBeVisible();
-  await activate(vault(page));
-  await page.getByLabel("Activity", { exact: true }).selectOption({ index: 1 });
+  await activate(timelineLink(page));
+  await expect(page.getByRole("heading", { name: "Timeline", level: 1, exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("button", { name: /^Documents/ })).toHaveCount(0);
+  await openTripSection(page, "Documents");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { name: "Documents", level: 1 })).toBeVisible();
+  const search = main.getByRole("textbox", { name: "Search documents" });
+  await search.fill("missing");
+  await expect(main.getByText("No matching files.")).toBeVisible();
+  await expect(card).toBeHidden();
+  await search.fill("PASS");
+  await expect(card).toBeVisible();
+  await activate(button(page, "Clear search"));
+  await activate(button(page, "Filter by activity"));
+  await activate(page.getByRole("menuitemradio", { name: /Ferry check-in/ }));
   await expect(card).toBeVisible();
   await activate(button(page, "Preview"));
   await expect(preview(page)).toBeVisible();
-  const dialog = page.getByRole("dialog", { name: "Trip documents" });
-  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await activate(button(page, "Remove"));
+  await expect(page.getByRole("dialog", { name: "Trip documents" })).toHaveCount(0);
+  expect(await page.getByRole("dialog", { name: "pass.png" }).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const imageDownload = page.waitForEvent("download");
+  await activate(button(page, "Download original"));
+  expect((await readFile(await (await imageDownload).path())).equals(png)).toBe(true);
+  await expect(preview(page)).toBeHidden();
+  expect(await main.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await manage(page, "Remove");
   await activate(button(page, "Remove permanently"));
   await expect(page.getByText("No documents for this activity.")).toBeVisible();
   const pdf = join(tmpdir(), "voucher.pdf");
   await input.setInputFiles(pdf);
   await activate(button(page, "Upload voucher.pdf"));
-  await expect(page.getByText(/trusted reader/)).toBeVisible();
+  await expect(button(page, "Download PDF")).toHaveAttribute("title", /trusted reader/);
   await expect(button(page, "Preview")).toHaveCount(0);
   const saved = page.waitForEvent("download");
   const stream = page.waitForResponse(/\/original$/);
-  await activate(button(page, "Download"));
+  await activate(button(page, "Download PDF"));
   const download = await saved;
   expect(download.suggestedFilename()).toBe("voucher.pdf");
   expect((await readFile(await download.path())).equals(await readFile(pdf))).toBe(true);
   const url = (await stream).url();
-  await page.keyboard.press("Escape");
-  if (info.project.use.hasTouch) await activate(button(page, "Open sidebar"));
-  await activate(button(page, "Log out"));
+  await logOutFromTrip(page);
   await expect(page).toHaveURL(/\/login$/);
   expect((await page.request.get(url)).status()).toBe(401);
   await signIn(page, "lead");
-  await activate(vault(page));
+  await openTripSection(page, "Documents");
   await expect(page.getByText("No documents yet.")).toBeVisible();
   expect((await page.request.get(url)).status()).toBe(404);
   await captain.close();
@@ -132,7 +158,7 @@ async function saveOffline(page: Page, update = false) {
   await activate(button(page, update ? "Update offline copy" : "Save for offline"));
   await page.getByRole("dialog").getByLabel("Offline passphrase").fill(phrase);
   await activate(button(page, "Encrypt and save"));
-  await expect(page.getByText(/Saved on this device/)).toBeVisible();
+  await expect(button(page, "Update offline copy")).toHaveText("Saved");
   await expect(button(page, "Update offline copy")).toBeVisible();
 }
 
@@ -171,7 +197,7 @@ async function launchOffline(page: Page) {
   return reader;
 }
 
-async function unlock(reader: Page, passphrase = phrase) {
+async function unlock(reader: Page, passphrase: string = phrase) {
   await reader.locator("#offline-documents").getByLabel("Offline passphrase").fill(passphrase);
   await activate(button(reader, "Unlock document"));
 }
@@ -182,23 +208,23 @@ test("offline QR survives interrupted updates and is revoked on reconnect", asyn
   const captain = await browser.newPage({ extraHTTPHeaders: { "X-Real-IP": `198.51.100.${ip + 1}` } });
   await signIn(page, "guest", "qr-");
   await signIn(captain, "lead", "qr-");
-  await activate(vault(captain));
-  await activate(vault(page));
+  await openTripSection(captain, "Documents");
+  await openTripSection(page, "Documents");
   await page.getByLabel("Add a private file").setInputFiles({
     name: "pass.png", mimeType: "image/png", buffer: await ticketImage(page),
   });
   await activate(button(page, "Upload pass.png"));
   // A disconnected reader can only learn about an unshare on reconnect.
-  await activate(button(page, "Share"));
+  await manage(page, "Share");
   await activate(button(page, "Share with trip"));
   await saveOffline(captain);
   await captain.context().setOffline(true);
   await captain.goto("/");
   await unlock(captain);
   await expect(preview(captain)).toBeVisible();
-  await activate(button(page, "Stop sharing"));
+  await manage(page, "Stop sharing");
   await activate(button(page, "Make private"));
-  await expect(button(page, "Share")).toBeVisible();
+  await expect(page.getByRole("article", { name: "pass.png" })).toContainText("Only you");
   await captain.context().setOffline(false);
   await expect(preview(captain)).toHaveCount(0);
   await expect(captain.getByRole("heading", { name: "My Trips" })).toBeVisible();
@@ -243,6 +269,7 @@ test("offline QR survives interrupted updates and is revoked on reconnect", asyn
   await expect(preview(page)).toBeVisible();
   await scan(page, (await preview(page).getAttribute("src"))!);
   await activate(button(page, "Lock documents"));
+  await expect(page.getByRole("heading", { name: "Offline documents" })).toBeFocused();
   await expect(preview(page)).toHaveCount(0);
   await page.evaluate(() => new Promise<void>((resolve, reject) => {
     const open = indexedDB.open("goplan-offline-documents");
@@ -275,7 +302,7 @@ test("offline PDF downloads stay byte-exact and logout removes the copy", async 
   await page.context().setExtraHTTPHeaders({ "X-Real-IP": info.project.use.hasTouch ? "198.51.100.229" : "198.51.100.230" });
   await signIn(page, "guest", "pdf-");
   const overview = page.url();
-  await activate(vault(page));
+  await openTripSection(page, "Documents");
   const pdf = join(tmpdir(), "voucher.pdf");
   await page.getByLabel("Add a private file").setInputFiles(pdf);
   await activate(button(page, "Upload voucher.pdf"));
@@ -290,15 +317,22 @@ test("offline PDF downloads stay byte-exact and logout removes the copy", async 
   await expect(button(page, "Download PDF")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "My Trips" })).toBeVisible();
   await page.goto(overview);
-  await activate(vault(page));
-  await expect(button(page, "Update offline copy")).toBeVisible();
-  await page.keyboard.press("Escape");
-  if (info.project.use.hasTouch) await activate(button(page, "Open sidebar"));
-  await activate(button(page, "Log out"));
+  await openTripSection(page, "Documents");
+  await activate(button(page, "Update offline copy"));
+  await activate(button(page, "Remove offline copy"));
+  const confirm = page.getByRole("alertdialog", { name: "Remove this offline document?" });
+  await activate(confirm.getByRole("button", { name: "Cancel" }));
+  await expect.poll(() => savedCount(page)).toBe(1);
+  await activate(button(page, "Remove offline copy"));
+  await activate(confirm.getByRole("button", { name: "Remove copy" }));
+  await expect.poll(() => savedCount(page)).toBe(0);
+  await expect(button(page, "Download PDF")).toBeVisible();
+  await saveOffline(page);
+  await logOutFromTrip(page);
   await expect(page).toHaveURL(/\/login$/);
   await expect.poll(() => savedCount(page)).toBe(0);
   await signIn(page, "lead", "pdf-");
-  await activate(vault(page));
+  await openTripSection(page, "Documents");
   await expect(page.getByText("No documents yet.")).toBeVisible();
   await expect.poll(() => savedCount(page)).toBe(0);
 });

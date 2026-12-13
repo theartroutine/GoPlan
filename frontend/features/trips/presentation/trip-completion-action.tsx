@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Flag } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -75,7 +76,7 @@ function Review({ tripId, review }: { tripId: string; review: TripCloseOut }) {
             <span>{activities.total ? `${activities.done} of ${activities.total} activities done` : "No activities"}</span>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-x-2">
-            <Link className={linkClass} href={`${base}/timeline?checklist=1`} prefetch={false}>Checklist</Link>
+            <Link className={linkClass} href={`${base}/checklist`} prefetch={false}>Checklist</Link>
             <span>{tasks.total ? `${tasks.done} of ${tasks.total} tasks done` : "No tasks"}</span>
           </div>
           <div className="flex flex-wrap gap-x-4">
@@ -152,7 +153,9 @@ export function TripCompletionAction({ tripId, refresh }: { tripId: string; refr
       }
     }}>
       <AlertDialogTrigger asChild>
-        <Button className="min-h-11 rounded-full px-3 text-xs font-semibold sm:min-h-9">Complete trip</Button>
+        <Button variant="ghost" className="min-h-11 justify-start rounded-lg px-3 text-sm font-medium">
+          <Flag aria-hidden />Complete trip
+        </Button>
       </AlertDialogTrigger>
       <AlertDialogContent className="grid-cols-[minmax(0,1fr)] gap-3 p-4 sm:p-6">
         <AlertDialogHeader>

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { OverviewNextStep } from "./overview-next-step";
@@ -7,6 +7,13 @@ import { buildExpenseDashboardResponse, buildTripSettlement } from "./expenses-t
 import { useExpensesData, useTimelineData } from "./trip-tab-data";
 
 vi.mock("./trip-tab-data", () => ({ useTimelineData: vi.fn(), useExpensesData: vi.fn() }));
+vi.mock("@/features/auth/application/auth-context", () => ({ useAuth: () => ({ user: { id: "me" } }) }));
+vi.mock("./trip-context", () => ({
+  useTripContext: () => ({
+    tripId: "kyoto",
+    data: { trip: { start_date: "2026-06-01", end_date: "2026-06-02" }, my_membership: { status: "ACTIVE" } },
+  }),
+}));
 
 const now = new Date("2026-06-01T14:59:00Z");
 const props = { tripId: "kyoto", canEdit: false, now };
@@ -14,13 +21,13 @@ const upcoming = buildTimelineActivity({ id: "train", title: "Train to Osaka", s
 const data = buildTimelineResponse({
   sections: [
     buildTimelineSection({ activities: [
-      buildTimelineActivity({ status: "CANCELLED", start_time: "23:59:00" }),
-      buildTimelineActivity({ title: "Night market", time_mode: "TIME_RANGE", start_time: "22:00:00", end_time: "23:59:00" }),
-      buildTimelineActivity({ title: "Walk", time_mode: "FLEXIBLE", start_time: null }),
+      buildTimelineActivity({ id: "cancelled", status: "CANCELLED", start_time: "23:59:00" }),
+      buildTimelineActivity({ id: "market", title: "Night market", time_mode: "TIME_RANGE", start_time: "22:00:00", end_time: "23:59:00" }),
+      buildTimelineActivity({ id: "walk", title: "Walk", time_mode: "FLEXIBLE", start_time: null }),
     ] }),
     buildTimelineSection({ section_date: "2026-06-02", activities: [
-      buildTimelineActivity({ start_time: "11:00:00" }),
-      buildTimelineActivity({ start_time: "07:30:00", status: "DONE" }),
+      buildTimelineActivity({ id: "later", start_time: "11:00:00" }),
+      buildTimelineActivity({ id: "done", start_time: "07:30:00", status: "DONE" }),
       { ...upcoming, location: { ...upcoming.location, location_label: "Kyoto Station" } },
     ] }),
   ],
@@ -34,13 +41,16 @@ describe("Overview next step", () => {
     vi.mocked(useTimelineData).mockReturnValue(ready);
     const ongoing = (instant: Date) => <OverviewNextStep {...props} status="ONGOING" now={instant} />;
     const { rerender } = render(ongoing(new Date("2026-06-01T14:58:00Z")));
-    expect(screen.getByText("Night market")).toBeVisible();
-    expect(screen.getByText(/Now .*22:00–23:59/)).toBeVisible();
+    const schedule = within(screen.getByRole("region", { name: "Trip schedule" }));
+    expect(schedule.getByText("Night market")).toBeVisible();
+    expect(schedule.getByText("Now 23:58")).toBeVisible();
+    expect(schedule.getByText("22:00")).toBeVisible();
+    expect(schedule.getByText("Until 23:59")).toBeVisible();
     rerender(ongoing(now));
-    expect(screen.getByText("Walk")).toBeVisible();
+    expect(schedule.getByText("Walk")).toBeVisible();
     rerender(ongoing(new Date("2026-06-01T15:00:00Z")));
-    expect(screen.getByText("Train to Osaka")).toBeVisible();
-    expect(screen.getByText("Kyoto Station")).toBeVisible();
+    expect(schedule.getByText("Train to Osaka")).toBeVisible();
+    expect(schedule.getByText("Kyoto Station")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Timeline" }))
       .toHaveAttribute("href", "/trips/kyoto/timeline?activity=train");
   });
@@ -65,7 +75,7 @@ describe("Overview next step", () => {
     }) });
     const read = vi.mocked(useTimelineData).mockReturnValue(ready);
     const { rerender } = render(<OverviewNextStep {...props} status="ONGOING" />);
-    expect(screen.getByText("Walk")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Walk" })).toBeVisible();
     read.mockClear();
     rerender(<OverviewNextStep {...props} status="COMPLETED" />);
     expect(screen.queryByText("Walk")).toBeNull();

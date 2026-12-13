@@ -1,8 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname } from "next/navigation";
 
 import { TripTabRead } from "@/features/trips/application/trip-tab-read";
 import { getTripAttention, type TripAttention } from "@/features/trips/infrastructure/trip-attention-api";
@@ -93,58 +92,26 @@ export function TripAttentionProvider({ children }: { children: ReactNode }) {
 
 export function pendingAction(counts: TripAttention | null | undefined, tab: string) {
   if (!counts) return;
-  if (tab === "overview" && counts.unvoted_polls) return {
-    count: counts.unvoted_polls, label: "Vote", description: "Polls awaiting your vote",
+  if (tab === "polls" && counts.unvoted_polls) return {
+    count: counts.unvoted_polls, description: "Polls awaiting your vote",
   };
-  if (tab === "timeline" && counts.assigned_tasks) return {
-    count: counts.assigned_tasks, label: "My tasks", description: "Incomplete tasks assigned to you",
+  if (tab === "checklist" && counts.assigned_tasks) return {
+    count: counts.assigned_tasks, description: "Incomplete tasks assigned to you",
   };
   if (tab === "expenses" && counts.role === "CAPTAIN" && counts.review_proposals) return {
-    count: counts.review_proposals, label: "Review", description: "Expense proposals to review",
+    count: counts.review_proposals, description: "Expense proposals to review",
   };
 }
 
-export function OverviewAttention({ tripId }: { tripId: string }) {
+export function AttentionRetry() {
   const state = useTripAttention();
-  const params = useSearchParams();
-  if (!state) return null;
-  const { counts, failed, invalidate } = state;
-  const base = `/trips/${tripId}`;
-  const query = new URLSearchParams(params?.toString());
-  query.set("polls", "1");
-  const links = [
-    ["overview", `${base}/overview?${query}#polls`],
-    ["timeline", `${base}/timeline?checklist=mine`],
-    ["expenses", `${base}/expenses#proposals`],
-  ];
-  const actions = links.map(([tab, href]) => {
-    const action = pendingAction(counts, tab);
-    if (!action) return null;
-    return (
-      <Link key={tab} href={href} prefetch={false} aria-label={`${action.label} ${action.count}. ${action.description}`}
-        className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border bg-background px-3 font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2">
-        {action.label}
-        <span className="min-w-5 rounded-full bg-primary px-1.5 text-center leading-5 text-primary-foreground tabular-nums">
-          {action.count}
-        </span>
-      </Link>
-    );
-  });
-  if (counts && !actions.some(Boolean)) return null;
+  if (!state?.failed) return null;
   return (
-    <section aria-label="Your pending actions"
-      className="flex min-h-11 flex-wrap items-center gap-1.5 px-4 pt-2 text-xs sm:gap-2 sm:px-6 sm:text-sm">
-      {failed ? (
-        <>
-          <span role="status">Couldn’t check pending actions.</span>
-          <button type="button" className="min-h-11 px-2 font-medium underline" onClick={invalidate}>Retry actions</button>
-        </>
-      ) : counts ? (
-        <>
-          <h2 className="mr-1 hidden font-semibold sm:block">For you</h2>
-          {actions}
-        </>
-      ) : <span role="status" className="text-muted-foreground">Checking pending actions…</span>}
-    </section>
+    <div className="flex flex-wrap items-center gap-x-3 text-sm">
+      <span role="status">Couldn’t check pending actions.</span>
+      <button type="button" className="min-h-11 px-2 font-medium underline" onClick={state.invalidate}>
+        Retry actions
+      </button>
+    </div>
   );
 }

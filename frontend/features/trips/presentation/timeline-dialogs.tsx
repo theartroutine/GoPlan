@@ -12,7 +12,6 @@ import {
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
 import { TimelineActivityModal } from "@/features/trips/presentation/timeline-activity-modal";
-import { TimelineCustomTypesModal } from "@/features/trips/presentation/timeline-custom-types-modal";
 import { TimelineSectionModal } from "@/features/trips/presentation/timeline-section-modal";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import type { TimelineActions } from "@/features/trips/presentation/use-timeline-actions";
@@ -27,13 +26,16 @@ export function TimelineDialogs({ data, dialogs }: {
   const {
     activityModal, closeActivityModal, submitActivity,
     sectionModal, closeSectionModal, submitSection,
-    customTypesOpen, setCustomTypesOpen, onCustomTypesChanged,
+    onCustomTypesChanged,
     deleteDialog, setDeleteDialog, deleting, handleConfirmDelete,
     submitting, actionError, refreshing,
   } = dialogs;
 
   if (!data.permissions.can_edit_timeline) return null;
 
+  const activityDate = activityModal.kind === "create" ? activityModal.sectionDate
+    : activityModal.kind === "edit" ? data.sections.find((day) =>
+      day.activities.some((item) => item.id === activityModal.activity.id))?.section_date : undefined;
   const deleteTitle =
     deleteDialog.kind === "activity"
       ? "Delete activity?"
@@ -51,6 +53,11 @@ export function TimelineDialogs({ data, dialogs }: {
         open={activityModal.kind !== "closed"}
         mode={activityModal.kind === "edit" ? "edit" : "create"}
         initial={activityModal.kind === "edit" ? activityModal.activity : undefined}
+        date={activityDate}
+        tripId={tripId}
+        canManageTypes={data.permissions.can_manage_custom_types}
+        refreshing={refreshing}
+        onTypesChanged={onCustomTypesChanged}
         members={members}
         systemTypes={data.system_types}
         customTypes={data.custom_types}
@@ -62,9 +69,12 @@ export function TimelineDialogs({ data, dialogs }: {
         onSubmit={submitActivity}
       />
       <TimelineSectionModal
-        open={sectionModal.kind !== "closed"}
+        tripStart={tripData?.trip.start_date}
+        tripEnd={tripData?.trip.end_date}
+        open={sectionModal.kind === "create" || sectionModal.kind === "edit"}
         mode={sectionModal.kind === "edit" ? "edit" : "create"}
         initial={sectionModal.kind === "edit" ? sectionModal.section : undefined}
+        initialDate={sectionModal.kind === "create" ? sectionModal.initialDate : undefined}
         submitting={submitting}
         errorMessage={actionError}
         unavailableSectionDates={unavailableSectionDates}
@@ -72,14 +82,6 @@ export function TimelineDialogs({ data, dialogs }: {
           if (!open) closeSectionModal();
         }}
         onSubmit={submitSection}
-      />
-      <TimelineCustomTypesModal
-        open={customTypesOpen}
-        tripId={tripId}
-        customTypes={data.custom_types}
-        readOnly={refreshing || !data.permissions.can_manage_custom_types}
-        onOpenChange={setCustomTypesOpen}
-        onChanged={onCustomTypesChanged}
       />
       <AlertDialog
         open={deleteDialog.kind !== "closed"}

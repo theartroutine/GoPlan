@@ -19,26 +19,37 @@ export function useDocuments(tripId: string) {
     if (preview) URL.revokeObjectURL(preview.url);
   }, [preview]);
 
-  function begin() {
+  function begin(updatingActivities = false) {
     active.current?.abort();
     active.current = new AbortController();
-    setPreview(null);
+    if (!updatingActivities) setPreview(null);
     setError("");
     return active.current.signal;
   }
 
-  async function refresh(message = "") {
+  async function refresh(message = "", updatingActivities = false) {
     if (saving.current) return; // Every write ends with a fresh read, including lost responses.
-    const signal = begin();
+    const signal = begin(updatingActivities);
     setBusy("loading");
-    setData(null);
+    // A changed schedule updates the activity picker. Keep dialogs mounted
+    // during that lookup. Access and document changes still hide data at once.
+    if (!updatingActivities) setData(null);
     try {
       const result = await readVault(tripId, signal);
       if (signal.aborted) return;
+      if (updatingActivities) {
+        setPreview((current) => {
+          if (!current || data?.membership_id !== result.membership_id || data.viewer_id !== result.viewer_id) return null;
+          const prior = data.documents.find((file) => file.id === current.id);
+          return result.documents.some((file) => file.id === current.id && file.version === prior?.version) ? current : null;
+        });
+      }
       setData(result);
       setError(message);
     } catch (err) {
       if (signal.aborted) return;
+      setData(null);
+      setPreview(null);
       checkAccess(err);
       setError("Could not load documents. Check your connection and retry.");
     } finally {
@@ -59,7 +70,7 @@ export function useDocuments(tripId: string) {
     };
   }, [tripId]);
   useTripInvalidation((domain) => {
-    if (["documents", "trip", "timeline", "all"].includes(domain)) void refresh();
+    if (["documents", "trip", "timeline", "all"].includes(domain)) void refresh("", domain === "timeline");
   });
 
   async function write(action: (signal: AbortSignal) => Promise<void | string>) {

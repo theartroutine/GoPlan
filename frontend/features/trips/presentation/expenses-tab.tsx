@@ -77,7 +77,7 @@ export function ExpensesTab() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const {
-    data: dashboard, loading, preview, error, reload: loadDashboard, externalRevision,
+    data: dashboard, loading, preview, error, retryAt, reload: loadDashboard, externalRevision,
   } = useExpensesData();
   const [selectedExpenseDetail, setSelectedExpenseDetail] =
     useState<ExpenseDetailResponse | null>(null);
@@ -238,6 +238,9 @@ export function ExpensesTab() {
   if (loading && !dashboard) return <ExpensesLoadingState />;
 
   const hasDraft = proposalDraft || createDialogOpen || editDialogOpen || detailDrawerOpen;
+  if (retryAt && (!dashboard || !hasDraft)) {
+    return <p role="status" className="text-sm text-muted-foreground">{error}</p>;
+  }
   if (error && (!dashboard || !hasDraft)) {
     return (
       <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-5">
@@ -540,7 +543,7 @@ export function ExpensesTab() {
         <TripTabRefreshError
           error={error}
           loading={loading}
-          retry={loadDashboard}
+          retry={retryAt ? undefined : loadDashboard}
           discard={() => {
             setProposalDraft(false);
             setCreateDialogOpen(false);

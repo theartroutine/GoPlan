@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { openTripSection } from "./responsive";
+
 async function activate(target: Locator) {
   if (test.info().project.use.hasTouch) await target.tap();
   else await target.press("Space");
@@ -92,7 +94,7 @@ test("a captain splits a taxi among three riders and a member sees their shares"
   await expect(details.getByText("Share", { exact: true }).locator("..").filter({ hasText: /50[.,]000/ })).toHaveCount(2);
 
   await activate(button("Close expense details"));
-  await page.getByRole("link", { name: "Member", exact: true }).click();
+  await openTripSection(page, "Members");
   await activate(button("Remove Mai Lake"));
   await activate(button("Remove"));
   await expect(member.getByText(/Trip access lost|Trip not found/)).toBeVisible();

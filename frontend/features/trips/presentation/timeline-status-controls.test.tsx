@@ -86,7 +86,39 @@ describe("TimelineActivityNode operational controls", () => {
     expect(card?.contains(action)).toBe(true);
   });
 
-  it("renders operational details and map direction links", () => {
+  it("distinguishes the destination from the meeting point even when a note repeats one", () => {
+    const coffee = buildTimelineActivity({
+      title: "Cà phê sáng", meeting_point: "Nhà Minh", note: "Nhà Minh",
+      location: { location_mode: "MANUAL", location_label: "Faifo Coffee", location_note: "Upstairs", place: null, open_url: null },
+    });
+    const view = render(<TimelineActivityNode activity={coffee} />);
+    expect(screen.getByText("Destination").parentElement).toHaveTextContent("Faifo Coffee");
+    expect(screen.getByText("Meet at").parentElement).toHaveTextContent("Nhà Minh");
+    expect(screen.getByText("Faifo Coffee").compareDocumentPosition(screen.getByText("Meet at"))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(screen.getByText("Upstairs")).toBeVisible();
+    view.rerender(<TimelineActivityNode activity={{ ...coffee, meeting_point: " FAIFO   Coffee " }} />);
+    expect(screen.queryByText("Meet at")).toBeNull();
+    expect(screen.getByText("Faifo Coffee")).toBeVisible();
+    view.rerender(<TimelineActivityNode activity={{ ...coffee, location: { ...coffee.location, location_label: "" } }} />);
+    expect(screen.queryByText("Destination")).toBeNull();
+    expect(screen.getByText("Meet at").parentElement).toHaveTextContent("Nhà Minh");
+  });
+
+  it("shows a phone without a contact name and never dials an ambiguous value", () => {
+    const phone = (contact_phone: string) => (
+      <TimelineActivityNode activity={buildTimelineActivity({ contact_phone })} />
+    );
+    const view = render(phone("+84 90 123 4567"));
+    expect(screen.getByRole("link", { name: /Call/ })).toHaveAttribute("href", "tel:+84901234567");
+    expect(screen.getByText("+84 90 123 4567")).toBeVisible();
+    view.rerender(phone("123 / 456"));
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getByText("123 / 456")).toBeVisible();
+    view.rerender(phone(""));
+    expect(screen.queryByText("Contact")).toBeNull();
+  });
+
+  it("shows contact details immediately and reveals the booking reference on request", async () => {
     render(
       <TimelineActivityNode
         activity={buildTimelineActivity({
@@ -116,8 +148,12 @@ describe("TimelineActivityNode operational controls", () => {
 
     expect(screen.getByText("Bring ID card")).not.toBeNull();
     expect(screen.getByText("Main gate")).not.toBeNull();
-    expect(screen.getByText("Homestay host")).not.toBeNull();
-    expect(screen.getByText("0900000000")).not.toBeNull();
+    expect(screen.queryByText("HS-204")).toBeNull();
+    expect(screen.getByText("Homestay host")).toBeVisible();
+    expect(screen.getByText("0900000000")).toBeVisible();
+    expect(screen.getByRole("link", { name: /Call Homestay host/ })).toHaveAttribute("href", "tel:0900000000");
+    fireEvent.click(screen.getByRole("button", { name: "Booking details" }));
+    expect(await screen.findByRole("dialog", { name: "Booking details" })).toBeVisible();
     expect(screen.getByText("HS-204")).not.toBeNull();
     expect(screen.getByRole("link", { name: "Open link" }).getAttribute("href")).toBe(
       "https://example.com/booking/HS-204",

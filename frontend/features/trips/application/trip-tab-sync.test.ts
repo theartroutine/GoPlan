@@ -15,7 +15,17 @@ describe("trip tab synchronization", () => {
     vi.restoreAllMocks();
   });
 
-  it("joins on the shared socket, reconciles after each join and detaches the old trip", () => {
+  it("only asks for one subscription during React's mount replay", async () => {
+    const send = vi.spyOn(wsManager, "send").mockReturnValue(true);
+    const first = subscribeTripTabs("one", vi.fn(), vi.fn(), vi.fn());
+    first();
+    const stop = subscribeTripTabs("one", vi.fn(), vi.fn(), vi.fn());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send.mock.calls).toEqual([[{ type: "trip.subscribe", trip_id: "one" }]]);
+    stop();
+  });
+
+  it("joins on the shared socket, reconciles after each join and detaches the old trip", async () => {
     const send = vi.spyOn(wsManager, "send").mockReturnValue(true);
     const status = vi.spyOn(wsManager, "onStatusChange");
     const on = vi.spyOn(wsManager, "on");
@@ -29,6 +39,7 @@ describe("trip tab synchronization", () => {
       listener({ type, trip_id, domain });
     };
 
+    await vi.advanceTimersByTimeAsync(0);
     expect(send).toHaveBeenCalledWith({ type: "trip.subscribe", trip_id: "one" });
     emit("trip.invalidated", "one", "chat");
     emit("trip.invalidated", "two", "timeline");

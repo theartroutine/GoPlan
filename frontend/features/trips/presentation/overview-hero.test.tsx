@@ -23,13 +23,13 @@ vi.mock("next/image", () => ({
 import { OverviewHero } from "./overview-hero";
 
 describe("OverviewHero", () => {
-  it("detaches parallax and removes the scroll cue only while ongoing", () => {
+  it("detaches the cover and parallax during active trips", () => {
     const { container, rerender } = render(null);
     container.style.overflowY = "auto";
     const add = vi.spyOn(container, "addEventListener");
     const remove = vi.spyOn(container, "removeEventListener");
     const props = { tripName: "Coast", destination: "Hoi An", coverImageUrl: null };
-    rerender(<OverviewHero {...props} status="PLANNING" />);
+    rerender(<OverviewHero {...props} status="CANCELLED" />);
     const listener = add.mock.calls.find(([event]) => event === "scroll")?.[1];
     expect(listener).toBeDefined();
 
@@ -40,6 +40,10 @@ describe("OverviewHero", () => {
     expect(screen.getByText("Ongoing")).toBeVisible();
     expect(screen.getByRole("heading", { level: 1, name: "Coast" })).toBeVisible();
 
+    rerender(<OverviewHero {...props} status="PLANNING" />);
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByText("Planning")).toBeInTheDocument();
+    expect(container.querySelector(".animate-scroll-cue")).toBeNull();
     rerender(<OverviewHero {...props} status="COMPLETED" />);
     expect(container.querySelector(".animate-scroll-cue")).toBeInTheDocument();
   });
@@ -50,14 +54,14 @@ describe("OverviewHero", () => {
         tripName="Da Lat Weekend Escape"
         destination="Da Lat, Vietnam"
         coverImageUrl="https://example.com/cover.jpg"
-        status="PLANNING"
+        status="COMPLETED"
       />,
     );
     expect(
       screen.getByRole("heading", { name: "Da Lat Weekend Escape" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Da Lat, Vietnam")).toBeInTheDocument();
-    expect(screen.getByText(/Planning/i)).toBeInTheDocument();
+    expect(screen.getByText(/Completed/i)).toBeInTheDocument();
   });
 
   it("marks decorative layers as aria-hidden", () => {
@@ -66,7 +70,7 @@ describe("OverviewHero", () => {
         tripName="Trip"
         destination="Somewhere"
         coverImageUrl={null}
-        status="PLANNING"
+        status="COMPLETED"
       />,
     );
     const decoratives = container.querySelectorAll('[aria-hidden="true"]');
@@ -79,7 +83,7 @@ describe("OverviewHero", () => {
         tripName="My Trip"
         destination="Here"
         coverImageUrl="/some.jpg"
-        status="ONGOING"
+        status="CANCELLED"
       />,
     );
     const img = container.querySelector("img");

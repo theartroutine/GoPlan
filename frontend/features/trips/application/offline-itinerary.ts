@@ -2,16 +2,16 @@ import { bffMe } from "@/features/auth/infrastructure/auth-api";
 import type { TimelineActivity, TimelineResponse } from "@/features/trips/domain/types";
 import { bffGetTimeline, bffGetTrip } from "@/features/trips/infrastructure/trips-api";
 import { activityTime } from "@/features/trips/presentation/trip-today-model";
-import { groupActivitiesForDay } from "@/features/trips/presentation/timeline-view-model";
+import { activityPlaces, groupActivitiesForDay } from "@/features/trips/presentation/timeline-view-model";
 import { accountId, readOffline, saveOffline } from "@/public/offline-store.js";
 import { bindOfflineAccount } from "@/shared/offline/session";
 import { requireOfflineShell } from "@/shared/offline/register";
 
 function stop(activity: TimelineActivity) {
-  const { location } = activity;
+  const { destination, meeting } = activityPlaces(activity);
   return {
     title: activity.title, status: activity.status, time: activityTime(activity),
-    place: location.place?.title || location.location_label || location.place?.address || "", meeting: activity.meeting_point,
+    place: destination, meeting,
   };
 }
 

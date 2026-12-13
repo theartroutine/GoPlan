@@ -28,7 +28,7 @@ export type UseTripChatResult = {
   isSending: boolean;
   isAITyping: boolean;
   loadOlder: () => Promise<void>;
-  sendMessage: (content: string) => Promise<SendOutcome>;
+  sendMessage: (content: string, clientMessageId?: string) => Promise<SendOutcome>;
   retryPending: (clientMessageId: string) => Promise<SendOutcome>;
   toggleReaction: (messageId: string, emoji: string) => Promise<void>;
   deleteMessage: (messageId: string, mode: DeleteChatMessageMode) => Promise<void>;
@@ -91,10 +91,10 @@ export function useTripChat(rawTripId: string, currentUser: ChatViewer): UseTrip
   );
   const loadOlder = useCallback(async () => getSession()?.loadOlder(), [getSession]);
   const sendMessage = useCallback(
-    async (content: string): Promise<SendOutcome> => {
+    async (content: string, clientMessageId?: string): Promise<SendOutcome> => {
       const trimmed = content.trim();
       if (!trimmed || tripId === null) return "failed";
-      return getSession()?.sendMessage(viewer, trimmed) ?? "blocked";
+      return getSession()?.sendMessage(viewer, trimmed, clientMessageId) ?? "blocked";
     },
     [getSession, tripId, viewer],
   );

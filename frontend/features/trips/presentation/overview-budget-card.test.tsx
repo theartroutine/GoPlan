@@ -24,6 +24,27 @@ function ready(budget: string | null, total: string, currency = "USD") {
 }
 
 describe("OverviewBudgetCard", () => {
+  it.each([
+    ["0.00", "0%"], ["0.01", "<1%"], ["35.25", "35%"], ["99.99", "99%"],
+    ["100.00", "100%"], ["101.00", ">100%"],
+  ])("shows a bounded dial without calling %s fully spent prematurely", (total, label) => {
+    read.mockReturnValue(ready("100.00", total));
+    render(card);
+    expect(screen.getByRole("meter")).toHaveTextContent(label);
+  });
+
+  it("caps the meter without masking actual spending and omits it for zero budgets", () => {
+    read.mockReturnValue(ready("10.00", "12.50"));
+    const { rerender } = render(card);
+    const meter = screen.getByRole("meter", { name: "Budget used" });
+    expect(meter).toHaveAttribute("aria-valuenow", "100");
+    expect(meter).toHaveAttribute("aria-valuetext", "$12.50 spent of $10.00");
+    read.mockReturnValue(ready("0.00", "12.50"));
+    rerender(<OverviewBudgetCard canEdit tripId="trip-1" memberCount={4} />);
+    expect(screen.queryByRole("meter")).toBeNull();
+    expect(screen.getByText("Over budget").parentElement).toHaveTextContent("$12.50");
+  });
+
   it("keeps spending visible without a budget and allows only a current captain to set one", () => {
     const result = ready(null, "10.01");
     read.mockReturnValue(result);
@@ -42,6 +63,9 @@ describe("OverviewBudgetCard", () => {
     render(card);
     expect(screen.getByText(/4\.000\.000/)).toBeVisible();
     expect(screen.getByText(/1\.000\.000.*per person/)).toBeVisible();
+    const budget = screen.getByRole("region", { name: "Trip budget" });
+    expect(budget).toHaveTextContent(/4\.000\.000\s*₫\s*~1\.000\.000\s*₫ per person/);
+    expect(budget).not.toHaveTextContent("VND");
     expect(screen.getByText(/3\.699\.999/)).toBeVisible();
     expect(screen.getByRole("link", { name: "Edit budget" })).toHaveAttribute("href", "/trips/trip-1/edit");
   });
@@ -59,7 +83,7 @@ describe("OverviewBudgetCard", () => {
     expect(screen.getByText(/Add members to split/)).toBeVisible();
     expect(screen.getByText(label).parentElement).toHaveTextContent(amount);
     expect(screen.queryByText(/Not set yet|Edit budget/)).toBeNull();
-    expect(Boolean(screen.queryByText("No expenses yet."))).toBe(spent === "0.00");
+    expect(screen.queryByText("No expenses yet.")).toBeNull();
   });
 
   it("never shows preview or failed amounts, and retries in place", () => {
@@ -74,7 +98,7 @@ describe("OverviewBudgetCard", () => {
     expect(screen.queryByText("$9.99")).toBeNull();
     expect(screen.queryByText("Edit budget")).toBeNull();
     expect(syncBudget).not.toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: "Review expenses" })).toHaveAttribute("href", "/trips/trip-1/expenses");
+    expect(screen.queryByRole("link", { name: "Review expenses" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Retry spending" }));
     expect(result.reload).toHaveBeenCalledOnce();
   });

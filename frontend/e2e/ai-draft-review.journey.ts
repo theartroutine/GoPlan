@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { openTripSection } from "./responsive";
+
 test("draft review keeps edits separate from execution and respects each viewer", async ({ page, browser }, info) => {
   const phone = info.project.use.hasTouch;
   const activate = (target: Locator) => phone ? target.tap() : target.press("Enter");
@@ -68,7 +70,17 @@ test("draft review keeps edits separate from execution and respects each viewer"
   await expect(fare).toContainText(name);
   await expect(button(fare, "Confirm")).toBeEnabled();
   expect(await fare.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await activate(button(fare, "Cancel"));
+  const cancel = button(fare, "Cancel");
+  // Saving replaces the editor with a shorter preview in a virtualized row.
+  // Check the actual touch target after the scroll position is reconciled.
+  await cancel.scrollIntoViewIfNeeded();
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  const [cancelled] = await Promise.all([
+    page.waitForResponse((result) =>
+      result.request().method() === "POST" && result.url().endsWith("/cancel"), { timeout: 10_000 }),
+    activate(cancel),
+  ]);
+  expect(cancelled.ok()).toBe(true);
   await expect(fare).toContainText("Cancelled");
   await expect(visit).toContainText("Ready");
   await activate(button(visit, "Confirm"));
@@ -94,7 +106,7 @@ test("draft review keeps edits separate from execution and respects each viewer"
   await expect(old).toContainText(/Kim Lake.*25,000 VND\s*Linh Hill.*25,000 VND/);
   const group = await page.context().newPage();
   await group.goto(page.url());
-  await group.getByRole("link", { name: "Member", exact: true }).click();
+  await openTripSection(group, "Members");
   await activate(button(group, "Remove Linh Hill"));
   await activate(button(group, "Remove"));
   await expect(button(group, "Remove Linh Hill")).toHaveCount(0);

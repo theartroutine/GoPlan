@@ -23,7 +23,7 @@ function buildMember(
 }
 
 describe("OverviewMembersCard", () => {
-  it("renders a single row with captain badge for one member", () => {
+  it("labels the captain and keeps the invitation link available to managers", () => {
     render(
       <OverviewMembersCard
         canEdit
@@ -40,7 +40,21 @@ describe("OverviewMembersCard", () => {
     );
   });
 
-  it("renders captain hero, visible member names, and a crew cluster", () => {
+  it("shows the full small roster without a redundant link or invite for members", () => {
+    render(
+      <OverviewMembersCard
+        canEdit={false}
+        tripId="trip-1"
+        members={[buildMember("0", "Minh"), buildMember("1", "Nguyễn Mai", "CAPTAIN")]}
+      />,
+    );
+    expect(screen.getAllByRole("listitem")[0]).toHaveTextContent("Nguyễn Mai");
+    expect(screen.queryByRole("link", { name: "Invite" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "View all members" })).toBeNull();
+    expect(screen.getByText("Minh")).toBeVisible();
+  });
+
+  it("shows all five names instead of leaving a single avatar beside the link", () => {
     const members = [
       buildMember("0", "Alice", "CAPTAIN"),
       buildMember("1", "Bob"),
@@ -52,15 +66,25 @@ describe("OverviewMembersCard", () => {
       <OverviewMembersCard canEdit tripId="trip-1" members={members} />,
     );
     expect(screen.getByText("5 members")).toBeInTheDocument();
-    // 1 captain hero row + 3 featured rows + 1 compact crew avatar = 5 slots
     expect(container.querySelectorAll("[data-member-row]").length).toBe(5);
     expect(screen.getByText("Alice")).toBeInTheDocument();
     expect(screen.getByText("Bob")).toBeInTheDocument();
     expect(screen.getByText("Carol")).toBeInTheDocument();
     expect(screen.getByText("Dave")).toBeInTheDocument();
-    // Remaining members stay compact in the crew cluster.
-    expect(container.querySelector('[title="Eve"]')).not.toBeNull();
+    expect(screen.getAllByRole("listitem")[4]).toHaveTextContent("Eve");
+    expect(container.querySelector('[data-role="cluster"]')).toBeNull();
     expect(screen.queryByText(/\+\d+ more/)).toBeNull();
+  });
+
+  it("includes extra avatars in the roster link without changing its accessible name", () => {
+    const members = [
+      buildMember("0", "Alice", "CAPTAIN"),
+      ...["Bob", "Carol", "Dave", "Eve", "Minh"].map((name) => buildMember(name, name)),
+    ];
+    render(<OverviewMembersCard canEdit={false} tripId="trip-1" members={members} />);
+    const link = screen.getByRole("link", { name: "View all members" });
+    expect(link.querySelectorAll('[data-role="cluster"]')).toHaveLength(2);
+    expect(link).toHaveAccessibleDescription("Eve, Minh");
   });
 
   it("truncates the list and shows +N more link when count exceeds threshold", () => {
@@ -79,6 +103,8 @@ describe("OverviewMembersCard", () => {
     expect(screen.getByText("User3")).toBeInTheDocument();
     expect(container.querySelectorAll("[data-member-row]").length).toBe(9);
     const more = screen.getByRole("link", { name: /\+3 more/ });
+    expect(more.querySelectorAll('[data-role="cluster"]')).toHaveLength(5);
+    expect(more).toHaveAccessibleDescription("User4, User5, User6, User7, User8");
     expect(more).toHaveAttribute("href", "/trips/trip-1/members");
   });
 });

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown } from "lucide-react";
 
 import type {
   CreateActivityPayload,
@@ -16,10 +17,15 @@ import {
   ActivityLocationField,
   type ActivityLocationValue,
 } from "@/features/trips/presentation/activity-location-field";
+import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Textarea } from "@/shared/ui/textarea";
+import { ActivityAssigneePicker, ActivitySchedule, ActivityTimeField, normalizeActivityTime } from "./activity-form-controls";
+import { ActivityTypePicker } from "./activity-type-picker";
+
+type RequiredField = "title" | "start" | "end" | "type";
 
 const REMINDER_PRESETS: Array<{ value: number; label: string }> = [
   { value: 10080, label: "7d" },
@@ -30,6 +36,11 @@ const REMINDER_PRESETS: Array<{ value: number; label: string }> = [
 ];
 
 type ActivityFormProps = {
+  tripId?: string;
+  canManageTypes?: boolean;
+  refreshing?: boolean;
+  onTypesChanged?: () => void;
+  onBusyChange?: (busy: boolean) => void;
   members: TripMemberItem[];
   systemTypes: TimelineSystemTypeMeta[];
   customTypes: TimelineCustomTypeMeta[];
@@ -125,6 +136,11 @@ export function TimelineActivityForm(props: ActivityFormProps) {
 }
 
 function TimelineActivityFormFields({
+  tripId,
+  canManageTypes = false,
+  refreshing,
+  onTypesChanged,
+  onBusyChange,
   members,
   systemTypes,
   customTypes,
@@ -136,7 +152,13 @@ function TimelineActivityFormFields({
   onSubmit,
 }: ActivityFormProps) {
   const [s, setS] = useState<LocalState>(() => initialStateFrom(initial));
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [typeBusy, setTypeBusy] = useState(false);
+  const handleTypeBusy = useCallback((busy: boolean) => {
+    setTypeBusy(busy);
+    onBusyChange?.(busy);
+  }, [onBusyChange]);
+  const [localError, setLocalError] = useState<{ field: RequiredField; message: string } | null>(null);
+  const form = useRef<HTMLFormElement>(null);
   const dirtyRef = useRef(false);
   const onDirtyChangeRef = useRef(onDirtyChange);
 
@@ -150,15 +172,6 @@ function TimelineActivityFormFields({
   }, []);
 
   const isEdit = !!initial;
-  const activeCustomTypes = useMemo(
-    () =>
-      customTypes.filter(
-        (ct) =>
-          ct.is_active
-          || (initial?.activity_type?.kind === "CUSTOM" && initial.activity_type.id === ct.id),
-      ),
-    [customTypes, initial],
-  );
 
   function markDirty() {
     if (dirtyRef.current) return;
@@ -208,12 +221,29 @@ function TimelineActivityFormFields({
     });
   }
 
+  function invalid(field: RequiredField, message: string) {
+    setLocalError({ field, message });
+    form.current?.querySelector<HTMLElement>(`#activity-${field}`)?.focus();
+    return null;
+  }
+
+  function fieldProps(field: RequiredField) {
+    return {
+      id: `activity-${field}`,
+      "aria-invalid": localError?.field === field || undefined,
+      "aria-describedby": localError?.field === field ? "activity-error" : undefined,
+    };
+  }
+
+  function correction(field: RequiredField) {
+    return localError?.field === field && (
+      <p className="text-sm text-destructive" id="activity-error" role="alert">{localError.message}</p>
+    );
+  }
+
   function buildPayload(): CreateActivityPayload | null {
     const title = s.title.trim();
-    if (!title) {
-      setLocalError("Title is required.");
-      return null;
-    }
+    if (!title) return invalid("title", "Title is required.");
 
     const place = s.location.place;
     const payload: CreateActivityPayload = {
@@ -232,28 +262,18 @@ function TimelineActivityFormFields({
       reminder_offsets_minutes: isTimedMode(s.time_mode) ? s.reminder_offsets_minutes : [],
     };
 
-    if (s.time_mode === "AT_TIME") {
-      if (!s.start_time) {
-        setLocalError("Start time is required.");
-        return null;
+    payload.start_time = null;
+    payload.end_time = null;
+    if (isTimedMode(s.time_mode)) {
+      const start = normalizeActivityTime(s.start_time);
+      if (!start) return invalid("start", s.start_time ? "Enter a time from 00:00 to 23:59." : "Start time is required.");
+      payload.start_time = `${start}:00`;
+      if (s.time_mode === "TIME_RANGE") {
+        const end = normalizeActivityTime(s.end_time);
+        if (!end) return invalid("end", s.end_time ? "Enter a time from 00:00 to 23:59." : "End time is required.");
+        if (end <= start) return invalid("end", "End time must be after start time.");
+        payload.end_time = `${end}:00`;
       }
-      payload.start_time = `${s.start_time}:00`;
-      payload.end_time = null;
-    } else if (s.time_mode === "TIME_RANGE") {
-      if (!s.start_time || !s.end_time) {
-        setLocalError("Start and end times are required.");
-        return null;
-      }
-      if (s.end_time <= s.start_time) {
-        setLocalError("End time must be after start time.");
-        return null;
-      }
-      payload.start_time = `${s.start_time}:00`;
-      payload.end_time = `${s.end_time}:00`;
-    } else {
-      payload.start_time = null;
-      payload.end_time = null;
-      payload.reminder_offsets_minutes = [];
     }
 
     if (s.type_choice.startsWith("system:")) {
@@ -263,8 +283,7 @@ function TimelineActivityFormFields({
       payload.system_type = "";
       payload.custom_type_id = s.type_choice.slice("custom:".length);
     } else {
-      setLocalError("Activity type is required.");
-      return null;
+      return invalid("type", "Activity type is required.");
     }
 
     if (s.assignee_choice === "EVERYONE") {
@@ -282,243 +301,227 @@ function TimelineActivityFormFields({
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting || typeBusy || refreshing || event.currentTarget !== event.target) return;
     setLocalError(null);
     const payload = buildPayload();
     if (!payload) return;
     onSubmit(payload);
   }
 
+  const timed = isTimedMode(s.time_mode);
+  const range = s.time_mode === "TIME_RANGE";
+  const reminders = s.reminder_offsets_minutes.length;
+
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
-      <div className="space-y-1.5">
-        <Label htmlFor="activity-title">Title *</Label>
-        <Input
-          id="activity-title"
-          value={s.title}
-          onChange={(event) => update("title", event.target.value)}
-          disabled={!!submitting}
-          required
-        />
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2">
+    <form
+      ref={form}
+      noValidate
+      onSubmit={handleSubmit}
+      className="min-w-0 [&_label]:leading-snug [&_[data-slot=input]]:h-11 [&_[data-slot=input]]:rounded-lg [&_[data-slot=input]]:border-foreground/40 [&_[data-slot=input]]:bg-card [&_[data-slot=input]]:shadow-none [&_:is(input,textarea):focus]:border-foreground [&_:is(input,textarea):focus]:ring-0! [&_:is(input,textarea):focus]:outline-none! [&_input[aria-invalid=true]]:border-destructive"
+    >
+      <div className="space-y-4 px-4 sm:px-6">
         <div className="space-y-1.5">
-          <Label htmlFor="activity-time-mode">Schedule *</Label>
-          <select
-            id="activity-time-mode"
-            value={s.time_mode}
-            onChange={(event) => handleScheduleChange(event.target.value as TimelineActivityTimeMode)}
-            disabled={!!submitting}
-            className="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
-          >
-            <option value="ALL_DAY">All day</option>
-            <option value="AT_TIME">At time</option>
-            <option value="TIME_RANGE">Time range</option>
-            <option value="FLEXIBLE">Flexible</option>
-          </select>
+          <Label htmlFor="activity-title">Title *</Label>
+          <Input
+            {...fieldProps("title")}
+            value={s.title}
+            onChange={(event) => update("title", event.target.value)}
+            disabled={submitting}
+            required
+          />
+          {correction("title")}
         </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="activity-type">Type *</Label>
-          <select
-            id="activity-type"
-            value={s.type_choice}
-            onChange={(event) => update("type_choice", event.target.value)}
-            disabled={!!submitting}
-            className="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
-          >
-            <optgroup label="System">
-              {systemTypes.map((type) => (
-                <option key={type.code} value={`system:${type.code}`}>
-                  {type.label}
-                </option>
-              ))}
-            </optgroup>
-            {activeCustomTypes.length > 0 ? (
-              <optgroup label="Custom">
-                {activeCustomTypes.map((type) => (
-                  <option key={type.id} value={`custom:${type.id}`}>
-                    {type.name}
-                  </option>
-                ))}
-              </optgroup>
-            ) : null}
-          </select>
+        <div className={cn(
+          "grid grid-cols-2 gap-3",
+          timed && (range ? "sm:grid-cols-[minmax(0,1fr)_7rem_7rem]" : "sm:grid-cols-[minmax(0,1fr)_9rem]"),
+        )}>
+          <div className={cn("col-span-full min-w-0", timed && "sm:col-span-1")}>
+            <ActivitySchedule value={s.time_mode} onChange={handleScheduleChange} disabled={submitting} />
+          </div>
+          {timed && (
+            <div className={range ? "min-w-0" : "col-span-full min-w-0 sm:col-span-1"}>
+              <ActivityTimeField
+                id="activity-start"
+                label="Start time *"
+                value={s.start_time}
+                onChange={(value) => update("start_time", value)}
+                disabled={submitting}
+                error={localError?.field === "start" ? localError.message : undefined}
+              />
+            </div>
+          )}
+          {range && (
+            <ActivityTimeField
+              id="activity-end"
+              label="End time *"
+              value={s.end_time}
+              onChange={(value) => update("end_time", value)}
+              disabled={submitting}
+              error={localError?.field === "end" ? localError.message : undefined}
+            />
+          )}
         </div>
-      </div>
 
-      {isTimedMode(s.time_mode) ? (
         <div className="grid gap-3 sm:grid-cols-2">
+          <ActivityLocationField
+            id="activity-location"
+            value={s.location}
+            onChange={handleLocationChange}
+            disabled={submitting}
+          />
           <div className="space-y-1.5">
-            <Label htmlFor="activity-start">Start time *</Label>
+            <Label htmlFor="activity-meeting-point">Meeting point</Label>
             <Input
-              id="activity-start"
-              type="time"
-              value={s.start_time}
-              onChange={(event) => update("start_time", event.target.value)}
-              disabled={!!submitting}
-              required
+              id="activity-meeting-point"
+              value={s.meeting_point}
+              onChange={(event) => update("meeting_point", event.target.value)}
+              disabled={submitting}
             />
           </div>
-          {s.time_mode === "TIME_RANGE" ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="activity-end">End time *</Label>
-              <Input
-                id="activity-end"
-                type="time"
-                value={s.end_time}
-                onChange={(event) => update("end_time", event.target.value)}
-                disabled={!!submitting}
-                required
-              />
-            </div>
-          ) : null}
         </div>
-      ) : null}
 
-      <ActivityLocationField
-        id="activity-location"
-        value={s.location}
-        onChange={handleLocationChange}
-        disabled={!!submitting}
-      />
-
-      <div className="space-y-1.5">
-        <Label htmlFor="activity-assignee">Assignee</Label>
-        <select
-          id="activity-assignee"
-          value={s.assignee_choice}
-          onChange={(event) => update("assignee_choice", event.target.value)}
-          disabled={!!submitting}
-          className="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
-        >
-          <option value="NONE">Unassigned</option>
-          <option value="EVERYONE">Everyone</option>
-          {members.map((member) => (
-            <option key={member.user.id} value={`USER:${member.user.id}`}>
-              {member.user.display_name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <details className="rounded-md border border-border px-3 py-2">
-        <summary className="cursor-pointer text-sm font-medium">More Details</summary>
-        <div className="mt-3 space-y-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="activity-location-note">Location note</Label>
-            <Input
-              id="activity-location-note"
-              value={s.location_note}
-              onChange={(event) => update("location_note", event.target.value)}
-              disabled={!!submitting}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="min-w-0 space-y-1.5">
+            <Label htmlFor="activity-type">Type *</Label>
+            <ActivityTypePicker
+              id="activity-type"
+              value={s.type_choice}
+              onChange={(value) => update("type_choice", value)}
+              systemTypes={systemTypes}
+              customTypes={customTypes}
+              tripId={tripId}
+              canManage={canManageTypes}
+              refreshing={refreshing}
+              keepValue={initial?.activity_type?.kind === "CUSTOM" ? `custom:${initial.activity_type.id}` : undefined}
+              onTypesChanged={onTypesChanged}
+              disabled={submitting}
+              invalid={localError?.field === "type"}
+              describedBy={localError?.field === "type" ? "activity-error" : undefined}
+              onBusyChange={handleTypeBusy}
+            />
+            {correction("type")}
+          </div>
+          <div className="min-w-0 space-y-1.5">
+            <Label htmlFor="activity-assignee">Assignee</Label>
+            <ActivityAssigneePicker
+              members={members}
+              value={s.assignee_choice}
+              onChange={(value) => update("assignee_choice", value)}
+              disabled={submitting}
             />
           </div>
+        </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="activity-note">Note</Label>
-            <Textarea
-              id="activity-note"
-              value={s.note}
-              onChange={(event) => update("note", event.target.value)}
-              disabled={!!submitting}
-              rows={2}
-            />
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="activity-meeting-point">Meeting point</Label>
-              <Input
-                id="activity-meeting-point"
-                value={s.meeting_point}
-                onChange={(event) => update("meeting_point", event.target.value)}
-                disabled={!!submitting}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="activity-booking-reference">Booking reference</Label>
-              <Input
-                id="activity-booking-reference"
-                value={s.booking_reference}
-                onChange={(event) => update("booking_reference", event.target.value)}
-                disabled={!!submitting}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="activity-contact-name">Contact name</Label>
-              <Input
-                id="activity-contact-name"
-                value={s.contact_name}
-                onChange={(event) => update("contact_name", event.target.value)}
-                disabled={!!submitting}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="activity-contact-phone">Contact phone</Label>
-              <Input
-                id="activity-contact-phone"
-                value={s.contact_phone}
-                onChange={(event) => update("contact_phone", event.target.value)}
-                disabled={!!submitting}
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="activity-external-link">External link</Label>
-            <Input
-              id="activity-external-link"
-              value={s.external_link}
-              onChange={(event) => update("external_link", event.target.value)}
-              placeholder="https://…"
-              disabled={!!submitting}
-            />
-          </div>
-
-          {isTimedMode(s.time_mode) ? (
-            <div className="space-y-1.5">
-              <Label>Reminders</Label>
-              <div className="flex flex-wrap gap-2">
-                {REMINDER_PRESETS.map((preset) => {
-                  const active = s.reminder_offsets_minutes.includes(preset.value);
-                  return (
+        <details className="group scroll-mt-4 border-t" onToggle={(event) => {
+          const details = event.currentTarget;
+          if (details.open) details.scrollIntoView?.({ block: "nearest" });
+        }}>
+          <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center gap-x-2 rounded-sm text-sm font-medium focus-visible:outline-1 [&::-webkit-details-marker]:hidden">
+            <ChevronDown aria-hidden className="size-4 group-open:rotate-180 motion-safe:transition-transform" />
+            <span>More Details</span>
+            <span className="ml-auto text-[0.8125rem] font-normal text-muted-foreground">
+              {reminders ? `${reminders} reminder${reminders === 1 ? "" : "s"}` : timed ? "Reminders & notes" : "Notes & contacts"}
+            </span>
+          </summary>
+          <div className="space-y-4 pb-4">
+            {timed && (
+              <fieldset className="min-w-0">
+                <legend className="mb-1.5 text-sm font-medium">Reminders</legend>
+                <div className="flex flex-wrap gap-2">
+                  {REMINDER_PRESETS.map((preset) => (
                     <button
                       key={preset.value}
                       type="button"
                       onClick={() => toggleReminder(preset.value)}
-                      disabled={!!submitting}
-                      aria-pressed={active}
-                      className={[
-                        "rounded-full border px-3 py-0.5 text-xs",
-                        active
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border text-muted-foreground",
-                      ].join(" ")}
+                      disabled={submitting}
+                      aria-pressed={s.reminder_offsets_minutes.includes(preset.value)}
+                      className="min-h-11 min-w-11 rounded-lg border px-2 text-sm font-medium hover:bg-muted disabled:opacity-50 aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground sm:px-4"
                     >
                       {preset.label}
                     </button>
-                  );
-                })}
+                  ))}
+                </div>
+              </fieldset>
+            )}
+
+            <div className="space-y-1.5">
+              <Label htmlFor="activity-location-note">Location note</Label>
+              <Input
+                id="activity-location-note"
+                value={s.location_note}
+                onChange={(event) => update("location_note", event.target.value)}
+                disabled={submitting}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="activity-note">Note</Label>
+              <Textarea
+                id="activity-note"
+                className="rounded-lg border-foreground/40 bg-card shadow-none"
+                value={s.note}
+                onChange={(event) => update("note", event.target.value)}
+                disabled={submitting}
+                rows={2}
+              />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="activity-contact-name">Contact name</Label>
+                <Input
+                  id="activity-contact-name"
+                  value={s.contact_name}
+                  onChange={(event) => update("contact_name", event.target.value)}
+                  disabled={submitting}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="activity-contact-phone">Contact phone</Label>
+                <Input
+                  id="activity-contact-phone"
+                  type="tel"
+                  value={s.contact_phone}
+                  onChange={(event) => update("contact_phone", event.target.value)}
+                  disabled={submitting}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="activity-booking-reference">Booking reference</Label>
+                <Input
+                  id="activity-booking-reference"
+                  value={s.booking_reference}
+                  onChange={(event) => update("booking_reference", event.target.value)}
+                  disabled={submitting}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="activity-external-link">External link</Label>
+                <Input
+                  id="activity-external-link"
+                  inputMode="url"
+                  value={s.external_link}
+                  onChange={(event) => update("external_link", event.target.value)}
+                  placeholder="https://…"
+                  disabled={submitting}
+                />
               </div>
             </div>
-          ) : null}
+          </div>
+        </details>
+      </div>
+
+      <div className="sticky bottom-0 z-10 space-y-2 border-t bg-background px-4 py-3 sm:px-6">
+        {!localError && errorMessage && (
+          <p className="text-sm wrap-anywhere text-destructive" role="alert">{errorMessage}</p>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="ghost" className="min-h-11 rounded-lg" onClick={onCancel} disabled={submitting || typeBusy}>
+            Cancel
+          </Button>
+          <Button type="submit" className="min-h-11 rounded-lg shadow-none" disabled={submitting || typeBusy || refreshing}>
+            {submitting ? "Saving…" : isEdit ? "Save changes" : "Add activity"}
+          </Button>
         </div>
-      </details>
-
-      {localError || errorMessage ? (
-        <p className="text-sm text-destructive" aria-live="polite">
-          {localError ?? errorMessage}
-        </p>
-      ) : null}
-
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Button type="submit" disabled={!!submitting}>
-          {submitting ? "Saving…" : isEdit ? "Save changes" : "Add activity"}
-        </Button>
-        <Button type="button" variant="outline" onClick={onCancel} disabled={!!submitting}>
-          Cancel
-        </Button>
       </div>
     </form>
   );

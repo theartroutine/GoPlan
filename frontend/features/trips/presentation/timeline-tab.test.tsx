@@ -74,12 +74,11 @@ describe("TimelineTab", () => {
 
     render(<TimelineTab />);
     await act(async () => { await Promise.resolve(); });
-    expect(screen.getByRole("link", { name: "Now · Day 1 · 23:59" })).toBeTruthy();
+    expect(screen.getByRole("separator", { name: "Current time: 23:59" }).closest("section")).toHaveAccessibleName("Day 1");
 
     act(() => { vi.advanceTimersByTime(60_000); });
-    expect(screen.getByRole("link", { name: "Now · Day 2 · 00:00" }).getAttribute("href"))
-      .toBe("/trips/trip-1/timeline?day=sec_2&now=1");
-    expect(screen.queryByText("Now · Day 1 · 23:59")).toBeNull();
+    expect(screen.getByRole("separator", { name: "Current time: 00:00" }).closest("section")).toHaveAccessibleName("Day 2");
+    expect(screen.queryByText("Now · 23:59")).toBeNull();
     expect(tripsApiMock.bffGetTimeline).toHaveBeenCalledTimes(1);
   });
 
@@ -102,7 +101,7 @@ describe("TimelineTab", () => {
     expect(screen.queryByRole("menuitem", { name: "Mark done" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "Start activity" }));
 
-    expect(await screen.findByText("IN PROGRESS")).toBeTruthy();
+    expect(await screen.findByText("In progress")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Change status" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit Sample activity" })).toBeNull();
   });
@@ -120,18 +119,18 @@ describe("TimelineTab", () => {
 
     render(<TimelineTab />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit Day 1" }));
-    const input = screen.getByLabelText("Label *");
+    const input = screen.getByLabelText("Day name");
     fireEvent.change(input, { target: { value: "New label" } });
     fireEvent.click(screen.getByRole("button", { name: "Save day" }));
     expect(input).toHaveProperty("disabled", true);
     expect(screen.getByRole("button", { name: "Cancel" })).toHaveProperty("disabled", true);
 
     await act(async () => pending.reject({ response: { data: { detail: "Retry this edit" } } }));
-    expect(screen.getByRole("dialog").textContent).toContain("Retry this edit");
-    expect(screen.getByLabelText("Label *")).toHaveProperty("value", "New label");
+    expect(screen.getByRole("alert")).toHaveTextContent("Retry this edit");
+    expect(screen.getByLabelText("Day name")).toHaveProperty("value", "New label");
     expect(tripsApiMock.bffGetTimeline).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Save day" }));
-    expect(await screen.findByRole("heading", { name: "New label" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Edit New label" })).toBeTruthy();
     expect(tripsApiMock.bffPatchTimelineSection).toHaveBeenLastCalledWith("trip-1", "sec_1", { label: "New label" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -167,7 +166,7 @@ describe("TimelineTab", () => {
     expect(await screen.findByText("Timeline is not ready yet")).not.toBeNull();
   });
 
-  it("renders overview day summaries without full activity cards and links to open the day", async () => {
+  it("shows full activity details in All days while respecting timeline and status permissions", async () => {
     tripsApiMock.bffGetTimeline.mockResolvedValueOnce(
       buildTimelineResponse({
         sections: [
@@ -190,16 +189,17 @@ describe("TimelineTab", () => {
     render(<TimelineTab />);
 
     expect(await screen.findByText("Day 1")).not.toBeNull();
-    expect(screen.getByText("1 scheduled")).not.toBeNull();
-    expect(screen.queryByText("Bring printed tickets")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Change status" })).toBeNull();
+    expect(screen.getByText("Bus to Da Lat")).toBeVisible();
+    expect(screen.getByText("Bring printed tickets")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Change status" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Edit Bus to Da Lat" })).toBeNull();
     expect(screen.queryByText("Add activity")).toBeNull();
 
-    const openDayLink = screen.getByRole("link", { name: "Open day" });
+    const openDayLink = screen.getByRole("link", { name: "Open day: Day 1, Mon, Jun 1, 2026" });
     expect(openDayLink.getAttribute("href")).toBe("/trips/trip-1/timeline?day=day-1");
   });
 
-  it("hides Add activity in overview even when the timeline is editable", async () => {
+  it("opens the editor for a specific day directly from the agenda", async () => {
     tripsApiMock.bffGetTimeline.mockResolvedValueOnce(
       buildTimelineResponse({
         permissions: {
@@ -219,7 +219,12 @@ describe("TimelineTab", () => {
     render(<TimelineTab />);
 
     expect(await screen.findByText("Day 1")).not.toBeNull();
-    expect(screen.queryByText("Add activity")).toBeNull();
+    const options = screen.getByRole("button", { name: "Edit Day 1" });
+    expect(options.closest("a")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add activity to Day 1" }));
+    expect(await screen.findByRole("dialog", { name: "Add Activity" })).toBeVisible();
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(/Mon, Jun 1, 2026/);
+    expect(tripsApiMock.bffCreateTimelineActivity).not.toHaveBeenCalled();
   });
 
   it("renders overview day rows with No activities when sections exist but contain no activities", async () => {
@@ -243,7 +248,7 @@ describe("TimelineTab", () => {
     render(<TimelineTab />);
 
     expect(await screen.findByText("Preparation")).not.toBeNull();
-    expect(screen.getByText("No activities yet")).not.toBeNull();
+    expect(screen.getByText("No activities yet.")).not.toBeNull();
     expect(screen.queryByText("Start building your timeline")).toBeNull();
   });
 
@@ -269,12 +274,9 @@ describe("TimelineTab", () => {
 
     render(<TimelineTab />);
 
-    fireEvent.keyDown(await screen.findByRole("button", { name: "Day options" }), {
-      key: "Enter",
-      code: "Enter",
-    });
-    expect(await screen.findByRole("menuitem", { name: /Edit day/i })).not.toBeNull();
-    expect(screen.getByRole("menuitem", { name: /Delete day/i })).not.toBeNull();
+    expect(await screen.findByRole("button", { name: "Edit Preparation" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Edit date for Preparation" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Delete Preparation" })).toBeVisible();
   });
 
   it("hides overview day delete when a day still has activities", async () => {
@@ -297,12 +299,9 @@ describe("TimelineTab", () => {
 
     render(<TimelineTab />);
 
-    fireEvent.keyDown(await screen.findByRole("button", { name: "Day options" }), {
-      key: "Enter",
-      code: "Enter",
-    });
-    expect(await screen.findByRole("menuitem", { name: /Edit day/i })).not.toBeNull();
-    expect(screen.queryByRole("menuitem", { name: /Delete day/i })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Edit Day 1" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Edit date for Day 1" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete Day 1" })).toBeNull();
   });
 
   it("shows overview day delete for empty in-range days", async () => {
@@ -327,12 +326,9 @@ describe("TimelineTab", () => {
 
     render(<TimelineTab />);
 
-    fireEvent.keyDown(await screen.findByRole("button", { name: "Day options" }), {
-      key: "Enter",
-      code: "Enter",
-    });
-    expect(await screen.findByRole("menuitem", { name: /Edit day/i })).not.toBeNull();
-    expect(screen.getByRole("menuitem", { name: /Delete day/i })).not.toBeNull();
+    expect(await screen.findByRole("button", { name: "Edit Day 1" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Edit date for Day 1" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Delete Day 1" })).toBeVisible();
   });
 
   it("renders the overview-level now divider with the day label", async () => {
@@ -358,8 +354,28 @@ describe("TimelineTab", () => {
       await Promise.resolve();
     });
 
-    const nowLink = screen.getByRole("link", { name: "Now · Day 1 · 10:30" });
-    expect(nowLink.getAttribute("href")).toBe("/trips/trip-1/timeline?filter=mine&day=today&now=1");
+    expect(screen.getByRole("separator", { name: "Current time: 10:30" }).closest("section")).toHaveAccessibleName("Day 1");
+    expect(screen.getByRole("link", { name: /^Open day:/ })).toHaveAttribute("href", "/trips/trip-1/timeline?filter=mine&day=today");
+  });
+
+  it("places Now between stops, retaining the chronological order of completed and cancelled items", async () => {
+    vi.useFakeTimers({ now: new Date("2026-06-01T07:00:00Z") });
+    const stop = (id: string, start: string, status: "DONE" | "UPCOMING" | "CANCELLED" = "UPCOMING") =>
+      buildTimelineActivity({ id, title: id, start_time: start, status });
+    tripsApiMock.bffGetTimeline.mockResolvedValueOnce(buildTimelineResponse({
+      sections: [buildTimelineSection({ activities: [
+        stop("Dinner", "18:00"), stop("Bus", "15:00", "CANCELLED"),
+        stop("Breakfast", "08:30"), stop("Museum", "16:00", "DONE"),
+      ] })],
+    }));
+    render(<TimelineTab />);
+    await act(async () => { await Promise.resolve(); });
+    const rows = screen.getAllByRole("listitem");
+    expect(rows).toHaveLength(5);
+    ["Breakfast", "Now · 14:00", "Bus", "Museum", "Dinner"].forEach((text, i) => {
+      expect(rows[i]).toHaveTextContent(text);
+    });
+    expect(rows[4]).toHaveAttribute("id", "timeline-activity-Dinner");
   });
 
   it("renders day detail when the day query references a valid section", async () => {
@@ -380,7 +396,7 @@ describe("TimelineTab", () => {
 
     expect(await screen.findByText("Bus to Da Lat")).not.toBeNull();
     expect(screen.getByText("Bring printed tickets")).not.toBeNull();
-    expect(screen.getByRole("link", { name: "Back to timeline" })).not.toBeNull();
+    expect(screen.getByRole("link", { name: "All days" })).not.toBeNull();
   });
 
   it("opens and highlights the containing day when activity query references an activity", async () => {
@@ -412,7 +428,7 @@ describe("TimelineTab", () => {
 
     expect(await screen.findByText("Board train")).not.toBeNull();
     expect(screen.getByText("Platform 3")).not.toBeNull();
-    expect(screen.getByRole("link", { name: "Back to timeline" })).not.toBeNull();
+    expect(screen.getByRole("link", { name: "All days" })).not.toBeNull();
     expect(screen.getByText("Board train").closest("[data-highlighted='true']")).not.toBeNull();
     expect(screen.queryByText("Breakfast")).toBeNull();
     await waitFor(() => {
@@ -505,8 +521,8 @@ describe("TimelineTab", () => {
 
     render(<TimelineTab />);
 
-    const previousLink = await screen.findByRole("link", { name: "Previous day" });
-    const nextLink = screen.getByRole("link", { name: "Next day" });
+    const previousLink = await screen.findByRole("link", { name: /^Open day: Day 0,/ });
+    const nextLink = screen.getByRole("link", { name: /^Open day: Day 2,/ });
 
     expect(previousLink.getAttribute("href")).toBe(
       "/trips/trip-1/timeline?day=previous&filter=mine",
@@ -534,12 +550,12 @@ describe("TimelineTab", () => {
 
     render(<TimelineTab />);
 
-    const backLink = await screen.findByRole("link", { name: "Back to timeline" });
-    const nextLink = screen.getByRole("link", { name: "Next day" });
+    const backLink = await screen.findByRole("link", { name: "All days" });
+    const nextLink = screen.getByRole("link", { name: /^Open day: Day 2,/ });
 
     expect(backLink.getAttribute("href")).toBe("/trips/trip-1/timeline");
     expect(nextLink.getAttribute("href")).toBe("/trips/trip-1/timeline?day=day-2");
-    expect(screen.queryByRole("button", { name: "Add day" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Add day" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Manage types" })).toBeNull();
   });
 
@@ -578,7 +594,8 @@ describe("TimelineTab", () => {
     render(<TimelineTab />);
 
     expect(await screen.findByText("Day 1")).not.toBeNull();
-    expect(screen.queryByText("Breakfast")).toBeNull();
+    expect(screen.getByText("Breakfast")).toBeVisible();
+    expect(screen.getByRole("link", { name: "All days" })).toHaveAttribute("aria-current", "page");
     await waitFor(() => {
       expect(navigationMock.replace).toHaveBeenCalledWith(
         "/trips/trip-1/timeline?filter=mine",
@@ -734,9 +751,9 @@ describe("TimelineTab", () => {
 
     render(<TimelineTab />);
 
-    const backLink = await screen.findByRole("link", { name: "Back to timeline" });
+    const backLink = await screen.findByRole("link", { name: "All days" });
     expect(backLink.getAttribute("href")).toBe("/trips/trip-1/timeline?filter=mine");
-    expect(backLink.getAttribute("data-variant")).toBe("default");
+    expect(backLink).not.toHaveAttribute("data-variant");
   });
 
   it("opens the existing Add Activity modal from day detail", async () => {
@@ -753,7 +770,7 @@ describe("TimelineTab", () => {
     );
 
     render(<TimelineTab />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add activity" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add activity to Day 1" }));
 
     expect(screen.getByRole("heading", { name: "Add Activity" })).not.toBeNull();
   });
@@ -867,7 +884,7 @@ describe("TimelineTab", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add day" }));
 
     expect(screen.getByRole("heading", { name: "Add Day" })).not.toBeNull();
-    expect(screen.getByText("Add a timeline day for preparation, recovery, or side plans.")).not.toBeNull();
+    expect(screen.getByText("Choose a date. A day name is optional.")).not.toBeNull();
     expect(screen.getByText("Date *")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Pick a date" })).not.toBeNull();
   });
@@ -924,64 +941,45 @@ describe("TimelineTab", () => {
     render(<TimelineTab />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Edit Day 1" }));
+    expect(screen.getByRole("textbox", { name: "Day name" })).toHaveFocus();
 
     expect(screen.getByText("Date *")).not.toBeNull();
     expect(screen.getByRole("button", { name: /Selected June 1st, 2026/i })).not.toBeNull();
   });
 
-  it("opens an alert dialog before deleting a custom activity type", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(false);
-    tripsApiMock.bffGetTimeline.mockResolvedValueOnce(
-      buildTimelineResponse({
-        permissions: {
-          can_edit_timeline: true,
-          can_manage_custom_types: true,
-          can_create_sections: true,
-        },
-        custom_types: [
-          {
-            id: "custom-1",
-            name: "Coffee",
-            normalized_name: "coffee",
-            color_token: "amber",
-            icon_key: "cup",
-            is_active: true,
-          },
-        ],
-        sections: [],
-      }),
-    );
-
+  it("manages types inside the activity draft and confirms deletion without submitting it", async () => {
+    tripsApiMock.bffGetTimeline.mockResolvedValueOnce(buildTimelineResponse({
+      permissions: { can_edit_timeline: true, can_manage_custom_types: true, can_create_sections: true },
+      sections: [buildTimelineSection()],
+      custom_types: [{ id: "coffee", name: "Coffee", normalized_name: "coffee", color_token: "amber",
+        icon_key: "cup", is_active: true }],
+    }));
     render(<TimelineTab />);
-    fireEvent.click(await screen.findByRole("button", { name: "Manage types" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add activity to Day 1" }));
+    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "Keep this draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Type *" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Options for Coffee" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-
-    expect(await screen.findByText("Delete custom type?")).not.toBeNull();
-    expect(screen.getByText('This will permanently delete "Coffee".')).not.toBeNull();
+    expect(await screen.findByRole("alertdialog", { name: "Delete custom type?" })).toBeVisible();
+    expect(tripsApiMock.bffDeleteTimelineCustomType).not.toHaveBeenCalled();
+    expect(tripsApiMock.bffCreateTimelineActivity).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("Keep this draft")).toBeInTheDocument();
   });
 
-  it("guards dirty custom type input before closing Manage Types", async () => {
-    tripsApiMock.bffGetTimeline.mockResolvedValueOnce(
-      buildTimelineResponse({
-        permissions: {
-          can_edit_timeline: true,
-          can_manage_custom_types: true,
-          can_create_sections: true,
-        },
-        sections: [],
-      }),
-    );
-
+  it("retains the activity draft after closing the type picker with Escape", async () => {
+    tripsApiMock.bffGetTimeline.mockResolvedValueOnce(buildTimelineResponse({
+      permissions: { can_edit_timeline: true, can_manage_custom_types: true, can_create_sections: true },
+      sections: [buildTimelineSection()],
+    }));
     render(<TimelineTab />);
-
-    fireEvent.click(await screen.findByRole("button", { name: "Manage types" }));
-    fireEvent.change(screen.getByPlaceholderText("New custom type name"), {
-      target: { value: "Coffee" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
-
-    expect(await screen.findByText("Discard changes?")).not.toBeNull();
-    expect(screen.getByDisplayValue("Coffee")).not.toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Add activity to Day 1" }));
+    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "Coffee" } });
+    fireEvent.click(screen.getByRole("button", { name: "Type *" }));
+    fireEvent.keyDown(await screen.findByRole("textbox", { name: "Search types" }), { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(await screen.findByDisplayValue("Coffee")).toBeVisible();
+    fireEvent.keyDown(screen.getByLabelText("Title *"), { key: "Escape" });
+    expect(await screen.findByText("Discard changes?")).toBeVisible();
   });
 
   it("uses section id query state when same-date sections exist", async () => {
@@ -1035,7 +1033,7 @@ describe("TimelineTab", () => {
     render(<TimelineTab />);
 
     expect(await screen.findByText("All-day")).not.toBeNull();
-    expect(screen.getByText("Timeline")).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "Scheduled" })).not.toBeNull();
     expect(screen.getByRole("heading", { name: "Flexible" })).not.toBeNull();
     expect(screen.getByText("Beach day")).not.toBeNull();
     expect(screen.getByText("Breakfast")).not.toBeNull();

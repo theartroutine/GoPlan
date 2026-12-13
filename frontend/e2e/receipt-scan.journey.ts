@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { openTripSection } from "./responsive";
+
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const scanner = (page: Page) => page.getByRole("region", { name: "Receipt scanner" });
 
@@ -129,7 +131,7 @@ test("local scan stays private until reviewed and approved by the new captain", 
   const lead = await browser.newPage();
   await expenses(next, "next", 1);
   await expenses(lead, "lead", 2);
-  await activate(lead.getByRole("link", { name: "Member", exact: true }));
+  await openTripSection(lead, "Members");
   await activate(button(lead, "Transfer captaincy"));
   const select = lead.getByRole("combobox", { name: "New captain" });
   await select.selectOption({ label: await select.getByRole("option", { name: /May Lake/ }).innerText() });

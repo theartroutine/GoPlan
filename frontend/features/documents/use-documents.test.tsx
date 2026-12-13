@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { TripInvalidations, type TripListener } from "@/features/trips/presentation/trip-invalidation";
 import { removeDocuments } from "@/public/offline-document-store";
 import { changeDocument, listDocuments, original, type TripDocument } from "./api";
-import { TripDocuments } from "./trip-documents";
+import { DocumentsPanel } from "./trip-documents";
 import { useDocuments } from "./use-documents";
 
 vi.mock("@/public/offline-document-store", () => ({
@@ -51,22 +51,47 @@ it("revokes previews on shared changes and discards a late download after teardo
   expect(create).toHaveBeenCalledOnce();
 });
 
+it("keeps the offline form through a schedule lookup but removes it on a document access change", async () => {
+  const listeners = new Set<TripListener>();
+  const refresh = Promise.withResolvers<typeof vault>();
+  const access = Promise.withResolvers<typeof vault>();
+  vi.mocked(listDocuments).mockResolvedValueOnce(vault).mockReturnValueOnce(refresh.promise).mockReturnValueOnce(access.promise);
+  render(<TripInvalidations.Provider value={listeners}><DocumentsPanel tripId="trip" /></TripInvalidations.Provider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Save for offline" }));
+  const input = screen.getByLabelText("Offline passphrase");
+  fireEvent.change(input, { target: { value: "synthetic draft" } });
+  await act(async () => listeners.forEach((listener) => listener("timeline")));
+  expect(screen.getByRole("button", { name: "Encrypt and save" })).toBeDisabled();
+  await act(async () => refresh.resolve(vault));
+  expect(screen.getByLabelText("Offline passphrase")).toBe(input);
+  expect(input).toHaveValue("synthetic draft");
+  expect(input).toHaveFocus();
+  await act(async () => listeners.forEach((listener) => listener("documents")));
+  expect(screen.queryByLabelText("Offline passphrase")).toBeNull();
+  await act(async () => access.resolve({ ...vault, documents: [] }));
+  expect(screen.queryByText("boarding.png")).toBeNull();
+  expect(original).not.toHaveBeenCalled();
+});
+
 it("keeps the selected file but requires a new decision when its activity disappears", async () => {
   const listeners = new Set<TripListener>();
   vi.mocked(listDocuments).mockResolvedValueOnce({
     ...vault, activities: [{ id: "ferry", title: "Ferry", date: "2026-12-13" }],
   }).mockResolvedValue(vault);
-  render(<TripInvalidations.Provider value={listeners}><TripDocuments tripId="trip" /></TripInvalidations.Provider>);
-  fireEvent.click(screen.getByRole("button", { name: /^Documents/ }));
-  fireEvent.change(await screen.findByLabelText("Activity"), { target: { value: "ferry" } });
-  fireEvent.change(screen.getByLabelText("Add a private file"), {
+  render(<TripInvalidations.Provider value={listeners}><DocumentsPanel tripId="trip" /></TripInvalidations.Provider>);
+  fireEvent.change(await screen.findByLabelText("Add a private file"), {
     target: { files: [new File(["a"], "ticket.png", { type: "image/png" })] },
   });
+  const linkTo = async (name: RegExp) => {
+    fireEvent.keyDown(screen.getByRole("button", { name: "Link to activity" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitemradio", { name }));
+  };
+  await linkTo(/Ferry/);
   const upload = () => screen.getByRole("button", { name: "Upload ticket.png" });
   expect(upload()).toBeEnabled();
   await act(async () => listeners.forEach((listener) => listener("timeline")));
   expect(upload()).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Activity"), { target: { value: "" } });
+  await linkTo(/No activity/);
   expect(upload()).toBeEnabled();
 });
 
@@ -91,4 +116,30 @@ it("distinguishes local cleanup failure from a successful server change", async 
   await act(async () => view.result.current.change(item, "remove"));
   expect(view.result.current.error).toContain("Original updated");
   expect(view.result.current.data?.documents).toEqual([]);
+});
+
+
+it("filters authorized file names and keeps activity selection separate from new uploads", async () => {
+  vi.mocked(listDocuments).mockResolvedValue({
+    ...vault, activities: [{ id: "train", title: "Đà Nẵng", date: "2026-12-13" }],
+    documents: [item, { ...item, id: "two", name: "Vé tàu.pdf", activity_id: "train",
+      content_type: "application/pdf", is_owner: true, shared: false }],
+  });
+  render(<DocumentsPanel tripId="trip" />);
+  const search = await screen.findByRole("textbox", { name: "Search documents" });
+  fireEvent.change(search, { target: { value: "VÉ" } });
+  expect(screen.queryByText("boarding.png")).toBeNull();
+  expect(screen.getByText("Vé tàu.pdf")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Preview" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(screen.getByText("boarding.png")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Manage boarding.png" })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Filter by activity" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitemradio", { name: /Đà Nẵng/ }));
+  expect(screen.queryByText("boarding.png")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Add a private file"), {
+    target: { files: [new File(["a"], "ticket.png", { type: "image/png" })] },
+  });
+  expect(screen.getByRole("button", { name: "Link to activity" })).toHaveTextContent("No activity");
+  expect(original).not.toHaveBeenCalled();
 });

@@ -101,7 +101,7 @@ describe("OverviewActionStrip", () => {
     expect(screen.getByText("0 of 2 tasks done")).toBeVisible();
     for (const [name, path] of [
       ["Go to Expenses", "expenses?filter=missing"], ["Review proposals", "expenses#proposals"],
-      ["Expense report", "expenses/report"], ["Itinerary", "timeline"], ["Checklist", "timeline?checklist=1"],
+      ["Expense report", "expenses/report"], ["Itinerary", "timeline"], ["Checklist", "checklist"],
       ["Open Memories", "memories"], ["Trip photos", "photos"],
     ]) {
       expect(screen.getByRole("link", { name })).toHaveAttribute("href", `/trips/trip-1/${path}`);

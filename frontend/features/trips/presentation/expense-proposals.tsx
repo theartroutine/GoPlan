@@ -256,7 +256,7 @@ function ProposalDetails({ proposal, tripId, canReview, onClose, onDecided }: {
         )}
         {error && <FormErrorBanner>{error}</FormErrorBanner>}
         {pending && canReview && (
-          <DialogFooter>
+          <DialogFooter className="sm:flex-wrap">
             <Button variant="ghost" disabled={!!saving} onClick={onClose}>Cancel</Button>
             <Button variant="outline" disabled={!!saving} onClick={() => void decide("REJECTED")}>
               {saving === "REJECTED" ? "Rejecting..." : "Reject proposal"}

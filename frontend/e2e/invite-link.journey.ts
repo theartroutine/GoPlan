@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import jsQR from "jsqr";
 
+import { openTripSection } from "./responsive";
+
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 async function activate(target: Locator) {
@@ -45,7 +47,7 @@ test("non-friends review a private invitation, decline, join and handle revocati
   await signIn(page, "host");
   const heading = page.getByRole("heading", { name: "Island weekend", exact: true });
   await page.getByRole("link").filter({ has: heading }).click();
-  await page.getByRole("link", { name: "Member", exact: true }).click();
+  await openTripSection(page, "Members");
   const open = button(page, "Invite by link");
   await activate(open);
   await expect(page.getByText(/previous link expired/)).toBeVisible();

@@ -3,7 +3,7 @@ importScripts("/push-worker.js");
 // Bump the shell version when any reader asset changes. Push handlers belong
 // in a separate worker script imported here, never a second registration.
 const prefix = "goplan-offline-shell-";
-const version = prefix + "2";
+const version = prefix + "3";
 const assets = [
   "/offline.html", "/offline-reader.js", "/offline-store.js", "/offline-documents.js", "/offline-document-store.js",
 ];
@@ -68,7 +68,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (request.mode !== "navigate" || request.destination !== "document") return;
-  const trip = /^\/trips\/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}(?:\/(?:overview|timeline))?$/i;
+  const trip = /^\/trips\/[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}(?:\/(?:overview|timeline|checklist|documents))?$/i;
   if (url.pathname !== "/" && !trip.test(url.pathname)) return;
 
   // A redirect, auth denial or server error is still an online response.

@@ -1,18 +1,17 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowRight, ChevronDown, Images, MapPin, Route, Wallet, type LucideIcon } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { ArrowRight, ChevronDown, Images, Route, Wallet, type LucideIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 
-import { formatDateOnly } from "@/features/trips/domain/date-only";
 import { formatExpenseMoney } from "@/features/trips/domain/expenses-money";
-import type { TimelineResponse, TripStatus } from "@/features/trips/domain/types";
-import { cn } from "@/shared/lib/utils";
+import type { TripStatus } from "@/features/trips/domain/types";
 import { Button } from "@/shared/ui/button";
-import { nextOverviewActivity } from "@/features/trips/presentation/overview-next-activity";
-import { buildActivityHref } from "@/features/trips/presentation/timeline-url-state";
+import { OverviewDayRuler } from "./overview-day-ruler";
+import { useTodayDisclosure } from "./overview-day-ruler-state";
+import { useTimelineActions } from "./use-timeline-actions";
+import { OverviewPlanning } from "./overview-planning";
 import { useExpensesData, useTimelineData } from "@/features/trips/presentation/trip-tab-data";
 import { TripToday } from "./trip-today";
-import { activityTime } from "./trip-today-model";
 
 type StepProps = {
   children?: ReactNode;
@@ -21,28 +20,23 @@ type StepProps = {
   icon: LucideIcon;
   href: string;
   action: string;
-  label?: string;
   secondary?: { href: string; text: ReactNode };
 };
 
-function Step({ title, detail, icon: Icon, href, action, label, secondary, children }: StepProps) {
+function Step({ title, detail, icon: Icon, href, action, secondary, children }: StepProps) {
   return (
-    <section className={cn(
-      "flex min-w-0 flex-col gap-2 rounded-xl border bg-card px-4 py-3 shadow-xs sm:flex-row sm:items-center sm:gap-4 sm:px-5",
-      label && "border-emerald-800/15 bg-emerald-50/60 dark:border-emerald-300/20 dark:bg-emerald-950/40",
-    )}>
+    <section className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
       <div className="flex min-w-0 flex-1 items-center gap-3">
-        <span className="hidden size-10 shrink-0 items-center justify-center rounded-full bg-background shadow-xs ring-1 ring-border sm:flex">
+        <span className="hidden size-10 shrink-0 items-center justify-center rounded-lg bg-muted sm:flex">
           <Icon aria-hidden="true" className="size-5" />
         </span>
         <div className="min-w-0 space-y-0.5" aria-live="polite">
-          {label && <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">{label}</p>}
           <h2 className="line-clamp-2 text-lg font-semibold leading-snug wrap-anywhere">{title}</h2>
           {detail && <p className="text-sm text-foreground/75">{detail}</p>}
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-3 sm:max-w-[55%]">
-        <Button asChild className="min-h-11 rounded-full focus-visible:ring-foreground focus-visible:ring-offset-2 motion-reduce:transition-none sm:min-h-9">
+        <Button asChild className="min-h-11 rounded-lg shadow-none">
           <Link href={href} prefetch={false}>{action}<ArrowRight aria-hidden="true" /></Link>
         </Button>
         {children}
@@ -60,30 +54,62 @@ function Step({ title, detail, icon: Icon, href, action, label, secondary, child
   );
 }
 
-function ongoingSummary(data: TimelineResponse, now: Date, href: string) {
-  const next = nextOverviewActivity(data.sections, data.trip_timezone, now);
-  if (!next) return { title: "No upcoming activities" };
+// Keep an open day or activity draft alive if another device starts the trip.
+function ActiveStep({ tripId, status, canEdit, now }: NextStepProps) {
+  const read = useTimelineData();
+  const actions = useTimelineActions(tripId, read);
+  const area = useRef<HTMLDivElement>(null);
+  const lastControl = useRef("");
+  const height = useRef(0);
+  const checking = read.loading || read.preview;
 
-  const { activity, day, current } = next;
-  const place = activity.location.place?.title || activity.location.location_label || activity.meeting_point;
-  const date = formatDateOnly(day, { weekday: "short", month: "short", day: "numeric" });
-  return {
-    href: buildActivityHref(href, "", activity.id),
-    label: `${current ? "Now" : "Up next"} · ${date} · ${activityTime(activity)} (${data.trip_timezone})`,
-    title: activity.title,
-    detail: place && (
-      <span className="flex items-center gap-1">
-        <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
-        <span className="truncate">{place}</span>
-      </span>
-    ),
-  };
+  // Retire the old schedule while permissions are rechecked, but preserve
+  // its space and return keyboard users to a still-authorized control.
+  useLayoutEffect(() => {
+    const element = area.current;
+    if (!element) return;
+    if (checking) {
+      element.style.minHeight = height.current ? `${height.current}px` : "";
+      return;
+    }
+    element.style.minHeight = "";
+    if (lastControl.current && document.activeElement === document.body && !read.error) {
+      const target = document.getElementById(lastControl.current);
+      if (target && element.contains(target)) target.focus({ preventScroll: true });
+    }
+    lastControl.current = "";
+    const measure = () => { height.current = element.offsetHeight; };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [checking, read.error]);
+
+  return (
+    <div ref={area} onFocusCapture={(event) => {
+      if (event.currentTarget.contains(event.target)) lastControl.current = event.target.id;
+    }}>
+      {status === "PLANNING" || (canEdit && actions.hasDraft) ? (
+        <OverviewPlanning tripId={tripId} canEdit={canEdit} read={read} actions={actions} />
+      ) : (
+        <OngoingStep read={read} href={`/trips/${tripId}/timeline`} now={now} />
+      )}
+    </div>
+  );
 }
 
-function OngoingStep({ href, now }: { href: string; now: Date }) {
-  const { data, loading, error, preview, reload } = useTimelineData();
-  const expanded = useSearchParams()?.get("today") === "1";
+function OngoingStep({ read, href, now }: {
+  read: ReturnType<typeof useTimelineData>; href: string; now: Date;
+}) {
+  const { data, loading, error, preview, reload } = read;
+  const [expanded, setExpanded] = useTodayDisclosure();
+  const requested = useSearchParams()?.get("today") === "1";
   const link = { icon: Route, href, action: "Open Timeline" };
+
+  // An explicit link reopens a previously collapsed day for this trip visit.
+  useLayoutEffect(() => {
+    if (requested) setExpanded(true);
+  }, [requested, setExpanded]);
 
   useEffect(() => {
     if (loading) return;
@@ -94,12 +120,13 @@ function OngoingStep({ href, now }: { href: string; now: Date }) {
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, [loading, reload]);
 
-  // Update the URL without remounting the Overview or refetching the timeline.
   function toggleToday() {
-    const url = new URL(window.location.href);
-    if (expanded) url.searchParams.delete("today");
-    else url.searchParams.set("today", "1");
-    window.history.pushState(null, "", url);
+    if (requested && expanded) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("today");
+      window.history.replaceState(null, "", url);
+    }
+    setExpanded(!expanded);
   }
 
   if (loading || preview) return <Step {...link} title="Checking the itinerary…" />;
@@ -111,12 +138,12 @@ function OngoingStep({ href, now }: { href: string; now: Date }) {
 
   return (
     <>
-      <Step {...link} {...ongoingSummary(data, now, href)}>
-        <Button type="button" variant="ghost" className="min-h-11 rounded-full px-2"
-          aria-expanded={expanded} aria-controls={expanded ? "trip-today" : undefined} onClick={toggleToday}>
-          Today <ChevronDown aria-hidden="true" className={cn(expanded && "rotate-180")} />
-        </Button>
-      </Step>
+      <OverviewDayRuler data={data} now={now} href={href} />
+      <button id="overview-today" type="button" className="group mt-5 inline-flex min-h-11 items-center gap-2 rounded-lg text-base font-semibold hover:text-muted-foreground"
+        aria-expanded={expanded} aria-controls={expanded ? "trip-today" : undefined} onClick={toggleToday}>
+        <ChevronDown aria-hidden className="size-4 group-aria-expanded:rotate-180 motion-safe:transition-transform" />
+        Today
+      </button>
       {expanded && <TripToday data={data} now={now} />}
     </>
   );
@@ -159,27 +186,22 @@ function CompletedStep({ tripId }: { tripId: string }) {
   );
 }
 
-export function OverviewNextStep({ tripId, status, canEdit, now }: {
+type NextStepProps = {
   tripId: string;
   status: TripStatus;
   canEdit: boolean;
+
   now: Date;
-}) {
+};
+
+export function OverviewNextStep(props: NextStepProps) {
+  const { tripId, status } = props;
   const timeline = `/trips/${tripId}/timeline`;
   const expenses = `/trips/${tripId}/expenses`;
   switch (status) {
     case "PLANNING":
-      return (
-        <Step
-          icon={Route}
-          title={canEdit ? "Plan your days" : "Review the itinerary"}
-          detail={canEdit ? "Add activities and meeting points to the timeline." : "Check the daily plans and meeting points."}
-          href={timeline}
-          action="Open Timeline"
-        />
-      );
     case "ONGOING":
-      return <OngoingStep href={timeline} now={now} />;
+      return <ActiveStep {...props} />;
     case "COMPLETED":
       return <CompletedStep tripId={tripId} />;
     case "CANCELLED":

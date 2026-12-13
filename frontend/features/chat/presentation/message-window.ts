@@ -1,6 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { ChatMessage } from "@/features/chat/domain/types";
+import { useChatReadingPosition, type ReadingPosition } from "./trip-chat-continuity";
 
 const ESTIMATE = 80;
 const BUFFER = 16;
@@ -36,10 +37,15 @@ type Anchor = {
 };
 type VisibleRange = { first: string; last: string };
 
-export function useMessageWindow(messages: ChatMessage[]) {
+export function useMessageWindow(messages: ChatMessage[], {
+  hasMoreOlder, isLoadingOlder, onLoadOlder,
+}: { hasMoreOlder: boolean; isLoadingOlder: boolean; onLoadOlder: () => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const anchor = useRef<Anchor | null>(null);
+  const position = useChatReadingPosition();
+  const resume = useRef<ReadingPosition | null>(null);
+  const requestedBefore = useRef<string | null>(null);
   const [heights, setHeights] = useState(() => new Map<string, number>());
   const { offsets, indexes } = useMemo(
     () => messageOffsets(messages, heights),
@@ -85,12 +91,40 @@ export function useMessageWindow(messages: ChatMessage[]) {
     setView({ first: id, last: id });
   }
 
+  function cancelResume() {
+    if (!resume.current) return;
+    resume.current = null;
+    if (position) position.current = null;
+  }
+
+  useLayoutEffect(() => {
+    resume.current = position?.current ?? null;
+  }, [position]);
+
+  // Restore only from newly authorized history. Never loop on a failed page
+  // or walk further back once we have passed a hidden or removed message.
+  const oldest = messages[0];
+  useEffect(() => {
+    if (!resume.current || isLoadingOlder || !hasMoreOlder || !oldest) return;
+    if (requestedBefore.current === oldest.id) return;
+    requestedBefore.current = oldest.id;
+    onLoadOlder();
+  }, [oldest, isLoadingOlder, hasMoreOlder, onLoadOlder]);
+
   useLayoutEffect(() => {
     const el = scroller.current;
     const content = list.current;
     if (!el || !content || !count) {
       anchor.current = null;
       return;
+    }
+
+    const target = resume.current;
+    if (target && indexes.has(target.id)) {
+      anchor.current = target;
+      resume.current = null;
+    } else if (target && (!hasMoreOlder || Date.parse(oldest.created_at) < Date.parse(target.createdAt))) {
+      cancelResume();
     }
 
     // Include the loader, sticky selection toolbar and responsive padding.
@@ -119,6 +153,11 @@ export function useMessageWindow(messages: ChatMessage[]) {
         inset: bubbleInset(id),
         followBottom: maxScroll - el.scrollTop < STICK_THRESHOLD ? maxScroll : undefined,
       };
+      if (position && !resume.current) {
+        position.current = anchor.current.followBottom === undefined
+          ? { id, within: anchor.current.within, inset: anchor.current.inset, createdAt: messages[index].created_at }
+          : null;
+      }
       // Refill the buffer in batches instead of rendering on every scroll event.
       const bottom = rowAt(offsets, y + el.clientHeight);
       if (
@@ -184,5 +223,5 @@ export function useMessageWindow(messages: ChatMessage[]) {
     };
   });
 
-  return { scroller, list, rows, offsets, start, end, focusRow, pinDraft, showRow };
+  return { scroller, list, rows, offsets, start, end, focusRow, pinDraft, showRow, cancelResume };
 }

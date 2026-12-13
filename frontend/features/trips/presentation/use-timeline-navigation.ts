@@ -26,6 +26,8 @@ function scrollTimelineElementIntoView(element: HTMLElement | null): boolean {
   if (typeof element?.scrollIntoView !== "function") return false;
 
   window.requestAnimationFrame(() => {
+    if (!element.isConnected || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+    element.focus({ preventScroll: true });
     element.scrollIntoView({
       behavior: prefersReducedMotion() ? "auto" : "smooth",
       block: "center",
@@ -93,13 +95,22 @@ export function useTimelineNavigation(
     router.replace(timelineUrlState.replacementHref, { scroll: false });
   }, [data, error, loading, router, timelineUrlState.replacementHref]);
 
+  const lastTarget = useRef<string | null>(null);
   useEffect(() => {
-    if (!data || preview || !targetActivityId) {
-      return;
+    if (!data || loading || preview || error) return;
+    // A background refresh must not pull the reader back to an old deep link.
+    const key = targetActivityId ? `activity:${targetActivityId}` : timelineUrlState.dayId;
+    if (lastTarget.current === key) return;
+    lastTarget.current = key;
+    if (targetActivityId) {
+      scrollTimelineActivityIntoView(targetActivityId);
+    } else if (timelineUrlState.dayId && !shouldFocusNowMarker) {
+      const heading = document.getElementById(`timeline-day-detail-${timelineUrlState.dayId}`);
+      const viewport = heading?.closest("main");
+      if (viewport) viewport.scrollTop = 0;
+      heading?.focus({ preventScroll: true });
     }
-
-    scrollTimelineActivityIntoView(targetActivityId);
-  }, [data, preview, targetActivityId, timelineUrlState.dayId]);
+  }, [data, loading, preview, error, targetActivityId, timelineUrlState.dayId, shouldFocusNowMarker]);
 
   useEffect(() => {
     function handleTimelineActivityFocus(event: Event) {
@@ -116,7 +127,7 @@ export function useTimelineNavigation(
   }, [tripId]);
 
   useEffect(() => {
-    if (preview || !shouldFocusNowMarker || targetActivityId || !selectedSection) {
+    if (preview || loading || error || !shouldFocusNowMarker || targetActivityId || !selectedSection) {
       lastNowMarkerFocusKeyRef.current = null;
       return;
     }
@@ -134,12 +145,10 @@ export function useTimelineNavigation(
     if (scrollTimelineNowMarkerIntoView()) {
       lastNowMarkerFocusKeyRef.current = focusKey;
     }
-  }, [today, preview, searchParamString, selectedSection, shouldFocusNowMarker, targetActivityId]);
+  }, [today, preview, loading, error, searchParamString, selectedSection, shouldFocusNowMarker, targetActivityId]);
 
   return {
     selectedSection,
-    openChecklist: searchParams.get("checklist") === "1" || searchParams.get("checklist") === "mine",
-    myTasks: searchParams.get("checklist") === "mine",
     targetActivityId,
     links: {
       overview: () => buildOverviewHref(pathname, searchParamString),

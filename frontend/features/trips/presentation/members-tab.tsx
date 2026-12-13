@@ -2,11 +2,14 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { Crown, QrCode, UserMinus, UserPlus } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Crown, LogOut, QrCode, UserMinus, UserPlus } from "lucide-react";
 
 import type { TripInvitation, TripMemberItem } from "@/features/trips/domain/types";
 import {
   bffGetInvitations,
+  bffLeaveTrip,
   bffRemoveMember,
 } from "@/features/trips/infrastructure/trips-api";
 import { TransferCaptaincy } from "./transfer-captaincy";
@@ -22,6 +25,7 @@ import {
   AlertDialogHeader,
   AlertDialogMedia,
   AlertDialogTitle,
+  AlertDialogTrigger,
 } from "@/shared/ui/alert-dialog";
 import { useTripListAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { getApiErrorCode } from "@/shared/http/api-errors";
@@ -121,6 +125,66 @@ function PendingInvitationRow({ inv }: { inv: TripInvitation }) {
         Pending
       </span>
     </li>
+  );
+}
+
+function LeaveTrip() {
+  const { tripId, refresh } = useTripContext();
+  const router = useRouter();
+  const [confirmLeave, setConfirmLeave] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [leaveError, setLeaveError] = useState<string | null>(null);
+
+  async function handleLeave() {
+    if (leaving) return;
+    setLeaving(true);
+    setLeaveError(null);
+    try {
+      await bffLeaveTrip(tripId);
+      router.push("/");
+    } catch (error) {
+      if (getApiErrorCode(error) === "CAPTAIN_CANNOT_LEAVE") {
+        toast.error("You’re the captain. Transfer captaincy in Members before leaving.");
+        setConfirmLeave(false);
+        await refresh();
+        return;
+      }
+      setLeaveError("Could not leave trip.");
+      setLeaving(false);
+    }
+  }
+
+  return (
+    <AlertDialog
+      open={confirmLeave}
+      onOpenChange={(open) => {
+        if (leaving) return;
+        setLeaveError(null);
+        setConfirmLeave(open);
+      }}
+    >
+      <AlertDialogTrigger asChild>
+        <Button
+          variant="ghost"
+          className="min-h-11 text-destructive hover:bg-destructive/10 hover:text-destructive"
+        >
+          <LogOut aria-hidden="true" /> Leave Trip
+        </Button>
+      </AlertDialogTrigger>
+      <AlertDialogContent size="sm">
+        <AlertDialogHeader>
+          <AlertDialogTitle>Leave this trip?</AlertDialogTitle>
+          <AlertDialogDescription>You will lose access to this trip.</AlertDialogDescription>
+        </AlertDialogHeader>
+        {leaveError && <p role="alert" className="text-sm text-destructive">{leaveError}</p>}
+        <AlertDialogFooter>
+          <AlertDialogCancel className="any-pointer-coarse:min-h-11" disabled={leaving}>Cancel</AlertDialogCancel>
+          <Button className="any-pointer-coarse:min-h-11" variant="destructive" aria-disabled={leaving} onClick={handleLeave}>
+            {leaving ? "Leaving…" : "Yes, leave"}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
 
@@ -305,6 +369,12 @@ export function MembersTab() {
           </section>
         )}
       </div>
+
+      {data.my_membership.status === "ACTIVE" && data.my_membership.role === "MEMBER" && !isTerminal && (
+        <div className="border-t pt-3">
+          <LeaveTrip key={tripId} />
+        </div>
+      )}
 
       {showLink && canManage && (
         <InviteLinkDialog key={trip.id} tripId={trip.id} onClose={() => setShowLink(false)} />

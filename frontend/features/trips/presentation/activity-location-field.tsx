@@ -39,6 +39,7 @@ export function ActivityLocationField({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [searchError, setSearchError] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const activeOption = useRef<HTMLLIElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suggestAbortRef = useRef<AbortController | null>(null);
   const lookupAbortRef = useRef<AbortController | null>(null);
@@ -46,6 +47,10 @@ export function ActivityLocationField({
   const suggestRequestIdRef = useRef(0);
   const lookupRequestIdRef = useRef(0);
   const skipInitialManualSuggestRef = useRef(value.label.trim().length > 0 && value.place === null);
+
+  useEffect(() => {
+    activeOption.current?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
 
   useEffect(() => {
     function handlePointerDown(event: MouseEvent) {
@@ -201,8 +206,15 @@ export function ActivityLocationField({
     }
   }
 
+  function dismissSuggestions() {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    suggestAbortRef.current?.abort();
+    setIsOpen(false);
+    setActiveIndex(-1);
+  }
+
   return (
-    <div ref={containerRef} className="relative space-y-1.5">
+    <div ref={containerRef} className="relative min-w-0 space-y-1.5">
       <Label htmlFor={inputId}>Location</Label>
       <div className="relative">
         <Input
@@ -210,6 +222,7 @@ export function ActivityLocationField({
           value={value.label}
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}
+          onBlur={dismissSuggestions}
           placeholder="Search or enter a place…"
           disabled={disabled}
           autoComplete="off"
@@ -217,7 +230,7 @@ export function ActivityLocationField({
           aria-activedescendant={
             isOpen && activeIndex >= 0 ? `${listboxId}-option-${activeIndex}` : undefined
           }
-          aria-controls={listboxId}
+          aria-controls={isOpen ? listboxId : undefined}
           aria-expanded={isOpen}
           role="combobox"
           className="pr-8"
@@ -233,11 +246,12 @@ export function ActivityLocationField({
         <ul
           id={listboxId}
           role="listbox"
-          className="absolute z-50 mt-1 w-full overflow-hidden rounded-md border border-border bg-popover shadow-md"
+          className="absolute z-50 mt-1 max-h-[min(9rem,35dvh)] w-full overflow-y-auto overscroll-contain rounded-lg border bg-popover shadow-md"
         >
           {suggestions.map((suggestion, index) => (
             <li
               id={`${listboxId}-option-${index}`}
+              ref={index === activeIndex ? activeOption : undefined}
               key={suggestion.provider_id}
               role="option"
               aria-selected={index === activeIndex}
@@ -252,7 +266,7 @@ export function ActivityLocationField({
             >
               <MapPin className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <div className="min-w-0">
-                <span className="font-medium">{suggestion.title}</span>
+                <span className="font-medium wrap-anywhere">{suggestion.title}</span>
                 {suggestion.subtitle ? (
                   <span className="block truncate text-xs text-muted-foreground">
                     {suggestion.subtitle}

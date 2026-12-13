@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { openTripSection } from "./responsive";
+
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 async function activate(target: Locator) {
@@ -13,7 +15,7 @@ async function openMembers(page: Page, role: string, trip = "Coast weekend") {
   await page.getByLabel("Password", { exact: true }).fill("testpass123!");
   await activate(button(page, "Sign in"));
   await activate(page.getByRole("link").filter({ has: page.getByRole("heading", { name: trip, exact: true }) }));
-  await activate(page.getByRole("link", { name: "Member", exact: true }));
+  await openTripSection(page, "Members");
   await expect(page.getByRole("heading", { name: "Members" })).toBeVisible();
 }
 
@@ -80,7 +82,7 @@ test("only the confirmed successor can manage the trip, and the former captain c
   expect((await rosterRefresh).status()).toBe(200);
   await expect(draft).toHaveValue("Unsent bus fare");
   await activate(button(rider, "Cancel"));
-  await activate(rider.getByRole("link", { name: "Member", exact: true }));
+  await openTripSection(rider, "Members");
   await expect(button(rider, "Invite")).toHaveCount(0);
   await expect(rider.getByText("Captain", { exact: true }).locator("..")).toContainText("Casey Park");
   expect((await page.request.post(`${api}/start`, { headers: headers(0) })).status()).toBe(403);

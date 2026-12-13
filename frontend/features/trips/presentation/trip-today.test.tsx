@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { OverviewNextStep } from "./overview-next-step";
+import { OverviewRulerProvider } from "./overview-day-ruler-state";
 import { useMinuteClock } from "./timeline-now";
 import { buildTimelineActivity as stop, buildTimelineResponse, buildTimelineSection } from "./timeline-test-helpers";
 import { useTimelineData } from "./trip-tab-data";
@@ -9,7 +10,7 @@ import { tripToday } from "./trip-today-model";
 
 const trip = { start_date: "2026-06-01", end_date: "2026-06-02" };
 const membership = { role: "MEMBER", status: "ACTIVE" };
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("today=1") }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }));
 vi.mock("@/features/auth/application/auth-context", () => ({ useAuth: () => ({ user: { id: "me" } }) }));
 vi.mock("./trip-context", () => ({
   useTripContext: () => ({ tripId: "kyoto", data: { trip, my_membership: membership } }),
@@ -33,7 +34,59 @@ describe("trip-local Today", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.clearAllMocks();
+    history.replaceState(null, "", "/");
     membership.status = "ACTIVE";
+  });
+
+  it("starts open and remembers an explicit collapse across reads and tab changes in this membership only", () => {
+    const read = vi.mocked(useTimelineData).mockReturnValue(ready);
+    const visit = (overview: boolean, key = "first") => (
+      <OverviewRulerProvider key={key}>{overview && <Expanded />}</OverviewRulerProvider>
+    );
+    const toggle = () => screen.getByRole("button", { name: "Today" });
+    const panel = () => screen.queryByRole("region", { name: /^Today/ });
+    const length = history.length;
+    const view = render(visit(true));
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(panel()).toBeVisible();
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(panel()).toBeNull();
+    read.mockReturnValue({ ...ready, loading: true });
+    view.rerender(visit(true));
+    expect(screen.queryByRole("button", { name: "Today" })).toBeNull();
+    read.mockReturnValue(ready);
+    view.rerender(visit(true));
+    expect(panel()).toBeNull();
+    view.rerender(visit(false));
+    view.rerender(visit(true));
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle());
+    expect(panel()).toBeVisible();
+    fireEvent.click(toggle());
+    view.rerender(visit(true, "new-membership"));
+    expect(panel()).toBeVisible();
+    expect(history.length).toBe(length);
+    expect(window.location.search).toBe("");
+    expect(ready.reload).not.toHaveBeenCalled();
+  });
+
+  it("honours an explicit Today link and allows closing it without losing unrelated URL state", () => {
+    vi.mocked(useTimelineData).mockReturnValue(ready);
+    const view = render(<Expanded />);
+    const toggle = screen.getByRole("button", { name: "Today" });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    history.replaceState(null, "", "/trips/kyoto/overview?other=1&today=1#schedule");
+    const length = history.length;
+    view.rerender(<Expanded />);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(window.location.search).toBe("?other=1");
+    expect(window.location.hash).toBe("#schedule");
+    expect(history.length).toBe(length);
+    expect(ready.reload).not.toHaveBeenCalled();
   });
 
   it("changes at midnight, not one minute after mount, and reconciles on return", () => {

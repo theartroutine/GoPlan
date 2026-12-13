@@ -22,18 +22,25 @@ import type { useTimelineData } from "@/features/trips/presentation/trip-tab-dat
 
 type ActivityModalState =
   | { kind: "closed" }
-  | { kind: "create"; sectionId: string }
+  | { kind: "create"; sectionId: string; sectionDate?: string; inTripRange?: boolean }
   | { kind: "edit"; activity: TimelineActivity };
 
 type SectionModalState =
   | { kind: "closed" }
-  | { kind: "create" }
+  | { kind: "create"; initialDate?: string }
   | { kind: "edit"; section: TimelineSection };
 
 type DeleteDialogState =
   | { kind: "closed" }
   | { kind: "activity"; activity: TimelineActivity }
   | { kind: "section"; section: TimelineSection };
+
+// Renaming a custom type changes its display metadata, not the activity's
+// type ID. Still detect changes to the activity, its permissions or its type.
+function activityRevision(activity: TimelineActivity) {
+  const type = activity.activity_type;
+  return JSON.stringify({ ...activity, activity_type: type?.kind === "CUSTOM" ? { kind: type.kind, id: type.id } : type });
+}
 
 function isCreatePayload(payload: PatchActivityPayload): payload is CreateActivityPayload {
   return payload.title !== undefined && payload.time_mode !== undefined;
@@ -57,7 +64,6 @@ export function useTimelineActions(
 
   const [activityModal, setActivityModal] = useState<ActivityModalState>({ kind: "closed" });
   const [sectionModal, setSectionModal] = useState<SectionModalState>({ kind: "closed" });
-  const [customTypesOpen, setCustomTypesOpen] = useState(false);
   const [deleteDialog, setDeleteDialog] = useState<DeleteDialogState>({ kind: "closed" });
 
   if (data && !loading && !deleting && deleteDialog.kind !== "closed") {
@@ -68,12 +74,11 @@ export function useTimelineActions(
     if (JSON.stringify(current) !== JSON.stringify(target)) setDeleteDialog({ kind: "closed" });
   }
 
-  const hasDraft = activityModal.kind !== "closed" || sectionModal.kind !== "closed" || customTypesOpen;
+  const hasDraft = activityModal.kind !== "closed" || sectionModal.kind !== "closed";
 
   function discardDraft() {
     closeActivityModal();
     closeSectionModal();
-    setCustomTypesOpen(false);
   }
 
   function sectionDateExists(sectionDate: string, excludeSectionId?: string): boolean {
@@ -84,7 +89,15 @@ export function useTimelineActions(
 
   function changeActivityModal(next: ActivityModalState) {
     setActionError(null);
-    setActivityModal(next);
+    if (next.kind === "create") {
+      const section = data?.sections.find((day) => day.id === next.sectionId);
+      if (!section) return;
+      // A realtime edit can move a day while this form is open.
+      setActivityModal({ ...next, sectionDate: next.sectionDate ?? section.section_date,
+        inTripRange: section.is_in_trip_range });
+    } else {
+      setActivityModal(next);
+    }
   }
 
   function changeSectionModal(next: SectionModalState) {
@@ -103,7 +116,10 @@ export function useTimelineActions(
   async function submitSection(payload: { label: string; section_date?: string }) {
     if (sectionModal.kind === "closed") return;
     if (!canEdit) return setActionError("Wait for the timeline to refresh before saving.");
-    const section = sectionModal.kind === "edit" ? sectionModal.section : null;
+    if (sectionModal.kind === "create" && !data.permissions.can_create_sections) {
+      return setActionError("You can no longer add a day to this timeline.");
+    }
+    const section = sectionModal.kind === "create" ? null : sectionModal.section;
     if (section) {
       const current = data.sections.find((item) => item.id === section.id);
       if (!current || current.section_date !== section.section_date || current.label !== section.label) {
@@ -139,10 +155,15 @@ export function useTimelineActions(
   async function submitActivity(payload: CreateActivityPayload | PatchActivityPayload) {
     if (activityModal.kind === "closed") return;
     if (!canEdit) return setActionError("Wait for the timeline to refresh before saving.");
+    if (activityModal.kind === "create" && activityModal.sectionDate &&
+      !data.sections.some((section) => section.id === activityModal.sectionId &&
+        section.section_date === activityModal.sectionDate && section.is_in_trip_range === activityModal.inTripRange)) {
+      return setActionError("This day changed. Copy your draft and reopen the day to review it.");
+    }
     if (activityModal.kind === "edit") {
       const current = data.sections.flatMap((section) => section.activities)
         .find((item) => item.id === activityModal.activity.id);
-      if (JSON.stringify(current) !== JSON.stringify(activityModal.activity)) {
+      if (!current || activityRevision(current) !== activityRevision(activityModal.activity)) {
         return setActionError("This activity changed. Copy your draft and reopen the activity to review it.");
       }
     }
@@ -217,7 +238,6 @@ export function useTimelineActions(
       openActivityModal: changeActivityModal,
       openSectionModal: changeSectionModal,
       setDeleteDialog,
-      setCustomTypesOpen,
     } : null,
     // Assignees may change status without permission to edit the timeline.
     updateStatus: preview || loading || error ? undefined : handleUpdateActivityStatus,
@@ -227,7 +247,7 @@ export function useTimelineActions(
     dialogs: {
       activityModal, closeActivityModal, submitActivity,
       sectionModal, closeSectionModal, submitSection,
-      customTypesOpen, setCustomTypesOpen, onCustomTypesChanged: refetch,
+      onCustomTypesChanged: refetch,
       deleteDialog, setDeleteDialog, deleting, handleConfirmDelete,
       submitting, actionError, refreshing: loading || !!error,
     },

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { nextOverviewActivity } from "./overview-next-activity";
 
 import {
   buildTimelineActivity,
@@ -10,7 +11,6 @@ import {
   getActiveActivityIds,
   getDefaultFocusedSectionId,
   getNowMarkerPlacement,
-  getOverviewHint,
   groupActivitiesForDay,
   limitActivityGroup,
 } from "@/features/trips/presentation/timeline-view-model";
@@ -327,93 +327,46 @@ describe("formatSectionDate", () => {
   });
 });
 
-describe("getOverviewHint", () => {
-  it("returns Next hint for upcoming day with a scheduled activity", () => {
-    const groups = groupActivitiesForDay([
-      buildTimelineActivity({
-        id: "museum",
-        title: "Museum visit",
-        time_mode: "AT_TIME",
-        start_time: "10:00:00",
-        end_time: null,
-      }),
-    ]);
-    expect(getOverviewHint(groups, "Upcoming")).toEqual({
-      prefix: "Next",
-      time: "10:00",
-      title: "Museum visit",
-    });
+describe("next meeting shared by the agenda and trip overview", () => {
+  const instant = new Date("2026-06-01T07:00:00Z"); // 14:00 in Hội An
+  const next = (sections: ReturnType<typeof buildTimelineSection>[]) =>
+    nextOverviewActivity(sections, "Asia/Ho_Chi_Minh", instant);
+  const morning = buildTimelineActivity({ id: "breakfast", start_time: "08:00" });
+  const evening = buildTimelineActivity({ id: "dinner", start_time: "21:30" });
+  const anytime = buildTimelineActivity({ id: "walk", time_mode: "FLEXIBLE", start_time: null });
+
+  it("does not call breakfast the next stop in the afternoon", () => {
+    expect(next([buildTimelineSection({ activities: [morning, evening] })])?.activity).toBe(evening);
   });
 
-  it("returns Next hint for today with a scheduled activity", () => {
-    const groups = groupActivitiesForDay([
-      buildTimelineActivity({
-        id: "tour",
-        title: "City tour",
-        time_mode: "TIME_RANGE",
-        start_time: "14:00:00",
-        end_time: "16:00:00",
-      }),
-    ]);
-    expect(getOverviewHint(groups, "Today")).toEqual({
-      prefix: "Next",
-      time: "14:00",
-      title: "City tour",
-    });
+  it("includes the start of an ongoing interval but excludes its end", () => {
+    const visit = buildTimelineActivity({ time_mode: "TIME_RANGE", start_time: "14:00", end_time: "15:00" });
+    expect(next([buildTimelineSection({ activities: [visit, evening] })])?.current).toBe(true);
+    expect(next([buildTimelineSection({ activities: [
+      { ...visit, start_time: "13:00", end_time: "14:00" }, evening,
+    ] })])?.activity).toBe(evening);
   });
 
-  it("returns Last hint using the last scheduled activity for a past day", () => {
-    const groups = groupActivitiesForDay([
-      buildTimelineActivity({
-        id: "lunch",
-        title: "Lunch",
-        time_mode: "AT_TIME",
-        start_time: "12:00:00",
-        end_time: null,
-      }),
-      buildTimelineActivity({
-        id: "dinner",
-        title: "Welcome dinner",
-        time_mode: "AT_TIME",
-        start_time: "19:00:00",
-        end_time: null,
-      }),
-    ]);
-    expect(getOverviewHint(groups, "Past")).toEqual({
-      prefix: "Last",
-      time: "19:00",
-      title: "Welcome dinner",
-    });
+  it("keeps tomorrow's earliest scheduled stop independent of manual position", () => {
+    const tomorrow = buildTimelineSection({ section_date: "2026-06-02", activities: [evening, anytime, morning] });
+    expect(next([tomorrow])?.activity).toBe(morning);
   });
 
-  it("falls back to all-day activity when a past day has no scheduled activities", () => {
-    const groups = groupActivitiesForDay([
-      buildTimelineActivity({
-        id: "rest",
-        title: "Rest day",
-        time_mode: "ALL_DAY",
-        start_time: null,
-        end_time: null,
-      }),
-    ]);
-    expect(getOverviewHint(groups, "Past")).toEqual({
-      prefix: "Last",
-      time: "",
-      title: "Rest day",
-    });
+  it("excludes past, cancelled and completed activities", () => {
+    expect(next([
+      buildTimelineSection({ section_date: "2026-05-31", activities: [evening] }),
+      buildTimelineSection({ activities: [morning, { ...anytime, status: "DONE" }, { ...evening, status: "CANCELLED" }] }),
+    ])).toBeNull();
   });
 
-  it("returns null when there are no activities", () => {
-    const groups = groupActivitiesForDay([]);
-    expect(getOverviewHint(groups, "Upcoming")).toBeNull();
-    expect(getOverviewHint(groups, "Today")).toBeNull();
-    expect(getOverviewHint(groups, "Past")).toBeNull();
+  it("excludes days outside the trip and handles empty schedules", () => {
+    expect(next([buildTimelineSection({ is_in_trip_range: false, activities: [evening] })])).toBeNull();
+    expect(next([])).toBeNull();
   });
 
-  it("returns null for upcoming day with only flexible and all-day activities", () => {
-    const groups = groupActivitiesForDay([
-      buildTimelineActivity({ id: "flex", title: "Shopping", time_mode: "FLEXIBLE", start_time: null, end_time: null }),
-    ]);
-    expect(getOverviewHint(groups, "Upcoming")).toBeNull();
+  it("keeps an untimed stop available once the timed schedule is over", () => {
+    expect(next([buildTimelineSection({ activities: [morning, anytime] })])?.activity).toBe(anytime);
+    const allDay = buildTimelineActivity({ time_mode: "ALL_DAY", start_time: null });
+    expect(next([buildTimelineSection({ activities: [anytime, allDay] })])?.activity).toBe(allDay);
   });
 });
