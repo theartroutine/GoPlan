@@ -69,3 +69,28 @@ The [parser](features/trips/domain/receipt.ts) looks for a merchant and a labele
 Reviewed creates send ordered `participant_membership_ids` alongside user IDs. Keep the same `request_id` when retrying a draft. The server checks the membership snapshot under the trip lock and uses the existing proposal or creation event for replay. The optional direct-create key does not deduplicate a separate new form. Older proposals without membership IDs retain the user and order checks.
 
 The [metrics endpoint](../backend/expenses/receipts.py) accepts only `outcome`, `latency_ms` and `retry` via authenticated `POST /api/trips/{tripId}/receipt-scans`. Count one `goplan.receipts` event per reported attempt. Group by outcome (read, uncertain, failed, cancelled or timeout), count retries and measure latency separately from chat. Local work has zero provider calls and cost. These client-reported events are best effort, can be dropped on disconnect or throttling and are unsuitable for billing.
+
+## Offline itineraries
+
+On a personal device, open an active trip’s Timeline and expand **Offline itinerary**.
+Use a separate passphrase of at least 12 characters. Each save reads the current
+session, trip and timeline through the BFF. Updating is explicit and replaces the
+previous copy only after encryption succeeds. Reopen GoPlan at the root, trip,
+Overview or Timeline while disconnected. Unlock to read saved trips, then lock
+or remove a copy. A device without a network cannot learn that access changed.
+After reconnecting the online app checks membership again. Saved copies expire
+after seven days by the device clock and the browser can evict them sooner.
+
+The [root worker](public/sw.js) only caches public reader assets. Bump its
+shell version when changing them. Preserve the exact allowlist in [proxy.ts](proxy.ts)
+and use [the shared registration](shared/offline/register.ts). A rejected
+navigation fetch can load the reader. HTTP errors, redirects, API calls,
+RSC requests and unrelated routes have no fallback. The OCR worker is separate.
+
+[IndexedDB](public/offline-store.js) holds opaque account and membership digests,
+trip IDs, timestamps, salt, IVs and AES-GCM ciphertext. A random revision rejects
+late commits after removal or invalidation. The offline passphrase derives a key
+in memory with PBKDF2-SHA256. There is no recovery or protection against malicious
+same-origin code or a compromised device. Names, locations and meeting points can
+contain sensitive free text. Dedicated notes, contact fields, booking references,
+documents, credentials and assignments are excluded.

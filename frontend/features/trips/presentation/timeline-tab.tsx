@@ -6,6 +6,7 @@ import { TripChecklist } from "@/features/checklists/presentation/trip-checklist
 import { TripDocuments } from "@/features/documents/trip-documents";
 import { Button } from "@/shared/ui/button";
 import { TooltipProvider } from "@/shared/ui/tooltip";
+import { OfflineItinerary } from "@/features/trips/presentation/offline-itinerary";
 import { TimelineDay } from "@/features/trips/presentation/timeline-day";
 import { TimelineDialogs } from "@/features/trips/presentation/timeline-dialogs";
 import { useTimelineNow } from "@/features/trips/presentation/timeline-now";
@@ -91,6 +92,7 @@ export function TimelineTab() {
       <div className="space-y-4">
         {checklist}
         {documents}
+        {detail && !terminal && <OfflineItinerary tripId={tripId} blocked={preview || loading || !!error} />}
         {preview && (
           <p role="status" className="text-sm text-muted-foreground">Checking for timeline updates...</p>
         )}

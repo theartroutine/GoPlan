@@ -9,6 +9,7 @@ import { Toaster } from "sonner";
 import { AuthProvider } from "@/features/auth/application/auth-context";
 import { WebSocketProvider } from "@/features/realtime/application/ws-context";
 import { useInstalledWindow } from "@/features/shell/application/use-installed-window";
+import { OfflineSession } from "@/features/trips/application/offline-session";
 import { ErrorBoundary } from "@/shared/ui/error-boundary";
 
 function PublicHomeLink() {
@@ -48,6 +49,7 @@ export function Providers({ children }: { children: ReactNode }) {
     <ErrorBoundary>
       <AuthProvider>
         <WebSocketProvider>
+          <OfflineSession />
           {pathname === "/join" && <PublicHomeLink />}
           {children}
         </WebSocketProvider>

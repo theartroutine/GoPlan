@@ -1,0 +1,223 @@
+import { expect, test, type Page } from "@playwright/test";
+
+test("offline launch has a public shell and no saved trips by default", async ({ page, context }) => {
+  await page.goto("/login");
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  const worker = await page.evaluate(async () => {
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    return registrations.map((registration) => [new URL(registration.scope).pathname, new URL(registration.active!.scriptURL).pathname]);
+  });
+  expect(worker).toEqual([["/", "/sw.js"]]);
+  await page.close();
+  await context.setOffline(true);
+  const cold = await context.newPage();
+  await cold.goto("/");
+  await expect(cold.getByText("No saved trips on this device.")).toBeVisible();
+  for (const url of ["/join", "/share/memories/example", "/trips/create", "/api/auth/me"]) {
+    const other = await context.newPage();
+    await expect(other.goto(url)).rejects.toThrow();
+    await other.close();
+  }
+  await cold.evaluate(async () => {
+    for (const key of await caches.keys()) await (await caches.open(key)).delete("/offline-reader.js");
+  });
+  await cold.reload();
+  await expect(cold.getByText(/Offline files unavailable/)).toBeVisible();
+});
+
+async function saveTrip(page: Page, passphrase: string, scenario: "read" | "tabs" | "session") {
+  const info = test.info();
+  const phone = info.project.use.hasTouch;
+  await page.goto("/login");
+  await page.getByLabel("Email", { exact: true }).fill(`today-${phone ? "member" : "lead"}-offline-${scenario}-${info.project.name}@example.test`);
+  await page.getByLabel("Password", { exact: true }).fill("testpass123!");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  const heading = page.getByRole("heading", { name: "Kyoto mornings", exact: true });
+  await page.getByRole("link").filter({ has: heading }).click();
+  await page.getByRole("link", { name: "Timeline", exact: true }).click();
+  const toggle = page.locator("summary").filter({ hasText: "Offline itinerary" });
+  if (phone) await toggle.tap();
+  else await toggle.press("Enter");
+  await page.evaluate(async () => {
+    for (const key of await caches.keys()) await (await caches.open(key)).delete("/offline-store.js");
+  });
+  await page.getByLabel(/offline passphrase/i).fill(passphrase);
+  await page.getByRole("button", { name: "Save for offline" }).click();
+  await expect(toggle).toContainText("Saved");
+  return toggle;
+}
+
+test("saved plans reopen locked from home and Timeline, then recheck membership", async ({ page, context }, info) => {
+  const phone = info.project.use.hasTouch;
+  const passphrase = crypto.randomUUID();
+  await context.setExtraHTTPHeaders({ "X-Real-IP": phone ? "192.0.2.237" : "192.0.2.238" });
+  await context.clock.setFixedTime(new Date("2030-06-01T14:59:00Z"));
+  await saveTrip(page, passphrase, "read");
+  await expect(page).toHaveURL(/\/trips\/[^/]+\/timeline$/);
+  const timeline = page.url();
+  const update = page.getByRole("button", { name: "Update offline copy" });
+  await context.clock.setFixedTime(new Date("2030-06-01T14:59:30Z"));
+  await page.route("**/api/trips/*/timeline", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace("North gate", "South gate") });
+  }, { times: 1 });
+  await page.getByLabel(/offline passphrase/i).fill(passphrase);
+  await update.click();
+  await expect(page.getByText(/Last sync/)).toContainText("59:30");
+  // Simulate a quota error at the actual IDB write after a successful read.
+  await page.evaluate(() => {
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name !== "snapshots") return original.apply(this, args);
+      IDBObjectStore.prototype.put = original;
+      throw new DOMException("Simulated quota exhaustion", "QuotaExceededError");
+    };
+  });
+  await page.getByLabel(/offline passphrase/i).fill(passphrase);
+  await update.click();
+  await expect(page.getByText(/Not enough space/)).toBeVisible();
+  await page.route("**/api/trips/*/timeline", (route) => route.fulfill({ status: 503, json: {} }));
+  await page.getByLabel(/offline passphrase/i).fill(passphrase);
+  await update.click();
+  await expect(page.getByText(/Could not save\./)).toBeVisible();
+
+  const privateStorage = await page.evaluate(async () => {
+    const state = await new Promise<{ records: { data: ArrayBuffer }[] }>((resolve, reject) => {
+      const db = indexedDB.open("goplan-itineraries");
+      db.onerror = reject;
+      db.onsuccess = () => {
+        const read = db.result.transaction("snapshots").objectStore("snapshots").get("current");
+        read.onsuccess = () => resolve(read.result);
+        db.result.close();
+      };
+    });
+    const [record] = state.records;
+    return state.records.length === 1 && record.data instanceof ArrayBuffer &&
+      Object.keys(state).sort().join() === "owner,records,revision,salt" &&
+      Object.keys(record).sort().join() === "data,iv,membership,savedAt,tripId" &&
+      !/Breakfast|Kyoto|access_token|refresh_token|Bearer |eyJ[a-zA-Z0-9_-]+\./.test(
+        JSON.stringify([localStorage, sessionStorage, state]) + new TextDecoder().decode(record.data));
+  });
+  expect(privateStorage).toBe(true);
+  const assets = await page.evaluate(async () => {
+    const result = [];
+    for (const name of await caches.keys()) {
+      for (const request of await (await caches.open(name)).keys()) result.push(new URL(request.url).pathname);
+    }
+    return result.sort();
+  });
+  expect(assets).toEqual(["/offline-reader.js", "/offline-store.js", "/offline.html"]);
+  await page.close();
+  await context.setOffline(true);
+  await context.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+  const cold = await context.newPage();
+  const unlock = async (phrase: string) => {
+    await cold.getByLabel("Offline passphrase").fill(phrase);
+    const button = cold.getByRole("button", { name: "Unlock saved trips" });
+    if (phone) await button.tap();
+    else await button.press("Enter");
+  };
+  await cold.goto("/");
+  await expect(cold.getByText("Breakfast")).toHaveCount(0);
+  await unlock(crypto.randomUUID());
+  await expect(cold.getByRole("alert")).toContainText("Could not unlock");
+  await unlock(passphrase);
+  await expect(cold.getByText("Meet at South gate")).toBeVisible();
+  await expect(cold.getByText("Today · 2030-06-01")).toBeVisible();
+  await expect(cold.getByText("07:00–08:00")).toBeVisible();
+  await expect(cold.getByText("Kyoto Station")).toBeVisible();
+  await expect(cold.getByText(/Last sync .*Expires .*Asia\/Tokyo/)).toBeVisible();
+  expect(await cold.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+  await context.clock.setFixedTime(new Date("2030-06-01T15:01:00Z"));
+  await cold.goto(timeline);
+  await expect(cold).toHaveURL(timeline);
+  await unlock(passphrase);
+  await expect(cold.getByText("Today · 2030-06-02")).toBeVisible();
+  await cold.reload();
+  await expect(cold.getByText("Breakfast")).toHaveCount(0);
+  await unlock(passphrase);
+  await expect(cold.getByText("Breakfast")).toBeVisible();
+
+  await expect(cold).toHaveURL(timeline);
+  await context.setOffline(false);
+  await expect(cold).toHaveURL(timeline);
+  await expect(cold.locator("summary").filter({ hasText: "Offline itinerary" })).toContainText("Saved");
+  await expect(cold.getByText("South gate")).toHaveCount(0);
+  await context.setOffline(true);
+  await cold.reload();
+  await unlock(passphrase);
+  await expect(cold.getByText("Breakfast")).toBeVisible();
+  await cold.route("**/api/trips/*", (route) => route.fulfill({ status: 404, json: { error_code: "TRIP_NOT_FOUND" } }));
+  await context.setOffline(false);
+  await expect(cold.getByText("Trip not found or you are not a member.")).toBeVisible();
+  await context.setOffline(true);
+  await cold.reload();
+  await expect(cold.getByText("No saved trips on this device.")).toBeVisible();
+});
+
+test("another tab can remove a copy during update and logout invalidates saved trips", async ({ page, context }, info) => {
+  await context.setExtraHTTPHeaders({ "X-Real-IP": info.project.use.hasTouch ? "198.51.100.237" : "198.51.100.238" });
+  const phrase = crypto.randomUUID();
+  const toggle = await saveTrip(page, phrase, "tabs");
+  const other = await context.newPage();
+  await other.goto(page.url());
+  const otherToggle = other.locator("summary").filter({ hasText: "Offline itinerary" });
+  await expect(otherToggle).toContainText("Saved");
+  await otherToggle.click();
+  async function holdUpdate() {
+    const waiting = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/trips/*/timeline", async (route) => {
+      const response = await route.fetch();
+      waiting.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await page.getByLabel(/offline passphrase/i).fill(phrase);
+    await page.getByRole("button", { name: "Update offline copy" }).click();
+    await waiting.promise;
+    return release.resolve;
+  }
+  const stale = await holdUpdate();
+  const fresh = page.waitForResponse((res) => res.url().endsWith("/timeline") && res.ok());
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await fresh;
+  stale();
+  await expect(page.getByText(/The itinerary is refreshing/)).toBeVisible();
+  const removed = await holdUpdate();
+  await other.getByRole("button", { name: "Remove offline copy" }).click();
+  await expect(toggle).not.toContainText("Saved");
+  removed();
+  await expect(page.getByText(/Could not save\./)).toBeVisible();
+  await page.getByLabel(/offline passphrase/i).fill(phrase);
+  await page.getByRole("button", { name: "Save for offline" }).click();
+  await expect(otherToggle).toContainText("Saved");
+  if (info.project.use.hasTouch) await other.getByRole("button", { name: "Open sidebar" }).click();
+  await other.getByRole("button", { name: "Log out" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await context.setOffline(true);
+  await page.goto("/");
+  await expect(page.getByText("No saved trips on this device.")).toBeVisible();
+});
+
+test("a different session or expiry leaves no readable itinerary", async ({ page, context }, info) => {
+  const phone = info.project.use.hasTouch;
+  await context.setExtraHTTPHeaders({ "X-Real-IP": phone ? "198.51.100.239" : "198.51.100.240" });
+  const phrase = crypto.randomUUID();
+  await context.clock.setFixedTime(new Date("2030-06-01T14:59:00Z"));
+  await saveTrip(page, phrase, "session");
+  if (phone) {
+    await context.clock.setFixedTime(new Date("2030-06-08T14:59:00Z"));
+  } else {
+    // Replace the HttpOnly session in the same browser without a logout.
+    const login = await page.request.post("/api/auth/login", {
+      data: { email: "today-member-offline-session-desktop@example.test", password: "testpass123!" },
+    });
+    expect(login.ok()).toBe(true);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "My Trips" })).toBeVisible();
+  }
+  await context.setOffline(true);
+  await page.goto("/");
+  await expect(page.getByText("No saved trips on this device.")).toBeVisible();
+});

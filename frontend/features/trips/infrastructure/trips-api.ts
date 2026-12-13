@@ -24,6 +24,7 @@ import type {
 } from "@/features/trips/domain/types";
 import axios from "axios";
 
+import { clearOfflineTrip } from "@/shared/offline/session";
 import { bff } from "@/shared/http/bff-client";
 
 export async function bffDashboardAction(signal: AbortSignal) {
@@ -43,6 +44,8 @@ export async function bffListTrips(
     signal,
     suppressThrottleToast: true,
   });
+  const terminal = res.data.results.filter(({ status }) => status === "COMPLETED" || status === "CANCELLED");
+  await Promise.all(terminal.map(({ id }) => clearOfflineTrip(id)));
   return res.data;
 }
 
@@ -53,6 +56,10 @@ export async function bffCreateTrip(payload: CreateTripPayload): Promise<CreateT
 
 export async function bffGetTrip(tripId: string, signal?: AbortSignal): Promise<TripDetailResponse> {
   const res = await bff.get<TripDetailResponse>(`/api/trips/${tripId}`, { signal });
+  const { trip, my_membership } = res.data;
+  if (trip.status === "COMPLETED" || trip.status === "CANCELLED" || my_membership.status !== "ACTIVE") {
+    await clearOfflineTrip(tripId);
+  }
   return res.data;
 }
 
@@ -95,10 +102,12 @@ export async function bffGetTripCloseOut(tripId: string, signal: AbortSignal): P
 
 export async function bffCompleteTrip(tripId: string, revision?: string): Promise<void> {
   await bff.post(`/api/trips/${tripId}/complete`, revision === undefined ? undefined : { expected_revision: revision });
+  await clearOfflineTrip(tripId);
 }
 
 export async function bffCancelTrip(tripId: string): Promise<void> {
   await bff.post(`/api/trips/${tripId}/cancel`);
+  await clearOfflineTrip(tripId);
 }
 
 export async function bffRemoveMember(tripId: string, userId: string): Promise<void> {
@@ -107,6 +116,7 @@ export async function bffRemoveMember(tripId: string, userId: string): Promise<v
 
 export async function bffLeaveTrip(tripId: string): Promise<void> {
   await bff.post(`/api/trips/${tripId}/leave`);
+  await clearOfflineTrip(tripId);
 }
 
 export async function bffGetTimeline(tripId: string, signal?: AbortSignal): Promise<TimelineResponse> {

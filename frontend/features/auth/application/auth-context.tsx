@@ -12,6 +12,7 @@ import {
 import axios from "axios";
 
 import type { AuthAction, AuthState, AuthUser } from "@/features/auth/domain/types";
+import { bindOfflineAccount, clearOfflineAccount } from "@/shared/offline/session";
 import { tokenManager } from "@/features/auth/infrastructure/token-manager";
 import { bffLogout, bffMe } from "@/features/auth/infrastructure/auth-api";
 import {
@@ -217,6 +218,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loginSuccess = useCallback((user: AuthUser, accessToken: string) => {
+    void bindOfflineAccount(user.id, true);
     tokenManager.set(accessToken);
 
     const status = resolveAuthStatus(user);
@@ -233,11 +235,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    try {
-      await bffLogout();
-    } catch {
-      // Best-effort
-    }
+    // A failed network logout must not interrupt local deletion.
+    await Promise.allSettled([clearOfflineAccount(), bffLogout()]);
     tokenManager.clear();
     dispatch({ type: "AUTH_LOGOUT" });
     broadcastLogout();

@@ -1,6 +1,7 @@
 import axios from "axios";
 import { toast } from "sonner";
 
+import { checkOfflineDenial } from "@/shared/offline/session";
 import { tokenManager } from "@/features/auth/infrastructure/token-manager";
 
 declare module "axios" {
@@ -66,7 +67,10 @@ bff.interceptors.response.use(
     captureAccessToken(response.headers);
     return response;
   },
-  (error: unknown) => {
+  async (error: unknown) => {
+    if (axios.isAxiosError(error)) {
+      await checkOfflineDenial(error, error.config?.method, error.config?.url);
+    }
     if (error && typeof error === "object" && "response" in error) {
       const axiosError = error as {
         config?: { suppressThrottleToast?: boolean };
