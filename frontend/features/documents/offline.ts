@@ -1,53 +1,45 @@
-import { getApiErrorData, getApiErrorStatus } from "@/shared/http/api-errors";
+import { bffMe } from "@/features/auth/infrastructure/auth-api";
+import { accountId } from "@/public/offline-store";
 import {
-  accountHash, clearDocuments, commitDocument, documentIndex, encryptDocument,
-  reconcileDocuments, removeDocuments,
+  commitDocument, documentIndex, encryptDocument, reconcileDocuments, removeDocuments,
 } from "@/public/offline-document-store";
+import { requireOfflineShell } from "@/shared/offline/register";
+import { bindOfflineAccount } from "@/shared/offline/session";
 import { listDocuments, original, type TripDocument, type Vault } from "./api";
 
-export async function deniedDocuments(trip: string, error: unknown, originalId?: string) {
-  const status = getApiErrorStatus(error);
-  if (status === 401) {
-    let data = getApiErrorData(error);
-    // Axios also returns a Blob for JSON errors from the original endpoint.
-    if (data instanceof Blob) {
-      try { data = JSON.parse(await data.text()); } catch { return; }
-    }
-    if (data && typeof data === "object" && "code" in data && data.code === "refresh_auth_soft_failed") return;
-    await clearDocuments();
-  } else if (status === 403 || status === 404) {
-    await removeDocuments(trip, originalId);
-  }
-}
-
 export async function checkCopies(trip: string, vault: Vault) {
-  await reconcileDocuments(trip, await accountHash(vault.viewer_id), vault);
+  await reconcileDocuments(trip, await accountId(vault.viewer_id), vault);
 }
 
-// A hint can only lock copies and request a fresh authorized snapshot.
-// Never fetch originals in the background.
+// Hints only lock copies and trigger a fresh list. The BFF client handles
+// confirmed denials. An outage keeps ciphertext locked until a successful read.
 export async function revalidateCopies(signal: AbortSignal, onlyTrip?: string) {
   const { account, copies } = await documentIndex();
   const trips = new Set(copies.map((copy) => copy.trip).filter((id) => !onlyTrip || id === onlyTrip));
-  await Promise.all([...trips].map(async (trip) => {
-    await reconcileDocuments(trip, account);
+  for (const trip of trips) {
     if (signal.aborted) return;
-    try {
-      const vault = await listDocuments(trip, signal);
-      if (signal.aborted) return;
-      if (await accountHash(vault.viewer_id) !== account) return;
+    await reconcileDocuments(trip, account);
+    if (!/^[a-f0-9-]{36}$/i.test(trip)) continue;
+    const vault = await listDocuments(trip, signal).catch(() => null);
+    if (vault && !signal.aborted && await accountId(vault.viewer_id) === account) {
       await reconcileDocuments(trip, account, vault);
-    } catch (error) {
-      if (!signal.aborted) await deniedDocuments(trip, error);
     }
-  }));
+  }
 }
 
 export async function saveCopy(
   trip: string, vault: Vault, item: TripDocument, passphrase: string, signal: AbortSignal,
 ) {
-  const snapshot = await documentIndex();
-  if (snapshot.account !== await accountHash(vault.viewer_id)) throw new Error("Account changed.");
+  const [snapshot, account] = await Promise.all([
+    documentIndex(), accountId(vault.viewer_id), requireOfflineShell("documents"),
+  ]);
+  if (snapshot.account !== account) throw new Error("Account changed.");
+  // An old tab can still have a valid bearer after the cookie changes.
+  const { user } = await bffMe(signal);
+  if (user.id !== vault.viewer_id || user.requires_profile_setup) {
+    await bindOfflineAccount(user.id);
+    throw new Error("Account changed.");
+  }
   async function authorize() {
     signal.throwIfAborted();
     const fresh = await listDocuments(trip, signal);
@@ -58,18 +50,10 @@ export async function saveCopy(
       throw new Error("Access changed.");
     }
   }
-  let originalId: string | undefined;
-  try {
-    await authorize();
-    originalId = item.id;
-    const blob = await original(trip, item, signal);
-    originalId = undefined;
-    signal.throwIfAborted();
-    const encrypted = await encryptDocument(snapshot.account, trip, vault.membership_id, item, blob, passphrase);
-    await authorize();
-    await commitDocument(snapshot, encrypted, signal);
-  } catch (error) {
-    if (!signal.aborted) await deniedDocuments(trip, error, originalId);
-    throw error;
-  }
+  await authorize();
+  const blob = await original(trip, item, signal);
+  signal.throwIfAborted();
+  const encrypted = await encryptDocument(account, trip, vault.membership_id, item, blob, passphrase);
+  await authorize();
+  await commitDocument(snapshot, encrypted, signal);
 }

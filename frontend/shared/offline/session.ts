@@ -1,3 +1,4 @@
+import { bindDocuments, clearDocuments, database, removeDocuments } from "@/public/offline-document-store";
 import { accountId, bindOffline, forgetOffline, notifyOfflineChange, resetOffline } from "@/public/offline-store.js";
 import { getApiErrorCode, getApiErrorData, getApiErrorResponse, getApiErrorStatus, parseJsonErrorBlob } from "@/shared/http/api-errors";
 
@@ -12,7 +13,7 @@ export function offlineAvailable() {
     "BroadcastChannel" in window && !!window.crypto.subtle;
 }
 
-async function cleanup(remove: () => Promise<unknown>) {
+async function cleanup(remove: () => Promise<unknown>, store = "goplan-itineraries") {
   if (!offlineAvailable()) return;
   try {
     notifyOfflineChange();
@@ -24,7 +25,7 @@ async function cleanup(remove: () => Promise<unknown>) {
   } catch {
     // Fail closed if a damaged store prevents targeted removal.
     try {
-      indexedDB.deleteDatabase("goplan-itineraries");
+      indexedDB.deleteDatabase(store);
     } catch {
       // A browser blocking IndexedDB can deny both open and delete.
     }
@@ -32,7 +33,7 @@ async function cleanup(remove: () => Promise<unknown>) {
 }
 
 export async function clearOfflineAccount(): Promise<void> {
-  await cleanup(resetOffline);
+  await Promise.all([cleanup(resetOffline), cleanup(clearDocuments, database)]);
 }
 
 export function clearExpiredSession() {
@@ -43,7 +44,7 @@ export function clearExpiredSession() {
 }
 
 export async function clearOfflineTrip(tripId: string): Promise<void> {
-  await cleanup(() => forgetOffline(tripId));
+  await Promise.all([cleanup(() => forgetOffline(tripId)), cleanup(() => removeDocuments(tripId), database)]);
 }
 
 export async function checkOfflineDenial(error: unknown, method?: string, url?: string) {
@@ -58,6 +59,11 @@ export async function checkOfflineDenial(error: unknown, method?: string, url?: 
   if (!trip) return;
   const status = getApiErrorStatus(error);
   const code = getApiErrorCode(error);
+  if (method === "get" && (status === 403 || status === 404)) {
+    const original = trip[2]?.match(/^\/documents\/([a-f0-9-]+)\/original$/i);
+    if (original) return cleanup(() => removeDocuments(trip[1], original[1]), database);
+    if (trip[2] === "/documents") return clearOfflineTrip(trip[1]);
+  }
   if (code === "TRIP_NOT_FOUND" || code === "TRIP_TERMINAL" ||
       (method === "get" && (!trip[2] || trip[2] === "/timeline") && (status === 403 || status === 404))) {
     return clearOfflineTrip(trip[1]);
@@ -67,11 +73,13 @@ export async function checkOfflineDenial(error: unknown, method?: string, url?: 
 export async function bindOfflineAccount(userId: string, newLogin = false) {
   if (!offlineAvailable()) return [];
   const owner = await accountId(userId);
-  try {
-    const state = await bindOffline(owner, newLogin);
-    return state.records;
-  } catch {
-    await clearOfflineAccount();
-    return [];
-  }
+  // A problem opening one store must not erase valid copies in the other.
+  const [state] = await Promise.all([
+    bindOffline(owner, newLogin).catch(async () => {
+      await cleanup(resetOffline);
+      return null;
+    }),
+    bindDocuments(owner, newLogin).catch(() => cleanup(clearDocuments, database)),
+  ]);
+  return state?.records ?? [];
 }

@@ -1,23 +1,11 @@
 // Shared by the online vault and the static offline reader. No HTTP or Cache Storage.
-const database = "goplan-offline-documents";
-const lifetime = 7 * 24 * 60 * 60 * 1000;
+import { deriveOfflineKey, lifetime, notifyOfflineChange } from "./offline-store.js";
+
+export const database = "goplan-offline-documents";
 const encoder = new TextEncoder();
 
 /** @typedef {{id: string, trip: string, membership: string, version: number, saved: number, revision: string, locked: boolean}} Copy */
 /** @typedef {{account: string, generation: string, copies: Copy[]}} Index */
-
-function changed() {
-  if (!globalThis.BroadcastChannel) return;
-  const channel = new BroadcastChannel("goplan-offline");
-  channel.postMessage("changed");
-  channel.close();
-}
-
-export function watchDocuments(refresh) {
-  const channel = new BroadcastChannel("goplan-offline");
-  channel.onmessage = refresh;
-  return () => channel.close();
-}
 
 export function expires(copy) {
   return copy.saved + lifetime;
@@ -57,7 +45,7 @@ function transaction(action, signal) {
         signal?.removeEventListener("abort", cancel);
         resolve(result);
         if (dirty) {
-          try { changed(); } catch { /* A blocked channel cannot undo a committed transaction. */ }
+          try { notifyOfflineChange(); } catch { /* A blocked channel cannot undo a committed transaction. */ }
         }
       };
       read.onsuccess = () => {
@@ -81,11 +69,6 @@ function transaction(action, signal) {
       };
     };
   });
-}
-
-export async function accountHash(userId) {
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode("documents:" + userId));
-  return Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, "0")).join("");
 }
 
 // The account binding and copies change together. A new sign-in also cancels
@@ -144,14 +127,6 @@ export function reconcileDocuments(trip, account, vault) {
   });
 }
 
-async function derive(passphrase, salt) {
-  const material = await crypto.subtle.importKey("raw", encoder.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
-  return crypto.subtle.deriveKey(
-    { name: "PBKDF2", salt, hash: "SHA-256", iterations: 600000 },
-    material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
-  );
-}
-
 function parameters(account, copy, iv) {
   const { trip, membership, id, version, saved, revision } = copy;
   const additionalData = encoder.encode(JSON.stringify([account, trip, membership, id, version, saved, revision]));
@@ -166,7 +141,7 @@ export async function encryptDocument(account, trip, membership, item, blob, pas
   };
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await derive(passphrase, salt);
+  const key = await deriveOfflineKey(passphrase, salt);
   const payload = new Blob([JSON.stringify([item.name, blob.type]), "\n", blob]);
   const ciphertext = await crypto.subtle.encrypt(parameters(account, copy, iv), key, await payload.arrayBuffer());
   return { copy, body: { salt, iv, ciphertext } };
@@ -193,7 +168,7 @@ export async function unlockDocument(copy, passphrase) {
     account: check(index), request: store.get(copy.id),
   }));
   const { salt, iv, ciphertext } = request.result;
-  const key = await derive(passphrase, salt);
+  const key = await deriveOfflineKey(passphrase, salt);
   const data = await crypto.subtle.decrypt(parameters(account, copy, iv), key, ciphertext);
   const split = new Uint8Array(data).indexOf(10);
   const [name, type] = JSON.parse(new TextDecoder().decode(data.slice(0, split)));

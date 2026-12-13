@@ -1,4 +1,5 @@
-import { documentIndex, expires, lockDocuments, removeDocuments, unlockDocument, watchDocuments } from "./offline-document-store.js";
+import { documentIndex, expires, removeDocuments, unlockDocument } from "./offline-document-store.js";
+import { onOfflineChange } from "./offline-store.js";
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -15,6 +16,7 @@ function button(label, action) {
 
 // Runs in the public shell, without React, session credentials or private HTML.
 export function mountDocuments(container) {
+  let suspended = false;
   let generation = 0;
   let url;
   let expiry;
@@ -47,7 +49,7 @@ export function mountDocuments(container) {
       }
     });
     article.append(content, status, remove);
-    if (copy.locked || navigator.onLine) {
+    if (copy.locked) {
       status.textContent = "Open GoPlan online to check access before using this copy.";
       return article;
     }
@@ -58,6 +60,7 @@ export function mountDocuments(container) {
     input.autocomplete = "off";
     input.required = true;
     const submit = element("button", "Unlock document");
+    submit.type = "submit";
     label.append(input);
     form.append(label, submit);
     content.append(form);
@@ -69,22 +72,26 @@ export function mountDocuments(container) {
       status.textContent = "Unlocking...";
       try {
         const { name, blob } = await unlockDocument(copy, phrase);
-        if (current !== generation || navigator.onLine || document.hidden || Date.now() >= expires(copy)) return;
+        if (current !== generation || document.hidden || Date.now() >= expires(copy)) return;
         lock();
         container.append(article);
         title.textContent = name;
         status.textContent = "Locks after two minutes or when you leave.";
         content.replaceChildren();
-        url = URL.createObjectURL(blob);
         if (blob.type !== "application/pdf") {
+          url = URL.createObjectURL(blob);
           const image = new Image();
           image.alt = "Preview of " + name;
           image.src = url;
           content.append(image);
         }
-        const download = element("a", blob.type === "application/pdf" ? "Download PDF" : "Download original");
-        download.href = url;
-        download.download = name;
+        const download = button(blob.type === "application/pdf" ? "Download PDF" : "Download original", () => {
+          if (Date.now() >= expires(copy)) return render();
+          const link = document.createElement("a");
+          link.href = URL.createObjectURL(blob);
+          link.download = name;
+          try { link.click(); } finally { URL.revokeObjectURL(link.href); }
+        });
         content.append(download, button("Lock documents", render));
         timeout = setTimeout(render, Math.min(120000, expires(copy) - Date.now()));
       } catch {
@@ -98,6 +105,7 @@ export function mountDocuments(container) {
 
   async function render() {
     lock();
+    if (suspended || document.hidden) return;
     const current = generation;
     try {
       const { copies } = await documentIndex();
@@ -114,15 +122,16 @@ export function mountDocuments(container) {
     }
   }
 
-  watchDocuments(render);
   window.addEventListener("pagehide", lock);
-  window.addEventListener("pageshow", (event) => { if (event.persisted) void render(); });
-  window.addEventListener("online", () => {
-    lock();
-    void lockDocuments().then(render, () => {
-      container.textContent = "Open GoPlan online to check access.";
-    });
-  });
   document.addEventListener("visibilitychange", () => document.hidden ? lock() : render());
-  void render();
+  try {
+    onOfflineChange(render);
+    void render();
+  } catch {
+    container.textContent = "Offline document storage is unavailable.";
+  }
+  return {
+    suspend() { suspended = true; lock(); },
+    resume() { suspended = false; void render(); },
+  };
 }

@@ -8,6 +8,8 @@ const INSTALL_ASSETS = new Set([
   "/offline.html",
   "/offline-reader.js",
   "/offline-store.js",
+  "/offline-documents.js",
+  "/offline-document-store.js",
   "/favicon.ico",
   "/apple-touch-icon.png",
   "/goplan-192.png",

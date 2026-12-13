@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { HardDriveDownload } from "lucide-react";
-import { accountHash, documentIndex, expires, removeDocuments, watchDocuments } from "@/public/offline-document-store";
+import { accountId, onOfflineChange } from "@/public/offline-store";
+import { documentIndex, expires, removeDocuments } from "@/public/offline-document-store";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import type { TripDocument, Vault } from "./api";
@@ -17,7 +18,7 @@ export function useOfflineCopies(trip: string, vault: Vault | null) {
     async function read() {
       const { copies, account } = await documentIndex();
       if (!vault) return;
-      const viewer = await accountHash(vault.viewer_id);
+      const viewer = await accountId(vault.viewer_id);
       if (stopped) return;
       if (account !== viewer) return setCopies([]);
       const matching = copies.filter((copy) => copy.trip === trip && copy.membership === vault.membership_id);
@@ -26,7 +27,8 @@ export function useOfflineCopies(trip: string, vault: Vault | null) {
       if (matching.length) timer = window.setTimeout(refresh, Math.max(0, Math.min(...matching.map(expires)) - Date.now()));
     }
     const refresh = () => void read().catch(() => { if (!stopped) setCopies([]); });
-    const stop = watchDocuments(refresh);
+    let stop: () => void;
+    try { stop = onOfflineChange(refresh); } catch { return; }
     refresh();
     return () => {
       stopped = true;

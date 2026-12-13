@@ -94,3 +94,12 @@ in memory with PBKDF2-SHA256. There is no recovery or protection against malicio
 same-origin code or a compromised device. Names, locations and meeting points can
 contain sensitive free text. Dedicated notes, contact fields, booking references,
 documents, credentials and assignments are excluded.
+
+## Offline documents
+
+In Trip documents, saving a file requires a separate decision for each original.
+The [document store](public/offline-document-store.js) uses a dedicated IndexedDB
+database and one salt per copy. It shares the reader shell, account lifecycle,
+seven-day limit and key derivation with itineraries. A document save requires
+the worker to acknowledge support for the document reader. An older shell cannot
+confirm readiness. See the [privacy and recovery rules](../backend/documents/README.md#optional-offline-copies-on-the-web).

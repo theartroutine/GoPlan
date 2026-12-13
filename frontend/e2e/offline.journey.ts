@@ -13,6 +13,7 @@ test("offline launch has a public shell and no saved trips by default", async ({
   const cold = await context.newPage();
   await cold.goto("/");
   await expect(cold.getByText("No saved trips on this device.")).toBeVisible();
+  await expect(cold.getByText(/No offline documents/)).toBeVisible();
   for (const url of ["/join", "/share/memories/example", "/trips/create", "/api/auth/me"]) {
     const other = await context.newPage();
     await expect(other.goto(url)).rejects.toThrow();
@@ -106,7 +107,9 @@ test("saved plans reopen locked from home and Timeline, then recheck membership"
     }
     return result.sort();
   });
-  expect(assets).toEqual(["/offline-reader.js", "/offline-store.js", "/offline.html"]);
+  expect(assets).toEqual([
+    "/offline-document-store.js", "/offline-documents.js", "/offline-reader.js", "/offline-store.js", "/offline.html",
+  ]);
   await page.close();
   await context.setOffline(true);
   await context.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));

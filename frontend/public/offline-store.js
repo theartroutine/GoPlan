@@ -115,7 +115,7 @@ export function bindOffline(owner, newLogin) {
   });
 }
 
-async function derive(passphrase, salt) {
+export async function deriveOfflineKey(passphrase, salt) {
   const input = await crypto.subtle.importKey("raw", encoder.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
   return crypto.subtle.deriveKey(
     { name: "PBKDF2", hash: "SHA-256", iterations: 600000, salt },
@@ -143,7 +143,7 @@ function decrypt(state, record, key) {
 export async function saveOffline(state, owner, tripId, membership, passphrase, snapshot, signal) {
   if (state.owner && state.owner !== owner) throw new Error("Account changed.");
   const salt = state.salt ?? crypto.getRandomValues(new Uint8Array(16));
-  const key = await derive(passphrase, salt);
+  const key = await deriveOfflineKey(passphrase, salt);
   // All trips on this device use one passphrase. Never overwrite a copy
   // or create an unreadable mixed list on a mistyped update.
   if (state.records.length) await decrypt(state, state.records[0], key);
@@ -159,7 +159,7 @@ export async function saveOffline(state, owner, tripId, membership, passphrase, 
 export async function unlockOffline(passphrase) {
   const state = await readOffline();
   if (!state.records.length) return [];
-  const key = await derive(passphrase, state.salt);
+  const key = await deriveOfflineKey(passphrase, state.salt);
   const trips = await Promise.all(state.records.map(async (record) => {
     const bytes = await decrypt(state, record, key);
     return {

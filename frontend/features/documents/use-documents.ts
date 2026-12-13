@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTripInvalidation } from "@/features/trips/presentation/trip-invalidation";
 import { useTripListAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { extractApiErrorMessage, getApiErrorData, getApiErrorStatus } from "@/shared/http/api-errors";
-import { checkCopies, deniedDocuments } from "./offline";
+import { checkCopies } from "./offline";
 import { removeDocuments } from "@/public/offline-document-store";
 import { changeDocument, listDocuments, original, type TripDocument, type Vault } from "./api";
 
@@ -40,7 +40,6 @@ export function useDocuments(tripId: string) {
       setError(message);
     } catch (err) {
       if (signal.aborted) return;
-      void deniedDocuments(tripId, err).catch(() => {});
       checkAccess(err);
       setError("Could not load documents. Check your connection and retry.");
     } finally {
@@ -115,7 +114,6 @@ export function useDocuments(tripId: string) {
     } catch (err) {
       if (signal.aborted) return;
       if ([401, 403, 404].includes(getApiErrorStatus(err) ?? 0)) {
-        void deniedDocuments(tripId, err, item.id).catch(() => {});
         void refresh("This document is no longer available.");
       } else setError("Could not open the file. Try again or download the original.");
     } finally {

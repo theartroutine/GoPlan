@@ -3,8 +3,10 @@ importScripts("/push-worker.js");
 // Bump the shell version when any reader asset changes. Push handlers belong
 // in a separate worker script imported here, never a second registration.
 const prefix = "goplan-offline-shell-";
-const version = prefix + "1";
-const assets = ["/offline.html", "/offline-reader.js", "/offline-store.js"];
+const version = prefix + "2";
+const assets = [
+  "/offline.html", "/offline-reader.js", "/offline-store.js", "/offline-documents.js", "/offline-document-store.js",
+];
 
 async function installShell(cache) {
   await cache.addAll(assets.map((path) => new Request(path, {
@@ -34,7 +36,7 @@ async function ready(cache) {
 
 // Check the active version, including after partial eviction.
 self.addEventListener("message", (event) => {
-  if (event.data !== "prepare-offline" || !event.ports[0]) return;
+  if (!["prepare-offline", "prepare-offline-documents"].includes(event.data) || !event.ports[0]) return;
   event.waitUntil((async () => {
     try {
       const cache = await caches.open(version);

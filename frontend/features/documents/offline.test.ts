@@ -1,13 +1,16 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { requireOfflineShell } from "@/shared/offline/register";
 import { listDocuments, original, type Vault } from "./api";
-import { clearDocuments, commitDocument, documentIndex, encryptDocument, removeDocuments } from "@/public/offline-document-store";
-import { deniedDocuments, revalidateCopies, saveCopy } from "./offline";
+import { commitDocument, documentIndex, encryptDocument, removeDocuments } from "@/public/offline-document-store";
+import { revalidateCopies, saveCopy } from "./offline";
 
+vi.mock("@/public/offline-store", () => ({ accountId: async (id: string) => id }));
+vi.mock("@/shared/offline/register", () => ({ requireOfflineShell: vi.fn() }));
+vi.mock("@/features/auth/infrastructure/auth-api", () => ({ bffMe: async () => ({ user: { id: "viewer" } }) }));
 vi.mock("./api", () => ({ listDocuments: vi.fn(), original: vi.fn() }));
 vi.mock("@/public/offline-document-store", () => ({
-  accountHash: async (id: string) => id,
   documentIndex: vi.fn(async () => ({ account: "viewer", copies: [] })),
-  clearDocuments: vi.fn(), removeDocuments: vi.fn(), reconcileDocuments: vi.fn(),
+  removeDocuments: vi.fn(), reconcileDocuments: vi.fn(),
   commitDocument: vi.fn(), encryptDocument: vi.fn(),
 }));
 
@@ -47,10 +50,10 @@ it("cancels an in-flight save without replacing a previous copy", async () => {
   expect(removeDocuments).not.toHaveBeenCalled();
 });
 
-it("never starts a background download and separates soft failures from denial", async () => {
+it("never starts a background download or removes copies after a transient failure", async () => {
   vi.mocked(documentIndex).mockResolvedValue({
     account: "viewer", generation: "one",
-    copies: [{ trip: "trip", id: "one", membership: "active", version: 2, revision: "a", saved: 1, locked: false }],
+    copies: [{ trip: "10000000-0000-4000-8000-000000000001", id: "one", membership: "active", version: 2, revision: "a", saved: 1, locked: false }],
   });
   for (const response of [{ status: 503 }, { status: 401, data: { code: "refresh_auth_soft_failed" } }]) {
     vi.mocked(listDocuments).mockRejectedValueOnce({ response });
@@ -58,18 +61,13 @@ it("never starts a background download and separates soft failures from denial",
   }
   expect(listDocuments).toHaveBeenCalledTimes(2);
   expect(original).not.toHaveBeenCalled();
-  expect(clearDocuments).not.toHaveBeenCalled();
   expect(removeDocuments).not.toHaveBeenCalled();
-  await deniedDocuments("trip", { response: { status: 404 } });
-  expect(removeDocuments).toHaveBeenCalledWith("trip", undefined);
-  await deniedDocuments("trip", { response: { status: 401 } });
-  expect(clearDocuments).toHaveBeenCalledOnce();
 });
 
-it("does not erase unrelated files when only the selected original disappears", async () => {
-  vi.mocked(listDocuments).mockResolvedValue(vault);
-  vi.mocked(original).mockRejectedValueOnce({ response: { status: 404 } });
-  await expect(save()).rejects.toBeDefined();
-  expect(removeDocuments).toHaveBeenCalledWith("trip", item.id);
-  expect(commitDocument).not.toHaveBeenCalled();
+it("requires a document-capable shell before any private request", async () => {
+  vi.mocked(requireOfflineShell).mockRejectedValueOnce(new Error("Old worker"));
+  await expect(save()).rejects.toThrow("Old worker");
+  expect(requireOfflineShell).toHaveBeenCalledWith("documents");
+  expect(listDocuments).not.toHaveBeenCalled();
+  expect(original).not.toHaveBeenCalled();
 });

@@ -7,8 +7,7 @@ import { TripDocuments } from "./trip-documents";
 import { useDocuments } from "./use-documents";
 
 vi.mock("@/public/offline-document-store", () => ({
-  watchDocuments: () => vi.fn(), documentIndex: async () => ({ copies: [] }),
-  accountHash: vi.fn(), reconcileDocuments: vi.fn(), removeDocuments: vi.fn(),
+  documentIndex: async () => ({ copies: [] }), reconcileDocuments: vi.fn(), removeDocuments: vi.fn(),
 }));
 vi.mock("./api", () => ({ changeDocument: vi.fn(), listDocuments: vi.fn(), original: vi.fn() }));
 

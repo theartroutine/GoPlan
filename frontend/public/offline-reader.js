@@ -1,5 +1,8 @@
 import { forgetOffline, onOfflineChange, readOffline, unlockOffline } from "./offline-store.js";
 
+import { mountDocuments } from "./offline-documents.js";
+import { lockDocuments } from "./offline-document-store.js";
+
 const form = document.querySelector("form");
 const input = form.querySelector("input");
 const message = document.querySelector("[role=status]");
@@ -133,10 +136,12 @@ form.onsubmit = async (event) => {
 if (location.pathname === "/offline.html") {
   location.replace("/");
 } else {
+  const documents = mountDocuments(document.querySelector("#offline-documents"));
   if ("BroadcastChannel" in window) onOfflineChange(start);
   async function reconnect() {
     if (reconnecting) return;
     reconnecting = true;
+    documents.suspend();
     lock();
     // A connectivity hint can fire during a still-offline navigation. A HEAD
     // request bypasses the worker cache and never sends session information.
@@ -144,9 +149,11 @@ if (location.pathname === "/offline.html") {
       await fetch("/sw.js", {
         method: "HEAD", cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(5000),
       });
+      await lockDocuments().catch(() => {});
       if (reconnecting) location.reload();
     } catch {
       reconnecting = false;
+      documents.resume();
       void start();
     }
   }
