@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { bffListTrips, bffLeaveTrip } from "@/features/trips/infrastructure/trips-api";
-import { checkOfflineDenial } from "./session";
+import { bindOfflineAccount, checkOfflineDenial } from "./session";
 
 const storage = vi.hoisted(() => ({
-  forgetOffline: vi.fn(), resetOffline: vi.fn(), notifyOfflineChange: vi.fn(),
+  accountId: vi.fn(), bindOffline: vi.fn(), forgetOffline: vi.fn(), resetOffline: vi.fn(), notifyOfflineChange: vi.fn(),
 }));
+const files = vi.hoisted(() => ({ bindDocuments: vi.fn(), clearDocuments: vi.fn(), removeDocuments: vi.fn(), database: "documents" }));
+vi.mock("@/public/offline-document-store", () => files);
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("@/public/offline-store.js", () => storage);
 vi.mock("@/shared/http/bff-client", () => ({ bff: http }));
@@ -49,4 +51,34 @@ it("keeps a successful leave successful even when local storage is blocked", asy
   await expect(bffLeaveTrip("ab")).resolves.toBeUndefined();
   storage.notifyOfflineChange.mockImplementation(() => { throw new DOMException("Blocked", "SecurityError"); });
   await expect(bffLeaveTrip("ab")).resolves.toBeUndefined();
+});
+
+it("scopes original denials to that copy and removes all files on confirmed session loss", async () => {
+  const expired = vi.fn();
+  window.addEventListener("goplan:session-expired", expired);
+  const denied = { response: { status: 404 } };
+  await checkOfflineDenial(denied, "get", "/api/trips/ab/documents/cd/original");
+  expect(files.removeDocuments).toHaveBeenCalledExactlyOnceWith("ab", "cd", undefined);
+  expect(storage.forgetOffline).not.toHaveBeenCalled();
+  await checkOfflineDenial(denied, "get", "/api/trips/ab/documents/cd/original", "previous");
+  await checkOfflineDenial(denied, "get", "/api/trips/ab", "previous");
+  expect(files.removeDocuments).toHaveBeenCalledOnce();
+  await checkOfflineDenial({ response: { status: 401, data: { code: "refresh_auth_soft_failed" } } });
+  await checkOfflineDenial({ response: { status: 401 } }, "get", "/api/trips/ab", "previous");
+  expect(files.clearDocuments).not.toHaveBeenCalled();
+  expect(expired).not.toHaveBeenCalled();
+  await checkOfflineDenial({ response: { status: 401 } });
+  window.removeEventListener("goplan:session-expired", expired);
+  expect(expired).toHaveBeenCalledOnce();
+  expect(files.clearDocuments).toHaveBeenCalledOnce();
+});
+
+it("keeps an itinerary if only the document store is damaged", async () => {
+  storage.accountId.mockResolvedValue("owner");
+  storage.bindOffline.mockResolvedValue({ records: [{ tripId: "ab" }] });
+  files.bindDocuments.mockRejectedValue(new Error("Blocked"));
+  await expect(bindOfflineAccount("viewer", true)).resolves.toEqual([{ tripId: "ab" }]);
+  expect(files.bindDocuments).toHaveBeenCalledWith("owner", true);
+  expect(files.clearDocuments).toHaveBeenCalledOnce();
+  expect(storage.resetOffline).not.toHaveBeenCalled();
 });

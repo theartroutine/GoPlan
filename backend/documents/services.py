@@ -15,14 +15,14 @@ class Conflict(APIException):
     default_detail = "The document changed. Refresh and try again."
 
 
-def active_trip(trip_id, actor, *, lock=False):
+def active_membership(trip_id, actor, *, lock=False):
     try:
         if lock:
             Trip.objects.select_for_update().get(pk=trip_id)
         return TripMember.objects.select_related("trip").get(
             trip_id=trip_id, user=actor, status=MemberStatus.ACTIVE,
             user__is_active=True, user__auth_version=actor.auth_version,
-        ).trip
+        )
     except (Trip.DoesNotExist, TripMember.DoesNotExist):
         raise NotFound() from None
 
@@ -58,9 +58,11 @@ def metadata(document, actor):
 
 
 def list_documents(trip_id, actor):
-    trip = active_trip(trip_id, actor)
+    membership = active_membership(trip_id, actor)
+    trip = membership.trip
     activities = trip.timeline_activities.order_by("section__section_date", "position")
     return {
+        "viewer_id": actor.pk, "membership_id": membership.pk,
         "documents": [metadata(doc, actor) for doc in _visible(trip_id, actor).order_by("-created_at")],
         "activities": list(activities.values("id", "title", date=F("section__section_date"))),
         "terminal": trip.status in TERMINAL,
@@ -74,7 +76,7 @@ def _require_open(trip):
 
 @transaction.atomic
 def upload(trip_id, actor, *, file, activity_id=None, shared=False):
-    trip = active_trip(trip_id, actor, lock=True)
+    trip = active_membership(trip_id, actor, lock=True).trip
     _require_open(trip)
     if activity_id and not trip.timeline_activities.filter(pk=activity_id).exists():
         raise ValidationError({"detail": "Choose an activity on this trip."})
@@ -91,7 +93,7 @@ def upload(trip_id, actor, *, file, activity_id=None, shared=False):
 
 @transaction.atomic
 def change(trip_id, actor, document_id, *, expected_version, shared=None):
-    trip = active_trip(trip_id, actor, lock=True)
+    trip = active_membership(trip_id, actor, lock=True).trip
     document = get_owned_document(trip_id=trip_id, actor=actor, document_id=document_id)
     if document.version != expected_version:
         raise Conflict()

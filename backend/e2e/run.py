@@ -110,6 +110,8 @@ def seed():
         seed_checklist(index, device)
         seed_close_out(index, device)
         seed_documents(index, device)
+        seed_documents(index + 2, f"qr-{device}")
+        seed_documents(index + 4, f"pdf-{device}")
         seed_draft_review(index, device)
         seed_expense_group(index, device)
         seed_expense_report(index, device)

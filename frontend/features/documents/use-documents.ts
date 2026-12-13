@@ -2,7 +2,9 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useTripInvalidation } from "@/features/trips/presentation/trip-invalidation";
 import { useTripListAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { extractApiErrorMessage, getApiErrorData, getApiErrorStatus } from "@/shared/http/api-errors";
-import { listDocuments, original, type TripDocument, type Vault } from "./api";
+import { readVault } from "./offline";
+import { removeDocuments } from "@/public/offline-document-store";
+import { changeDocument, original, type TripDocument, type Vault } from "./api";
 
 export function useDocuments(tripId: string) {
   const [data, setData] = useState<Vault | null>(null);
@@ -31,7 +33,7 @@ export function useDocuments(tripId: string) {
     setBusy("loading");
     setData(null);
     try {
-      const result = await listDocuments(tripId, signal);
+      const result = await readVault(tripId, signal);
       if (signal.aborted) return;
       setData(result);
       setError(message);
@@ -60,14 +62,14 @@ export function useDocuments(tripId: string) {
     if (["documents", "trip", "timeline", "all"].includes(domain)) void refresh();
   });
 
-  async function write(action: (signal: AbortSignal) => Promise<void>) {
+  async function write(action: (signal: AbortSignal) => Promise<void | string>) {
     if (busy || saving.current || !data) return;
     const signal = begin();
     setBusy("saving");
     saving.current = true;
     let message = "";
     try {
-      await action(signal);
+      message = await action(signal) ?? "";
     } catch (err) {
       message = extractApiErrorMessage(getApiErrorData(err)) ??
         "Could not confirm the change. Check the list before trying again.";
@@ -75,6 +77,18 @@ export function useDocuments(tripId: string) {
       saving.current = false;
       if (!signal.aborted) await refresh(message);
     }
+  }
+
+  function change(item: TripDocument, action: "remove" | "toggle") {
+    return write(async (signal) => {
+      await changeDocument(tripId, item, action, signal);
+      // A successful mutation invalidates the saved version even if the next list fails.
+      try {
+        if (globalThis.indexedDB) await removeDocuments(tripId, item.id);
+      } catch {
+        return "Original updated. Could not check offline copies. Clear site data on this device.";
+      }
+    });
   }
 
   async function open(item: TripDocument, download: boolean) {
@@ -106,5 +120,5 @@ export function useDocuments(tripId: string) {
     }
   }
 
-  return { data, busy, error, setError, write, open, refresh, preview, hide: () => setPreview(null) };
+  return { data, busy, error, setError, write, change, open, refresh, preview, hide: () => setPreview(null) };
 }

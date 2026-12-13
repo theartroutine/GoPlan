@@ -28,6 +28,11 @@
     button[type=submit], button[aria-pressed=true] { background: #18181b; color: white; border-color: #18181b }
     :focus-visible { outline: 3px solid #2563eb; outline-offset: 2px }
     nav { justify-content: flex-start }
+    #offline-documents h3 { margin: 0 }
+    #offline-documents article { display: grid; gap: .65rem; margin-top: .75rem }
+    #offline-documents form { width: 100%; border: 0; padding: 0; margin: 0 }
+    #offline-documents article div { display: flex; flex-wrap: wrap; gap: .5rem }
+    #offline-documents img { display: block; width: 100%; max-height: 55dvh; object-fit: contain }
     [role=alert] { color: #991b1b; margin-top: .5rem }
   </style>
 </head>
@@ -43,6 +48,10 @@
       <p role="alert"></p>
     </form>
     <div id="trips"></div>
+    <section aria-labelledby="document-heading">
+      <h2 id="document-heading">Offline documents</h2>
+      <div id="offline-documents"></div>
+    </section>
   </main>
   <script type="module" src="/offline-reader.js"></script>
 </body>

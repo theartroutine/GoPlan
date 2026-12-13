@@ -25,7 +25,7 @@ Use the same-origin BFF under `/api/trips/{tripId}/documents`. All operations
 require an authenticated, verified user with a complete profile. Denied
 document lookups and missing files both return 404.
 
-- GET returns `{documents, activities, terminal}`. Each document has `id`,
+- GET returns `{documents, activities, terminal, viewer_id, membership_id}`. Each document has `id`,
   `name`, `content_type`, `size`, `activity_id`, `is_owner`, `shared` and `version`.
 - POST accepts one multipart `file`, optional `activity_id` and optional
   `shared` (default false). Web uploads are private. Use PATCH to share.
@@ -46,7 +46,7 @@ document lookups and missing files both return 404.
 Apply `python manage.py migrate documents` with the pinned backend requirements.
 Migration 0001 adds metadata and ordered 128 KiB chunks in PostgreSQL. Include
 the database in private backup and capacity planning. The tables have no public
-media path, photo records, provider inputs or client storage. Deleting a
+media path, photo records, provider inputs or automatic client copies. Deleting a
 document cascades to its chunks in the same transaction. Backups retain their
 own lifecycle. To roll back application code, leave the tables in place.
 `python manage.py migrate documents zero` drops both tables and all originals.
@@ -59,3 +59,38 @@ Pillow or pypdf in a Linux subprocess limited to 384 MiB, three CPU seconds and
 five seconds elapsed. Reject mismatched names, types, unreadable or encrypted
 PDFs, animated images and images over 25 megapixels. Invalid files return 400
 and oversized files return 413. No new environment variables are needed.
+
+## Optional offline copies on the web
+
+The list also returns `viewer_id` and `membership_id` for the active reader.
+Leaving and rejoining creates a new membership even when the same file remains
+shared. Neither ID grants access. The browser checks both, trip state, visibility
+and document version before requesting the original and again before saving.
+Online access on closed trips is unchanged. Offline saves require an open trip.
+
+On a personal device, choose **Save for offline** on one file in Trip documents.
+Use a strong separate passphrase of at least 12 characters for that copy. Open
+GoPlan from the same browser profile without a connection and unlock the numbered
+copy. Images retain their original resolution. PDFs only offer a download.
+**Update offline copy** replaces that file and resets its seven-day expiry.
+**Remove offline copy** leaves the server original intact. A forgotten passphrase
+cannot be recovered. Remove the copy and save it again online.
+
+The browser stores ciphertext in a dedicated IndexedDB database, outside the
+worker's public shell cache. Each save derives a non-exportable AES-256-GCM key
+from the passphrase with PBKDF2-SHA256 (600,000 iterations), a fresh 16-byte salt
+and a fresh 12-byte IV. The encrypted payload contains the name, MIME type and
+original bytes. Authenticated metadata includes an account digest, trip,
+membership and file UUIDs, version, save time and random revision. These opaque
+identifiers, timing, lock state and approximate size are visible to someone with
+browser storage access. No passphrase or key is persisted by the app. The index
+and body commit together. Interrupted updates leave the previous copy intact.
+
+The reader locks on exit, tab hiding, expiry, reconnection or changes in other
+tabs. Recheck membership and versions online, purge revoked or stale copies, and
+clear the account on confirmed session loss, sign-out or account switch. While
+disconnected the device cannot learn of revocation. Expiry uses the device clock
+and is enforced on access. Browser eviction can remove files early. This is not
+protection against an attacker controlling the browser, changing its clock or
+guessing a weak passphrase. Files independently downloaded or backed up outside
+GoPlan cannot be recalled.

@@ -5,7 +5,7 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   return navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
 }
 
-export async function requireOfflineShell() {
+export async function requireOfflineShell(feature: "itinerary" | "documents" = "itinerary") {
   const registration = await registerServiceWorker();
   if (!registration.active || !navigator.serviceWorker.controller) {
     throw new Error("Offline setup is not ready.");
@@ -21,6 +21,6 @@ export async function requireOfflineShell() {
     }
     const timer = setTimeout(() => finish(false), 5000);
     port1.onmessage = (event) => finish(event.data === true);
-    worker.postMessage("prepare-offline", [port2]);
+    worker.postMessage(feature === "documents" ? "prepare-offline-documents" : "prepare-offline", [port2]);
   });
 }
