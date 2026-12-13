@@ -216,17 +216,25 @@ class TripPhotoListCreateAPIView(APIView):
         return paginator.get_paginated_response(serializer.data)
 
     def post(self, request, trip_id):
+        review = {key: request.data[key] for key in ("review_id", "actor_id") if key in request.data}
         serializer = TripPhotoUploadSerializer(
-            data={"files": request.FILES.getlist("files")},
+            data={"files": request.FILES.getlist("files"), **review},
             context={"request": request},
         )
         serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if data.get("actor_id", request.user.pk) != request.user.pk:
+            return _error_response(
+                "Your account changed. Reload before uploading.", "PHOTO_ACTOR_CHANGED",
+                status.HTTP_403_FORBIDDEN,
+            )
         try:
             membership = _get_active_membership(trip_id, request.user)
             photos = create_trip_photos(
                 trip_id=trip_id,
                 actor=request.user,
-                files=serializer.validated_data["files"],
+                files=data["files"],
+                review_id=data.get("review_id"),
             )
         except Exception as exc:
             response = _map_service_error(exc)

@@ -22,6 +22,7 @@ class TripPhoto(models.Model):
     )
     uploaded_by_display_name_snapshot = models.CharField(max_length=161, blank=True, default="")
     uploaded_by_identify_tag_snapshot = models.CharField(max_length=31, null=True, blank=True)
+    upload_key = models.CharField(max_length=64, null=True, unique=True, editable=False)
     original_filename = models.CharField(max_length=160, blank=True, default="")
     original_width = models.PositiveIntegerField()
     original_height = models.PositiveIntegerField()

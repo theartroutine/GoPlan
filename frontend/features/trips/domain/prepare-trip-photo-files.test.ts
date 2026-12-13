@@ -60,7 +60,7 @@ describe("prepareTripPhotoFiles", () => {
     });
   });
 
-  it("still rejects more than 20 files after preprocessing", async () => {
+  it("rejects more than 20 files before decoding", async () => {
     const files = Array.from({ length: 21 }, (_, i) =>
       new File(["x"], `p${i}.jpg`, { type: "image/jpeg" }),
     );
@@ -73,6 +73,19 @@ describe("prepareTripPhotoFiles", () => {
     const result = await prepareTripPhotoFiles(files, preprocess);
 
     expect(result).toEqual({ ok: false, message: "Upload up to 20 photos at a time." });
+    expect(preprocess).not.toHaveBeenCalled();
+  });
+
+  it("stops decoding the remaining files when the review is discarded", async () => {
+    const controller = new AbortController();
+    const preprocess = vi.fn(async (file: File) => {
+      controller.abort();
+      return okResult(file);
+    });
+    const files = [new File(["a"], "a.jpg"), new File(["b"], "b.jpg")];
+    await expect(prepareTripPhotoFiles(files, preprocess, controller.signal))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(preprocess).toHaveBeenCalledTimes(1);
   });
 
   it("validates total upload size on the processed output, not the input", async () => {

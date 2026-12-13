@@ -74,13 +74,17 @@ describe("photos-api", () => {
     const second = new File(["two"], "two.webp", { type: "image/webp" });
     bffMock.postForm.mockResolvedValue({ data: { photos: [PHOTO] } });
 
-    await expect(bffUploadTripPhotos("trip_1", [first, second])).resolves.toEqual([PHOTO]);
+    const review = { id: "review", actorId: "user_1", signal: new AbortController().signal };
+    await expect(bffUploadTripPhotos("trip_1", [first, second], review)).resolves.toEqual([PHOTO]);
 
     expect(bffMock.postForm).toHaveBeenCalledWith(
       "/api/trips/trip_1/photos",
       expect.any(FormData),
+      expect.objectContaining({ signal: review.signal }),
     );
     const form = bffMock.postForm.mock.calls[0][1] as FormData;
+    expect(form.get("review_id")).toBe(review.id);
+    expect(form.get("actor_id")).toBe(review.actorId);
     expect(form.getAll("files")).toEqual([first, second]);
   });
 

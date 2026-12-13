@@ -132,7 +132,7 @@ describe("UploadReviewDialog", () => {
     expect(onCancel).toHaveBeenCalled();
   });
 
-  it("forwards picked extra files through onAddFiles and dedupes by name+size+lastModified", () => {
+  it("forwards raw files for duplicate checks after preparation", () => {
     const onAddFiles = vi.fn();
     const existing = makeFile("a.jpg", 1024);
     render(
@@ -159,15 +159,15 @@ describe("UploadReviewDialog", () => {
     fireEvent.change(addMoreInput, {
       target: {
         files: [
-          makeFile("a.jpg", 1024), // duplicate of existing
+          makeFile("a.jpg", 1024),
           makeFile("c.jpg", 4096),
         ],
       },
     });
 
     expect(onAddFiles).toHaveBeenCalledTimes(1);
-    expect(onAddFiles.mock.calls[0][0]).toHaveLength(1);
-    expect(onAddFiles.mock.calls[0][0][0].name).toBe("c.jpg");
+    expect(onAddFiles.mock.calls[0][0]).toHaveLength(2);
+    expect(onAddFiles.mock.calls[0][0][1].name).toBe("c.jpg");
   });
 
   it("shows the optimizing status and disables actions while preprocessing", () => {
@@ -190,6 +190,24 @@ describe("UploadReviewDialog", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Add more" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Remove a.jpg" })).toBeDisabled();
+  });
+
+  it("replaces only the retaken preview and releases every URL under Strict Mode", () => {
+    const first = makeFile("camera.jpg");
+    const other = makeFile("other.jpg");
+    const props = {
+      open: true, uploading: false, optimizing: false, error: null,
+      onAddFiles: vi.fn(), onRemoveFile: vi.fn(), onCancel: vi.fn(), onConfirm: vi.fn(),
+    };
+    const view = render(<UploadReviewDialog {...props} files={[first, other]} />, { reactStrictMode: true });
+    const firstUrl = screen.getByAltText(first.name).getAttribute("src");
+    const otherUrl = screen.getByAltText(other.name).getAttribute("src");
+    view.rerender(<UploadReviewDialog {...props} files={[makeFile(first.name), other]} />);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(firstUrl);
+    expect(screen.getByAltText(other.name)).toHaveAttribute("src", otherUrl);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(otherUrl);
+    view.unmount();
+    expect(vi.mocked(URL.revokeObjectURL).mock.calls).toHaveLength(vi.mocked(URL.createObjectURL).mock.calls.length);
   });
 
   it("revokes object URLs for staged files when the file list changes or the dialog closes", () => {

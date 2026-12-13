@@ -104,6 +104,9 @@ describe("BFF /api/trips/[tripId]/photos", () => {
       status: 201,
     });
     const formData = new FormData();
+    formData.append("review_id", "22222222-2222-4222-8222-222222222222");
+    formData.append("actor_id", "33333333-3333-4333-8333-333333333333");
+    formData.append("other", "discard");
     formData.append("files", new File(["one"], "one.jpg", { type: "image/jpeg" }));
     formData.append("files", new File(["two"], "two.png", { type: "image/png" }));
 
@@ -119,6 +122,12 @@ describe("BFF /api/trips/[tripId]/photos", () => {
         body: expect.any(FormData),
       }),
     );
+    const { body } = protectedUpstreamMock.protectedUpstreamCall.mock.calls[0][0];
+    if (!(body instanceof FormData)) throw new Error("Missing multipart body");
+    expect(body.getAll("files")).toHaveLength(2);
+    expect(body.get("review_id")).toBe(formData.get("review_id"));
+    expect(body.get("actor_id")).toBe(formData.get("actor_id"));
+    expect(body.has("other")).toBe(false);
     expect(response.status).toBe(201);
     await expect(response.json()).resolves.toEqual({ photos: [{ id: "photo-1" }] });
   });

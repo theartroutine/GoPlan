@@ -147,6 +147,46 @@ class TripPhotosAPITests(APITestCase):
         self.assertIn("results", list_response.data)
         self.assertEqual(len(list_response.data["results"]), 2)
 
+    def test_review_retry_reuses_only_the_same_members_matching_photos(self):
+        review = uuid.uuid4()
+
+        def upload(user, colors, *, actor=None, review_id=review):
+            return self.client.post(
+                _photos_url(self.trip.id),
+                {"review_id": review_id, "actor_id": (actor or user).pk,
+                 "files": [_make_upload(color=color, size=(40, 30)) for color in colors]},
+                format="multipart", **_auth(user),
+            )
+
+        first = upload(self.member, ["red"])
+        self.assertEqual(first.status_code, 201)
+        red = first.data["photos"][0]
+        self.assertNotIn("upload_key", red)
+        retry = upload(self.member, ["green", "red", "red"])
+        self.assertEqual(retry.status_code, 201)
+        self.assertEqual(len(retry.data["photos"]), 2)
+        self.assertEqual(retry.data["photos"][1]["id"], red["id"])
+        self.assertEqual(TripPhoto.objects.count(), 2)
+        self.assertEqual(upload(self.captain, ["red"], actor=self.member).status_code, 403)
+        self.assertEqual(upload(self.captain, ["red"]).status_code, 201)
+        self.assertEqual(upload(self.member, ["red"], review_id=uuid.uuid4()).status_code, 201)
+        self.assertEqual(TripPhoto.objects.count(), 4)
+
+        TripMember.objects.filter(trip=self.trip, user=self.member).update(status=MemberStatus.LEFT)
+        self.assertEqual(upload(self.member, ["red"]).status_code, 404)
+        Trip.objects.filter(pk=self.trip.pk).update(status=TripStatus.CANCELLED)
+        self.assertEqual(upload(self.captain, ["red"]).status_code, 409)
+        self.assertEqual(TripPhoto.objects.count(), 4)
+
+    def test_review_requires_both_identifiers(self):
+        for data in ({"actor_id": self.member.pk}, {"review_id": uuid.uuid4()}):
+            response = self.client.post(
+                _photos_url(self.trip.id), {**data, "files": [_make_upload(size=(40, 30))]},
+                format="multipart", **_auth(self.member),
+            )
+            self.assertEqual(response.status_code, 400)
+        self.assertFalse(TripPhoto.objects.exists())
+
     def test_member_can_request_larger_photo_page_size(self):
         TripPhoto.objects.bulk_create(
             [

@@ -11,12 +11,14 @@ const photosApiMock = vi.hoisted(() => ({
   bffUploadTripPhotos: vi.fn(),
 }));
 
+const session = vi.hoisted(() => ({ user: { id: "user_1" }, tripId: "trip_1", status: "PLANNING" }));
+vi.mock("@/features/auth/application/auth-context", () => ({ useAuth: () => session }));
 vi.mock("@/features/trips/infrastructure/photos-api", () => photosApiMock);
 vi.mock("@/features/trips/presentation/trip-context", () => ({
   useTripContext: () => ({
-    tripId: "trip_1",
+    tripId: session.tripId,
     data: {
-      trip: { status: "PLANNING" },
+      trip: { status: session.status },
       my_membership: { role: "CAPTAIN" },
     },
   }),
@@ -73,6 +75,9 @@ describe("PhotosTab", () => {
   beforeEach(() => {
     vi.stubGlobal("IntersectionObserver", undefined);
     vi.resetAllMocks();
+    session.user.id = "user_1";
+    session.tripId = "trip_1";
+    session.status = "PLANNING";
     let objectUrlIndex = 0;
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
@@ -379,6 +384,49 @@ describe("PhotosTab", () => {
     expect(screen.queryByRole("dialog", { name: "Review photos" })).not.toBeInTheDocument();
   });
 
+  it("ignores overlapping picks and a late decode after changing users", async () => {
+    photosApiMock.bffListTripPhotos.mockResolvedValue({ results: [], nextCursor: null });
+    const file = new File(["a"], "a.jpg", { type: "image/jpeg" });
+    let finish!: () => void;
+    vi.mocked(prepareTripPhotoFiles).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ ok: true, files: [file] });
+    }));
+    const view = render(<PhotosTab />);
+    await screen.findByText("No photos yet.");
+    const inputs = view.container.querySelectorAll("input");
+    for (const input of inputs) fireEvent.change(input, { target: { files: [file] } });
+    expect(prepareTripPhotoFiles).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Optimizing photos…")).toBeVisible();
+    session.user.id = "user_2";
+    view.rerender(<PhotosTab />);
+    await act(async () => finish());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it.each(["user", "trip", "cancelled"])("drops the review and cancels a slow upload on %s change", async (change) => {
+    photosApiMock.bffListTripPhotos.mockResolvedValue({ results: [], nextCursor: null });
+    photosApiMock.bffUploadTripPhotos.mockReturnValue(new Promise(() => {}));
+    const view = render(<PhotosTab />);
+    await screen.findByText("No photos yet.");
+    const input = view.container.querySelector('input[capture="environment"]');
+    if (!input) throw new Error("Missing camera input");
+    fireEvent.change(input, { target: { files: [new File(["x"], "private.jpg")] } });
+    const submit = await screen.findByRole("button", { name: "Upload 1 photo" });
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    expect(photosApiMock.bffUploadTripPhotos).toHaveBeenCalledTimes(1);
+    const { signal } = photosApiMock.bffUploadTripPhotos.mock.calls[0][2];
+    if (change === "user") session.user.id = "user_2";
+    if (change === "trip") session.tripId = "trip_2";
+    if (change === "cancelled") session.status = "CANCELLED";
+    view.rerender(<PhotosTab />);
+    expect(signal.aborted).toBe(true);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:trip-photo-1");
+    if (change === "cancelled") expect(screen.queryByText("Take photo")).toBeNull();
+  });
+
   it("deletes a removable photo after confirmation", async () => {
     photosApiMock.bffListTripPhotos.mockResolvedValueOnce({
       results: [PHOTO],
@@ -435,7 +483,9 @@ describe("PhotosTab", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Upload 1 photo" }));
 
     await waitFor(() => {
-      expect(photosApiMock.bffUploadTripPhotos).toHaveBeenCalledWith("trip_1", [file]);
+      expect(photosApiMock.bffUploadTripPhotos).toHaveBeenCalledWith("trip_1", [file], {
+        id: expect.any(String), actorId: "user_1", signal: expect.any(AbortSignal),
+      });
     });
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "Review photos" })).not.toBeInTheDocument();
@@ -470,41 +520,61 @@ describe("PhotosTab", () => {
     expect(photosApiMock.bffUploadTripPhotos).not.toHaveBeenCalled();
   });
 
-  it("clears the upload error when the user removes the last staged file after a failed upload", async () => {
-    photosApiMock.bffListTripPhotos.mockResolvedValueOnce({
-      results: [],
-      nextCursor: null,
-      previousCursor: null,
-    });
-    photosApiMock.bffUploadTripPhotos.mockRejectedValueOnce(
-      new Error("network down"),
-    );
-
-    render(<PhotosTab />);
+  it("keeps a confirmed storage failure distinct from an earlier lost response", async () => {
+    photosApiMock.bffListTripPhotos.mockResolvedValue({ results: [], nextCursor: null });
+    const failure = { response: { status: 500, data: { error_code: "PHOTO_STORAGE_ERROR" } } };
+    photosApiMock.bffUploadTripPhotos
+      .mockRejectedValueOnce(failure)
+      .mockRejectedValueOnce(new Error("lost"))
+      .mockRejectedValueOnce(failure);
+    const view = render(<PhotosTab />);
     await screen.findByText("No photos yet.");
+    const input = view.container.querySelector("input[capture]");
+    if (!input) throw new Error("Missing camera input");
+    fireEvent.change(input, { target: { files: [new File(["x"], "trip.jpg")] } });
+    const submit = await screen.findByRole("button", { name: "Upload 1 photo" });
+    fireEvent.click(submit);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^We could not save the photos. Please try again.$/);
+    fireEvent.click(submit);
+    await screen.findByText(/may already be saved/);
+    fireEvent.click(submit);
+    await screen.findByText(/Please try again.*may already be saved/);
+    expect(submit).toBeEnabled();
+  });
 
-    const uploadButton = screen.getByRole("button", { name: "Upload photos" });
-    const stagedInput = uploadButton.parentElement?.querySelector('input[type="file"]');
-    if (!(stagedInput instanceof HTMLInputElement)) {
-      throw new Error("Empty-state file input was not rendered next to the CTA.");
-    }
-    fireEvent.change(stagedInput, {
-      target: { files: [new File(["x"], "trip.jpg", { type: "image/jpeg" })] },
-    });
-
+  it.each(["remove", "cancel", "retake"])("refreshes after an uncertain upload and %s", async (action) => {
+    photosApiMock.bffListTripPhotos
+      .mockResolvedValueOnce({ results: [], nextCursor: null })
+      .mockResolvedValueOnce({
+        results: action === "retake" ? [SECOND_PHOTO, PHOTO] : [PHOTO], nextCursor: null,
+      });
+    photosApiMock.bffUploadTripPhotos
+      .mockRejectedValueOnce(new Error("network down"))
+      .mockResolvedValueOnce([SECOND_PHOTO]);
+    const view = render(<PhotosTab />);
+    await screen.findByText("No photos yet.");
+    const input = view.container.querySelector("input[capture]");
+    if (!input) throw new Error("Missing camera input");
+    fireEvent.change(input, { target: { files: [new File(["x"], "trip.jpg")] } });
     const dialog = await screen.findByRole("dialog", { name: "Review photos" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Upload 1 photo" }));
-
-    await waitFor(() => {
-      expect(within(dialog).getByText("Could not upload photos.")).toBeInTheDocument();
-    });
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove trip.jpg" }));
-
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog", { name: "Review photos" })).not.toBeInTheDocument();
-    });
-    expect(screen.queryByText("Could not upload photos.")).not.toBeInTheDocument();
+    const button = (name: string) => within(dialog).getByRole("button", { name });
+    fireEvent.click(button("Upload 1 photo"));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("may already be saved");
+    if (action === "retake") {
+      const camera = dialog.querySelector("input[capture]");
+      if (!camera) throw new Error("Missing retake input");
+      fireEvent.change(camera, { target: { files: [new File(["y"], "replacement.jpg")] } });
+      await within(dialog).findByAltText("replacement.jpg");
+      expect(within(dialog).getByRole("alert")).toHaveTextContent("may already be saved");
+      fireEvent.click(button("Upload 1 photo"));
+      await screen.findByAltText("Photo uploaded by Lan");
+    } else {
+      fireEvent.click(button(action === "remove" ? "Remove trip.jpg" : "Cancel"));
+    }
+    expect(await screen.findByAltText("Photo uploaded by Minh")).toBeVisible();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(photosApiMock.bffUploadTripPhotos).toHaveBeenCalledTimes(action === "retake" ? 2 : 1);
   });
 
   it("revokes thumbnail and medium object URLs on cleanup", async () => {

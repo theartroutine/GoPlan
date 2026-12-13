@@ -1,26 +1,17 @@
 "use client";
 
-import {
-  ImageIcon,
-  Loader2,
-  Upload,
-} from "lucide-react";
+import { ImageIcon, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { TripPhoto } from "@/features/trips/domain/photo-types";
-import {
-  getTripPhotoErrorMessage,
-  validateTripPhotoFiles,
-} from "@/features/trips/domain/photo-errors";
-import { prepareTripPhotoFiles } from "@/features/trips/domain/prepare-trip-photo-files";
-import { IMAGE_INPUT_ACCEPT } from "@/shared/lib/image-preprocess";
+import { useAuth } from "@/features/auth/application/auth-context";
+import { getTripPhotoErrorMessage } from "@/features/trips/domain/photo-errors";
 import {
   bffDeleteTripPhoto,
   bffDownloadTripPhoto,
   bffDownloadTripPhotosZip,
   bffFetchTripPhotoAssetBlob,
   bffListTripPhotos,
-  bffUploadTripPhotos,
 } from "@/features/trips/infrastructure/photos-api";
 import { triggerBrowserDownload } from "@/features/trips/infrastructure/download-file";
 import { PhotoGrid } from "@/features/trips/presentation/photo-grid";
@@ -30,8 +21,7 @@ import { calculateInitialPhotoPageSizeFromElement } from "@/features/trips/prese
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import { useAssetBlobUrl } from "@/features/trips/presentation/use-asset-blob-url";
 import { useTripListAccessCheck, useTripPreviews } from "@/features/trips/presentation/trip-previews";
-import { UploadFab } from "@/features/trips/presentation/upload-fab";
-import { UploadReviewDialog } from "@/features/trips/presentation/upload-review-dialog";
+import { PhotoUpload } from "@/features/trips/presentation/photo-upload";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -44,19 +34,22 @@ import {
 } from "@/shared/ui/alert-dialog";
 import { useCursorList } from "@/shared/hooks/use-cursor-list";
 import { ListReadError, LoadMore } from "@/shared/ui/list-read-state";
-import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 
 const LOAD_ERROR = "Could not load trip photos.";
-const UPLOAD_ERROR = "Could not upload photos.";
 const DELETE_ERROR = "Could not delete this photo.";
 const DOWNLOAD_ERROR = "Could not download photos.";
 
 export function PhotosTab() {
-  const { tripId } = useTripContext();
+  const [revision, setRevision] = useState(0);
+  return <Gallery key={revision} onRefresh={() => setRevision((current) => current + 1)} />;
+}
+
+function Gallery({ onRefresh }: { onRefresh: () => void }) {
+  const { tripId, data } = useTripContext();
+  const { user } = useAuth();
   const previews = useTripPreviews();
   const galleryRootRef = useRef<HTMLDivElement | null>(null);
-  const emptyStateInputRef = useRef<HTMLInputElement | null>(null);
   const [pageSize, setPageSize] = useState<number | null>(null);
   const {
     items: photos, setItems: setPhotos, loading, loadingMore, hasMore, failure, loadPage, empty,
@@ -65,12 +58,8 @@ export function PhotosTab() {
     (photo) => photo.id,
     { ready: pageSize !== null, onError: useTripListAccessCheck() },
   );
-  const [uploading, setUploading] = useState(false);
-  const [optimizing, setOptimizing] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [stagedFiles, setStagedFiles] = useState<File[] | null>(null);
   const [selectedPhoto, setSelectedPhoto] = useState<TripPhoto | null>(null);
   const [photoPendingDelete, setPhotoPendingDelete] = useState<TripPhoto | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
@@ -109,80 +98,6 @@ export function PhotosTab() {
   useEffect(() => {
     setPageSize(calculateInitialPhotoPageSizeFromElement(galleryRootRef.current));
   }, [tripId]);
-
-  async function handleFilesSelected(files: File[]) {
-    if (optimizing) return;
-    setUploadError(null);
-    setOptimizing(true);
-    try {
-      const result = await prepareTripPhotoFiles(files);
-      if (!result.ok) {
-        setUploadError(result.message);
-        return;
-      }
-      setStagedFiles(result.files);
-    } finally {
-      setOptimizing(false);
-    }
-  }
-
-  async function handleStageAddFiles(extra: File[]) {
-    if (optimizing) return;
-    setOptimizing(true);
-    try {
-      const result = await prepareTripPhotoFiles(extra);
-      if (!result.ok) {
-        setUploadError(result.message);
-        return;
-      }
-      setStagedFiles((current) => {
-        const next = [...(current ?? []), ...result.files];
-        const validation = validateTripPhotoFiles(next);
-        if (!validation.ok) {
-          setUploadError(validation.message);
-          return current;
-        }
-        setUploadError(null);
-        return next;
-      });
-    } finally {
-      setOptimizing(false);
-    }
-  }
-
-  function handleStageRemove(index: number) {
-    const current = stagedFiles;
-    if (!current) return;
-    const next = current.filter((_, i) => i !== index);
-    if (next.length === 0) {
-      setStagedFiles(null);
-      setUploadError(null);
-      return;
-    }
-    setStagedFiles(next);
-  }
-
-  function handleStageCancel() {
-    if (uploading || optimizing) return;
-    setStagedFiles(null);
-    setUploadError(null);
-  }
-
-  async function handleStageConfirm() {
-    if (!stagedFiles || stagedFiles.length === 0 || uploading) return;
-    setUploading(true);
-    setUploadError(null);
-
-    try {
-      const uploaded = await bffUploadTripPhotos(tripId, stagedFiles);
-      setPhotos((current) => [...uploaded, ...current]);
-      setStagedFiles(null);
-    } catch (err) {
-      setUploadError(getTripPhotoErrorMessage(err, UPLOAD_ERROR));
-    } finally {
-      setUploading(false);
-    }
-  }
 
   async function handleConfirmDelete() {
     if (!photoPendingDelete || deleting) return;
@@ -285,13 +200,18 @@ export function PhotosTab() {
     }
   }
 
+  const upload = user && data && data.trip.status !== "CANCELLED" && !selectionMode ? (
+    <PhotoUpload
+      key={`${user.id}:${tripId}`}
+      tripId={tripId}
+      actorId={user.id}
+      onRefresh={onRefresh}
+      onUploaded={(uploaded) => setPhotos((current) => [...uploaded, ...current])}
+    />
+  ) : null;
+
   return (
     <div ref={galleryRootRef} className="space-y-4">
-      {uploadError && stagedFiles === null ? (
-        <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          {uploadError}
-        </div>
-      ) : null}
       {deleteError ? (
         <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           {deleteError}
@@ -312,30 +232,14 @@ export function PhotosTab() {
         <div className="flex min-h-72 flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 px-6 py-12 text-center">
           <ImageIcon className="mb-3 size-10 text-muted-foreground" />
           <h2 className="text-base font-semibold"><span role="status">No photos yet.</span></h2>
-          <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-            Upload the first photos from this trip.
-          </p>
-          <Button
-            type="button"
-            className="mt-4"
-            onClick={() => emptyStateInputRef.current?.click()}
-            disabled={uploading || optimizing}
-          >
-            <Upload />
-            {optimizing ? "Optimizing…" : "Upload photos"}
-          </Button>
-          <input
-            ref={emptyStateInputRef}
-            type="file"
-            accept={IMAGE_INPUT_ACCEPT}
-            multiple
-            className="hidden"
-            onChange={(event) => {
-              const files = Array.from(event.currentTarget.files ?? []);
-              if (files.length > 0) void handleFilesSelected(files);
-              event.currentTarget.value = "";
-            }}
-          />
+          {upload && (
+            <>
+              <p className="mb-4 mt-1 text-sm text-muted-foreground">
+                Take a photo or choose from your library.
+              </p>
+              {upload}
+            </>
+          )}
         </div>
       ) : null}
 
@@ -423,25 +327,17 @@ export function PhotosTab() {
           onClear={handleClearSelection}
           onCancel={handleExitSelection}
         />
-      ) : (
-        <UploadFab
-          onFilesSelected={(files) => void handleFilesSelected(files)}
-          uploading={uploading}
-          optimizing={optimizing}
-        />
-      )}
+      ) : null}
 
-      <UploadReviewDialog
-        open={stagedFiles !== null}
-        files={stagedFiles ?? []}
-        uploading={uploading}
-        optimizing={optimizing}
-        error={uploadError}
-        onAddFiles={(extra) => void handleStageAddFiles(extra)}
-        onRemoveFile={handleStageRemove}
-        onCancel={handleStageCancel}
-        onConfirm={() => void handleStageConfirm()}
-      />
+      {photos.length > 0 && upload && (
+        <div className="h-20">
+          <div className="pointer-events-none fixed right-[var(--safe-right)] bottom-[max(1.5rem,var(--safe-bottom))] left-[var(--safe-left)] z-30 flex justify-center px-3 sm:justify-end sm:px-6">
+            <div className="pointer-events-auto rounded-3xl border bg-popover p-2 text-center text-popover-foreground shadow-lg">
+              {upload}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

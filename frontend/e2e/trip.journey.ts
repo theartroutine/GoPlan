@@ -215,7 +215,7 @@ test("publish and revoke a video made from five uploaded photos", async ({ page,
   await createTrip(page, "Photo day", "artist");
   await activate(link(page, "Photos"));
   const chooser = page.waitForEvent("filechooser");
-  await activate(button(page, "Upload"));
+  await activate(button(page, "Upload photos"));
   await (await chooser).setFiles(Array.from({ length: 5 }, (_, i) => `../${i}.jpg`));
   await activate(button(page, "Upload 5 photos"));
   await expect(page.getByAltText("Photo uploaded by Taylor Bay")).toHaveCount(5);
