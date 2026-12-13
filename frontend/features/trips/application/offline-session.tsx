@@ -30,7 +30,9 @@ export function OfflineSession() {
         if (!detail || signal.aborted) continue;
         const viewer = detail.members.find((item) => item.user.id === user.id);
         // Leaving and rejoining does not restore an old membership's copies.
-        if (!viewer || membership !== await accountId(viewer.membership_id)) await clearOfflineTrip(tripId);
+        if (!viewer || membership !== await accountId(viewer.membership_id)) {
+          await clearOfflineTrip(tripId, await accountId(user.id));
+        }
       }
     };
     const documents = (tripId?: string) => void revalidateCopies(user.id, signal, tripId).catch(() => {});

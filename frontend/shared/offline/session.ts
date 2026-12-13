@@ -40,31 +40,37 @@ async function cleanup(remove: () => Promise<unknown>, store = "goplan-itinerari
   }
 }
 
-export async function clearOfflineAccount(): Promise<void> {
+export async function clearOfflineAccount(owner = ownerInTab): Promise<void> {
+  if (owner && ownerInTab !== owner) return;
   ownerInTab = undefined;
-  await Promise.all([cleanup(resetOffline), cleanup(clearDocuments, database)]);
+  await Promise.all([cleanup(resetOffline), cleanup(() => clearDocuments(owner), database)]);
 }
 
-export function clearExpiredSession() {
+export function clearExpiredSession(owner = ownerInTab) {
+  if (owner && owner !== ownerInTab) return;
   // Other device opt-ins must also be invalidated. Storage failures and a
   // single trip denial are not evidence of a lost account session.
   if (typeof window !== "undefined") window.dispatchEvent(new Event("goplan:session-expired"));
-  return clearOfflineAccount();
+  return clearOfflineAccount(owner);
 }
 
-export async function clearOfflineTrip(tripId: string): Promise<void> {
-  await Promise.all([cleanup(() => forgetOffline(tripId)), cleanup(() => removeDocuments(tripId), database)]);
+export async function clearOfflineTrip(tripId: string, owner = ownerInTab): Promise<void> {
+  await Promise.all([cleanup(() => forgetOffline(tripId)), cleanup(() => removeDocuments(tripId, undefined, owner), database)]);
 }
 
 export async function checkOfflineDenial(error: unknown, method?: string, url?: string, owner?: string) {
-  if (owner && (owner !== ownerInTab || owner !== (await documentIndex().catch(() => null))?.account)) return;
+  if (owner && owner !== ownerInTab) return;
   const response = getApiErrorResponse(error);
   if (response && response.data instanceof Blob) {
     const data = await parseJsonErrorBlob(response.data, response.headers).catch(() => null);
     if (data === null) return;
     error = { response: { status: response.status, data } };
   }
-  if (confirmedAuthLoss(error)) return clearExpiredSession();
+  if (owner && [401, 403, 404, 409].includes(getApiErrorStatus(error) ?? 0)) {
+    const current = await documentIndex().catch(() => null);
+    if (current?.account && owner !== current.account) return;
+  }
+  if (confirmedAuthLoss(error)) return clearExpiredSession(owner);
   const trip = url?.match(/^\/api\/trips\/([a-f0-9-]+)(\/.*)?$/i);
   if (!trip) return;
   const status = getApiErrorStatus(error);
@@ -75,7 +81,7 @@ export async function checkOfflineDenial(error: unknown, method?: string, url?: 
   }
   if (code === "TRIP_NOT_FOUND" || code === "TRIP_TERMINAL" ||
       (method === "get" && (!trip[2] || trip[2] === "/timeline") && (status === 403 || status === 404))) {
-    return clearOfflineTrip(trip[1]);
+    return clearOfflineTrip(trip[1], owner);
   }
 }
 

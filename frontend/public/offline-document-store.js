@@ -4,8 +4,8 @@ import { deriveOfflineKey, lifetime, notifyOfflineChange } from "./offline-store
 export const database = "goplan-offline-documents";
 const encoder = new TextEncoder();
 
-/** @typedef {{id: string, trip: string, membership: string, version: number, saved: number, revision: string, locked: boolean, check?: string}} Copy */
-/** @typedef {{account: string, generation: string, copies: Copy[]}} Index */
+/** @typedef {{id: string, trip: string, membership: string, version: number, saved: number, revision: string, locked: boolean, verified: number, barrier: number}} Copy */
+/** @typedef {{account: string, generation: string, sequence: number, copies: Copy[], pending: Copy[]}} Index */
 
 export function expires(copy) {
   return copy.saved + lifetime;
@@ -51,8 +51,10 @@ function transaction(action, signal) {
       read.onsuccess = () => {
         try {
           signal?.throwIfAborted();
-          const index = read.result ?? { account: "", generation: crypto.randomUUID(), copies: [] };
+          const index = read.result ?? { account: "", generation: crypto.randomUUID(), sequence: 0, copies: [], pending: [] };
           const before = JSON.stringify(index);
+          // An interrupted last authorization can leave metadata but never a body.
+          index.pending = index.pending.filter((copy) => valid(copy) && Date.now() - copy.saved < 120000);
           index.copies = index.copies.filter((copy) => {
             if (valid(copy)) return true;
             store.delete(copy.id);
@@ -79,16 +81,22 @@ export function bindDocuments(account, newLogin = false) {
       store.clear();
       index.account = account;
       index.copies = [];
+      index.pending = [];
     }
-    if (newLogin) index.generation = crypto.randomUUID();
+    if (newLogin) {
+      index.generation = crypto.randomUUID();
+      index.pending = [];
+    }
   });
 }
 
 export function lockDocuments() {
   return transaction((index) => {
+    index.pending = [];
+    const barrier = ++index.sequence;
     for (const copy of index.copies) {
       copy.locked = true;
-      delete copy.check;
+      copy.barrier = barrier;
     }
   });
 }
@@ -97,8 +105,16 @@ export function documentIndex() {
   return transaction((index) => index);
 }
 
-export function clearDocuments() {
-  return bindDocuments("", true);
+/** @param {string} [owner] */
+export function clearDocuments(owner) {
+  return transaction((index, store) => {
+    if (owner && owner !== index.account) return;
+    store.clear();
+    index.account = "";
+    index.pending = [];
+    index.copies = [];
+    index.generation = crypto.randomUUID();
+  });
 }
 
 /** @param {string} trip @param {string} [id] @param {string} [account] */
@@ -110,21 +126,23 @@ export function removeDocuments(trip, id, account) {
       store.delete(copy.id);
       return false;
     });
-    // Invalidate pending saves even when the trip has no committed copy yet.
-    index.generation = crypto.randomUUID();
+    index.pending = index.pending.filter((copy) => copy.trip !== trip || (id && copy.id !== id));
   });
 }
 
-// Tag only the copies present when this read starts. A newer hint, a new
-// save or an account switch makes an earlier response ineligible to unlock.
+// A newer lock blocks late successes. A denial still applies when a later
+// request failed, unless a newer successful list verified that same copy.
 export function beginDocumentCheck(trip, account, lock) {
   return transaction((index) => {
     if (!account || index.account !== account) return null;
-    const check = crypto.randomUUID();
-    for (const copy of index.copies) {
-      if (copy.trip !== trip) continue;
-      copy.check = check;
-      if (lock) copy.locked = true;
+    const rows = [...index.copies, ...index.pending].filter((copy) => copy.trip === trip);
+    if (!rows.length) return null;
+    const check = ++index.sequence;
+    if (lock) {
+      for (const copy of rows) {
+        copy.locked = true;
+        copy.barrier = check;
+      }
     }
     return check;
   });
@@ -132,18 +150,23 @@ export function beginDocumentCheck(trip, account, lock) {
 
 /** @param {string} trip @param {string} account
  * @param {{membership_id: string, terminal: boolean, documents: {id: string, version: number}[]} | null} vault
- * @param {string} check */
+ * @param {number} check */
 export function reconcileDocuments(trip, account, vault, check) {
   return transaction((index, store) => {
     if (index.account !== account) return;
-    index.copies = index.copies.filter((copy) => {
-      if (copy.trip !== trip || copy.check !== check) return true;
-      delete copy.check;
-      if (vault && !vault.terminal && vault.membership_id === copy.membership &&
-          vault.documents.some((item) => item.id === copy.id && item.version === copy.version)) {
+    function keep(copy) {
+      if (copy.trip !== trip || check < copy.verified) return true;
+      if (!vault || vault.terminal || vault.membership_id !== copy.membership ||
+          !vault.documents.some((item) => item.id === copy.id && item.version === copy.version)) return false;
+      if (check >= copy.barrier) {
+        copy.verified = check;
         copy.locked = false;
-        return true;
       }
+      return true;
+    }
+    index.pending = index.pending.filter(keep);
+    index.copies = index.copies.filter((copy) => {
+      if (keep(copy)) return true;
       store.delete(copy.id);
       return false;
     });
@@ -160,7 +183,7 @@ export async function encryptDocument(account, trip, membership, item, blob, pas
   if (!globalThis.BroadcastChannel || !account || !membership || passphrase.trim().length < 12) throw new Error("Invalid save.");
   const copy = {
     trip, membership, id: item.id, version: item.version,
-    saved: Date.now(), revision: crypto.randomUUID(), locked: false,
+    saved: Date.now(), revision: crypto.randomUUID(), locked: true, verified: 0, barrier: 0,
   };
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -170,15 +193,33 @@ export async function encryptDocument(account, trip, membership, item, blob, pas
   return { copy, body: { salt, iv, ciphertext } };
 }
 
-export function commitDocument(snapshot, encrypted, signal) {
-  return transaction((index, store) => {
-    const current = index.copies.find((copy) => copy.id === encrypted.copy.id);
-    const previous = snapshot.copies.find((copy) => copy.id === encrypted.copy.id);
+// Reserve just metadata before the final list, including for a first save.
+// Other tabs can revoke the reservation. The old body stays intact until commit.
+export function reserveDocument(snapshot, copy, signal) {
+  return transaction((index) => {
+    const current = index.copies.find((row) => row.id === copy.id);
+    const previous = snapshot.copies.find((row) => row.id === copy.id);
     if (!index.account || index.account !== snapshot.account || index.generation !== snapshot.generation ||
-        current?.revision !== previous?.revision || current?.locked || !valid(encrypted.copy)) throw new Error("Save interrupted.");
-    index.copies = index.copies.filter((copy) => copy.id !== encrypted.copy.id);
-    index.copies.push(encrypted.copy);
-    store.put(encrypted.body, encrypted.copy.id);
+        current?.revision !== previous?.revision) throw new Error("Save interrupted.");
+    index.pending = index.pending.filter((row) => row.id !== copy.id);
+    index.pending.push({ ...copy, verified: ++index.sequence, locked: true });
+  }, signal);
+}
+
+export function cancelDocument(revision) {
+  return transaction((index) => {
+    index.pending = index.pending.filter((row) => row.revision !== revision);
+  });
+}
+
+export function commitDocument(encrypted, signal) {
+  return transaction((index, store) => {
+    const copy = index.pending.find((row) => row.revision === encrypted.copy.revision);
+    if (!copy || copy.locked) throw new Error("Save interrupted.");
+    index.pending = index.pending.filter((row) => row !== copy);
+    index.copies = index.copies.filter((row) => row.id !== copy.id);
+    index.copies.push(copy);
+    store.put(encrypted.body, copy.id);
   }, signal);
 }
 

@@ -12,7 +12,7 @@ declare module "axios" {
      * already surfaced elsewhere (connection banner).
      */
     suppressThrottleToast?: boolean;
-    documentAccount?: string;
+    offlineAccount?: string;
   }
 }
 
@@ -24,7 +24,7 @@ const bff = axios.create({
 });
 
 bff.interceptors.request.use((config) => {
-  if (config.url?.includes("/documents")) config.documentAccount = offlineOwner();
+  config.offlineAccount = offlineOwner();
   const token = tokenManager.get();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -71,7 +71,7 @@ bff.interceptors.response.use(
   },
   async (error: unknown) => {
     if (axios.isAxiosError(error)) {
-      await checkOfflineDenial(error, error.config?.method, error.config?.url, error.config?.documentAccount);
+      await checkOfflineDenial(error, error.config?.method, error.config?.url, error.config?.offlineAccount);
     }
     if (error && typeof error === "object" && "response" in error) {
       const axiosError = error as {

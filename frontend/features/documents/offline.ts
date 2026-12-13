@@ -1,7 +1,7 @@
 import { bffMe } from "@/features/auth/infrastructure/auth-api";
 import { accountId } from "@/public/offline-store";
 import {
-  beginDocumentCheck, commitDocument, documentIndex, encryptDocument, reconcileDocuments,
+  beginDocumentCheck, cancelDocument, commitDocument, documentIndex, encryptDocument, reconcileDocuments, reserveDocument,
 } from "@/public/offline-document-store";
 import { requireOfflineShell } from "@/shared/offline/register";
 import { getApiErrorStatus } from "@/shared/http/api-errors";
@@ -30,9 +30,9 @@ export async function readVault(trip: string, signal: AbortSignal, background = 
 
 // Only recheck this tab's account. Never download originals in the background.
 export async function revalidateCopies(userId: string, signal: AbortSignal, onlyTrip?: string) {
-  const { account, copies } = await documentIndex();
+  const { account, copies, pending } = await documentIndex();
   if (account !== await accountId(userId)) return;
-  const trips = new Set(copies.map((copy) => copy.trip).filter((id) => !onlyTrip || id === onlyTrip));
+  const trips = new Set([...copies, ...pending].map((copy) => copy.trip).filter((id) => !onlyTrip || id === onlyTrip));
   for (const trip of trips) {
     if (signal.aborted) return;
     if (!/^[a-f0-9-]{36}$/i.test(trip)) continue;
@@ -66,6 +66,12 @@ export async function saveCopy(
   const blob = await original(trip, item, signal);
   signal.throwIfAborted();
   const encrypted = await encryptDocument(account, trip, vault.membership_id, item, blob, passphrase);
-  await authorize();
-  await commitDocument(snapshot, encrypted, signal);
+  await reserveDocument(snapshot, encrypted.copy, signal);
+  try {
+    await authorize();
+    await commitDocument(encrypted, signal);
+  } catch (error) {
+    await cancelDocument(encrypted.copy.revision).catch(() => {});
+    throw error;
+  }
 }

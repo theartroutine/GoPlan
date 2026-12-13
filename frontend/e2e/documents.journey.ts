@@ -311,22 +311,34 @@ test("concurrent document saves and late access checks stay scoped to their own 
     const signal = new AbortController().signal;
     await store.bindDocuments("viewer");
     const snapshot = await store.documentIndex();
-    const save = async (id: string) => {
+    const reserve = async (id: string) => {
       const encrypted = await store.encryptDocument("viewer", "trip", "member", { id, name: id, version: 1 },
         new Blob(["sample"], { type: "application/pdf" }), crypto.randomUUID());
-      await store.commitDocument(snapshot, encrypted, signal);
+      await store.reserveDocument(snapshot, encrypted.copy, signal);
+      return encrypted;
     };
-    await save("first");
-    const old = await store.beginDocumentCheck("trip", "viewer", true);
-    if (!old) throw new Error("Missing check.");
-    await save("second");
-    const current = await store.beginDocumentCheck("trip", "viewer", true);
-    if (!current) throw new Error("Missing current check.");
-    const vault = { membership_id: "member", terminal: false, documents: [{ id: "first", version: 1 }] };
+    async function start(lock = false) {
+      const check = await store.beginDocumentCheck("trip", "viewer", lock);
+      if (!check) throw new Error("Missing document check.");
+      return check;
+    }
+    const first = await reserve("first");
+    const second = await reserve("second");
+    const vault = { membership_id: "member", terminal: false,
+      documents: ["first", "second", "pending"].map((id) => ({ id, version: 1 })) };
+    await store.reconcileDocuments("trip", "viewer", vault, await start());
+    await store.commitDocument(first, signal);
+    await store.commitDocument(second, signal);
+    const pending = await reserve("pending");
+    const old = await start();
+    const denial = await start(true);
     await store.reconcileDocuments("trip", "viewer", vault, old);
     const locked = (await store.documentIndex()).copies.filter((copy) => copy.locked).length;
-    await store.reconcileDocuments("trip", "viewer", { ...vault, membership_id: "rejoined" }, current);
-    return { locked, remaining: (await store.documentIndex()).copies.length };
+    await start(); // A newer ordinary request starts but never returns.
+    await store.reconcileDocuments("trip", "viewer", null, denial);
+    await store.reconcileDocuments("trip", "viewer", vault, old);
+    const committed = await store.commitDocument(pending, signal).then(() => true, () => false);
+    return { locked, committed, remaining: (await store.documentIndex()).copies.length };
   });
-  expect(result).toEqual({ locked: 2, remaining: 0 });
+  expect(result).toEqual({ locked: 2, committed: false, remaining: 0 });
 });

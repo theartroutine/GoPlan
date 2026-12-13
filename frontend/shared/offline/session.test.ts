@@ -54,15 +54,22 @@ it("keeps a successful leave successful even when local storage is blocked", asy
 });
 
 it("scopes original denials to that copy and removes all files on confirmed session loss", async () => {
+  const expired = vi.fn();
+  window.addEventListener("goplan:session-expired", expired);
   const denied = { response: { status: 404 } };
   await checkOfflineDenial(denied, "get", "/api/trips/ab/documents/cd/original");
   expect(files.removeDocuments).toHaveBeenCalledExactlyOnceWith("ab", "cd", undefined);
   expect(storage.forgetOffline).not.toHaveBeenCalled();
   await checkOfflineDenial(denied, "get", "/api/trips/ab/documents/cd/original", "previous");
+  await checkOfflineDenial(denied, "get", "/api/trips/ab", "previous");
   expect(files.removeDocuments).toHaveBeenCalledOnce();
   await checkOfflineDenial({ response: { status: 401, data: { code: "refresh_auth_soft_failed" } } });
+  await checkOfflineDenial({ response: { status: 401 } }, "get", "/api/trips/ab", "previous");
   expect(files.clearDocuments).not.toHaveBeenCalled();
+  expect(expired).not.toHaveBeenCalled();
   await checkOfflineDenial({ response: { status: 401 } });
+  window.removeEventListener("goplan:session-expired", expired);
+  expect(expired).toHaveBeenCalledOnce();
   expect(files.clearDocuments).toHaveBeenCalledOnce();
 });
 
