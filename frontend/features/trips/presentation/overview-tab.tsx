@@ -1,5 +1,6 @@
 "use client";
 
+import { TripDocuments } from "@/features/documents/trip-documents";
 import type { ReactNode } from "react";
 
 import { canManageTrip } from "@/features/trips/domain/trip-permissions";
@@ -84,6 +85,7 @@ export function OverviewTab() {
   return (
     <div className="grid grid-cols-1 gap-3 sm:gap-4">
       <OverviewNextStep tripId={tripId} status={trip.status} canEdit={canEdit} now={now} />
+      <TripDocuments tripId={tripId} />
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4">
         {cardOrder[trip.status].map((card, index) => (
           <StaggerCard

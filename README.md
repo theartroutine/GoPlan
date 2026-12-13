@@ -135,6 +135,8 @@ flowchart LR
 
 [AI confirmation rules](backend/ai/action_types.py) depend on the requested action. Captain-managed edits require the current captain. Transfer actions belong to the payer or recipient. Activity status updates use the activity's permissions. The server checks the action again at confirmation.
 
+[Private documents](backend/documents/README.md) keep original tickets and bookings in separate PostgreSQL tables. Only the uploader can share a document with active members or remove it.
+
 [Memory services](backend/memories/memory_video_services.py) own trip access and sharing. [Jobs](backend/memories/memory_video_jobs.py) enqueue after commit, claim attempts and recover overdue work. [Storage](backend/memories/memory_video_storage.py) stages photos and saves output for the current attempt. [Streaming](backend/memories/memory_video_streaming.py) supports byte ranges. The public path requires an active share.
 
 ## Roles and expenses

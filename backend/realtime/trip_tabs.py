@@ -7,7 +7,7 @@ from channels.layers import get_channel_layer
 from django.db import transaction
 
 
-TripDomain = Literal["timeline", "expenses", "trip", "polls", "checklist"]
+TripDomain = Literal["timeline", "expenses", "trip", "polls", "checklist", "documents"]
 TRIP_DOMAINS = get_args(TripDomain)
 
 

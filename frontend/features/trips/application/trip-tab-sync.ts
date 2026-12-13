@@ -1,6 +1,6 @@
 import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 
-export type TripInvalidation = "timeline" | "expenses" | "trip" | "polls" | "checklist" | "all";
+export type TripInvalidation = "timeline" | "expenses" | "trip" | "polls" | "checklist" | "documents" | "all";
 
 // The keyed trip layout owns this one subscription, even when Chat is closed.
 export function subscribeTripTabs(
@@ -25,7 +25,7 @@ export function subscribeTripTabs(
   const offHint = wsManager.on("trip.invalidated", ({ trip_id, domain }) => {
     if (trip_id !== tripId) return;
     if (domain === "timeline" || domain === "expenses" || domain === "trip" ||
-      domain === "polls" || domain === "checklist") {
+      domain === "polls" || domain === "checklist" || domain === "documents") {
       invalidate(domain);
     }
   });
