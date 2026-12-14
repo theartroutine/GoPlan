@@ -265,11 +265,27 @@ def run(stack, tmp, suite):
     with subprocess.Popen(playwright_command(suite), cwd=frontend, env=browser,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as tests:
         for line in tests.stdout:
-            line = re.sub(r"[0-9a-f]{32}(?::|%3A)[A-Za-z0-9_-]{43}", "[redacted]", line)
-            print(re.sub(r"(/share/memories/)[^\s'\"]+", r"\1[redacted]", line), end="", flush=True)
+            print(redact(line), end="", flush=True)
         result = tests.wait()
         mark("Playwright")
-        return result
+    if result:
+        print_failure_context(frontend / "test-results")
+    return result
+
+
+def redact(line):
+    line = re.sub(r"[0-9a-f]{32}(?::|%3A)[A-Za-z0-9_-]{43}", "[redacted]", line)
+    return re.sub(r"(/share/memories/)[^\s'\"]+", r"\1[redacted]", line)
+
+
+def print_failure_context(results):
+    # Playwright's error context is the page's accessibility tree as text. It is
+    # printed before cleanup because the temporary directory is never uploaded.
+    for context in sorted(results.glob("*/error-context.md")):
+        print(f"\n--- Failure context: {context.parent.name} ---", flush=True)
+        text = context.read_text(encoding="utf-8", errors="replace")
+        print(redact(text).rstrip("\n"), flush=True)
+        print(f"--- End failure context: {context.parent.name} ---", flush=True)
 
 
 if __name__ == "__main__":
