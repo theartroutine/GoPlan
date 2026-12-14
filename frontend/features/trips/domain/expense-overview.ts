@@ -9,7 +9,7 @@ import {
   compareTripBudget,
   formatAmountSum,
   formatExpenseMoney,
-  getSettlementReadiness,
+  isReadyToFinalize,
   getSettlementTransferRoleState,
 } from "@/features/trips/domain/expenses-money";
 import { isZeroDecimalTripCurrency } from "@/features/trips/domain/money";
@@ -49,7 +49,7 @@ export type SettleStep = { kind: "collect" } | { kind: "finalize" };
 
 export function getSettleStep(dashboard: ExpenseDashboardResponse, canSettle: boolean): SettleStep | null {
   if (!canSettle || dashboard.settlement?.status === "FINALIZED" || dashboard.expenses.length === 0) return null;
-  if (getSettlementReadiness(dashboard).canFinalize) return { kind: "finalize" };
+  if (isReadyToFinalize(dashboard)) return { kind: "finalize" };
   return { kind: "collect" };
 }
 

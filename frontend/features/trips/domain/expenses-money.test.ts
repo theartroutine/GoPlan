@@ -6,7 +6,7 @@ import {
   expenseAmountHint,
   formatAmountSum,
   formatExpenseMoney,
-  getSettlementReadiness,
+  isReadyToFinalize,
   readBackExpenseAmount,
   getExpenseFundingPercent,
   getExpenseStatusLabel,
@@ -292,14 +292,12 @@ describe("Phase 4 expense overview helpers", () => {
     expect(zero?.status).toBe("Over budget");
   });
 
-  it("explains why a settlement cannot be finalized yet", () => {
-    expect(getSettlementReadiness(dashboard())).toEqual({ canFinalize: true, reason: null });
-    expect(getSettlementReadiness(dashboard({ expenses: [] })).reason).toBe("Add an expense before finalizing.");
-    const missing = getSettlementReadiness(dashboard({
+  it("is ready to finalize only with expenses and nothing missing", () => {
+    expect(isReadyToFinalize(dashboard())).toBe(true);
+    expect(isReadyToFinalize(dashboard({ expenses: [] }))).toBe(false);
+    expect(isReadyToFinalize(dashboard({
       summary: { total_amount: "4230000", paid_amount: "3220000", missing_amount: "1010000.00", surplus_amount: "0" },
-    }));
-    expect(missing.canFinalize).toBe(false);
-    expect(missing.reason).toContain(formatExpenseMoney("1010000", "VND"));
+    }))).toBe(false);
   });
 
   it("sums pending amounts exactly in minor units", () => {

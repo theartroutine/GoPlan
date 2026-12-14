@@ -27,7 +27,7 @@ import {
 } from "@/features/trips/domain/expenses-errors";
 import { getSettleStep, getSpendSummary, getViewerMoney } from "@/features/trips/domain/expense-overview";
 import {
-  getSettlementReadiness,
+  isReadyToFinalize,
   hasTransferActivity,
   summarizeExpenseDashboard,
 } from "@/features/trips/domain/expenses-money";
@@ -310,8 +310,7 @@ export function ExpensesTab() {
       ? "settlement"
       : null;
   const canCreateExpense = canManageExpenses && expenseMutationLockReason === null;
-  const settlementReadiness = getSettlementReadiness(dashboard);
-  const canFinalizeSettlement = canCreateExpense && settlementReadiness.canFinalize;
+  const canFinalizeSettlement = canCreateExpense && isReadyToFinalize(dashboard);
   const detailNeedsRetry = detailError && detailDrawerOpen && selectedExpenseDetail?.id === selectedExpenseId;
   if (expensePendingDelete && !expenseActionPending && !loading && !detailLoading &&
     (detailError || !canCreateExpense || selectedExpenseId !== expensePendingDelete.id ||

@@ -140,24 +140,12 @@ export function formatAmountSum(amounts: string[], currencyCode: string): string
   return formatExpenseMoney(fromMinorUnits(total, whole), currencyCode);
 }
 
-export type SettlementReadiness = { canFinalize: true; reason: null } | { canFinalize: false; reason: string };
-
 /**
- * Mirror the server's finalize rules so the captain sees the blocker before
- * confirming. The server remains authoritative and rechecks under the trip lock.
+ * Mirror the server's finalize rules: at least one expense, and every expense fully paid in.
+ * The server remains authoritative and rechecks under the trip lock.
  */
-export function getSettlementReadiness(dashboard: ExpenseDashboardResponse): SettlementReadiness {
-  if (!dashboard.expenses.length) {
-    return { canFinalize: false, reason: "Add an expense before finalizing." };
-  }
-  if (/[1-9]/.test(dashboard.summary.missing_amount)) {
-    const missing = formatExpenseMoney(dashboard.summary.missing_amount, dashboard.currency_code);
-    return {
-      canFinalize: false,
-      reason: `Collect the missing ${missing} before finalizing. Every expense must be fully paid in.`,
-    };
-  }
-  return { canFinalize: true, reason: null };
+export function isReadyToFinalize(dashboard: ExpenseDashboardResponse): boolean {
+  return dashboard.expenses.length > 0 && !/[1-9]/.test(dashboard.summary.missing_amount);
 }
 
 export function getExpenseFundingPercent(expenseOrAmounts: ExpenseFundingAmounts): number {
