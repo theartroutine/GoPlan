@@ -109,7 +109,7 @@ function ReviewInvite({ credential, userId, email }: { credential: string; userI
   if (!preview) return <p role="status">Checking invitation…</p>;
   return (
     <>
-      <h2 className="text-xl font-semibold">{preview.name}</h2>
+      <h2 className="text-[2rem] leading-snug font-semibold tracking-tight">{preview.name}</h2>
       {preview.member_trip_id ? (
         <>
           <p>You’re already a member of this trip.</p>
@@ -117,11 +117,12 @@ function ReviewInvite({ credential, userId, email }: { credential: string; userI
         </>
       ) : (
         <>
-          <p>Join as a member with <strong>{email}</strong>? Other members will see your profile.</p>
-          <p className="text-sm text-muted-foreground">Expires {new Date(preview.expires_at).toLocaleString()}</p>
-          <div className="flex gap-3">
+          <p>Join as a member using this account?<strong className="mt-1 block wrap-anywhere">{email}</strong></p>
+          <p>Other members will see your profile.</p>
+          <p className="text-sm text-muted-foreground">Expires {new Date(preview.expires_at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}</p>
+          <div className="flex flex-wrap gap-3 pt-2">
             <Button className="flex-1" disabled={joining} onClick={join}>{joining ? "Joining…" : "Join trip"}</Button>
-            <Button variant="outline" disabled={joining} onClick={() => router.replace("/")}>Decline</Button>
+            <Button variant="outline" disabled={joining} onClick={() => router.replace("/")}>Not now</Button>
           </div>
         </>
       )}

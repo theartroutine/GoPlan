@@ -269,7 +269,7 @@ export function DestinationPicker({
             setActiveIndex(-1);
           }}
           onKeyDown={handleKeyDown}
-          placeholder="Da Lat, Tokyo, Paris..."
+          placeholder="Đà Lạt, Tokyo, Paris..."
           required={required}
           aria-autocomplete="list"
           aria-expanded={isOpen}

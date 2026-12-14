@@ -39,12 +39,12 @@ export function DashboardNavbar() {
         type="search"
         enterKeyHint="search"
         aria-label="Search trips by name or destination"
-        placeholder="Name or destination"
+        placeholder="Search"
         className="h-11 sm:h-9"
         defaultValue={query}
         maxLength={200}
       />
-      <Button type="submit" size="icon" className="size-11 sm:size-9" aria-label="Search trips">
+      <Button type="submit" variant="outline" size="icon" className="size-11 sm:size-9" aria-label="Search trips">
         <Search />
       </Button>
     </form>

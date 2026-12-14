@@ -135,7 +135,7 @@ export function CreateTripForm() {
   const missingDestination = missing === "destination" && !(pickerValue?.destination ?? rawDestination).trim();
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
+    <form onSubmit={handleSubmit} className="space-y-5 [&_button]:min-h-11 [&_button[aria-invalid=true]]:border-destructive [&_input]:min-h-11 [&_select]:min-h-11 [&_textarea]:min-h-24">
       <div className="space-y-1.5">
         <Label htmlFor="name">Trip name *</Label>
         <Input id="name" name="name" placeholder="Summer Trip 2026" required />
@@ -152,8 +152,7 @@ export function CreateTripForm() {
           <p id="destination-error" role="alert" className="text-sm text-destructive">Please enter a destination.</p>
         )}
       </div>
-      <CoverImagePicker coverUrl={coverPreviewUrl} onChange={handleCoverChange} />
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="start_date">Start date *</Label>
           <DatePicker
@@ -188,7 +187,7 @@ export function CreateTripForm() {
           required
         />
       </div>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+      <div className="grid gap-4 border-t pt-5 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
         <div className="space-y-1.5">
           <Label htmlFor="currency_code">Currency</Label>
           <CurrencySelect
@@ -207,13 +206,14 @@ export function CreateTripForm() {
           />
         </div>
       </div>
+      <CoverImagePicker coverUrl={coverPreviewUrl} onChange={handleCoverChange} />
       <TripDescriptionField />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-        <Button asChild variant="outline" className="w-full sm:w-auto">
+      <div className="flex flex-wrap gap-3 border-t pt-5 sm:justify-end">
+        <Button asChild variant="outline" className="min-h-11 flex-1 sm:flex-none">
           <Link href="/">Cancel</Link>
         </Button>
-        <Button type="submit" className="w-full sm:w-auto" disabled={isSubmitDisabled}>
+        <Button type="submit" className="min-h-11 flex-1 sm:flex-none" disabled={isSubmitDisabled}>
           {loading ? "Creating…" : "Create trip"}
         </Button>
       </div>

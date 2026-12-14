@@ -113,6 +113,14 @@ describe("CreateTripForm", () => {
     });
   });
 
+  it.each(["JPY", "KRW"])("suggests a whole-number budget for %s", (currency) => {
+    render(<CreateTripForm />);
+    fireEvent.change(screen.getByLabelText(/currency/i), { target: { value: currency } });
+    const budget = screen.getByLabelText(/budget estimate/i);
+    expect(budget).toHaveAttribute("placeholder", "e.g. 500");
+    expect(budget).toHaveAttribute("inputmode", "numeric");
+  });
+
   it("sends the selected currency when creating a trip", async () => {
     render(<CreateTripForm />);
 

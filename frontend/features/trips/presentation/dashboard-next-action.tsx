@@ -64,7 +64,7 @@ export function DashboardNextAction() {
   if (!action) return null;
 
   const { icon: Icon, label, title, month, day, href, cta } = describe(action);
-  const style = "mb-4 grid w-full grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1 rounded-2xl border bg-card p-4 text-left shadow-xs hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 sm:grid-cols-[auto_1fr_auto]";
+  const style = "mb-6 grid w-full grid-cols-[auto_1fr] @max-[18rem]/trips:grid-cols-1 items-center gap-x-3 gap-y-1 rounded-lg bg-muted p-4 text-left hover:ring-1 hover:ring-foreground sm:p-6 focus-visible:outline-2 focus-visible:outline-offset-2 sm:grid-cols-[auto_1fr_auto]";
   const content = (
     <>
       {month ? (
@@ -73,14 +73,14 @@ export function DashboardNextAction() {
           <span className="block text-xl font-semibold">{day}</span>
         </span>
       ) : (
-        <span className="grid size-12 place-items-center rounded-xl bg-muted"><Icon aria-hidden className="size-5" /></span>
+        <span className="grid size-12 place-items-center @max-[18rem]/trips:hidden rounded-lg bg-background"><Icon aria-hidden className="size-5" /></span>
       )}
       <span className="min-w-0 wrap-anywhere">
         <span className="block text-sm text-muted-foreground">{label}</span>
-        <span className="line-clamp-2 font-semibold">{title ?? action.trip_name}</span>
-        {title && <span className="line-clamp-2 text-sm">{action.trip_name}</span>}
+        <span className="block text-lg leading-snug font-semibold sm:text-[1.375rem]">{title ?? action.trip_name}</span>
+        {title && <span className="block text-sm">{action.trip_name}</span>}
       </span>
-      <span className="col-start-2 flex items-center gap-1 text-sm font-medium sm:col-start-3">
+      <span className="col-start-2 @max-[18rem]/trips:col-start-1 flex min-h-11 items-center gap-1 text-sm font-medium sm:col-start-3">
         {cta} <ArrowRight aria-hidden className="size-4" />
       </span>
     </>

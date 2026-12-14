@@ -96,6 +96,20 @@ describe("DashboardContent", () => {
     expect(screen.queryByText("Failed to load trips.")).toBeNull();
   });
 
+  it("names an ongoing trip once and includes the details needed to reopen it", async () => {
+    const response = makeTripListResponse();
+    response.results[0].status = "ONGOING";
+    response.results[0].name = "Thả đèn hoa đăng";
+    tripsApiMock.bffListTrips.mockResolvedValueOnce(response);
+
+    render(<DashboardContent />);
+
+    const row = await screen.findByRole("link", { name: /Thả đèn hoa đăng/ });
+    expect(row).toHaveAttribute("href", "/trips/trip-1");
+    expect(row).toHaveAccessibleName(/Ongoing Thả đèn hoa đăng Da Nang Jun 1, 2026.*4 members/);
+    expect(row).not.toHaveAccessibleName(/cover/);
+  });
+
   it("formats non-VND trip budgets with the selected currency locale", async () => {
     tripsApiMock.bffListTrips.mockResolvedValueOnce({
       next: null,
@@ -174,6 +188,16 @@ describe("DashboardContent", () => {
     view.rerender(dashboard);
     expect(screen.getByRole("searchbox")).toHaveValue("");
     expect(await screen.findByText("No trips yet.")).toBeInTheDocument();
+  });
+
+  it("keeps Reset filters focused when a search finishes without matches", async () => {
+    tripsApiMock.query = "q=Kyoto";
+    tripsApiMock.bffListTrips.mockResolvedValueOnce({ results: [], next: null, previous: null });
+    render(<DashboardContent />);
+    const reset = screen.getByRole("link", { name: "Reset filters" });
+    reset.focus();
+    await screen.findByText("No trips match your filters.");
+    expect(reset).toHaveFocus();
   });
 
   it("keeps rows on page failure and retries the same filtered cursor without duplicates", async () => {

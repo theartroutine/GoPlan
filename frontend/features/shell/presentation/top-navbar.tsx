@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight, House, Menu } from "lucide-react";
 
 import { NotificationBell } from "@/features/notifications/presentation/notification-bell";
 import { useSidebar } from "@/features/shell/application/sidebar-context";
+import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import {
   Tooltip,
@@ -36,7 +37,10 @@ export function TopNavbar() {
   const { isCollapsed, toggle } = useSidebar();
 
   return (
-    <header className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur-sm lg:px-6">
+    <header className={cn(
+      "sticky top-0 z-10 flex shrink-0 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur-sm lg:px-6",
+      pathname === "/" ? "@container/dashboard flex-wrap justify-between gap-y-1 py-1.5 min-h-14" : "h-14",
+    )}>
       <div className="flex shrink-0 items-center">
         <Dialog.Trigger asChild>
           <Button
@@ -82,7 +86,7 @@ export function TopNavbar() {
         )}
       </div>
 
-      <div className="flex h-full min-w-0 flex-1 items-center">
+      <div className="flex min-w-0 flex-1 items-center @max-[18rem]/dashboard:order-last @max-[18rem]/dashboard:basis-full">
         {pathname === "/" ? (
           <DashboardNavbar />
         ) : PAGE_TITLES[pathname] ? (
