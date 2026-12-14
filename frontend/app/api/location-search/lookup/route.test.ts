@@ -107,14 +107,12 @@ describe("GET /api/location-search/lookup", () => {
         signal: expect.any(AbortSignal),
       }),
     );
-    // HERE returns alpha-3; web must resolve the same alpha-2 as the Django
-    // proxy, because both write into Trip.destination_country_code.
     await expect(response.json()).resolves.toMatchObject({
       destination_country_code: "VN",
     });
   });
 
-  it("normalizes country codes the same way the Django proxy does", async () => {
+  it("normalizes HERE country codes to the format stored by trips", async () => {
     const { GET } = await import("@/app/api/location-search/lookup/route");
 
     const cases = [

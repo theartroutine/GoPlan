@@ -65,7 +65,7 @@ components:
 
 Make the next group decision easy to find. The owner chose the day ruler and desktop layout B, with global commands at the top and trip destinations on the left. The compact mobile menu is a trial. In Planning, help the organizer fill an open day. In Ongoing, show the group the next meeting time, place and host.
 
-The [Phase 2D navigation pilot](tools/navigation/index.html) is the current interaction reference. The [Phase 1 lab](tools/design-system/index.html) preserves earlier experiments and supplies the [reference tokens](tools/design-system/tokens.css). Exact type, dark colors and motion remain under review. Both prototypes use synthetic data. Production web and native behavior remain unchanged. See [product constraints](PRODUCT.md).
+The [Phase 2D navigation pilot](tools/navigation/index.html) is the current interaction reference. The [Phase 1 lab](tools/design-system/index.html) preserves earlier experiments and supplies the [reference tokens](tools/design-system/tokens.css). Exact type, dark colors and motion remain under review. Both prototypes use synthetic data. Production web behavior remains unchanged. See [product constraints](PRODUCT.md).
 
 **Key characteristics**
 

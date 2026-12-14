@@ -51,9 +51,6 @@ Check the session's available skills and the project-root `.agents/skills/` dire
 ### web-design-guidelines (on request)
 - **When**: explicit UI/UX/accessibility/design review tasks — not a mandatory step for every implementation.
 
-### vercel-react-native-skills (do not use here)
-- Belongs to `mobile/` (React Native app). Not applicable to this web frontend.
-
 ### Skill Rules
 - Use the minimal set of skills that fit the task.
 - Start with `vercel-react-best-practices` for implementation work.

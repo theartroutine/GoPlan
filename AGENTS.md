@@ -2,7 +2,7 @@
 
 ## 1. Authority
 
-- This root manual covers cross-layer defaults and backend work. Apply the scoped [frontend](frontend/AGENTS.md) or [mobile](mobile/AGENTS.md) manual first in its directory. See [backend service checks](backend/OPERATIONS.md) for local diagnostics.
+- This root manual covers cross-layer defaults and backend work. Apply the scoped [frontend](frontend/AGENTS.md) manual first in its directory. See [backend service checks](backend/OPERATIONS.md) for local diagnostics.
 - `AGENTS.md` files are the only agent instructions for every provider. Each `CLAUDE.md` is a symlink to the `AGENTS.md` beside it, so edit the `AGENTS.md` file. Shared skills follow the layout in the [Impeccable notes](.impeccable/licenses/README.md).
 - For web UI work, including design prototypes, start with [product priorities](PRODUCT.md) and [design decisions](DESIGN.md). Use the [navigation pilot](tools/navigation/README.md) as an experiment. Keep unresolved choices separate from decisions the owner confirmed.
 
@@ -20,13 +20,11 @@ GoPlan supports group trip planning, shared itineraries, checklists, polls, expe
 | Backend | Python 3.12, Django 5.2, DRF, SimpleJWT, PostgreSQL 16 |
 | Background work | Redis 7 for channels, caching and Celery. Separate AI and FFmpeg render workers in local Compose. |
 | Local services | Podman Compose for development. The isolated Playwright runner uses Docker on Linux. |
-| Mobile | Expo SDK 57 (React Native), TypeScript 5, Expo Router; Axios direct to Django (no BFF) |
 
 Execution context:
 - Frontend commands: run in `frontend/`
 - Backend commands: run in `backend/`
 - Container commands: run in repository root
-- Mobile commands: run in `mobile/`
 
 ## 4. Working Style
 
@@ -73,7 +71,6 @@ Execution context:
 - The [WebSocket client](frontend/README.md#realtime-and-trip-reads) offers `goplan.realtime.v1` and the short-lived ticket as subprotocols. Keep credentials out of URLs and logs. Document any change to topology or authentication in the issue before implementation.
 - Check active membership and the current role for private trip access. Never infer captaincy from `Trip.created_by`, a cached preview or a realtime hint. Preserve the single active captain and the transfer parties' access to their own payments after departure.
 - Preserve saved expense splits, contributions, ledger entries and settlement locks. Use decimal amounts or integer minor units for accounting. Keep completion checks in the service under the trip lock.
-- Mobile app (React Native) calls Django directly — the BFF rule covers browsers only. Mobile refresh token: SecureStore/Keychain only. Mobile access token: in-memory only. Never AsyncStorage for tokens.
 
 ## 6. Security Baseline (P0)
 
@@ -92,7 +89,6 @@ Execution context:
 | Frontend-only | `pnpm lint` | `pnpm build` for route/state changes |
 | Backend-only | `python manage.py test <app>` | Migration flow when schema changes |
 | Cross-layer | Backend tests + `pnpm lint` | `pnpm build` when frontend impacted |
-| Mobile-only | `pnpm lint` + `pnpm typecheck` + `pnpm test` | Manual device run for auth/navigation changes |
 
 When checks cannot run, report: command attempted, failure reason, risk level, manual verification path.
 
