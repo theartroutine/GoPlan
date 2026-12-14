@@ -1,7 +1,5 @@
-// Generated from backend/location_search/country_codes.py — keep both in sync.
-// HERE returns `address.countryCode` as ISO 3166-1 alpha-3, so web and mobile
-// must resolve the same alpha-2 value for the same place: both write into the
-// same `Trip.destination_country_code` field.
+// Convert HERE country codes from ISO 3166-1 alpha-3 to the alpha-2
+// values stored in Trip.destination_country_code.
 //
 // Source snapshot: pycountry==26.2.16, generated and audited on 2026-07-24.
 export const ISO_ALPHA3_TO_ALPHA2: Readonly<Record<string, string>> = Object.freeze({

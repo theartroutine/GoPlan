@@ -22,7 +22,6 @@ celery==5.5.3
 openai==2.9.0
 
 # -------- Outbound Provider HTTP Clients --------
-# Direct HERE dependency; compatible with openai==2.9.0 (httpx>=0.23,<1).
 httpx==0.28.1
 pywebpush==2.5.0
 py-vapid==1.9.6

@@ -127,8 +127,8 @@ class WebSocketAuthMiddlewareTests(TransactionTestCase):
 
     async def test_configured_origins_reach_production_ticket_authentication(self):
         browser_origin = "http://localhost:3000"
-        native_origin = "http://127.0.0.1:8000"
-        allowed_origins = [browser_origin, native_origin]
+        loopback_origin = "http://127.0.0.1:3000"
+        allowed_origins = [browser_origin, loopback_origin]
 
         for index, origin in enumerate(allowed_origins):
             with self.subTest(origin=origin):
@@ -149,8 +149,8 @@ class WebSocketAuthMiddlewareTests(TransactionTestCase):
         user = await _create_user(email="missing-origin@example.com")
         ticket = await _issue_ws_ticket(user)
 
-        native_origin = "http://127.0.0.1:8000"
-        allowed_origins = [native_origin]
+        loopback_origin = "http://127.0.0.1:3000"
+        allowed_origins = [loopback_origin]
         rejected = _make_configured_production_communicator(
             ticket,
             allowed_origins=allowed_origins,
@@ -161,7 +161,7 @@ class WebSocketAuthMiddlewareTests(TransactionTestCase):
 
         accepted = _make_configured_production_communicator(
             ticket,
-            native_origin,
+            loopback_origin,
             allowed_origins=allowed_origins,
         )
         connected, _ = await accepted.connect()
@@ -173,20 +173,20 @@ class WebSocketAuthMiddlewareTests(TransactionTestCase):
     async def test_unlisted_origin_is_rejected_without_consuming_ticket(self):
         user = await _create_user(email="rejected-origin@example.com")
         ticket = await _issue_ws_ticket(user)
-        native_origin = "http://127.0.0.1:8000"
+        loopback_origin = "http://127.0.0.1:3000"
 
         rejected = _make_configured_production_communicator(
             ticket,
             "https://untrusted.example",
-            allowed_origins=[native_origin],
+            allowed_origins=[loopback_origin],
         )
         connected, _ = await rejected.connect()
         self.assertFalse(connected)
 
         accepted = _make_configured_production_communicator(
             ticket,
-            native_origin,
-            allowed_origins=[native_origin],
+            loopback_origin,
+            allowed_origins=[loopback_origin],
         )
         connected, _ = await accepted.connect()
         self.assertTrue(connected)

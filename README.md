@@ -284,7 +284,6 @@ python manage.py test --noinput --settings=configs.ci_settings
 
 - [backend](backend/) contains Django apps, ASGI configuration, Celery tasks and test fixtures.
 - [frontend](frontend/) contains the responsive web app, BFF routes and Playwright checks.
-- [mobile](mobile/) is a separate Expo client with its own [development instructions](mobile/AGENTS.md). It uses Django directly.
 - [README assets](.github/assets/readme/) contain screenshots and design diagrams.
 - [Local Compose](podman-compose.yml) defines the development services. Keep local notes in `docs/` out of Git.
 
@@ -294,4 +293,3 @@ python manage.py test --noinput --settings=configs.ci_settings
 - **Richer notifications** — realtime notifications for expense changes, memory-video render completion, and chat `@mentions`.
 - **Object storage for media** — an S3-compatible backend for trip photos and rendered videos, enabling horizontal scaling.
 - **Observability** — structured log aggregation, a metrics dashboard, and automated backup scheduling.
-- **Native mobile app** — a dedicated Expo/React Native client is already underway (`mobile/`), aiming for offline access, native push notifications, and direct camera integration for photo uploads.

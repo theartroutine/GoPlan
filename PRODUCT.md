@@ -24,7 +24,7 @@ The same trip spans desktop, mobile web and standalone PWA. Preserve the trip id
 - Keep personal payments across trips distinct from the group's expenses. Keep trip management and leaving a trip separate from everyday navigation.
 - Preserve active membership, captain transfer, private trip access, financial precision and settlement locks. A proposal, collected funds, estimated balance and confirmed payment are different things.
 - Respect the browser BFF, ticket-based realtime and existing offline security boundaries. Keep secrets and private trip material out of examples. See [project rules](AGENTS.md) and [trip rules](README.md#roles-and-expenses).
-- The [navigation pilot](tools/navigation/README.md) uses synthetic data. Its routes, role switcher and simulated actions do not change production behavior, permissions, live data or the native app.
+- The [navigation pilot](tools/navigation/README.md) uses synthetic data. Its routes, role switcher and simulated actions do not change production behavior, permissions or live data.
 
 ## Brand Commitments
 
