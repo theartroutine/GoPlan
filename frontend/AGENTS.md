@@ -1,4 +1,4 @@
-# GoPlan Frontend — Codex Instructions
+# GoPlan Frontend Agent Instructions
 
 ## 1. Scope
 

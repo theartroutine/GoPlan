@@ -54,7 +54,7 @@ GoPlan's mobile app — Expo (React Native) client for the GoPlan group trip pla
    xcrun simctl shutdown "iPhone 17 Pro Max"
    ```
 
-For the complete simulator workflow and the authorized `@Computer` fallback when no suitable E2E/simulator-control tool is available, see `AGENTS.md` / `CLAUDE.md` in this folder.
+For the complete simulator workflow and the authorized `@Computer` fallback when no suitable E2E/simulator-control tool is available, see [AGENTS.md](AGENTS.md).
 
 ## Quality gates
 
@@ -66,4 +66,4 @@ pnpm test
 
 ## Conventions
 
-See `CLAUDE.md` / `AGENTS.md` in this folder for the full operating manual (stack, layout, auth rules, design tokens).
+See [AGENTS.md](AGENTS.md) for the full operating manual (stack, layout, auth rules, design tokens).

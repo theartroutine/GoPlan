@@ -1,9 +1,9 @@
-# GoPlan — Codex Operating Manual
+# GoPlan Agent Operating Manual
 
 ## 1. Authority
 
 - This root manual covers cross-layer defaults and backend work. Apply the scoped [frontend](frontend/AGENTS.md) or [mobile](mobile/AGENTS.md) manual first in its directory. See [backend service checks](backend/OPERATIONS.md) for local diagnostics.
-- Keep runtime truth, architecture invariants, and security rules aligned with `CLAUDE.md`. Do not let only one manual introduce a feature-specific exception.
+- `AGENTS.md` files are the only agent instructions for every provider. Each `CLAUDE.md` is a symlink to the `AGENTS.md` beside it, so edit the `AGENTS.md` file. Shared skills follow the layout in the [Impeccable notes](.impeccable/licenses/README.md).
 - For web UI work, including design prototypes, start with [product priorities](PRODUCT.md) and [design decisions](DESIGN.md). Use the [navigation pilot](tools/navigation/README.md) as an experiment. Keep unresolved choices separate from decisions the owner confirmed.
 
 ## 2. Project Context
@@ -53,6 +53,7 @@ Execution context:
 - Commit to `main` when the owner requests.
 - Recommend creating feature branches for complex features — explain why when suggesting.
 - The owner is learning git — guide clearly when git operations are needed.
+- Never add `Co-Authored-By` trailers to commit messages.
 - Keep `docs/` local-only; do not commit or push files from that folder to the remote repository.
 
 ### Branch & Release Model
