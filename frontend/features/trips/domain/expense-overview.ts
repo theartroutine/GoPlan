@@ -152,11 +152,12 @@ export function getExpenseRowProblem(expense: ExpenseListItem): string | null {
 }
 
 /**
- * Why people show a negative difference on a paid expense: someone covered for them,
- * and settling up pays that back. Missing money is shown elsewhere, so it gets no note.
+ * Why people show a negative difference on an exactly paid expense: someone covered for them,
+ * and settling up pays that back. Missing money and surplus are shown elsewhere; with a surplus
+ * a positive difference can be extra collected rather than cover, so neither gets this note.
  */
 export function getExpenseCoverNote(detail: ExpenseDetailResponse, finalized: boolean): string | null {
-  if (detail.status === "UNDERFUNDED") return null;
+  if (detail.status !== "FUNDED") return null;
   const covering = detail.participants.filter(({ balance }) => isNonZero(balance) && !balance.startsWith("-"));
   if (covering.length === 0) return null;
   const payback = finalized ? "The settlement transfers pay it back." : "Settling up pays it back.";

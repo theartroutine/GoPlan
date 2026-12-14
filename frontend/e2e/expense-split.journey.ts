@@ -143,6 +143,8 @@ test("custom shares survive editing, payment and settlement across accounts", as
   await activate(button("Save expense"));
   await expect(member.getByRole("complementary", { name: "Expense details" })).toContainText(/Exact amounts.*\$1.02.*\$10.01.*\$8.99/);
   await activate(button("Close expense details", member));
+  // On a phone the details sheet is modal, so the captain closes it before reaching the page.
+  await activate(button("Close expense details"));
   await activate(button("Finalize settlement"));
   await activate(button("Finalize"));
   await expect(member.getByRole("region", { name: "Settlement transfer list" })).toContainText("$8.99");

@@ -34,12 +34,13 @@ export function ExpenseListRow({ expense, selected, active = selected, currentUs
       aria-describedby={`${id}-amount ${id}-collector${problem ? ` ${id}-problem` : ""}`}
       onClick={onSelect}
       className={cn(
-        "grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-5 py-3.5 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:px-6",
+        // Rows sit inside the card margin like ledger lines; the highlight reaches a little past the text.
+        "-mx-2 grid w-[calc(100%+1rem)] min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 rounded-md px-2 py-3 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
         LEDGER_COLUMNS,
         active ? "bg-secondary" : "hover:bg-secondary/60",
       )}
     >
-      <span className="min-w-0 truncate text-[0.9375rem] font-semibold">{expense.title}</span>
+      <span className="min-w-0 truncate text-[0.9375rem] font-medium">{expense.title}</span>
       <span
         id={`${id}-amount`}
         className="text-right text-[0.9375rem] font-semibold tabular-nums wrap-anywhere @xl:col-start-3 @xl:row-start-1"

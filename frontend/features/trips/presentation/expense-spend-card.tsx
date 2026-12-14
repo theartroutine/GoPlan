@@ -91,13 +91,13 @@ export function ExpenseLedgerFooter({
   onFinalize: () => void;
 }) {
   return (
-    <div className="border-t-2 border-foreground">
-      <p className="flex items-baseline justify-between gap-4 px-5 py-4 text-base sm:px-6 font-semibold tabular-nums">
+    <div className="mx-5 border-t-[1.5px] border-foreground sm:mx-6">
+      <p className="flex items-baseline justify-between gap-4 py-4 text-base font-semibold tabular-nums">
         <span>Total</span>
         <span className="wrap-anywhere">{summary.spent}</span>
       </p>
       {(summary.missing || summary.surplus || step) && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-border px-5 py-4 text-[0.9375rem] sm:px-6">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-border py-4 text-[0.9375rem]">
           <p className="min-w-0 flex-1 basis-48 tabular-nums">
             {step?.kind === "finalize" ? (
               "Everything is paid in. Ready to settle up."

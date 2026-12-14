@@ -579,10 +579,10 @@ export function ExpensesTab() {
           aria-labelledby="expense-list-heading"
           className="min-w-0 scroll-mt-28 overflow-hidden rounded-xl border border-border bg-card outline-none @2xl:col-span-2"
         >
-          <div className="flex items-baseline justify-between gap-3 px-5 py-4 sm:px-6">
-            <h2 id="expense-list-heading" className="text-base font-semibold">Group expenses</h2>
+          <div className="flex items-baseline justify-between gap-3 px-5 pt-5 pb-3 sm:px-6">
+            <h2 id="expense-list-heading" className="text-[1.0625rem] font-semibold">Group expenses</h2>
             {dashboard.expenses.length > 0 && (
-              <p className="text-[0.9375rem] font-medium tabular-nums">
+              <p className="text-[0.9375rem] tabular-nums">
                 {dashboard.expenses.length} {dashboard.expenses.length === 1 ? "expense" : "expenses"}
               </p>
             )}
@@ -604,9 +604,9 @@ export function ExpensesTab() {
                 </div>
               )}
 
-              <div className="min-w-0 border-t border-border" role="region" aria-label="Expense list">
+              <div className="min-w-0 px-5 sm:px-6" role="region" aria-label="Expense list">
                 {expenseUrlState.visibleExpenses.length === 0 ? (
-                  <div className="px-5 py-8 text-center text-[0.9375rem]">
+                  <div className="border-t-[1.5px] border-foreground py-8 text-center text-[0.9375rem]">
                     <p className="font-medium">No matching expenses found.</p>
                     <Button
                       type="button"
@@ -618,26 +618,33 @@ export function ExpensesTab() {
                     </Button>
                   </div>
                 ) : (
-                  <div className="divide-y divide-border">
+                  <>
+                    {/* Column labels stay light; a firm rule separates them from the lines below. */}
                     <div
                       aria-hidden="true"
-                      className={cn("hidden gap-x-4 px-5 py-2.5 text-sm font-semibold sm:px-6 @xl:grid", LEDGER_COLUMNS)}
+                      className={cn(
+                        "hidden gap-x-4 border-b-[1.5px] border-foreground pb-2 text-[0.8125rem] font-medium text-foreground/75 @xl:grid",
+                        LEDGER_COLUMNS,
+                      )}
                     >
                       <span>Expense</span>
                       <span>Collected by</span>
                       <span className="text-right">Amount</span>
                     </div>
-                    {expenseUrlState.visibleExpenses.map((expense) => (
-                      <ExpenseListRow
-                        key={expense.id}
-                        expense={expense}
-                        currentUserId={user?.id ?? null}
-                        selected={expense.id === selectedExpense?.id}
-                        active={detailDrawerOpen && expense.id === selectedExpense?.id}
-                        onSelect={() => handleExpenseSelected(expense.id)}
-                      />
-                    ))}
-                  </div>
+                    <div className="divide-y divide-border border-t-[1.5px] border-foreground @xl:border-t-0">
+                      {expenseUrlState.visibleExpenses.map((expense) => (
+                        <div key={expense.id}>
+                          <ExpenseListRow
+                            expense={expense}
+                            currentUserId={user?.id ?? null}
+                            selected={expense.id === selectedExpense?.id}
+                            active={detailDrawerOpen && expense.id === selectedExpense?.id}
+                            onSelect={() => handleExpenseSelected(expense.id)}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </>
                 )}
               </div>
 

@@ -89,6 +89,13 @@ export function ExpenseDetailDrawer({ open, onOpenChange, ...panel }: ExpenseDet
  */
 export function ExpenseDetailDock({ open, onOpenChange, ...panel }: ExpenseDetailDrawerProps) {
   const dock = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const expenseId = panel.expense?.id;
+
+  // Each opened expense starts at its title, not wherever the last one was scrolled.
+  useEffect(() => {
+    if (open && scroller.current) scroller.current.scrollTop = 0;
+  }, [open, expenseId]);
 
   useEffect(() => {
     const node = dock.current;
@@ -130,7 +137,7 @@ export function ExpenseDetailDock({ open, onOpenChange, ...panel }: ExpenseDetai
         aria-label={panel.expense ? `Details for ${panel.expense.title}` : "Expense details"}
         className="flex max-h-[calc(100dvh-8.5rem)] w-[30rem] flex-col overflow-hidden rounded-xl border border-border bg-card"
       >
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <ExpenseDetailPanel
             {...panel}
             className="rounded-none border-0"

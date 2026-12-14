@@ -98,7 +98,7 @@ describe("getViewerMoney", () => {
 });
 
 describe("getExpenseCoverNote", () => {
-  const covered = (status: "FUNDED" | "UNDERFUNDED") => buildExpenseDetailResponse({
+  const covered = (status: "FUNDED" | "UNDERFUNDED" | "OVERFUNDED") => buildExpenseDetailResponse({
     status,
     participants: [
       buildExpenseParticipantContribution({ display_name: "Chi", contributed_amount: "1200000.00", balance: "900000.00" }),
@@ -113,8 +113,10 @@ describe("getExpenseCoverNote", () => {
     expect(getExpenseCoverNote(covered("FUNDED"), true)).toMatch(/The settlement transfers pay it back\.$/);
   });
 
-  it("stays quiet while money is missing or nobody paid extra", () => {
+  it("stays quiet while money is missing, extra was collected, or nobody paid extra", () => {
     expect(getExpenseCoverNote(covered("UNDERFUNDED"), false)).toBeNull();
+    // Two people both overpaying their shares is surplus, not one covering the other.
+    expect(getExpenseCoverNote(covered("OVERFUNDED"), false)).toBeNull();
     expect(getExpenseCoverNote(buildExpenseDetailResponse({
       status: "FUNDED",
       participants: [buildExpenseParticipantContribution({ balance: "0.00" })],

@@ -19,6 +19,7 @@ import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-prev
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
+import { cn } from "@/shared/lib/utils";
 
 type ContributionEditorProps = {
   detail: ExpenseDetailResponse;
@@ -27,6 +28,9 @@ type ContributionEditorProps = {
   mutationLocked: boolean;
   onChanged: (expenseId: string) => void | Promise<void>;
 };
+
+/** Each name sits on its own line above three amount columns; the editable one is wider for its pencil. */
+const PARTICIPANT_COLUMNS = "grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1fr)] gap-x-2";
 
 export function ContributionEditor({
   detail,
@@ -80,10 +84,17 @@ export function ContributionEditor({
     }
   }
 
+  // Names are not unique; when two people share one, their tags tell them apart.
+  const names = detail.participants.map(({ display_name }) => display_name);
+  const labelFor = (participant: ExpenseParticipantContribution) =>
+    participant.identify_tag && names.filter((name) => name === participant.display_name).length > 1
+      ? `${participant.display_name} ${participant.identify_tag}`
+      : participant.display_name;
+
   return (
-    <div className="px-5 py-4 sm:px-6">
+    <div className="px-5 py-5 sm:px-6">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h3 className="text-base font-semibold">Participants ({detail.participants.length})</h3>
+        <h3 className="text-[1.0625rem] font-semibold">Participants ({detail.participants.length})</h3>
         <p className="text-[0.9375rem]">{splitLabel[detail.split_mode]}</p>
       </div>
 
@@ -93,28 +104,37 @@ export function ContributionEditor({
         </p>
       )}
 
-      {/* Labels once for the whole table; every row repeats them for screen readers only. */}
-      <div aria-hidden="true" className="mt-3 grid grid-cols-3 gap-x-3 text-right text-sm font-semibold">
+      {/* Labels once for the whole table, kept light above a firm rule; rows repeat them for screen readers. */}
+      <div
+        aria-hidden="true"
+        className={cn(
+          "mt-3 grid border-b-[1.5px] border-foreground pb-2 text-right text-[0.8125rem] font-medium text-foreground/75",
+          PARTICIPANT_COLUMNS,
+        )}
+      >
         <span>Share</span>
         <span>Paid in</span>
         <span>Difference</span>
       </div>
 
-      <div className="mt-1.5 divide-y divide-border border-t border-border">
+      <div className="divide-y divide-border">
         {detail.participants.map((participant) => {
           const isEditing = original?.user_id === participant.user_id;
           const changed = isEditing && original.contributed_amount !== participant.contributed_amount;
           const isPending = pendingUserId === participant.user_id;
           const holdsExtra = /[1-9]/.test(participant.surplus_held ?? "");
           const paidIn = formatExpenseMoney(participant.contributed_amount, detail.currency_code);
+          const label = labelFor(participant);
+          const paidInId = `contribution-paid-${participant.user_id}`;
 
           return (
             <div key={participant.user_id} className="py-3 text-[0.9375rem]">
-              <p className="min-w-0 wrap-anywhere">
-                <span className="font-semibold">{participant.display_name}</span>
-                {participant.percentage && <span className="tabular-nums"> · {participant.percentage}%</span>}
-              </p>
-              <div className="mt-1 grid grid-cols-3 items-center gap-x-3 text-right tabular-nums">
+              <div className={cn("grid items-center gap-y-1 text-right tabular-nums", PARTICIPANT_COLUMNS)}>
+                <p className="col-span-3 min-w-0 text-left wrap-anywhere">
+                  <span className="font-medium">{participant.display_name}</span>
+                  {label !== participant.display_name && <span> {participant.identify_tag}</span>}
+                  {participant.percentage && <span> · {participant.percentage}%</span>}
+                </p>
                 <span className="wrap-anywhere">
                   <span className="sr-only">Share </span>
                   {formatExpenseMoney(participant.share_amount, detail.currency_code)}
@@ -123,10 +143,14 @@ export function ContributionEditor({
                   <button
                     type="button"
                     onClick={() => startEditing(participant)}
-                    aria-label={`Edit contribution for ${participant.display_name}`}
-                    className="-mr-1.5 inline-flex min-h-11 items-center justify-end gap-1.5 justify-self-end rounded-md px-1.5 font-medium underline decoration-border decoration-dotted underline-offset-4 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
+                    aria-label={`Edit contribution for ${label}`}
+                    aria-describedby={paidInId}
+                    className="-mr-1.5 inline-flex min-h-11 items-center justify-end gap-1 justify-self-end rounded-md px-1.5 underline decoration-border decoration-dotted underline-offset-4 outline-none hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
                   >
-                    <span className="wrap-anywhere">{paidIn}</span>
+                    <span id={paidInId} className="wrap-anywhere">
+                      <span className="sr-only">Paid in </span>
+                      {paidIn}
+                    </span>
                     <Pencil aria-hidden="true" className="size-3.5 shrink-0" />
                   </button>
                 ) : (
@@ -165,7 +189,7 @@ export function ContributionEditor({
                       htmlFor={`contribution-${participant.user_id}`}
                       className="text-sm"
                     >
-                      Amount {participant.display_name} contributed
+                      Amount {label} contributed
                     </Label>
                     <Input
                       id={`contribution-${participant.user_id}`}
@@ -182,7 +206,7 @@ export function ContributionEditor({
                     className="h-8"
                     disabled={isPending || readOnly || changed}
                     onClick={() => void saveContribution(participant)}
-                    aria-label={`Save contribution for ${participant.display_name}`}
+                    aria-label={`Save contribution for ${label}`}
                   >
                     {isPending ? (
                       <Loader2 className="size-3.5 animate-spin" />

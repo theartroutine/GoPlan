@@ -29,7 +29,9 @@ type Props = {
 const COLUMNS = "@3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_7.5rem]";
 const COLUMNS_WITH_ACTION = "@3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_7.5rem_8.5rem]";
 
-/** Every settlement transfer in one table: the viewer's rows first and tinted, with the action on the row. */
+const YOU = "You";
+
+/** Every settlement transfer in one table: the viewer's rows first, with the action on the row. */
 export function ExpenseTransfers({ mine, others, tripId, refreshing, onChanged }: Props) {
   const checkWriteAccess = useTripWriteAccessCheck();
   const [pending, setPending] = useState<Set<string>>(() => new Set());
@@ -69,25 +71,29 @@ export function ExpenseTransfers({ mine, others, tripId, refreshing, onChanged }
       aria-label="Settlement transfer list"
       className="min-w-0 overflow-hidden rounded-xl border border-border bg-card"
     >
-      <div className="flex items-baseline justify-between gap-3 px-5 py-4 sm:px-6">
-        <h2 className="text-base font-semibold">Transfers</h2>
-        {lines.length > 0 && <p className="text-[0.9375rem] font-medium tabular-nums">{received} of {lines.length} received</p>}
+      <div className="flex items-baseline justify-between gap-3 px-5 pt-5 pb-3 sm:px-6">
+        <h2 className="text-[1.0625rem] font-semibold">Transfers</h2>
+        {lines.length > 0 && <p className="text-[0.9375rem] tabular-nums">{received} of {lines.length} received</p>}
       </div>
 
       {lines.length === 0 ? (
-        <p className="border-t border-border px-5 py-4 text-[0.9375rem] sm:px-6">No transfers needed. Everyone is even.</p>
+        <p className="px-5 pb-5 text-[0.9375rem] sm:px-6">No transfers needed. Everyone is even.</p>
       ) : (
-        <>
+        <div className="px-5 pb-1.5 sm:px-6">
+          {/* Column labels stay light; a firm rule separates them from the lines below. */}
           <div
             aria-hidden="true"
-            className={cn("hidden gap-x-4 border-y border-border px-6 py-2.5 text-sm font-semibold @3xl:grid", columns)}
+            className={cn(
+              "hidden gap-x-4 border-b-[1.5px] border-foreground pb-2 text-[0.8125rem] font-medium text-foreground/75 @3xl:grid",
+              columns,
+            )}
           >
             <span>From</span>
             <span>To</span>
             <span className="text-right">Amount</span>
             <span className="text-right">Status</span>
           </div>
-          <ul className="divide-y divide-border border-t border-border @3xl:border-t-0">
+          <ul className="divide-y divide-border border-t-[1.5px] border-foreground @3xl:border-t-0">
             {lines.map((line) => (
               <TransferRow
                 key={line.transfer.id}
@@ -100,7 +106,7 @@ export function ExpenseTransfers({ mine, others, tripId, refreshing, onChanged }
               />
             ))}
           </ul>
-        </>
+        </div>
       )}
     </section>
   );
@@ -122,22 +128,21 @@ function TransferRow({
   const { transfer, counterparty, action } = line;
   const mine = counterparty !== null;
   const id = `transfer-${transfer.id}`;
-  const payer = mine && transfer.payer.id !== counterparty.id ? "You" : transfer.payer.display_name;
-  const recipient = mine && transfer.recipient.id !== counterparty.id ? "You" : transfer.recipient.display_name;
+  const payer = mine && transfer.payer.id !== counterparty.id ? YOU : transfer.payer.display_name;
+  const recipient = mine && transfer.recipient.id !== counterparty.id ? YOU : transfer.recipient.display_name;
 
   return (
     <li
       className={cn(
-        "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 px-5 py-3.5 text-[0.9375rem] sm:px-6",
+        "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 py-3.5 text-[0.9375rem]",
         columns,
-        mine && "bg-secondary",
       )}
     >
-      <span id={`${id}-who`} className={cn("flex min-w-0 flex-wrap gap-x-1.5 @3xl:contents", mine && "font-semibold")}>
-        <span className="min-w-0 wrap-anywhere">{payer}</span>
+      <span id={`${id}-who`} className="flex min-w-0 flex-wrap gap-x-1.5 font-medium @3xl:contents">
+        <span className={cn("min-w-0 wrap-anywhere", payer === YOU && "font-semibold")}>{payer}</span>
         <span aria-hidden="true" className="@3xl:hidden">→</span>
         <span className="sr-only"> to </span>
-        <span className="min-w-0 wrap-anywhere">{recipient}</span>
+        <span className={cn("min-w-0 wrap-anywhere", recipient === YOU && "font-semibold")}>{recipient}</span>
       </span>
       <span id={`${id}-amount`} className="text-right font-semibold tabular-nums wrap-anywhere">{line.amount}</span>
       <span className="col-start-2 justify-self-end @3xl:col-start-auto">

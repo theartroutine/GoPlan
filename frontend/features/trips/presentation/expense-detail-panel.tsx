@@ -181,7 +181,7 @@ export function ExpenseDetailPanel({
           </div>
         )}
 
-        {coverNote && <p className="border-t border-border px-5 py-4 text-[0.9375rem] sm:px-6">{coverNote}</p>}
+        {coverNote && <p className="mx-5 border-t border-border py-4 text-[0.9375rem] sm:mx-6">{coverNote}</p>}
       </div>
     </aside>
   );

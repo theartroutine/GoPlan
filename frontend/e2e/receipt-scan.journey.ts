@@ -149,7 +149,7 @@ test("local scan stays private until reviewed and approved by the new captain", 
   await activate(button(next, "Approve and record payment"));
   await expect(next.getByText("Approved. Payment recorded.")).toBeVisible();
   await activate(button(page, "Open Lunch at Moon"));
-  await expect(page.getByRole("dialog")).toContainText(/Cam Bay.*30[.,]000.*120[.,]001/);
+  await expect(page.getByRole("complementary", { name: "Expense details" })).toContainText(/Cam Bay.*30[.,]000.*120[.,]001/);
   await lead.close();
   await activate(button(next, "Add expense").first());
   await activate(button(next, "Scan a receipt"));
