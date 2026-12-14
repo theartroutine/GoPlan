@@ -102,7 +102,7 @@ Use the 4px rhythm for related items and larger gaps between tasks. Let the work
 
 **Mobile decision reopened.** The owner rejected both versions that displayed all ten destinations at once. Splitting them above and below the content or stacking two rows at the top made it hard to scan a simple trip. Do not reinstate either arrangement as the default.
 
-**Compact trial, pending owner review.** Keep Overview, Timeline, Expenses and Chat immediately reachable. Put a labeled Menu within thumb reach. Open one dismissible sheet with all six other destinations, each named and selectable directly. Keep the current task identifiable after closing it. Preserve drafts, focus and reading position. The menu placement, four direct choices, 184px desktop rail and 850px transition are trial values.
+**Compact trial, pending owner review.** Keep Overview, Timeline, Expenses and Chat immediately reachable. Put a labeled Menu within thumb reach. Open one dismissible sheet with all six other destinations, each named and selectable directly. Keep the current task identifiable after closing it. Preserve drafts, focus and reading position. The menu placement, four direct choices, 11.5rem desktop rail (184px at default text size) and 850px transition at default text size are trial values. Scale the rail and logo column together with text so destination names stay readable.
 
 At 375px, check the time to find Polls, Checklist and Documents without prompting. Compare that effort against reading space, one-handed switching and composer access with the keyboard open. Include device safe areas, text zoom, reduced motion and accidental taps. Reachability alone cannot settle the choice.
 
