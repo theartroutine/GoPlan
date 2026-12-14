@@ -83,6 +83,21 @@ export function normalizeExpenseMoneyInput(
   return normalizeDecimalMoneyInput(trimmedValue);
 }
 
+/** Field-level correction for an amount the trip currency cannot accept. */
+export function expenseAmountHint(currencyCode: string): string {
+  const code = normalizeCurrencyCode(currencyCode) || DEFAULT_TRIP_CURRENCY;
+  return isZeroDecimalTripCurrency(code)
+    ? `Enter a whole amount in ${code}, such as 150000 or 150.000.`
+    : `Enter an amount in ${code} with up to two decimals, such as 12.50.`;
+}
+
+/** Read back a valid amount in the trip's format, or null while it is incomplete. */
+export function readBackExpenseAmount(value: string, currencyCode: string): string | null {
+  const { value: normalized } = normalizeExpenseMoneyInput(value, currencyCode);
+  if (!normalized || !/[1-9]/.test(normalized)) return null;
+  return formatExpenseMoney(normalized, currencyCode);
+}
+
 export function toMinorUnits(value: string, wholeCurrency: boolean) {
   const [whole, fraction = ""] = value.split(".");
   return BigInt(wholeCurrency ? whole : whole + fraction.padEnd(2, "0"));
@@ -116,6 +131,33 @@ export function compareTripBudget(dashboard: ExpenseDashboardResponse, memberCou
       percent: budget ? Number((over ? budget : spent) * BigInt(10000) / budget) / 100 : null,
     },
   };
+}
+
+/** Sum exact amounts in the trip's minor units and format the result. */
+export function formatAmountSum(amounts: string[], currencyCode: string): string {
+  const whole = isZeroDecimalTripCurrency(currencyCode);
+  const total = amounts.reduce((sum, amount) => sum + toMinorUnits(amount, whole), BigInt(0));
+  return formatExpenseMoney(fromMinorUnits(total, whole), currencyCode);
+}
+
+export type SettlementReadiness = { canFinalize: true; reason: null } | { canFinalize: false; reason: string };
+
+/**
+ * Mirror the server's finalize rules so the captain sees the blocker before
+ * confirming. The server remains authoritative and rechecks under the trip lock.
+ */
+export function getSettlementReadiness(dashboard: ExpenseDashboardResponse): SettlementReadiness {
+  if (!dashboard.expenses.length) {
+    return { canFinalize: false, reason: "Add an expense before finalizing." };
+  }
+  if (/[1-9]/.test(dashboard.summary.missing_amount)) {
+    const missing = formatExpenseMoney(dashboard.summary.missing_amount, dashboard.currency_code);
+    return {
+      canFinalize: false,
+      reason: `Collect the missing ${missing} before finalizing. Every expense must be fully paid in.`,
+    };
+  }
+  return { canFinalize: true, reason: null };
 }
 
 export function getExpenseFundingPercent(expenseOrAmounts: ExpenseFundingAmounts): number {

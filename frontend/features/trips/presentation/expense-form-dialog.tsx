@@ -13,7 +13,11 @@ import { newRequestId } from "@/features/trips/domain/expense-request";
 import { expenseTitleError } from "@/features/trips/domain/expense-title";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
 import { expenseSelection, initialSplit, previewSplit } from "@/features/trips/domain/expense-split";
-import { normalizeExpenseMoneyInput } from "@/features/trips/domain/expenses-money";
+import {
+  expenseAmountHint,
+  normalizeExpenseMoneyInput,
+  readBackExpenseAmount,
+} from "@/features/trips/domain/expenses-money";
 import { apiBudgetToInputValue } from "@/features/trips/domain/money";
 import {
   createExpense,
@@ -98,6 +102,7 @@ function ExpenseForm({
   const [invalidField, setInvalidField] = useState<"title" | "amount" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const split = expenseSelection(roster, expense, selected, collectorId);
+  const amountReadBack = readBackExpenseAmount(totalAmount, currencyCode);
   const preview = previewSplit(totalAmount, currencyCode, split.ids, draft);
   const allSelected = split.activeIds.every((id) => selected.has(id));
   const people = [
@@ -257,7 +262,8 @@ function ExpenseForm({
               id={totalAmountId}
               value={totalAmount}
               aria-invalid={invalidField === "amount"}
-              aria-describedby={invalidField === "amount" ? `${totalAmountId}-error` : undefined}
+              aria-describedby={invalidField === "amount" ? `${totalAmountId}-error`
+                : amountReadBack ? `${totalAmountId}-readback` : undefined}
               onChange={(event) => {
                 setTotalAmount(event.target.value);
                 if (invalidField === "amount") setInvalidField(null);
@@ -271,8 +277,14 @@ function ExpenseForm({
               {currencyCode}
             </span>
           </div>
-          {invalidField === "amount" && (
-            <p id={`${totalAmountId}-error`} role="alert" className="text-sm text-destructive">Enter a valid total amount.</p>
+          {invalidField === "amount" ? (
+            <p id={`${totalAmountId}-error`} role="alert" className="text-sm text-destructive">
+              Enter a valid total amount. {expenseAmountHint(currencyCode)}
+            </p>
+          ) : amountReadBack && (
+            <p id={`${totalAmountId}-readback`} className="text-sm text-muted-foreground tabular-nums">
+              {amountReadBack}
+            </p>
           )}
         </div>
 
@@ -295,11 +307,14 @@ function ExpenseForm({
               </option>
             ))}
           </select>
-          <p className="text-xs text-muted-foreground">Choosing a collector does not record a payment.</p>
+          <p className="text-xs text-muted-foreground">
+            The collector holds the group&apos;s money for this expense. Choosing one does not record a payment.
+            Record what each person paid in from the expense details.
+          </p>
         </div>
 
         <fieldset disabled={submitting} className="min-w-0 space-y-1">
-          <legend className="sr-only">Split method and participants</legend>
+          <legend className="text-sm font-medium">Who shares this cost</legend>
           <ExpenseSplitEditor
             draft={draft}
             onChange={(next) => { setDraft(next); setError(null); }}

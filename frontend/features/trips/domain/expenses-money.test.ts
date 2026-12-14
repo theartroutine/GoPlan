@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { ExpenseDashboardResponse, SettlementTransfer } from "@/features/trips/domain/expenses-types";
 import {
+  compareTripBudget,
+  expenseAmountHint,
+  formatAmountSum,
   formatExpenseMoney,
+  getSettlementReadiness,
+  readBackExpenseAmount,
   getExpenseFundingPercent,
   getExpenseStatusLabel,
   getSettlementTransferRoleState,
@@ -254,5 +259,60 @@ describe("viewer expense balance", () => {
     const pending = { ...finalized([transfer]), my_balance };
     expect(summarizeExpenseDashboard(pending, recipient.id).balance?.progress)
       .toEqual(["Awaiting your confirmation $10.00"]);
+  });
+});
+
+describe("Phase 4 expense overview helpers", () => {
+  const dashboard = (overrides: Partial<ExpenseDashboardResponse> = {}): ExpenseDashboardResponse => ({
+    currency_code: "VND",
+    budget_estimate: "12000000",
+    summary: { total_amount: "4230000", paid_amount: "4230000", missing_amount: "0", surplus_amount: "0" },
+    permissions: { can_manage_expenses: true },
+    my_balance: { balance: "0" },
+    member_balances: {},
+    expenses: [{
+      id: "e1", split_mode: "EQUAL", updated_at: "", title: "Hotel", description: "", currency_code: "VND",
+      status: "FUNDED", collector: payer, locked: false,
+      total_amount: "4230000", paid_amount: "4230000", missing_amount: "0", surplus_amount: "0",
+    }],
+    settlement: null,
+    ...overrides,
+  });
+
+  it("shows the remaining budget from 12.000.000 after 4.230.000 is spent", () => {
+    const budget = compareTripBudget(dashboard(), 3).budget;
+    expect(budget?.status).toBe("Remaining");
+    expect(budget?.difference).toBe(formatExpenseMoney("7770000", "VND"));
+  });
+
+  it("keeps an unset budget distinct from a zero budget", () => {
+    expect(compareTripBudget(dashboard({ budget_estimate: null }), 3).budget).toBeNull();
+    const zero = compareTripBudget(dashboard({ budget_estimate: "0" }), 3).budget;
+    expect(zero?.total).toBe(formatExpenseMoney("0", "VND"));
+    expect(zero?.status).toBe("Over budget");
+  });
+
+  it("explains why a settlement cannot be finalized yet", () => {
+    expect(getSettlementReadiness(dashboard())).toEqual({ canFinalize: true, reason: null });
+    expect(getSettlementReadiness(dashboard({ expenses: [] })).reason).toBe("Add an expense before finalizing.");
+    const missing = getSettlementReadiness(dashboard({
+      summary: { total_amount: "4230000", paid_amount: "3220000", missing_amount: "1010000.00", surplus_amount: "0" },
+    }));
+    expect(missing.canFinalize).toBe(false);
+    expect(missing.reason).toContain(formatExpenseMoney("1010000", "VND"));
+  });
+
+  it("sums pending amounts exactly in minor units", () => {
+    expect(formatAmountSum(["0.10", "0.20"], "USD")).toBe(formatExpenseMoney("0.30", "USD"));
+    expect(formatAmountSum(["450000", "120000.00"], "VND")).toBe(formatExpenseMoney("570000", "VND"));
+  });
+
+  it("reads back a valid amount in the trip format and explains invalid ones", () => {
+    expect(readBackExpenseAmount("4230000", "VND")).toBe(formatExpenseMoney("4230000", "VND"));
+    expect(readBackExpenseAmount("4.230.000", "VND")).toBe(formatExpenseMoney("4230000", "VND"));
+    expect(readBackExpenseAmount("4.23", "VND")).toBeNull();
+    expect(readBackExpenseAmount("0", "USD")).toBeNull();
+    expect(expenseAmountHint("VND")).toMatch(/whole amount in VND/);
+    expect(expenseAmountHint("USD")).toMatch(/two decimals/);
   });
 });

@@ -94,7 +94,8 @@ describe("SettlementPanel", () => {
     );
 
     expect(screen.queryByRole("button", { name: "I received it" })).toBeNull();
-    expect(screen.getByText("Tracking")).not.toBeNull();
+    expect(screen.getByText("Not sent")).not.toBeNull();
+    expect(screen.getByText("Waiting for the payer")).not.toBeNull();
   });
 
   it("does not show transfer actions to non-parties", () => {
@@ -131,9 +132,11 @@ describe("SettlementPanel", () => {
       />,
     );
 
-    expect(screen.getByText("Sent")).not.toBeNull();
+    // One status per transfer: a received transfer no longer reads as merely sent.
+    expect(screen.queryByText("Sent")).toBeNull();
     expect(screen.getByText("Received")).not.toBeNull();
-    const completedRow = screen.getByText("Payer User").closest("article");
+    expect(screen.getByText("1 of 1 received")).not.toBeNull();
+    const completedRow = screen.getByText("Payer User").closest("li");
     expect(completedRow?.getAttribute("data-confirmed")).toBe("true");
     expect(screen.queryByRole("button", { name: "I sent it" })).toBeNull();
     expect(screen.queryByRole("button", { name: "I received it" })).toBeNull();

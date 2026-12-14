@@ -93,6 +93,11 @@ export function ExpenseSplitEditor({
           );
         })}
       </div>
+      {mode === "EQUAL" && preview.shares.size > 0 && (
+        <p role="status" className="text-xs text-muted-foreground">
+          Shares add up to the total. Any leftover unit goes to the first people listed.
+        </p>
+      )}
       {mode !== "EQUAL" && (
         <p id={`${group}-summary`} role="status" className="text-xs text-muted-foreground">
           {preview.error ?? (preview.shares.size

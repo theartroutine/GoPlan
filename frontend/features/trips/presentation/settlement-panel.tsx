@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, CheckCircle2, Clock3, Send, WalletCards } from "lucide-react";
+import { ArrowRight, CheckCircle2, Clock3, Send } from "lucide-react";
 import { useState } from "react";
 
 import type {
@@ -16,7 +16,6 @@ import {
   confirmSettlementTransferReceived,
   markSettlementTransferSent,
 } from "@/features/trips/infrastructure/expenses-api";
-import { cn } from "@/shared/lib/utils";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -94,30 +93,21 @@ export function SettlementPanel({
     }
   }
 
-  return (
-    <section
-      className="animate-in fade-in-0 slide-in-from-bottom-2 fill-mode-both rounded-xl border border-border bg-card p-4 shadow-xs motion-reduce:animate-none"
-      style={{ animationDuration: "450ms", animationDelay: "80ms" }}
-      aria-label="Settlement transfer list"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="inline-flex size-8 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
-              <WalletCards className="size-4" />
-            </span>
-            <h2 className="text-base font-semibold">Transfer list</h2>
-          </div>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Track each transfer as the payer and recipient confirm it.
-          </p>
-        </div>
-        <span className="rounded-full border border-border bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
-          {formatTransferCount(settlement.transfers.length)}
-        </span>
-      </div>
+  const received = settlement.transfers.filter((transfer) => transfer.recipient_confirmed_at).length;
 
-      <div className="mt-4 space-y-3">
+  return (
+    <section aria-label="Settlement transfer list" className="min-w-0">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 className="text-base font-semibold">Transfers</h2>
+        <p className="text-sm text-muted-foreground tabular-nums">
+          {received} of {settlement.transfers.length} received
+        </p>
+      </div>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Send money outside GoPlan. The payer marks it sent, then the recipient confirms it arrived.
+      </p>
+
+      <ul className="mt-3 divide-y divide-border border-y border-border">
         {settlement.transfers.map((transfer) => {
           const roleState = currentUserId
             ? getSettlementTransferRoleState(transfer, currentUserId)
@@ -126,87 +116,72 @@ export function SettlementPanel({
           const canConfirmReceived = roleState?.canConfirmReceived ?? false;
           const isPending = pendingTransferIds.has(transfer.id);
           const transferGuidance = getTransferGuidance(transfer, roleState);
+          const mine = roleState?.isPayer ? "You pay" : roleState?.isRecipient ? "You receive" : null;
 
           return (
-            <article
+            <li
               key={transfer.id}
               data-confirmed={Boolean(transfer.recipient_confirmed_at)}
-              className={cn(
-                "transition duration-300 data-[confirmed=true]:border-emerald-200 data-[confirmed=true]:bg-emerald-50 dark:data-[confirmed=true]:border-emerald-900/60 dark:data-[confirmed=true]:bg-emerald-950/30 motion-reduce:transition-none",
-                "rounded-lg border border-border bg-background p-3",
-              )}
+              className="grid min-w-0 gap-x-4 gap-y-2 py-3 md:grid-cols-[minmax(0,1fr)_minmax(8rem,auto)_minmax(7rem,auto)_minmax(9rem,auto)] md:items-center"
             >
-              <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)_auto] md:items-center">
-                <TransferPerson
-                  label="Payer"
-                  name={transfer.payer.display_name}
-                  tag={transfer.payer.identify_tag}
-                />
-                <ArrowRight className="hidden size-4 text-muted-foreground md:block" />
-                <TransferPerson
-                  label="Recipient"
-                  name={transfer.recipient.display_name}
-                  tag={transfer.recipient.identify_tag}
-                />
-                <p className="break-words text-left text-base font-semibold tabular-nums md:text-right">
-                  {formatExpenseMoney(transfer.amount, currencyCode)}
+              <div className="min-w-0 text-sm">
+                {mine && <p className="text-xs font-semibold text-foreground">{mine}</p>}
+                <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 wrap-anywhere">
+                  <TransferPerson label="Payer" name={transfer.payer.display_name} tag={transfer.payer.identify_tag} />
+                  <ArrowRight aria-label="pays" className="size-3.5 shrink-0 text-muted-foreground" />
+                  <TransferPerson label="Recipient" name={transfer.recipient.display_name} tag={transfer.recipient.identify_tag} />
                 </p>
               </div>
-
-              {transferGuidance && (
-                <p className="mt-3 rounded-md bg-muted/60 px-3 py-2 text-xs font-medium text-muted-foreground">
-                  {transferGuidance}
-                </p>
-              )}
-
-              <div className="mt-3 grid gap-3 border-t border-border pt-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-                <div className="flex flex-wrap items-center gap-2">
-                  <TransferStatusBadge
-                    completed={Boolean(transfer.payer_marked_sent_at)}
-                    pendingLabel="Not sent"
-                    doneLabel="Sent"
-                  />
-                  <TransferStatusBadge
-                    completed={Boolean(transfer.recipient_confirmed_at)}
-                    pendingLabel="Not received"
-                    doneLabel="Received"
-                  />
-                </div>
-
-                {canMarkSent && (
+              <p className="text-base font-semibold tabular-nums wrap-anywhere md:text-right">
+                {formatExpenseMoney(transfer.amount, currencyCode)}
+              </p>
+              <TransferStatus transfer={transfer} />
+              <div className="min-w-0 md:text-right">
+                {canMarkSent ? (
                   <TransferActionDialog
                     action="sent"
                     disabled={isPending || !!refreshing}
                     transfer={transfer}
                     onConfirm={() => void handleTransferAction(transfer, "sent")}
                   />
-                )}
-
-                {canConfirmReceived && (
+                ) : canConfirmReceived ? (
                   <TransferActionDialog
                     action="received"
                     disabled={isPending || !!refreshing}
                     transfer={transfer}
                     onConfirm={() => void handleTransferAction(transfer, "received")}
                   />
-                )}
-
-                {!canMarkSent && !canConfirmReceived && (
-                  <span className="text-xs font-medium text-muted-foreground sm:text-right">Tracking</span>
+                ) : (
+                  <span className="text-xs text-muted-foreground">
+                    {getWaitingLabel(transfer, roleState)}
+                  </span>
                 )}
               </div>
 
+              {transferGuidance && (
+                <p className="text-[0.8125rem] text-muted-foreground md:col-span-4">{transferGuidance}</p>
+              )}
+
               {errors[transfer.id] && (
-                <p className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm font-medium text-destructive">
+                <p role="alert" className="text-sm font-medium text-destructive md:col-span-4">
                   {errors[transfer.id]}
                 </p>
               )}
-            </article>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </section>
   );
+}
+
+function getWaitingLabel(
+  transfer: SettlementTransfer,
+  roleState: ReturnType<typeof getSettlementTransferRoleState> | null,
+): string {
+  if (!roleState?.isPayer && !roleState?.isRecipient) return "Tracking";
+  if (transfer.recipient_confirmed_at) return "Done";
+  return transfer.payer_marked_sent_at ? "Waiting for the recipient" : "Waiting for the payer";
 }
 
 function getTransferGuidance(
@@ -285,35 +260,27 @@ function TransferPerson({
   tag: string | null;
 }) {
   return (
-    <div className="min-w-0">
-      <p className="text-xs font-semibold uppercase text-muted-foreground">{label}</p>
-      <p className="mt-1 truncate text-sm font-semibold">{name}</p>
-      {tag && <p className="truncate text-xs text-muted-foreground">{tag}</p>}
-    </div>
+    <span className="min-w-0">
+      <span className="sr-only">{label}: </span>
+      <span className="font-semibold">{name}</span>
+      {tag && <span className="ml-1 text-xs text-muted-foreground">{tag}</span>}
+    </span>
   );
 }
 
-function formatTransferCount(count: number): string {
-  return `${count} ${count === 1 ? "transfer" : "transfers"}`;
-}
-
-function TransferStatusBadge({
-  completed,
-  pendingLabel,
-  doneLabel,
-}: {
-  completed: boolean;
-  pendingLabel: string;
-  doneLabel: string;
-}) {
+function TransferStatus({ transfer }: { transfer: SettlementTransfer }) {
+  const received = Boolean(transfer.recipient_confirmed_at);
+  const sent = Boolean(transfer.payer_marked_sent_at);
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
-      {completed ? (
-        <CheckCircle2 className="size-3.5 text-emerald-600" />
+    <p className="flex items-center gap-1.5 text-sm">
+      {received ? (
+        <CheckCircle2 aria-hidden="true" className="size-4 text-emerald-700 dark:text-emerald-400" />
+      ) : sent ? (
+        <Send aria-hidden="true" className="size-4 text-muted-foreground" />
       ) : (
-        <Clock3 className="size-3.5 text-amber-600" />
+        <Clock3 aria-hidden="true" className="size-4 text-muted-foreground" />
       )}
-      {completed ? doneLabel : pendingLabel}
-    </span>
+      <span className={received ? "font-medium" : undefined}>{received ? "Received" : sent ? "Sent" : "Not sent"}</span>
+    </p>
   );
 }

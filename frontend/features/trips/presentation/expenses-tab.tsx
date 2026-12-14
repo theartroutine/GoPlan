@@ -2,11 +2,9 @@
 
 import {
   ChartNoAxesColumn,
-  CheckCircle2,
   Loader2,
   Plus,
   RefreshCcw,
-  RotateCcw,
   ShieldCheck,
   Trash2,
   WalletCards,
@@ -27,7 +25,7 @@ import {
   getExpenseErrorMessage,
   getExpenseErrorStatus,
 } from "@/features/trips/domain/expenses-errors";
-import { hasTransferActivity } from "@/features/trips/domain/expenses-money";
+import { getSettlementReadiness, hasTransferActivity } from "@/features/trips/domain/expenses-money";
 import {
   deleteExpense,
   finalizeSettlement,
@@ -37,7 +35,7 @@ import {
 import { ExpenseDetailDrawer } from "@/features/trips/presentation/expense-detail-drawer";
 import { ExpenseFormDialog } from "@/features/trips/presentation/expense-form-dialog";
 import { ExpenseListControls } from "@/features/trips/presentation/expense-list-controls";
-import { ExpenseListRow } from "@/features/trips/presentation/expense-list-row";
+import { EXPENSE_LIST_COLUMNS, ExpenseListRow } from "@/features/trips/presentation/expense-list-row";
 import { ExpenseProposals } from "@/features/trips/presentation/expense-proposals";
 import { ExpenseSummaryStrip } from "@/features/trips/presentation/expense-summary-strip";
 import {
@@ -48,6 +46,7 @@ import {
   type ExpenseFilter,
 } from "@/features/trips/presentation/expenses-url-state";
 import { SettlementPanel } from "@/features/trips/presentation/settlement-panel";
+import { SettlementStatus } from "@/features/trips/presentation/settlement-status";
 import { TripTabRefreshError, useExpensesData } from "@/features/trips/presentation/trip-tab-data";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import { useTripPreviews, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
@@ -61,6 +60,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
+import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 
@@ -291,14 +291,16 @@ export function ExpensesTab() {
   const settlementFinalized = dashboard.settlement?.status === "FINALIZED";
   const transfersStarted = dashboard.settlement && hasTransferActivity(dashboard.settlement.transfers);
   const tripStatus = tripData?.trip.status;
-  const tripTerminal = tripStatus === "COMPLETED" || tripStatus === "CANCELLED";
+  const terminalStatus = tripStatus === "COMPLETED" || tripStatus === "CANCELLED" ? tripStatus : null;
+  const tripTerminal = terminalStatus !== null;
   const expenseMutationLockReason = tripTerminal
     ? "terminal"
     : settlementFinalized
       ? "settlement"
       : null;
   const canCreateExpense = canManageExpenses && expenseMutationLockReason === null;
-  const canFinalizeSettlement = canCreateExpense && dashboard.expenses.length > 0;
+  const settlementReadiness = getSettlementReadiness(dashboard);
+  const canFinalizeSettlement = canCreateExpense && settlementReadiness.canFinalize;
   const detailNeedsRetry = detailError && detailDrawerOpen && selectedExpenseDetail?.id === selectedExpenseId;
   if (expensePendingDelete && !expenseActionPending && !loading && !detailLoading &&
     (detailError || !canCreateExpense || selectedExpenseId !== expensePendingDelete.id ||
@@ -442,88 +444,21 @@ export function ExpensesTab() {
     }
   }
 
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button asChild variant="outline" className="mr-auto min-h-11 sm:min-h-9">
-          <Link href={`/trips/${tripId}/expenses/report`} prefetch={false}>
-            <ChartNoAxesColumn aria-hidden="true" />Expense report
-          </Link>
-        </Button>
-        {canCreateExpense ? (
-          <>
-            {canFinalizeSettlement && (
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setSettlementAction("finalize")}
-              >
-                <CheckCircle2 className="size-4" />
-                Finalize settlement
-              </Button>
-            )}
-            <Button type="button" onClick={() => setCreateDialogOpen(true)}>
-              <Plus className="size-4" />
-              Add expense
-            </Button>
-          </>
-        ) : canManageExpenses && expenseMutationLockReason === "settlement" ? (
-          <>
-            <span
-              role="status"
-              className="inline-flex items-center gap-2 rounded-lg border border-border bg-muted px-3 py-1.5 text-xs font-medium text-muted-foreground"
-            >
-              <ShieldCheck className="size-3.5 shrink-0" />
-              {transfersStarted
-                ? "Expenses are locked. This settlement cannot be reopened because a transfer was marked sent or received."
-                : "Settlement finalized. Expenses are locked."}
-            </span>
-            {!transfersStarted && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={settlementActionPending || loading}
-                onClick={() => setSettlementAction("reopen")}
-              >
-                <RotateCcw className="size-4" />
-                Reopen settlement
-              </Button>
-            )}
-          </>
-        ) : canManageExpenses && expenseMutationLockReason === "terminal" ? (
-          <span className="inline-flex items-center gap-2 rounded-full border border-border bg-muted px-3 py-1.5 text-xs font-medium text-muted-foreground">
-            <ShieldCheck className="size-3.5" />
-            {tripStatus === "CANCELLED"
-              ? "Trip cancelled. Expenses are locked."
-              : "Trip completed. Expenses are locked."}
-          </span>
-        ) : (
-          <span className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground">
-            <ShieldCheck className="size-3.5" />
-            View mode
-          </span>
-        )}
-      </div>
-
-      <ExpenseSummaryStrip dashboard={dashboard} currentUserId={user?.id ?? null} />
-
-      {user && (
-        <ExpenseProposals
-          key={`${tripId}:${user.id}:${canManageExpenses}`}
-          tripId={tripId}
-          userId={user.id}
-          members={tripMembers}
-          currencyCode={dashboardCurrencyCode}
-          captain={canManageExpenses}
-          locked={expenseMutationLockReason !== null}
-          refreshing={loading}
-          expenseIds={dashboardExpenses.map(({ id }) => id).join(",")}
-          draftOpen={proposalDraft}
-          onDraftChange={setProposalDraft}
-          reloadDashboard={loadDashboard}
-        />
-      )}
-
+  const settlementSection = (
+    <div className="space-y-4 border-t border-border pt-6">
+      <SettlementStatus
+        canManage={canManageExpenses}
+        finalized={settlementFinalized}
+        finalizedAt={dashboard.settlement?.finalized_at ?? null}
+        timeZone={tripData?.trip.timezone}
+        transfersStarted={!!transfersStarted}
+        terminalStatus={terminalStatus}
+        readiness={settlementReadiness}
+        hasExpenses={dashboard.expenses.length > 0}
+        busy={settlementActionPending || loading}
+        onFinalize={() => setSettlementAction("finalize")}
+        onReopen={() => setSettlementAction("reopen")}
+      />
       <SettlementPanel
         tripId={tripId}
         settlement={dashboard.settlement}
@@ -532,12 +467,26 @@ export function ExpensesTab() {
         currencyCode={dashboardCurrencyCode}
         onChanged={loadDashboard}
       />
-
       {settlementActionError && (
-        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm font-medium text-destructive">
+        <p role="alert" className="text-sm font-medium text-destructive">
           {settlementActionError}
-        </div>
+        </p>
       )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-8">
+      <ExpenseSummaryStrip
+        dashboard={dashboard}
+        currentUserId={user?.id ?? null}
+        memberCount={tripMembers.length}
+        budgetHref={canCreateExpense ? `/trips/${tripId}/edit` : null}
+        freshness={error ? "stale" : loading ? "updating" : "current"}
+      />
+
+      {settlementFinalized && settlementSection}
+
 
       {error && (
         <TripTabRefreshError
@@ -597,14 +546,36 @@ export function ExpensesTab() {
         onConfirm={handleExpenseDeleted}
       />
 
-      {dashboard.expenses.length === 0 ? (
-        <ExpensesEmptyState
-          canCreateExpense={canCreateExpense}
-          onCreate={() => setCreateDialogOpen(true)}
-        />
-      ) : (
-        <div className="space-y-3">
-          <div className="min-w-0">
+      <section aria-labelledby="expense-list-heading" className="min-w-0 space-y-3 border-t border-border pt-6">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 id="expense-list-heading" className="mr-auto text-base font-semibold">
+            Recorded expenses{dashboard.expenses.length > 0 && ` (${dashboard.expenses.length})`}
+          </h2>
+          <Button asChild variant="ghost" className="min-h-11 sm:min-h-9">
+            <Link href={`/trips/${tripId}/expenses/report`} prefetch={false}>
+              <ChartNoAxesColumn aria-hidden="true" />Expense report
+            </Link>
+          </Button>
+          {canCreateExpense ? (
+            <Button type="button" className="min-h-11 sm:min-h-9" onClick={() => setCreateDialogOpen(true)}>
+              <Plus className="size-4" />
+              Add expense
+            </Button>
+          ) : !canManageExpenses && (
+            <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
+              <ShieldCheck aria-hidden="true" className="size-4" />
+              View only
+            </span>
+          )}
+        </div>
+
+        {dashboard.expenses.length === 0 ? (
+          <ExpensesEmptyState
+            canCreateExpense={canCreateExpense}
+            onCreate={() => setCreateDialogOpen(true)}
+          />
+        ) : (
+          <>
             <ExpenseListControls
               filter={expenseUrlState.filter}
               query={expenseUrlState.query}
@@ -612,33 +583,65 @@ export function ExpensesTab() {
               onFilterChange={handleFilterChange}
               onQueryChange={handleQueryChange}
             />
-          </div>
 
-          <section className="min-w-0" aria-label="Expense list">
-            {expenseUrlState.visibleExpenses.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border bg-card px-4 py-10 text-center">
-                <p className="text-sm font-medium text-foreground">
-                  No matching expenses found.
-                </p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Try changing the filter or clearing the search term.
-                </p>
-              </div>
-            ) : (
-              <div className="overflow-hidden rounded-lg border border-border bg-card">
-                {expenseUrlState.visibleExpenses.map((expense) => (
-                  <ExpenseListRow
-                    key={expense.id}
-                    expense={expense}
-                    selected={expense.id === selectedExpense?.id}
-                    onSelect={() => handleExpenseSelected(expense.id)}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
+            <div className="min-w-0" role="region" aria-label="Expense list">
+              {expenseUrlState.visibleExpenses.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
+                  <p className="text-sm font-medium text-foreground">
+                    No matching expenses found.
+                  </p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Try changing the filter or clearing the search term.
+                  </p>
+                </div>
+              ) : (
+                <div className="border-y border-border">
+                  <div
+                    aria-hidden="true"
+                    className={cn(
+                      "hidden border-b border-border px-3 py-2 text-xs font-medium text-muted-foreground md:grid md:gap-4",
+                      EXPENSE_LIST_COLUMNS,
+                    )}
+                  >
+                    <span className="pl-4">Expense</span>
+                    <span className="text-right">Total</span>
+                    <span className="text-right">Collected</span>
+                    <span>Status</span>
+                    <span>Collector</span>
+                  </div>
+                  {expenseUrlState.visibleExpenses.map((expense) => (
+                    <ExpenseListRow
+                      key={expense.id}
+                      expense={expense}
+                      selected={expense.id === selectedExpense?.id}
+                      onSelect={() => handleExpenseSelected(expense.id)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </section>
+
+      {user && (
+        <ExpenseProposals
+          key={`${tripId}:${user.id}:${canManageExpenses}`}
+          tripId={tripId}
+          userId={user.id}
+          members={tripMembers}
+          currencyCode={dashboardCurrencyCode}
+          captain={canManageExpenses}
+          locked={expenseMutationLockReason !== null}
+          refreshing={loading}
+          expenseIds={dashboardExpenses.map(({ id }) => id).join(",")}
+          draftOpen={proposalDraft}
+          onDraftChange={setProposalDraft}
+          reloadDashboard={loadDashboard}
+        />
       )}
+
+      {!settlementFinalized && settlementSection}
 
       {!error && detailNeedsRetry && selectedExpenseId && (
         <TripTabRefreshError
@@ -786,21 +789,19 @@ function ExpensesEmptyState({
   onCreate: () => void;
 }) {
   return (
-    <section className="rounded-xl border border-dashed border-border bg-card p-8 text-center">
-      <div className="mx-auto flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary">
-        <WalletCards className="size-5" />
-      </div>
-      <h2 className="mt-4 text-base font-semibold">No expenses yet</h2>
+    <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
+      <WalletCards aria-hidden="true" className="mx-auto size-5 text-muted-foreground" />
+      <h3 className="mt-3 text-base font-semibold">No expenses yet</h3>
       <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
         The dashboard will show totals and contribution progress after the first expense is added.
       </p>
       {canCreateExpense && (
-        <Button type="button" className="mt-5" onClick={onCreate}>
+        <Button type="button" variant="outline" className="mt-5 min-h-11" onClick={onCreate}>
           <Plus className="size-4" />
-          Add expense
+          Add the first expense
         </Button>
       )}
-    </section>
+    </div>
   );
 }
 

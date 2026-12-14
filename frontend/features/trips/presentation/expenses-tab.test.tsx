@@ -142,7 +142,7 @@ describe("ExpensesTab", () => {
 
     expect(screen.getByTestId("expenses-loading")).not.toBeNull();
 
-    expect(await screen.findByText("Total expenses")).not.toBeNull();
+    expect(await screen.findByText("Total spending")).not.toBeNull();
     expect(screen.getAllByText("Collected").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Missing").length).toBeGreaterThan(0);
     expect(screen.getByText("Balance unavailable")).not.toBeNull();
@@ -169,7 +169,7 @@ describe("ExpensesTab", () => {
 
     render(<ExpensesTab />);
 
-    expect(await screen.findByText("Total expenses")).not.toBeNull();
+    expect(await screen.findByText("Total spending")).not.toBeNull();
     expect(screen.queryByText("Trip money overview")).toBeNull();
     expect(screen.queryByText("1 expense needs attention")).toBeNull();
     const summary = screen.getByRole("region", { name: "Expense summary" });
@@ -662,6 +662,22 @@ describe("ExpensesTab", () => {
     });
   });
 
+  it("explains why the captain cannot finalize while money is missing", async () => {
+    expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
+      buildExpenseDashboardResponse({
+        permissions: { can_manage_expenses: true },
+        summary: { total_amount: "1200000", paid_amount: "200000", missing_amount: "1000000", surplus_amount: "0" },
+      }),
+    );
+
+    render(<ExpensesTab />);
+
+    const finalize = await screen.findByRole("button", { name: "Finalize settlement" });
+    expect(finalize).toBeDisabled();
+    expect(finalize).toHaveAccessibleDescription(/Collect the missing 1\.000\.000\s*₫ before finalizing/);
+    expect(screen.getByText("Settlement not finalized")).not.toBeNull();
+  });
+
   it("lets captain reopen a finalized settlement after confirmation", async () => {
     expensesApiMock.getExpensesDashboard
       .mockResolvedValueOnce(
@@ -773,7 +789,7 @@ describe("ExpensesTab", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.queryByRole("button", { name: "Reopen settlement" })).toBeNull();
     expect(screen.getByText(/cannot be reopened/i)).not.toBeNull();
-    expect(screen.getByText("Not received")).not.toBeNull();
+    expect(screen.getByText("Sent")).not.toBeNull();
   });
 
   it("refreshes the selected expense detail after reopening settlement", async () => {
@@ -894,7 +910,7 @@ describe("ExpensesTab", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Create expense" }));
 
-    expect(await screen.findByText("Enter a valid total amount.")).not.toBeNull();
+    expect(await screen.findByText(/^Enter a valid total amount\. Enter a whole amount in VND/)).not.toBeNull();
     expect(expensesApiMock.createExpense).toHaveBeenCalledTimes(1);
   });
 
@@ -961,7 +977,7 @@ describe("ExpensesTab", () => {
         total_amount: "10.50",
       });
     });
-    expect(screen.queryByText("Enter a valid total amount.")).toBeNull();
+    expect(screen.queryByText(/Enter a valid total amount\./)).toBeNull();
   });
 
   it("hides expense management controls for member and finalized settlement", async () => {
@@ -971,7 +987,7 @@ describe("ExpensesTab", () => {
 
     const { unmount } = render(<ExpensesTab />);
 
-    expect(await screen.findByText("View mode")).not.toBeNull();
+    expect(await screen.findByText("View only")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Add expense" })).toBeNull();
 
     unmount();
@@ -1531,7 +1547,8 @@ describe("ExpensesTab", () => {
 
     render(<ExpensesTab />);
 
-    expect(await screen.findByText("Transfer list")).not.toBeNull();
+    expect(await screen.findByText("Transfers")).not.toBeNull();
+    expect(screen.getByText("0 of 1 received")).not.toBeNull();
     expect(screen.getByText("Payer User")).not.toBeNull();
     expect(screen.getByText("Recipient User")).not.toBeNull();
     expect(screen.getByRole("button", { name: "I sent it" })).not.toBeNull();

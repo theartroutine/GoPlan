@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ExpenseProposal, ProposalDecision } from "@/features/trips/domain/expense-proposals";
 import { splitLabel } from "@/features/trips/domain/expense-split";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
-import { formatExpenseMoney } from "@/features/trips/domain/expenses-money";
+import { formatAmountSum, formatExpenseMoney } from "@/features/trips/domain/expenses-money";
 import type { TripMemberItem } from "@/features/trips/domain/types";
 import { decideProposal, listProposals } from "@/features/trips/infrastructure/expense-proposals-api";
 import { ExpenseProposalForm } from "@/features/trips/presentation/expense-proposal-form";
@@ -134,9 +134,9 @@ export function ExpenseProposals({
   }
 
   return (
-    <section id="proposals" tabIndex={-1} aria-label="Expense proposals" className="scroll-mt-28 space-y-2 rounded-xl border bg-card p-4 text-sm">
+    <section id="proposals" tabIndex={-1} aria-label="Expense proposals" className="scroll-mt-28 space-y-2 border-t border-border pt-6 text-sm outline-none">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="mr-auto font-semibold">{captain ? "Expense proposals" : "My proposals"}</h2>
+        <h2 className="mr-auto text-base font-semibold">{captain ? "Expense proposals" : "My proposals"}</h2>
         <Button
           variant="ghost" size="icon-lg" aria-label="Refresh proposals" disabled={loading}
           onClick={() => { invalidate?.(); setFeedback(""); void load(); void reloadDashboard(); }}
@@ -160,7 +160,11 @@ export function ExpenseProposals({
       ) : (
         <>
           <p className="text-muted-foreground">
-            {pending.length ? `${pending.length} pending · Excluded from settlement until approved.` : "No pending proposals."}
+            {pending.length
+              ? `${pending.length} pending · ${pending.every((item) => item.currency_code === currencyCode)
+                ? `${formatAmountSum(pending.map((item) => item.total_amount), currencyCode)} not counted`
+                : "Not counted"} in spending or settlement until approved.`
+              : "No pending proposals."}
           </p>
           {pending.length > 0 && <ul className="divide-y">{pending.map(row)}</ul>}
           {history.length > 0 && (
