@@ -61,6 +61,8 @@ export function SecuritySection() {
     });
     if (ok) {
       reset();
+      setShowCurrent(false);
+      setShowNew(false);
       toast.success("Password updated. You've been signed out on other devices.");
     }
   }
@@ -97,29 +99,33 @@ export function SecuritySection() {
   }
 
   return (
-    <section className="rounded-xl border border-border bg-card p-5">
-      <h3 id="security" tabIndex={-1} className="mb-4 text-base font-semibold">Security</h3>
+    <section className="border-t pt-6">
+      <h2 id="security" tabIndex={-1} className="scroll-mt-6 text-[1.375rem] leading-snug font-semibold">Security</h2>
+      <p className="mt-1 mb-5 text-sm text-muted-foreground">Changing your password signs you out on other devices.</p>
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
         <div>
           <Label htmlFor="current_password">Current password</Label>
           <div className="relative">
             <Input
               id="current_password"
+              aria-invalid={!!errors.current_password}
+              aria-describedby={errors.current_password ? "current_password-error" : undefined}
+              className="pr-12"
               type={showCurrent ? "text" : "password"}
               autoComplete="current-password"
               {...register("current_password")}
             />
             <button
               type="button"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground"
+              className="absolute right-0 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground hover:text-foreground"
               onClick={() => setShowCurrent((v) => !v)}
-              aria-label={showCurrent ? "Hide password" : "Show password"}
+              aria-label={showCurrent ? "Hide current password" : "Show current password"}
             >
               {showCurrent ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
           {errors.current_password && (
-            <p className="mt-1 text-xs text-destructive">{errors.current_password.message}</p>
+            <p id="current_password-error" role="alert" className="mt-1 text-sm text-destructive">{errors.current_password.message}</p>
           )}
         </div>
 
@@ -128,21 +134,24 @@ export function SecuritySection() {
           <div className="relative">
             <Input
               id="new_password"
+              aria-invalid={!!errors.new_password}
+              aria-describedby={errors.new_password ? "new_password-error" : undefined}
+              className="pr-12"
               type={showNew ? "text" : "password"}
               autoComplete="new-password"
               {...register("new_password")}
             />
             <button
               type="button"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground"
+              className="absolute right-0 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-lg text-muted-foreground hover:text-foreground"
               onClick={() => setShowNew((v) => !v)}
-              aria-label={showNew ? "Hide password" : "Show password"}
+              aria-label={showNew ? "Hide new password" : "Show new password"}
             >
               {showNew ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
           </div>
           {errors.new_password && (
-            <p className="mt-1 text-xs text-destructive">{errors.new_password.message}</p>
+            <p id="new_password-error" role="alert" className="mt-1 text-sm text-destructive">{errors.new_password.message}</p>
           )}
           {newPassword && (
             <div className="mt-1">
@@ -152,7 +161,7 @@ export function SecuritySection() {
                   style={{ width: `${strength.pct}%` }}
                 />
               </div>
-              <p className="mt-1 text-xs text-muted-foreground">Strength: {strength.label}</p>
+              <p className="mt-1 text-sm text-muted-foreground">Strength: {strength.label}</p>
             </div>
           )}
         </div>
@@ -161,22 +170,24 @@ export function SecuritySection() {
           <Label htmlFor="confirm_password">Confirm new password</Label>
           <Input
             id="confirm_password"
+            aria-invalid={!!errors.confirm_password}
+            aria-describedby={errors.confirm_password ? "confirm_password-error" : undefined}
             type="password"
             autoComplete="new-password"
             {...register("confirm_password")}
           />
           {errors.confirm_password && (
-            <p className="mt-1 text-xs text-destructive">{errors.confirm_password.message}</p>
+            <p id="confirm_password-error" role="alert" className="mt-1 text-sm text-destructive">{errors.confirm_password.message}</p>
           )}
         </div>
 
-        {error && <p className="text-xs text-destructive">{error}</p>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
         <Button type="submit" disabled={submitting}>
           {submitting ? "Updating…" : "Update password"}
         </Button>
 
-        <p className="pt-2 text-xs text-muted-foreground">
+        <p className="pt-2 text-sm text-muted-foreground">
           Don&rsquo;t remember current password?{" "}
           <button
             type="button"

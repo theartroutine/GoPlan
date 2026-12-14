@@ -16,27 +16,28 @@ export function InstallSetting() {
   const state = useSyncExternalStore(subscribeToInstall, installState, () => "manual" as const);
 
   return (
-    <div className="flex items-center gap-3 py-4 text-sm">
+    <div className="flex flex-wrap items-start gap-3 py-4 text-sm">
       <Download aria-hidden className="size-5 shrink-0" />
-      <div className="flex-1">
+      <div className="min-w-0 flex-[1_1_12rem]">
         <p className="font-medium">GoPlan on this device</p>
         <div aria-live="polite" className="mt-1 text-muted-foreground">
           {typeof state !== "string" ? "Open GoPlan in its own window." : state === "manual" ? (
             <details>
-              <summary className="cursor-pointer py-2 font-medium text-foreground any-pointer-coarse:min-h-11">
+              <summary className="cursor-pointer py-3 font-medium text-foreground min-h-11">
                 How to install
               </summary>
               <p>Look for Install or Add to Home screen in your browser menu, if available.</p>
-              <p className="mt-2">
-                On iPhone or iPad, open GoPlan in Safari. Choose Share, then Add to Home Screen.
-                Turn on Open as Web App if shown and tap Add.
-              </p>
+              <ol className="mt-3 list-decimal space-y-1 pl-5">
+                <li>On iPhone or iPad, open GoPlan in Safari.</li>
+                <li>Choose Share, then Add to Home Screen.</li>
+                <li>Turn on Open as Web App if shown and tap Add.</li>
+              </ol>
             </details>
           ) : messages[state]}
         </div>
       </div>
       {typeof state !== "string" && (
-        <Button className="any-pointer-coarse:min-h-11" onClick={requestInstall}>Install GoPlan</Button>
+        <Button className="min-h-11" onClick={requestInstall}>Install GoPlan</Button>
       )}
     </div>
   );

@@ -71,7 +71,8 @@ it("keeps a failed reset in memory and allows a retry without clearing unrelated
 
 it("honors system motion changes even after reset", () => {
   const query = Object.assign(new EventTarget(), { matches: true });
-  vi.stubGlobal("matchMedia", () => query);
+  const previous = Object.getOwnPropertyDescriptor(window, "matchMedia");
+  Object.defineProperty(window, "matchMedia", { configurable: true, value: () => query });
   try {
     const { motion, reset } = renderSettings();
     fireEvent.click(motion);
@@ -83,6 +84,29 @@ it("honors system motion changes even after reset", () => {
     act(() => query.dispatchEvent(new Event("change")));
     expect(document.body).not.toHaveAttribute("data-reduce-motion");
   } finally {
-    vi.unstubAllGlobals();
+    if (previous) Object.defineProperty(window, "matchMedia", previous);
+    else Reflect.deleteProperty(window, "matchMedia");
   }
+});
+
+it("synchronizes dark mode across tabs and retries blocked changes", () => {
+  const { reset } = renderSettings();
+  const theme = screen.getByRole("checkbox", { name: "Dark mode" });
+  const key = "goplan:dark-mode:v1";
+  const blocked = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new DOMException("Blocked", "SecurityError");
+  });
+  fireEvent.click(theme);
+  expect(theme).toBeChecked();
+  expect(screen.getByRole("status")).toHaveTextContent("Storage unavailable");
+  blocked.mockRestore();
+  fireEvent.click(screen.getByRole("button", { name: "Retry saving" }));
+  expect(localStorage.getItem(key)).toBe("true");
+  localStorage.removeItem(key);
+  act(() => window.dispatchEvent(new StorageEvent("storage", { key })));
+  expect(theme).not.toBeChecked();
+  fireEvent.click(theme);
+  fireEvent.click(reset);
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(theme).not.toBeChecked();
 });

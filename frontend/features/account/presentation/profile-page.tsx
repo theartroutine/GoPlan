@@ -6,8 +6,7 @@ import { SecuritySection } from "@/features/account/presentation/security-sectio
 
 export function ProfilePage() {
   return (
-    <div className="mx-auto w-full max-w-[720px] space-y-4 p-4 md:p-6">
-      <h2 className="text-xl font-semibold">Profile</h2>
+    <div className="global-workspace mx-auto max-w-3xl space-y-8 px-4 py-6 sm:px-8 sm:py-10 [&_button]:min-h-11 [&_input]:min-h-11 [&_label]:mb-2">
       <AvatarSection />
       <PersonalInfoSection />
       <SecuritySection />

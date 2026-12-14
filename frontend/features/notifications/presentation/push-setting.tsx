@@ -13,7 +13,7 @@ const messages = {
   checking: "Checking this browser…",
   unsupported: "Use a supported browser over HTTPS to receive notifications.",
   install: "On iPhone or iPad, use Share in Safari, add GoPlan to your Home Screen and open it there.",
-  blocked: "Notifications are blocked. Allow them in your browser settings, then try again.",
+  blocked: "Notifications are blocked. Allow notifications in the site settings for GoPlan, then check again.",
   unavailable: "Push is unavailable here. You can still check the notification bell.",
   failed: "Couldn’t update notifications. Check your connection and try again.",
   off: "Get invitations and reminders when GoPlan is closed. Alerts hide trip details. Use a personal device.",
@@ -69,20 +69,20 @@ export function PushSetting() {
   }
 
   return (
-    <div className="flex items-start gap-3 px-4 py-4 text-sm sm:px-5">
+    <div className="flex items-start gap-3 py-4 text-sm">
       <BellRing aria-hidden className="size-5 shrink-0" />
       <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3">
-        <div className="min-w-44 flex-1">
+        <div className="min-w-0 flex-[1_1_14rem]">
           <p className="font-medium">Push notifications</p>
           <p aria-live="polite" className="mt-1 text-muted-foreground">{messages[state.status]}</p>
         </div>
         {!(["checking", "unsupported", "install"].includes(state.status)) && (
           <Button
             variant={state.status === "off" ? "default" : "outline"}
-            className="any-pointer-coarse:min-h-11"
+            className="ml-auto min-h-11"
             onClick={toggle}
           >
-            {subscribed ? "Turn off" : state.status === "off" ? "Turn on" : "Try again"}
+            {subscribed ? "Turn off" : state.status === "off" ? "Turn on" : state.status === "blocked" ? "Check again" : "Try again"}
           </Button>
         )}
       </div>

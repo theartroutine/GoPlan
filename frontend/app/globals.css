@@ -280,7 +280,7 @@ body[data-reduce-motion] *::after {
   --usable-height: calc(var(--window-height, 100dvh) - var(--safe-top) - var(--safe-bottom));
 }
 
-html[data-installed].dark {
+html.dark {
   color-scheme: dark;
 }
 
