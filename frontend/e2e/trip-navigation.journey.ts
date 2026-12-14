@@ -64,6 +64,16 @@ test("trip navigation keeps Chat reachable and returns from tools and Members", 
     const logoColumn = page.locator(".trip-shell > header > div").first();
     const rightEdge = (element: Locator) => element.evaluate((node) => node.getBoundingClientRect().right);
     expect(await rightEdge(logoColumn)).toBe(await rightEdge(nav));
+    await page.evaluate(() => { document.documentElement.style.fontSize = "125%"; });
+    await page.evaluate(() => document.fonts.ready);
+    expect(await rightEdge(logoColumn)).toBe(await rightEdge(nav));
+    const wrapped = await nav.getByRole("link").evaluateAll(links => links.filter(link => {
+      const label = document.createRange();
+      label.selectNodeContents(link.lastChild ?? link);
+      return label.getClientRects().length > 1;
+    }).map(link => link.textContent));
+    expect(wrapped).toEqual([]);
+    await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     await chat.press("Enter");
     const viewport = page.getByRole("main");
     await expect(viewport).toBeFocused();
