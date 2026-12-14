@@ -13,10 +13,7 @@ const paid = buildExpenseSummary({ paid_amount: "1200000.00", missing_amount: "0
 
 describe("getSettleStep", () => {
   it("asks the captain to collect missing money, then to finalize", () => {
-    expect(getSettleStep(buildExpenseDashboardResponse(), true)).toMatchObject({
-      kind: "collect",
-      amount: expect.stringMatching(/400[.,]000/),
-    });
+    expect(getSettleStep(buildExpenseDashboardResponse(), true)).toEqual({ kind: "collect" });
     expect(getSettleStep(buildExpenseDashboardResponse({ summary: paid }), true)).toEqual({ kind: "finalize" });
   });
 

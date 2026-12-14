@@ -179,8 +179,6 @@ describe("ExpensesTab", () => {
     const summary = await screen.findByRole("region", { name: "You'd pay" });
     expect(within(summary).getByText("30.000 ₫")).toBeInTheDocument();
     expect(screen.getByText("50.000 ₫ collected extra")).toBeInTheDocument();
-    expect(within(summary).getByText("Estimated net")).toBeInTheDocument();
-    expect(within(summary).getByText("You would pay 30.000 ₫")).toBeInTheDocument();
     expect(within(summary).getByText("You paid minus your share")).toBeInTheDocument();
     expect(within(summary).getByText("+20.000 ₫")).toBeInTheDocument();
     expect(within(summary).getByText("Group money you hold")).toBeInTheDocument();
@@ -1588,7 +1586,8 @@ describe("ExpensesTab", () => {
     const transfers = await screen.findByRole("region", { name: "Settlement transfer list" });
     expect(within(transfers).getByRole("heading", { name: /Transfers/ })).not.toBeNull();
     expect(within(transfers).getByText("0 of 1 received")).not.toBeNull();
-    expect(within(transfers).getByText("To Recipient User")).not.toBeNull();
+    expect(within(transfers).getByText("Recipient User")).not.toBeNull();
+    expect(within(transfers).getByText("You")).not.toBeNull();
     expect(within(transfers).getByText("Not sent")).not.toBeNull();
     expect(screen.getByRole("button", { name: "I sent it" })).not.toBeNull();
   });

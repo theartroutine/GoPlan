@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { getSpendSummary } from "@/features/trips/domain/expense-overview";
 
-import { ExpenseLedgerFooter, ExpenseSpendHeader } from "./expense-spend-card";
+import { ExpenseLedgerFooter, ExpenseSpendCard } from "./expense-spend-card";
 import { buildExpenseDashboardResponse, buildExpenseSummary } from "./expenses-test-helpers";
 
 function summary(budget: string | null, missing = "1010000", surplus = "0") {
@@ -18,33 +18,33 @@ function summary(budget: string | null, missing = "1010000", surplus = "0") {
   }), 3);
 }
 
-describe("ExpenseSpendHeader", () => {
+describe("ExpenseSpendCard", () => {
   it("measures spending against the budget", () => {
-    render(<ExpenseSpendHeader summary={summary("12000000")} budgetHref={null} />);
+    render(<ExpenseSpendCard summary={summary("12000000")} budgetHref={null} />);
 
     expect(screen.getByText(/^4\.230\.000\s*₫$/)).not.toBeNull();
-    expect(screen.getByText(/of 12\.000\.000\s*₫ budget/)).not.toBeNull();
+    expect(screen.getByRole("region", { name: "Expense summary" })).toHaveTextContent(/of 12\.000\.000\s*₫ budget/);
     expect(screen.getByText(/7\.770\.000\s*₫ left/)).not.toBeNull();
     expect(screen.getByRole("meter", { name: "Budget used" })).toHaveAttribute("aria-valuenow", "35.25");
   });
 
   it("says how far over a zero budget the trip is", () => {
-    render(<ExpenseSpendHeader summary={summary("0")} budgetHref={null} />);
+    render(<ExpenseSpendCard summary={summary("0")} budgetHref={null} />);
 
     expect(screen.getByText(/4\.230\.000\s*₫ over/)).not.toBeNull();
   });
 
   it("offers a budget link to captains and stays quiet for members", () => {
-    const { rerender } = render(<ExpenseSpendHeader summary={summary(null)} budgetHref="/trips/t/edit" />);
+    const { rerender } = render(<ExpenseSpendCard summary={summary(null)} budgetHref="/trips/t/edit" />);
     expect(screen.getByRole("link", { name: "Set a budget" })).toHaveAttribute("href", "/trips/t/edit");
 
-    rerender(<ExpenseSpendHeader summary={summary(null)} budgetHref={null} />);
+    rerender(<ExpenseSpendCard summary={summary(null)} budgetHref={null} />);
     expect(screen.queryByRole("link", { name: "Set a budget" })).toBeNull();
     expect(screen.queryByText(/budget/)).toBeNull();
   });
 
   it("marks amounts unverified after a failed refresh", () => {
-    render(<ExpenseSpendHeader summary={summary(null)} budgetHref={null} freshness="stale" />);
+    render(<ExpenseSpendCard summary={summary(null)} budgetHref={null} freshness="stale" />);
 
     expect(screen.getByRole("status")).toHaveTextContent("These amounts may be out of date.");
   });
@@ -56,7 +56,7 @@ describe("ExpenseLedgerFooter", () => {
     render(
       <ExpenseLedgerFooter
         summary={summary(null, "1010000", "60000")}
-        step={{ kind: "collect", amount: "1.010.000 ₫" }}
+        step={{ kind: "collect" }}
         busy={false}
         onShowMissing={onShowMissing}
         onFinalize={vi.fn()}

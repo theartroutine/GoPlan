@@ -44,12 +44,12 @@ export function getSpendSummary(dashboard: ExpenseDashboardResponse, memberCount
 }
 
 /** The captain's next settlement step, shown at the foot of the ledger. */
-export type SettleStep = { kind: "collect"; amount: string } | { kind: "finalize" };
+export type SettleStep = { kind: "collect" } | { kind: "finalize" };
 
 export function getSettleStep(dashboard: ExpenseDashboardResponse, canSettle: boolean): SettleStep | null {
   if (!canSettle || dashboard.settlement?.status === "FINALIZED" || dashboard.expenses.length === 0) return null;
   if (getSettlementReadiness(dashboard).canFinalize) return { kind: "finalize" };
-  return { kind: "collect", amount: formatExpenseMoney(dashboard.summary.missing_amount, dashboard.currency_code) };
+  return { kind: "collect" };
 }
 
 export type TransferStatus = "Received" | "Sent" | "Not sent";

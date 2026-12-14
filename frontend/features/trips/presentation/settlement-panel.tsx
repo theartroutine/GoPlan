@@ -22,12 +22,15 @@ export function TransferActionDialog({
   transfer,
   onConfirm,
   context,
+  describedBy,
 }: {
   action: "sent" | "received";
   disabled: boolean;
   transfer: SettlementTransfer;
   onConfirm: () => void;
   context?: string;
+  /** Ids naming the person and amount, so repeated buttons stay distinguishable. */
+  describedBy?: string;
 }) {
   const isSentAction = action === "sent";
   const buttonLabel = isSentAction ? "I sent it" : "I received it";
@@ -38,7 +41,7 @@ export function TransferActionDialog({
 
   return (
     <AlertDialog>
-      <AlertDialogTrigger asChild>
+      <AlertDialogTrigger asChild aria-describedby={describedBy}>
         <Button
           type="button"
           size="sm"

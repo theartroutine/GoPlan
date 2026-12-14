@@ -7,8 +7,13 @@ import type { SettleStep, SpendSummary } from "@/features/trips/domain/expense-o
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 
-/** Top of the ledger: what the group spent, measured against its budget. */
-export function ExpenseSpendHeader({
+/** Shared frame for the two headline cards, so both read on the same lines. */
+export const STAT_CARD = "flex min-w-0 flex-col rounded-xl border border-border bg-card p-5 sm:p-6";
+export const STAT_VALUE =
+  "mt-1 text-[2rem] leading-tight font-semibold tracking-tight tabular-nums wrap-anywhere sm:text-[2.5rem]";
+
+/** What the group spent, measured against its budget. */
+export function ExpenseSpendCard({
   summary,
   budgetHref,
   freshness = "current",
@@ -23,21 +28,17 @@ export function ExpenseSpendHeader({
   const stale = freshness === "stale";
 
   return (
-    <div aria-label="Expense summary" role="group" aria-busy={freshness === "updating"} className="min-w-0 p-5">
+    <section aria-label="Expense summary" aria-busy={freshness === "updating"} className={STAT_CARD}>
       {freshness !== "current" && (
         <p role="status" className={cn("mb-3 text-sm font-medium", stale && "text-destructive")}>
           {stale ? "These amounts may be out of date." : "Updating amounts…"}
         </p>
       )}
-      <div className={cn("flex min-w-0 flex-wrap items-end gap-x-8 gap-y-4", stale && "opacity-60")}>
-        <div className="min-w-0">
-          <h2 className="text-[0.9375rem] font-medium">Spent</h2>
-          <p className="mt-1 text-[2rem] leading-tight font-semibold tracking-tight tabular-nums wrap-anywhere sm:text-[2.5rem]">
-            {summary.spent}
-          </p>
-        </div>
+      <div className={cn("min-w-0", stale && "opacity-60")}>
+        <h2 className="text-[0.9375rem] font-semibold">Spent</h2>
+        <p className={STAT_VALUE}>{summary.spent}</p>
         {budget ? (
-          <div className="min-w-56 flex-1 pb-1.5">
+          <>
             {budget.percent != null && (
               <div
                 role="meter"
@@ -46,7 +47,7 @@ export function ExpenseSpendHeader({
                 aria-valuemax={100}
                 aria-valuenow={budget.percent}
                 aria-valuetext={`${summary.spent} spent of ${budget.total}`}
-                className="h-2.5 overflow-hidden rounded-full bg-secondary"
+                className="mt-5 h-2.5 overflow-hidden rounded-full bg-secondary"
               >
                 <div
                   className={cn("h-full rounded-full", budget.over ? "bg-destructive" : "bg-foreground")}
@@ -54,24 +55,24 @@ export function ExpenseSpendHeader({
                 />
               </div>
             )}
-            <p className="mt-2 flex flex-wrap justify-between gap-x-4 text-[0.9375rem] tabular-nums">
-              <span>of {budget.total} budget</span>
+            <p className="mt-2.5 flex flex-wrap justify-between gap-x-4 text-[0.9375rem] tabular-nums">
+              <span>of <span className="font-semibold">{budget.total}</span> budget</span>
               <span className={cn("font-semibold", budget.over && "text-destructive")}>
                 {budget.difference} {budget.over ? "over" : "left"}
               </span>
             </p>
-          </div>
+          </>
         ) : budgetHref && (
           <Link
             href={budgetHref}
             prefetch={false}
-            className="inline-flex min-h-11 items-center pb-1 text-[0.9375rem] font-medium underline underline-offset-4"
+            className="mt-3 inline-flex min-h-11 items-center text-[0.9375rem] font-medium underline underline-offset-4 sm:min-h-9"
           >
             Set a budget
           </Link>
         )}
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -91,12 +92,12 @@ export function ExpenseLedgerFooter({
 }) {
   return (
     <div className="border-t-2 border-foreground">
-      <p className="flex items-baseline justify-between gap-4 px-5 py-4 text-base font-semibold tabular-nums">
+      <p className="flex items-baseline justify-between gap-4 px-5 py-4 text-base sm:px-6 font-semibold tabular-nums">
         <span>Total</span>
         <span className="wrap-anywhere">{summary.spent}</span>
       </p>
       {(summary.missing || summary.surplus || step) && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-border px-5 py-4 text-[0.9375rem]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-border px-5 py-4 text-[0.9375rem] sm:px-6">
           <p className="min-w-0 flex-1 basis-48 tabular-nums">
             {step?.kind === "finalize" ? (
               "Everything is paid in. Ready to settle up."
