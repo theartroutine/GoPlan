@@ -127,12 +127,18 @@ codec playback or browsers other than Chromium.
 
 ## CI evidence
 
-On a pull request to main, open [Web and Django](../../.github/workflows/web-backend.yml) and inspect **Browser
-journeys**. The final step must list all passing tests with one worker and
-no retries. Failures identify the project, test and failing assertion.
-The job has a 15-minute limit. The separate Web and Django jobs still run
-their own checks. Use `*.journey.ts` for browser tests and `*.contract.ts`
-for HTTP contracts so Vitest and Playwright collect different files.
+[Web and Django](../../.github/workflows/web-backend.yml) runs two independent jobs in parallel for application changes. Each gets a fresh stack and seeds only its own accounts. Each job has one worker, no retries and a 15-minute limit. The two jobs report failures independently. The job summary lists elapsed times for build, containers and migrations, fixtures, startup and Playwright.
+
+Use these commands from `frontend/` with the backend environment active.
+
+| Command | Coverage |
+| --- | --- |
+| `pnpm test:e2e` | All projects on one fresh stack |
+| `pnpm test:e2e --suite desktop` | HTTP contracts once and desktop journeys |
+| `pnpm test:e2e --suite phone` | 375 px touch journeys |
+| `node e2e/check-suites.mjs` | Compare both CI lists with the full Playwright list without launching services |
+
+Use `*.journey.ts` for browser tests and `*.contract.ts` for HTTP contracts. The desktop job checks that the split covers every test exactly once. Keep device-specific fixtures independent and retain the real throttle window in the two-person trip journey.
 
 [Offline itinerary journeys](offline.journey.ts) use the existing Tokyo trips
 and a real service worker. Playwright disconnects the browser context, closes

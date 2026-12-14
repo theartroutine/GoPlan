@@ -1,5 +1,6 @@
 """Own a fresh, loopback-only stack for one Playwright invocation."""
 
+import argparse
 import os
 import re
 import secrets
@@ -19,6 +20,11 @@ from PIL import Image
 BACKEND = Path(__file__).resolve().parents[1]
 FRONTEND = BACKEND.parent / "frontend"
 HOST = "127.0.0.1"
+PROJECTS = {
+    "all": ("contracts", "desktop", "phone"),
+    "desktop": ("contracts", "desktop"),
+    "phone": ("phone",),
+}
 
 
 def container(stack, image, port, *options):
@@ -70,7 +76,7 @@ def serve(stack, cwd, env, *command):
     return process
 
 
-def seed():
+def seed(projects):
     import django
 
     sys.path.insert(0, str(BACKEND))
@@ -97,11 +103,14 @@ def seed():
     from trips.models import TripInviteLink
     from trips.services import create_trip, send_trip_invitations
 
-    seed_web_contracts()
-    seed_poll_trip(2, "contract")
-    seed_checklist(2, "contract")
-    seed_captaincy(2, "contracts")
+    if "contracts" in projects:
+        seed_web_contracts()
+        seed_poll_trip(2, "contract")
+        seed_checklist(2, "contract")
+        seed_captaincy(2, "contracts")
     for index, device in enumerate(("desktop", "phone")):
+        if device not in projects:
+            continue
         seed_attention(index, device)
         push_user = create_completed_user(f"push-{device}@example.test", "push", f"PSH{index}00")
         seed_budget(index, device)
@@ -159,7 +168,27 @@ def seed():
         Friendship.objects.create(user_low=low, user_high=high)
 
 
-def run(stack, tmp):
+def playwright_command(suite):
+    command = ["node", "node_modules/@playwright/test/cli.js", "test"]
+    if suite != "all":
+        command.extend(f"--project={project}" for project in PROJECTS[suite])
+    return command
+
+
+def run(stack, tmp, suite):
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    started = time.monotonic()
+
+    def mark(phase):
+        nonlocal started
+        now = time.monotonic()
+        message = f"{phase} took {now - started:.1f}s"
+        print(message, flush=True)
+        if summary:
+            with open(summary, "a", encoding="utf-8") as report:
+                print(f"- {message}", file=report)
+        started = now
+
     web_port, api_port = free_port(), free_port()
     while api_port == web_port:
         api_port = free_port()
@@ -175,6 +204,7 @@ def run(stack, tmp):
                    NEXT_PUBLIC_WS_URL=f"ws://{HOST}:{api_port}")
     subprocess.run(["node", "node_modules/next/dist/bin/next", "build"], cwd=frontend, env=browser, check=True)
 
+    mark("Copy and Next.js build")
     os.environ.clear()
     os.environ.update(base, DOCKER_HOST="unix:///var/run/docker.sock")
     proxy_secret = secrets.token_hex(32)
@@ -205,12 +235,14 @@ def run(stack, tmp):
     wait_for("PostgreSQL", database_ready)
     subprocess.run([sys.executable, "manage.py", "migrate", "--noinput", "--verbosity=0"],
                    cwd=BACKEND, check=True)
-    seed()
+    mark("Containers and migrations")
+    seed(PROJECTS[suite])
     from e2e.documents import write_pdf
     write_pdf(tmp / "voucher.pdf")
     for index in range(5):
         Image.new("RGB", (320, 180), (40 * index, 120, 200)).save(tmp / f"{index}.jpg")
 
+    mark("Seed and media fixtures")
     worker = serve(stack, BACKEND, os.environ, sys.executable, "-m", "e2e.worker")
     api = serve(stack, BACKEND, os.environ, sys.executable, "-m", "daphne",
                 "-b", HOST, "-p", api_port, "configs.asgi:application")
@@ -229,16 +261,28 @@ def run(stack, tmp):
         return True
 
     wait_for("Web stack", listening)
-    with subprocess.Popen(["node", "node_modules/@playwright/test/cli.js", "test"], cwd=frontend, env=browser,
+    mark("Server startup")
+    with subprocess.Popen(playwright_command(suite), cwd=frontend, env=browser,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as tests:
         for line in tests.stdout:
             line = re.sub(r"[0-9a-f]{32}(?::|%3A)[A-Za-z0-9_-]{43}", "[redacted]", line)
             print(re.sub(r"(/share/memories/)[^\s'\"]+", r"\1[redacted]", line), end="", flush=True)
-        return tests.wait()
+        result = tests.wait()
+        mark("Playwright")
+        return result
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", choices=PROJECTS, default="all")
+    parser.add_argument("--list", action="store_true", help="List tests without starting services")
+    args = parser.parse_args()
+    if args.list:
+        env = dict(HOME=os.environ["HOME"], PATH=os.environ["PATH"],
+                   NEXT_PUBLIC_APP_BASE_URL="http://127.0.0.1:3000",
+                   NEXT_PUBLIC_API_BASE_URL="http://127.0.0.1:8000")
+        sys.exit(subprocess.call([*playwright_command(args.suite), "--list"], cwd=FRONTEND, env=env))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     with ExitStack() as stack:
         root = stack.enter_context(TemporaryDirectory(prefix="goplan-browser-"))
-        sys.exit(run(stack, Path(root)))
+        sys.exit(run(stack, Path(root), args.suite))
