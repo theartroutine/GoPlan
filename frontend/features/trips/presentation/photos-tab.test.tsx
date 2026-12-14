@@ -637,7 +637,8 @@ describe("PhotosTab", () => {
     const other = screen.getByRole("button", { name: /Open photo uploaded by Lan/i });
     act(() => intersections.get(other.children[0])?.(true));
     expect(await screen.findByRole("alert")).toHaveTextContent("Trip access lost");
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:trip-photo-2");
+    // The alert commits before React flushes the unmounted preview's effect cleanup.
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:trip-photo-2"));
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
 

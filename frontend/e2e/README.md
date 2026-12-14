@@ -21,7 +21,9 @@ runs migrations on a new PostgreSQL 16 container and starts a dedicated Redis 7
 container for cache, realtime and Celery. All ports bind to loopback. Cleanup
 targets the two newly returned container IDs, child processes and private
 temporary directory, including media and Playwright failure context. Server logs,
-traces, screenshots and videos are excluded from CI output.
+traces, screenshots and videos are excluded from CI output. When a test fails, the
+runner first prints its error context, a text snapshot of the page's accessibility
+tree, with the same credential redaction as the test output.
 
 ## HTTP contracts
 
