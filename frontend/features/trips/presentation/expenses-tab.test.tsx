@@ -448,6 +448,20 @@ describe("ExpensesTab", () => {
     expect(screen.queryByRole("region", { name: "Settlement transfer list" })).toBeNull();
   });
 
+  it("tells the captain no transfers are needed and keeps reopen available", async () => {
+    expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
+      buildExpenseDashboardResponse({
+        permissions: { can_manage_expenses: true },
+        settlement: buildTripSettlement({ transfers: [] }),
+      }),
+    );
+
+    render(<ExpensesTab />);
+
+    expect(await screen.findByText(/No transfers needed\. Reopen it to edit expenses/)).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Reopen settlement" })).not.toBeNull();
+  });
+
   it("renders an error state with a retry affordance", async () => {
     expensesApiMock.getExpensesDashboard
       .mockRejectedValueOnce(new Error("Network error"))

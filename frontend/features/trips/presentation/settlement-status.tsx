@@ -53,13 +53,14 @@ export function SettlementStatus({
         : "No transfers needed.";
   } else if (finalized) {
     title = "Settlement finalized. Expenses are locked.";
+    const transfers = transferCount
+      ? "Each payer marks a transfer as sent and each recipient confirms it."
+      : "No transfers needed.";
     detail = transfersStarted
       ? "This settlement cannot be reopened because a transfer was marked sent or received."
       : canManage
-        ? "Reopen it to edit expenses or contributions. Transfers will be recalculated when you finalize again."
-        : transferCount
-          ? "Each payer marks a transfer as sent and each recipient confirms it."
-          : "No transfers needed.";
+        ? `${transfers} Reopen it to edit expenses or contributions. Transfers will be recalculated when you finalize again.`
+        : transfers;
   } else {
     title = "Settlement not finalized";
     detail = canManage
