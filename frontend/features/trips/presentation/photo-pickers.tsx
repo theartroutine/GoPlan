@@ -18,7 +18,7 @@ function pick(event: ChangeEvent<HTMLInputElement>, onFilesSelected: PickerProps
   if (files.length && !input.disabled) onFilesSelected(files);
 }
 
-export function CameraButton({ disabled, onFilesSelected, retake }: PickerProps & { retake?: string }) {
+export function CameraButton({ disabled, onFilesSelected, retake, adding }: PickerProps & { retake?: string; adding?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -33,8 +33,8 @@ export function CameraButton({ disabled, onFilesSelected, retake }: PickerProps 
       />
       <Button
         type="button"
-        variant={retake ? "ghost" : "default"}
-        className={retake ? "h-11 w-full px-1" : "h-11 rounded-full"}
+        variant={retake ? "ghost" : adding ? "outline" : "default"}
+        className={retake ? "h-11 w-full px-1" : "h-11 rounded-lg"}
         aria-label={retake ? `Retake ${retake}` : undefined}
         disabled={disabled}
         onClick={() => input.current?.click()}
@@ -48,7 +48,7 @@ export function CameraButton({ disabled, onFilesSelected, retake }: PickerProps 
 export function PhotoPickers({ disabled, onFilesSelected, adding }: PickerProps & { adding?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   return (
-    <div className="flex flex-wrap items-center justify-center gap-2">
+    <div className="flex flex-wrap items-center justify-center gap-2 max-sm:[&_button]:grow">
       <input
         ref={input}
         type="file"
@@ -58,11 +58,11 @@ export function PhotoPickers({ disabled, onFilesSelected, adding }: PickerProps 
         disabled={disabled}
         onChange={(event) => pick(event, onFilesSelected)}
       />
-      <CameraButton disabled={disabled} onFilesSelected={onFilesSelected} />
+      <CameraButton adding={adding} disabled={disabled} onFilesSelected={onFilesSelected} />
       <Button
         type="button"
         variant="outline"
-        className="h-11 rounded-full bg-background"
+        className="h-11 rounded-lg bg-background"
         disabled={disabled}
         onClick={() => input.current?.click()}
       >

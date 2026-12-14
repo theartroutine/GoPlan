@@ -67,6 +67,17 @@ describe("PhotoLightbox", () => {
     expect(within(dialog).getByText("May 24")).toBeInTheDocument();
   });
 
+  it("shows controls without hover on a touch screen", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(hover: none)" }));
+    try {
+      renderLightbox({ canNavigateNext: true });
+      expect(screen.getByRole("button", { name: "Next photo" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "Close photo viewer" })).toBeVisible();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reveals keyboard controls without pointer movement", () => {
     renderLightbox();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Tab" });

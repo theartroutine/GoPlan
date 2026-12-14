@@ -42,8 +42,8 @@ export function PhotoGrid({
   onEnterSelection,
 }: PhotoGridProps) {
   return (
-    <div className="-mx-4 -mt-3 grid grid-cols-3 gap-1 sm:-mx-6 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7">
-      {photos.map((photo) => {
+    <div className="grid grid-cols-3 gap-1 sm:gap-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7">
+      {photos.map((photo, index) => {
         const selected = selectedIds.has(photo.id);
 
         return (
@@ -53,14 +53,14 @@ export function PhotoGrid({
                 type="button"
                 aria-label={
                   selectionMode
-                    ? `${selected ? "Deselect" : "Select"} ${photoDescription(photo)}`
-                    : `Open ${photoDescription(photo)}`
+                    ? `${selected ? "Deselect" : "Select"} ${photoDescription(photo)}, ${index + 1}`
+                    : `Open ${photoDescription(photo)}, ${index + 1}`
                 }
                 aria-pressed={selectionMode ? selected : undefined}
                 onClick={() =>
                   selectionMode ? onToggleSelect(photo) : onOpen(photo)
                 }
-                className="group relative block aspect-square w-full overflow-hidden bg-muted outline-none transition-opacity hover:opacity-90 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="group relative block aspect-square w-full rounded-lg overflow-hidden bg-muted outline-none transition-opacity hover:opacity-90 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 <PhotoThumbnail
                   tripId={tripId}

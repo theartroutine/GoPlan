@@ -68,7 +68,7 @@ function inProgressMemoryIds(memories: TripMemoryVideo[]): string[] {
 function MemoryLoadingSkeleton() {
   return (
     <div
-      className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+      className="grid grid-cols-1 gap-x-5 gap-y-8 sm:grid-cols-2 xl:grid-cols-3"
       role="status"
     >
       <span className="sr-only">Loading memories</span>
@@ -240,35 +240,31 @@ export function MemoriesTab() {
         </div>
       ) : null}
 
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="sr-only">Memories</h2>
+      {memories.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted-foreground">
-            {memories.length > 0
-              ? `${memories.length} ${memories.length === 1 ? "video" : "videos"} in this trip.`
-              : "Create and manage private videos for this trip."}
+            {memories.length}{hasMore && "+"} {memories.length === 1 && !hasMore ? "video" : "videos"}
           </p>
+          <Button type="button" className="h-11" onClick={() => setCreateOpen(true)}>
+            <Plus /> Create memory
+          </Button>
         </div>
-        <Button type="button" onClick={() => setCreateOpen(true)}>
-          <Plus />
-          Create memory
-        </Button>
-      </div>
+      )}
 
       {loading ? (
         <MemoryLoadingSkeleton />
       ) : null}
 
       {empty ? (
-        <div className="flex min-h-72 flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 px-6 py-12 text-center">
-          <div className="mb-4 flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground">
-            <Film className="size-7" />
+        <div className="flex min-h-72 flex-col items-center justify-center px-6 py-12 text-center">
+          <div className="mb-3 flex size-10 items-center justify-center text-muted-foreground">
+            <Film className="size-10" />
           </div>
           <h2 className="text-base font-semibold"><span role="status">No memories yet.</span></h2>
           <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-            Turn this trip&apos;s photos into a private highlight video you can share.
+            Choose trip photos to make a video. Only trip members can watch until you enable a public link.
           </p>
-          <Button type="button" className="mt-4" onClick={() => setCreateOpen(true)}>
+          <Button type="button" className="mt-4 h-11" onClick={() => setCreateOpen(true)}>
             <Plus />
             Create memory
           </Button>
@@ -276,11 +272,12 @@ export function MemoriesTab() {
       ) : null}
 
       {memories.length > 0 && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-x-5 gap-y-8 sm:grid-cols-2 xl:grid-cols-3">
           {memories.map((memory) => (
             <MemoryVideoCard
               key={memory.id}
               memory={memory}
+              onRetry={() => setCreateOpen(true)}
               onDelete={setMemoryPendingDelete}
               onPlay={setViewerMemory}
               onShare={setShareMemory}
@@ -346,7 +343,7 @@ export function MemoriesTab() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete memory?</AlertDialogTitle>
             <AlertDialogDescription>
-              This removes the private rendered video from the trip.
+              This deletes the video and disables its public link. Original photos stay in the trip.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

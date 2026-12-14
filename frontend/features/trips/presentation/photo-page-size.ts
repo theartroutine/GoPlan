@@ -1,5 +1,6 @@
 const MIN_PHOTO_PAGE_SIZE = 20;
 const MAX_PHOTO_PAGE_SIZE = 60;
+const GALLERY_TOOLBAR_HEIGHT = 60;
 const LOAD_MORE_BLOCK_HEIGHT = 56;
 
 export type PhotoPageSizeInput = {
@@ -24,10 +25,9 @@ export function calculateInitialPhotoPageSize({
   contentWidth,
 }: PhotoPageSizeInput): number {
   const columns = getPhotoGridColumns(viewportWidth);
-  const horizontalBleed = viewportWidth >= 640 ? 48 : 32;
-  const gridWidth = contentWidth > 0 ? contentWidth + horizontalBleed : viewportWidth;
+  const gridWidth = contentWidth > 0 ? contentWidth : viewportWidth;
   const tileSize = Math.max(gridWidth / columns, 1);
-  const availableHeight = Math.max(viewportHeight - contentTop, tileSize);
+  const availableHeight = Math.max(viewportHeight - contentTop - GALLERY_TOOLBAR_HEIGHT, tileSize);
   const rowsForViewport = Math.ceil(
     Math.max(availableHeight - LOAD_MORE_BLOCK_HEIGHT, tileSize) / tileSize,
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { ImageIcon, Loader2 } from "lucide-react";
+import { CheckSquare, ImageIcon, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { TripPhoto } from "@/features/trips/domain/photo-types";
@@ -34,6 +34,7 @@ import {
 } from "@/shared/ui/alert-dialog";
 import { useCursorList } from "@/shared/hooks/use-cursor-list";
 import { ListReadError, LoadMore } from "@/shared/ui/list-read-state";
+import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 
 const LOAD_ERROR = "Could not load trip photos.";
@@ -157,6 +158,7 @@ function Gallery({ onRefresh }: { onRefresh: () => void }) {
   }
 
   function handleToggleSelect(photo: TripPhoto) {
+    setDownloadError(null);
     setSelectedIds((current) => {
       const next = new Set(current);
       if (next.has(photo.id)) next.delete(photo.id);
@@ -166,15 +168,18 @@ function Gallery({ onRefresh }: { onRefresh: () => void }) {
   }
 
   function handleSelectAll() {
+    setDownloadError(null);
     setSelectedIds(new Set(photos.map((photo) => photo.id)));
   }
 
   function handleClearSelection() {
+    setDownloadError(null);
     setSelectedIds(new Set());
   }
 
   function handleExitSelection() {
     if (downloadingZip) return;
+    setDownloadError(null);
     setSelectionMode(false);
     setSelectedIds(new Set());
   }
@@ -211,13 +216,13 @@ function Gallery({ onRefresh }: { onRefresh: () => void }) {
   ) : null;
 
   return (
-    <div ref={galleryRootRef} className="space-y-4">
+    <div ref={galleryRootRef} className="space-y-3">
       {deleteError ? (
         <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           {deleteError}
         </div>
       ) : null}
-      {downloadError ? (
+      {downloadError && !selectionMode ? (
         <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           {downloadError}
         </div>
@@ -229,16 +234,47 @@ function Gallery({ onRefresh }: { onRefresh: () => void }) {
       ) : null}
 
       {empty ? (
-        <div className="flex min-h-72 flex-col items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 px-6 py-12 text-center">
+        <div className="flex min-h-72 flex-col items-center justify-center px-6 py-12 text-center">
           <ImageIcon className="mb-3 size-10 text-muted-foreground" />
           <h2 className="text-base font-semibold"><span role="status">No photos yet.</span></h2>
           {upload && (
             <>
               <p className="mb-4 mt-1 text-sm text-muted-foreground">
-                Take a photo or choose from your library.
+                Take a photo or upload from your library for trip members.
               </p>
               {upload}
             </>
+          )}
+        </div>
+      ) : null}
+
+      {photos.length > 0 ? (
+        <div className="sticky top-0 z-10 -mx-4 bg-background px-4 py-2 sm:-mx-6 sm:px-6">
+          {selectionMode ? (
+            <PhotoSelectionBar
+              selectedCount={selectedIds.size}
+              totalCount={photos.length}
+              hasMore={hasMore}
+              error={downloadError}
+              downloading={downloadingZip}
+              onDownload={() => void handleDownloadSelected()}
+              onSelectAll={handleSelectAll}
+              onClear={handleClearSelection}
+              onCancel={handleExitSelection}
+            />
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              <div className="flex grow items-center justify-between gap-3 sm:justify-start">
+                <h2 className="text-xl font-semibold tracking-tight">
+                  Photos <span className="text-sm font-normal tabular-nums text-muted-foreground">{photos.length}{hasMore && "+"}</span>
+                </h2>
+                <Button type="button" variant="outline" className="h-11"
+                  onClick={() => { setDownloadError(null); setSelectionMode(true); }}>
+                  <CheckSquare /> Select
+                </Button>
+              </div>
+              {upload && <div className="w-full sm:w-auto">{upload}</div>}
+            </div>
           )}
         </div>
       ) : null}
@@ -257,7 +293,7 @@ function Gallery({ onRefresh }: { onRefresh: () => void }) {
       ) : null}
 
       {(failure || hasMore) && (
-        <div className="pb-[calc(5rem+env(safe-area-inset-bottom))]">
+        <div className="pb-4">
           {failure ? (
             <ListReadError
               failure={failure}
@@ -316,28 +352,6 @@ function Gallery({ onRefresh }: { onRefresh: () => void }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      {selectionMode ? (
-        <PhotoSelectionBar
-          selectedCount={selectedIds.size}
-          totalCount={photos.length}
-          downloading={downloadingZip}
-          onDownload={() => void handleDownloadSelected()}
-          onSelectAll={handleSelectAll}
-          onClear={handleClearSelection}
-          onCancel={handleExitSelection}
-        />
-      ) : null}
-
-      {photos.length > 0 && upload && (
-        <div className="h-20">
-          <div className="pointer-events-none fixed right-[var(--safe-right)] bottom-[max(1.5rem,var(--safe-bottom))] left-[var(--safe-left)] z-30 flex justify-center px-3 sm:justify-end sm:px-6">
-            <div className="pointer-events-auto rounded-3xl border bg-popover p-2 text-center text-popover-foreground shadow-lg">
-              {upload}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -29,13 +29,6 @@ type VideoStreamState = {
 const DOWNLOAD_ERROR = "Could not download this memory video.";
 const MEMORY_VIDEO_BLOB_TIMEOUT_MS = 120_000;
 
-function formatDuration(seconds: number | null): string | null {
-  if (seconds === null) return null;
-  const minutes = Math.floor(seconds / 60);
-  const remaining = seconds % 60;
-  return `${minutes}:${remaining.toString().padStart(2, "0")}`;
-}
-
 function formatDownloadFileName(title: string): string {
   const slug = title
     .toLowerCase()
@@ -50,7 +43,6 @@ export function MemoryVideoViewer({ tripId, memory, onClose }: MemoryVideoViewer
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [videoStream, setVideoStream] = useState<VideoStreamState | null>(null);
   const title = memory.title.trim() || "Trip memory";
-  const duration = formatDuration(memory.duration_seconds);
   const isReady = memory.status === "ready";
   const posterAssetKey = isReady
     ? `${tripId}:${memory.id}:${memory.updated_at}:poster`
@@ -116,13 +108,12 @@ export function MemoryVideoViewer({ tripId, memory, onClose }: MemoryVideoViewer
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold">{title}</h2>
+          <h2 className="wrap-anywhere text-lg font-semibold">{title}</h2>
           <p className="text-sm text-muted-foreground">
             {memory.source_photo_count} photos
-            {duration ? ` · ${duration}` : ""}
           </p>
         </div>
-        <Button type="button" variant="ghost" size="icon-sm" onClick={onClose}>
+        <Button type="button" variant="ghost" size="icon-lg" onClick={onClose}>
           <X />
           <span className="sr-only">Close viewer</span>
         </Button>
@@ -130,7 +121,7 @@ export function MemoryVideoViewer({ tripId, memory, onClose }: MemoryVideoViewer
 
       {isReady ? (
         <div className="relative aspect-video w-full overflow-hidden rounded-md bg-black">
-          {videoStatus === "loading" ? (
+          {videoStatus === "loading" && !videoSrc ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-4 text-sm text-white/80">
               <Loader2 className="size-5 animate-spin" />
               Loading video...
@@ -141,7 +132,7 @@ export function MemoryVideoViewer({ tripId, memory, onClose }: MemoryVideoViewer
               Could not load this video.
             </div>
           ) : null}
-          {videoSrc ? (
+          {videoSrc && videoStatus !== "error" ? (
             <video
               aria-label={`${title} video`}
               className="size-full"

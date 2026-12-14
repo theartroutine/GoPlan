@@ -60,7 +60,9 @@ export function PhotoLightbox({
   const previousButton = useRef<HTMLButtonElement>(null);
   const nextButton = useRef<HTMLButtonElement>(null);
   const lastFocus = useRef<EventTarget | null>(null);
-  const [controlsVisible, setControlsVisible] = useState(false);
+  const [revealed, setControlsVisible] = useState(false);
+  const controlsVisible = revealed || (photo !== null && typeof window !== "undefined" &&
+    window.matchMedia?.("(hover: none)").matches === true);
 
   const showControls = useCallback(() => {
     setControlsVisible(true);
@@ -173,12 +175,12 @@ export function PhotoLightbox({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon-lg"
                   ref={closeButton}
                   aria-label="Close photo viewer"
                   tabIndex={controlsVisible ? 0 : -1}
                   onClick={handleClose}
-                  className="rounded-full bg-black/40 text-white hover:bg-black/60 hover:text-white"
+                  className="size-11 rounded-full bg-black/60 text-white hover:bg-black/60 hover:text-white"
                 >
                   <X />
                 </Button>
@@ -195,8 +197,8 @@ export function PhotoLightbox({
                   onClick={onNavigatePrevious}
                   className={
                     controlsVisible
-                      ? "pointer-events-auto rounded-full bg-black/40 text-white hover:bg-black/60 hover:text-white disabled:bg-black/20 disabled:text-white/60"
-                      : "pointer-events-none rounded-full bg-black/40 text-white hover:bg-black/60 hover:text-white disabled:bg-black/20 disabled:text-white/60"
+                      ? "pointer-events-auto size-11 rounded-full bg-black/60 text-white hover:bg-black/60 hover:text-white disabled:bg-black/20 disabled:text-white/60"
+                      : "pointer-events-none size-11 rounded-full bg-black/60 text-white hover:bg-black/60 hover:text-white disabled:bg-black/20 disabled:text-white/60"
                   }
                 >
                   <ChevronLeft />
@@ -214,8 +216,8 @@ export function PhotoLightbox({
                   onClick={onNavigateNext}
                   className={
                     controlsVisible
-                      ? "pointer-events-auto rounded-full bg-black/40 text-white hover:bg-black/60 hover:text-white disabled:bg-black/20 disabled:text-white/60"
-                      : "pointer-events-none rounded-full bg-black/40 text-white hover:bg-black/60 hover:text-white disabled:bg-black/20 disabled:text-white/60"
+                      ? "pointer-events-auto size-11 rounded-full bg-black/60 text-white hover:bg-black/60 hover:text-white disabled:bg-black/20 disabled:text-white/60"
+                      : "pointer-events-none size-11 rounded-full bg-black/60 text-white hover:bg-black/60 hover:text-white disabled:bg-black/20 disabled:text-white/60"
                   }
                 >
                   <ChevronRight />
@@ -236,14 +238,14 @@ export function PhotoLightbox({
                   <Button
                     type="button"
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon-lg"
                     aria-label={`Download ${photoDescription(photo)}`}
                     tabIndex={controlsVisible ? 0 : -1}
                     disabled={downloading}
                     onClick={() => {
                       onRequestDownload(photo);
                     }}
-                    className="rounded-full bg-black/40 text-white hover:bg-black/60 hover:text-white"
+                    className="size-11 rounded-full bg-black/60 text-white hover:bg-black/60 hover:text-white"
                   >
                     {downloading ? <Loader2 className="animate-spin" /> : <Download />}
                   </Button>
@@ -251,13 +253,13 @@ export function PhotoLightbox({
                     <Button
                       type="button"
                       variant="ghost"
-                      size="icon-sm"
+                      size="icon-lg"
                       aria-label={`Delete ${photoDescription(photo)}`}
                       tabIndex={controlsVisible ? 0 : -1}
                       onClick={() => {
                         onRequestDelete(photo);
                       }}
-                      className="rounded-full bg-black/40 text-white hover:bg-black/60 hover:text-white"
+                      className="size-11 rounded-full bg-black/60 text-white hover:bg-black/60 hover:text-white"
                     >
                       <Trash2 />
                     </Button>

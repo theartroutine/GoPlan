@@ -74,14 +74,14 @@ export function MemoryPhotoPicker({
   if (empty) {
     return (
       <div role="status" className="rounded-md border border-dashed bg-muted/20 px-4 py-6 text-center text-sm text-muted-foreground">
-        No photos available.
+        No photos available. Add photos in Photos first.
       </div>
     );
   }
 
   return (
     <div className="space-y-3">
-      <div className="grid max-h-72 empty:hidden grid-cols-2 gap-2 overflow-y-auto rounded-md border bg-muted/20 p-2 sm:max-h-[26rem] sm:grid-cols-3 md:grid-cols-4">
+      <div className="grid empty:hidden grid-cols-3 gap-2 sm:grid-cols-5">
         {photos.map((photo) => {
           const checked = selectedIdSet.has(photo.id);
           const selectedOrder = selectedOrderById.get(photo.id);
@@ -130,11 +130,11 @@ export function MemoryPhotoPicker({
                   {selectedOrder}
                 </span>
               </span>
-              <span className="block min-w-0 px-2 py-2">
+              <span className="block min-w-0 px-1.5 py-1.5">
                 <span className="block truncate text-xs font-medium">
                   {photo.uploaded_by.display_name}
                 </span>
-                <span className="block truncate text-[11px] text-muted-foreground">
+                <span className="block truncate text-xs text-muted-foreground">
                   {formatPhotoDate(photo.created_at)}
                 </span>
               </span>

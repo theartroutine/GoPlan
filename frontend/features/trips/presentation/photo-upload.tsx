@@ -17,7 +17,7 @@ import { UploadReviewDialog } from "@/features/trips/presentation/upload-review-
 
 type Review = { id: string; files: File[]; uncertain?: boolean };
 
-const UNCERTAIN = "Some photos may already be saved. Cancelling won’t remove them from the gallery.";
+const UNCERTAIN = "Some photos may already be saved. Retry skips saved photos. Changing your selection or cancelling won’t remove them.";
 
 function reviewId() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -109,6 +109,7 @@ export function PhotoUpload({ tripId, actorId, onUploaded, onRefresh }: {
       <UploadReviewDialog
         open={!!review}
         files={review?.files ?? []}
+        uncertain={review?.uncertain}
         uploading={busy === "uploading"}
         optimizing={busy === "preparing"}
         error={review?.uncertain ? [error, UNCERTAIN].filter(Boolean).join(" ") : error}

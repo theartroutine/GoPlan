@@ -1,7 +1,7 @@
 "use client";
 
 import { Copy, Loader2, Share2, Unlink } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import type {
   TripMemoryShare,
@@ -12,16 +12,6 @@ import {
   bffDisableTripMemoryShareLink,
   bffEnableTripMemoryShareLink,
 } from "@/features/trips/infrastructure/memories-api";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
 import {
   Dialog,
@@ -57,16 +47,12 @@ export function ShareMemoryDialog({
   onShareChanged,
 }: ShareMemoryDialogProps) {
   const [share, setShare] = useState(memory.share);
+  const [revoked, setRevoked] = useState(false);
   const [confirmEnable, setConfirmEnable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const canNativeShare =
     share.enabled && !!share.url && typeof (navigator as NavigatorWithShare).share === "function";
-
-  useEffect(() => {
-    setShare(memory.share);
-    setMessage(null);
-  }, [memory]);
 
   async function handleEnable() {
     setBusy(true);
@@ -88,6 +74,7 @@ export function ShareMemoryDialog({
     setMessage(null);
     try {
       const nextShare = await bffDisableTripMemoryShareLink(tripId, memory.id);
+      setRevoked(true);
       setShare(nextShare);
       onShareChanged(nextShare);
     } catch (err) {
@@ -100,7 +87,7 @@ export function ShareMemoryDialog({
   async function handleCopy() {
     if (!share.url) return;
     try {
-      await navigator.clipboard?.writeText(share.url);
+      await navigator.clipboard.writeText(share.url);
       setMessage("Link copied.");
     } catch {
       setMessage(COPY_ERROR);
@@ -120,93 +107,66 @@ export function ShareMemoryDialog({
   }
 
   return (
-    <>
-      <Dialog open onOpenChange={(open) => {
-        if (!open) onClose();
-      }}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Share memory</DialogTitle>
-            <DialogDescription>
-              Manage the public link for this memory video.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4">
-            {message ? (
-              <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-                {message}
-              </div>
-            ) : null}
-
-            {share.enabled && share.url ? (
-              <div className="space-y-3">
-                <div className="rounded-md border bg-muted/20 px-3 py-2 text-sm break-all">
-                  {share.url}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" onClick={() => void handleCopy()}>
-                    <Copy />
-                    Copy link
-                  </Button>
-                  {canNativeShare ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => void handleNativeShare()}
-                    >
-                      <Share2 />
-                      Share
-                    </Button>
-                  ) : null}
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    disabled={busy}
-                    onClick={() => void handleDisable()}
-                  >
-                    {busy ? <Loader2 className="animate-spin" /> : <Unlink />}
-                    Disable link
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <Button
-                type="button"
-                disabled={busy}
-                onClick={() => setConfirmEnable(true)}
-              >
-                <Share2 />
-                Enable public link
-              </Button>
-            )}
+    <Dialog open onOpenChange={(open) => {
+      if (!open && !busy) onClose();
+    }}>
+      <DialogContent showCloseButton={!busy} className="rounded-[14px] [&_button]:min-h-11">
+        <DialogHeader className="pr-8 text-left">
+          <DialogTitle>{confirmEnable ? "Enable public link?" : "Share memory"}</DialogTitle>
+          <DialogDescription aria-live="polite">
+            {confirmEnable
+              ? "Anyone with the link can see the title and video, including people outside the trip. Disabling the link cannot remove saved copies."
+              : share.enabled
+                ? "Anyone with the link can watch this video without signing in."
+                : "Only trip members can watch this video."}
+          </DialogDescription>
+        </DialogHeader>
+        <p className="wrap-anywhere font-medium">{memory.title.trim() || "Untitled memory"}</p>
+        {message && <p role={confirmEnable ? "alert" : "status"} className="text-sm">{message}</p>}
+        {confirmEnable ? (
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button autoFocus variant="outline" disabled={busy}
+              onClick={() => { setMessage(null); setConfirmEnable(false); }}>
+              Cancel
+            </Button>
+            <Button disabled={busy} onClick={() => void handleEnable()}>
+              {busy && <Loader2 className="animate-spin" />}
+              Make link public
+            </Button>
           </div>
-        </DialogContent>
-      </Dialog>
-
-      <AlertDialog open={confirmEnable} onOpenChange={setConfirmEnable}>
-        <AlertDialogContent size="sm">
-          <AlertDialogHeader>
-            <AlertDialogTitle>Enable public link?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Anyone with the link can view this memory video.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={busy}
-              onClick={(event) => {
-                event.preventDefault();
-                void handleEnable();
-              }}
-            >
-              {busy ? <Loader2 className="animate-spin" /> : null}
-              Confirm enable
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+        ) : share.enabled ? (
+          <>
+            {share.url && (
+              <div className="select-all rounded-md border bg-muted px-3 py-2 text-sm break-all">
+                {share.url}
+              </div>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {share.url && (
+                <Button disabled={busy} onClick={() => void handleCopy()}>
+                  <Copy /> Copy link
+                </Button>
+              )}
+              {canNativeShare && (
+                <Button variant="outline" disabled={busy} onClick={() => void handleNativeShare()}>
+                  <Share2 /> Share
+                </Button>
+              )}
+              <Button variant="destructive" disabled={busy} onClick={() => void handleDisable()}>
+                {busy ? <Loader2 className="animate-spin" /> : <Unlink />}
+                Disable link
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            {revoked && <p role="status" className="text-sm">Public link disabled.</p>}
+            <Button disabled={busy} onClick={() => { setMessage(null); setConfirmEnable(true); }}>
+              <Share2 /> Enable public link
+            </Button>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
