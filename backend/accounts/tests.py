@@ -828,6 +828,24 @@ class AuthAPITestCase(APITestCase):
     def make_reset_uid(user):
         return urlsafe_base64_encode(force_bytes(str(user.pk)))
 
+    def test_password_reset_link_in_plain_text_email_can_be_used(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        from django.core import mail
+
+        user = self.create_verified_user(email="owner@example.com", password="StrongPass#2026")
+        self.client.post(self.password_reset_request_url, {"email": user.email}, format="json")
+        self.assertEqual(len(mail.outbox), 1)
+        link = next(line for line in mail.outbox[0].body.splitlines() if "/reset-password?" in line)
+        query = parse_qs(urlsplit(link).query)
+        self.assertEqual(set(query), {"uid", "token"})
+        response = self.client.post(
+            self.password_reset_confirm_url,
+            {"uid": query["uid"][0], "token": query["token"][0], "password": "NewStrongPass#2026"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
     @patch("accounts.serializers.send_password_reset_email")
     def test_password_reset_request_success_for_verified_user(self, mock_send):
         self.create_verified_user(email="owner@example.com", password="StrongPass#2026")

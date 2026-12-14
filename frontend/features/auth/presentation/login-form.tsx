@@ -28,7 +28,8 @@ export function LoginForm({ keepTab = false }: { keepTab?: boolean }) {
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = useCallback(
-    async (e: FormEvent) => {
+    async (e: FormEvent<HTMLFormElement>) => {
+      const form = e.currentTarget;
       e.preventDefault();
       setError(null);
       setEmailNotVerified(false);
@@ -43,6 +44,7 @@ export function LoginForm({ keepTab = false }: { keepTab?: boolean }) {
           if (errData?.error_code === "EMAIL_NOT_VERIFIED") {
             setEmailNotVerified(true);
           } else {
+            if (err.response?.status === 401) form.querySelector<HTMLInputElement>("#login-password")?.focus();
             const detail = errData?.detail;
             setError(typeof detail === "string" ? detail : "Login failed. Please try again.");
           }
@@ -60,19 +62,19 @@ export function LoginForm({ keepTab = false }: { keepTab?: boolean }) {
     <form onSubmit={handleSubmit} className="space-y-4">
       {verified && (
         <FormSuccessBanner>
-          Email verified successfully! You can now sign in.
+          Email verified. You can now sign in.
         </FormSuccessBanner>
       )}
 
       {reset && (
         <FormSuccessBanner>
-          Password reset successfully! You can now sign in with your new password.
+          Password updated. Sign in with your new password.
         </FormSuccessBanner>
       )}
 
       {verifyError === "invalid" && (
         <FormErrorBanner>
-          Verification link is invalid or expired. Please request a new one.
+          This verification link is invalid or expired. Sign in to request a new link.
         </FormErrorBanner>
       )}
 
@@ -123,7 +125,7 @@ export function LoginForm({ keepTab = false }: { keepTab?: boolean }) {
         <Link
           target={keepTab ? "_blank" : undefined}
           href="/forgot-password"
-          className="text-sm font-medium text-muted-foreground underline underline-offset-4 hover:text-foreground/80"
+          className="inline-flex min-h-11 items-center text-sm font-medium underline underline-offset-4"
         >
           Forgot password?
         </Link>

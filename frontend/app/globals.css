@@ -139,16 +139,6 @@ body {
   outline-color: white;
 }
 
-@keyframes ring-expand {
-  0% { transform: scale(1); opacity: 0.35; }
-  100% { transform: scale(2.4); opacity: 0; }
-}
-
-@keyframes ellipsis {
-  0%, 20% { opacity: 0; }
-  40%, 100% { opacity: 1; }
-}
-
 @keyframes memory-progress-border {
   to { offset-distance: 100%; }
 }
