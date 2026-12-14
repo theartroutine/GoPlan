@@ -22,37 +22,37 @@ const STATUS_CONFIG: Record<AIActionDraft["status"], StatusConfig> = {
   NEEDS_INFO: {
     label: "Needs info",
     Icon: CircleHelp,
-    className: "bg-amber-50 text-amber-700 ring-amber-100",
+    className: "bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-950 dark:text-amber-200 dark:ring-amber-900",
   },
   READY: {
-    label: "Ready",
+    label: "Draft ready",
     Icon: CheckCircle2,
-    className: "bg-emerald-50 text-emerald-700 ring-emerald-100",
+    className: "bg-muted text-foreground ring-border",
   },
   CONFIRMED: {
     label: "Confirmed",
     Icon: BadgeCheck,
-    className: "bg-blue-50 text-blue-700 ring-blue-100",
+    className: "bg-muted text-muted-foreground ring-border",
   },
   EXECUTED: {
     label: "Done",
     Icon: CheckCircle2,
-    className: "bg-emerald-50 text-emerald-700 ring-emerald-100",
+    className: "bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-950 dark:text-emerald-200 dark:ring-emerald-900",
   },
   CANCELLED: {
     label: "Cancelled",
     Icon: CircleX,
-    className: "bg-rose-50 text-rose-700 ring-rose-100",
+    className: "bg-muted text-muted-foreground ring-border",
   },
   EXPIRED: {
     label: "Expired",
     Icon: TimerOff,
-    className: "bg-orange-50 text-orange-700 ring-orange-100",
+    className: "bg-muted text-muted-foreground ring-border",
   },
   FAILED: {
     label: "Failed",
     Icon: TriangleAlert,
-    className: "bg-red-50 text-red-700 ring-red-100",
+    className: "bg-red-50 text-red-800 ring-red-200 dark:bg-red-950 dark:text-red-200 dark:ring-red-900",
   },
 };
 

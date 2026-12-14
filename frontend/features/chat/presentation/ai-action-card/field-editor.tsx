@@ -165,7 +165,7 @@ export function FieldEditor({ fields, pending, tripTimezone, currency, onDirty, 
         end: typeof values.end_time === "string" ? values.end_time : null,
       };
       return (
-        <div key={field.name} className="space-y-1">
+        <div key={field.name} className="space-y-1 [&_button]:border [&_button]:border-border any-pointer-coarse:[&_button]:min-h-11 any-pointer-coarse:[&_input]:min-h-11 dark:[&_input]:scheme-dark">
           <span className="block text-xs font-medium text-muted-foreground">
             {field.label}
           </span>
@@ -270,7 +270,7 @@ export function FieldEditor({ fields, pending, tripTimezone, currency, onDirty, 
         <div className="flex flex-wrap justify-end gap-2">
           {dirty && (
             <Button type="button" size="sm" variant="outline" disabled={pending}
-              className="any-pointer-coarse:min-h-10"
+              className="any-pointer-coarse:min-h-11"
               onClick={() => {
                 valuesRef.current = {};
                 setValues({});
@@ -285,7 +285,7 @@ export function FieldEditor({ fields, pending, tripTimezone, currency, onDirty, 
             type="button"
             size="sm"
             onClick={handleSubmit}
-            className="any-pointer-coarse:min-h-10"
+            className="any-pointer-coarse:min-h-11"
             disabled={pending || hasInlineError || !hasInput}
           >
             Save info

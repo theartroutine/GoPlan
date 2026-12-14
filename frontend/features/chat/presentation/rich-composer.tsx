@@ -207,7 +207,7 @@ export function RichComposer({ disabled, isSending, placeholder, isConfirmed, on
         onSelect={selectGoPlanAI}
       />
       <div className="flex items-end gap-2">
-        <div className="flex min-h-[40px] min-w-0 flex-1 items-center gap-2 rounded-md border border-input bg-background px-3 py-2 focus-within:ring-2 focus-within:ring-ring">
+        <div className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-xl border border-foreground/40 bg-card px-3 py-2 focus-within:border-foreground focus-within:ring-1 focus-within:ring-foreground">
           {hasMention && <AIMentionToken />}
           <Textarea
             ref={textareaRef}
@@ -225,7 +225,7 @@ export function RichComposer({ disabled, isSending, placeholder, isConfirmed, on
             }}
             onChange={handleChange}
             onKeyDown={handleKeyDown}
-            className="max-h-[min(10rem,35dvh)] installed:max-h-[min(10rem,var(--usable-height)*0.35,var(--usable-height)_-_12rem)] min-h-6 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent p-0 leading-6 shadow-none focus-visible:ring-0"
+            className="max-h-[min(10rem,35dvh)] installed:max-h-[min(10rem,var(--usable-height)*0.35,var(--usable-height)_-_12rem)] min-h-6 min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent p-0 leading-6 shadow-none dark:bg-transparent focus-visible:outline-none! focus-visible:ring-0"
             aria-label="Message"
           />
         </div>
@@ -233,7 +233,7 @@ export function RichComposer({ disabled, isSending, placeholder, isConfirmed, on
           type="button"
           disabled={!canSubmit}
           onClick={() => void submit()}
-          className="inline-flex size-9 shrink-0 any-pointer-coarse:size-11 items-center justify-center rounded-full bg-foreground transition-all hover:scale-105 active:scale-95 disabled:pointer-events-none disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40"
+          className="inline-flex size-11 shrink-0 items-center justify-center rounded-full bg-foreground transition-colors hover:bg-foreground/85 disabled:pointer-events-none disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-foreground/40"
           aria-label="Send message"
           aria-busy={sending}
         >
@@ -245,7 +245,7 @@ export function RichComposer({ disabled, isSending, placeholder, isConfirmed, on
         </button>
       </div>
       {retryId && !sending && (
-        <p className="mt-1 text-xs text-muted-foreground" role="alert">
+        <p className="mt-1 text-[0.8125rem] text-muted-foreground" role="alert">
           Could not confirm delivery. Check the conversation before sending again.
         </p>
       )}

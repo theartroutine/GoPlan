@@ -18,10 +18,10 @@ export function CardShell({ draft, children }: { draft: AIActionDraft; children:
   const action = actionNames[draft.action_type] ?? "Review action";
   const hero = display.hero;
   return (
-    <div role="group" aria-label={action} className="mt-2 min-w-0 wrap-anywhere rounded-lg border border-border bg-background p-3 text-sm text-foreground shadow-sm">
+    <div role="group" aria-label={action} className="mt-2 min-w-0 wrap-anywhere rounded-xl border border-border bg-card p-3 text-sm text-card-foreground sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <ActionIcon icon={display.icon} />
-        <span className={display.tone === "destroy" ? "flex-1 text-xs font-medium text-destructive" : "flex-1 text-xs font-medium text-muted-foreground"}>
+        <span className={display.tone === "destroy" ? "flex-1 text-sm font-semibold text-destructive" : "flex-1 text-sm font-semibold text-foreground"}>
           {action}
         </span>
         <StatusPill status={draft.status} />
@@ -39,7 +39,7 @@ export function CardShell({ draft, children }: { draft: AIActionDraft; children:
         </div>
       ) : null}
       {meta?.length ? (
-        <dl className="mt-2 grid grid-cols-[fit-content(42%)_1fr] gap-x-3 gap-y-1 text-xs">
+        <dl className="mt-2 grid grid-cols-[fit-content(42%)_1fr] gap-x-3 gap-y-1 text-[0.8125rem]">
           {meta.map(({ label, value }, index) => (
             <div className="contents" key={index}>
               <dt className="text-muted-foreground">{label === "Target" ? "Original activity" : label}</dt>

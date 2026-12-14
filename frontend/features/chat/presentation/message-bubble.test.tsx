@@ -1,9 +1,14 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AIActionDraft } from "@/features/chat/domain/ai-action-drafts";
 import type { ChatMessage } from "@/features/chat/domain/types";
+import { cancelAIActionDraft } from "@/features/chat/infrastructure/ai-action-drafts-api";
 import { MessageBubble } from "@/features/chat/presentation/message-bubble";
+
+vi.mock("@/features/chat/infrastructure/ai-action-drafts-api", () => ({
+  cancelAIActionDraft: vi.fn(),
+}));
 
 vi.mock("highlight.js", () => ({
   default: {
@@ -91,6 +96,7 @@ describe("MessageBubble — sender_kind routing", () => {
     const msg = makeMessage({ sender_kind: "AI", content: "**bold**" });
     render(<MessageBubble {...baseProps} message={msg} />);
     expect(document.querySelector("strong")).toBeTruthy();
+    expect(screen.getByText("Advice")).toBeVisible();
     expect(document.body.textContent).not.toContain("**bold**");
   });
 
@@ -104,7 +110,32 @@ describe("MessageBubble — sender_kind routing", () => {
     const msg = makeMessage({ sender_kind: "USER", content: "**not bold**" });
     render(<MessageBubble {...baseProps} message={msg} />);
     expect(document.querySelector("strong")).toBeNull();
+    expect(screen.queryByText("Advice")).toBeNull();
     expect(screen.getByText("**not bold**")).toBeInTheDocument();
+  });
+
+  it("keeps the original AI request folded once all decisions are finished", () => {
+    const msg = makeMessage({
+      sender_kind: "AI",
+      content: "Please enter a title",
+      action_drafts: [makeDraft({ status: "CANCELLED" })],
+    });
+    render(<MessageBubble {...baseProps} message={msg} />);
+    expect(screen.getByText("Original reply")).toBeVisible();
+    expect(screen.getByText("Please enter a title")).not.toBeVisible();
+    expect(screen.getByText("Draft cancelled. No changes applied.")).toBeVisible();
+  });
+
+  it("folds a cancelled draft on HTTP success before the socket echo", async () => {
+    const draft = makeDraft();
+    vi.mocked(cancelAIActionDraft).mockResolvedValueOnce({
+      draft: { ...draft, status: "CANCELLED", updated_at: "2026-05-13T00:00:01Z" },
+    });
+    const message = makeMessage({ sender_kind: "AI", action_drafts: [draft] });
+    render(<MessageBubble {...baseProps} message={message} />);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText("Draft cancelled. No changes applied.")).toBeVisible();
+    expect(screen.getByText("Original reply")).toBeVisible();
   });
 
   it("uses a wide layout for AI action cards", () => {
@@ -117,6 +148,8 @@ describe("MessageBubble — sender_kind routing", () => {
 
     const actionLayout = document.querySelector("[data-ai-action-layout='wide']");
     expect(actionLayout).toBeTruthy();
+    expect(screen.getByText("Draft ready")).toBeVisible();
+    expect(screen.queryByText("Advice")).toBeNull();
     expect(actionLayout?.className).toContain("sm:max-w-[42rem]");
   });
 });

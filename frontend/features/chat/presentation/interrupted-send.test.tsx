@@ -111,3 +111,25 @@ it("sends an edited prompt with a new id", async () => {
     content: "@GoPlanAI Đà Lạt", client_message_id: expect.not.stringMatching(request.client_message_id),
   });
 });
+
+it("keeps a failed retry across a lookup without replacing a newer draft", async () => {
+  const { view, pending, request } = await startSend();
+  await act(async () => pending.reject(new Error("offline")));
+  const retry = Promise.withResolvers<Awaited<ReturnType<typeof bffSendChatMessage>>>();
+  vi.mocked(bffSendChatMessage).mockReturnValueOnce(retry.promise);
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Hẹn lúc mấy giờ?" } });
+  fireEvent.click(screen.getByRole("button", { name: /Failed.*retry/i }));
+  view.rerender(trip(false));
+  view.rerender(trip(true));
+  expect(await screen.findByText("Sending…")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Failed.*retry/i })).toBeNull();
+  expect(bffSendChatMessage).toHaveBeenCalledTimes(2);
+  await act(async () => retry.reject(new Error("offline")));
+  expect(await screen.findByLabelText("Message")).toHaveValue("Hẹn lúc mấy giờ?");
+  expect(screen.getByRole("listitem")).toHaveTextContent("Hội An");
+  expect(screen.queryByText(/No messages yet/)).toBeNull();
+  vi.mocked(bffSendChatMessage).mockResolvedValueOnce({ status: 201, message: confirmed(request) });
+  fireEvent.click(screen.getByRole("button", { name: /Failed.*retry/i }));
+  await waitFor(() => expect(bffSendChatMessage).toHaveBeenNthCalledWith(3, tripId, request));
+  expect(screen.getByLabelText("Message")).toHaveValue("Hẹn lúc mấy giờ?");
+});

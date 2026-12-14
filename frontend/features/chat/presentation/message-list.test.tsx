@@ -589,3 +589,25 @@ describe("MessageList", () => {
       .toBe(true);
   });
 });
+
+it("breaks a sender group at midnight in the trip timezone", () => {
+  render(
+    <MessageList
+      timeZone="Asia/Ho_Chi_Minh"
+      messages={[
+        makeMessage({ created_at: "2026-05-08T16:59:00Z" }),
+        makeMessage({ id: "m-2", created_at: "2026-05-08T17:01:00Z" }),
+      ]}
+      currentUserId={CURRENT_USER_ID}
+      pendingClientIds={new Set()}
+      failedClientIds={new Set()}
+      hasMoreOlder={false}
+      isLoadingOlder={false}
+      onLoadOlder={vi.fn()}
+      onRetry={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("23:59")).toBeVisible();
+  expect(screen.getByText("00:01")).toBeVisible();
+  expect(screen.getAllByText(/May.*2026/)).toHaveLength(2);
+});
