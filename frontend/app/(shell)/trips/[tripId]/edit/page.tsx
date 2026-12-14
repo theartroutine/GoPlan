@@ -22,8 +22,8 @@ export default function EditTripPage() {
   if (!data || !canEdit) return null;
 
   return (
-    <div className="mx-auto max-w-lg">
-      <h1 className="mb-6 text-xl font-bold">Edit Trip</h1>
+    <div className="mx-auto max-w-2xl">
+      <h1 className="mb-6 text-2xl leading-snug font-semibold tracking-tight sm:text-[2rem]">Edit trip</h1>
       <EditTripForm trip={data.trip} onRefresh={refresh} />
     </div>
   );

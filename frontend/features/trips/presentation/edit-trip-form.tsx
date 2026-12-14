@@ -183,7 +183,7 @@ export function EditTripForm({
   const isSubmitDisabled = loading;
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4">
+    <form onSubmit={handleSubmit} className="space-y-5 [&_button]:min-h-11 [&_input]:min-h-11 [&_select]:min-h-11 [&_textarea]:min-h-24">
       <div className="space-y-1.5">
         <Label htmlFor="name">Trip name *</Label>
         <Input id="name" name="name" defaultValue={trip.name} required />
@@ -198,8 +198,7 @@ export function EditTripForm({
           required
         />
       </div>
-      <CoverImagePicker coverUrl={coverPreviewUrl} onChange={handleCoverChange} />
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="start_date">Start date *</Label>
           <DatePicker
@@ -229,7 +228,7 @@ export function EditTripForm({
           required
         />
       </div>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+      <div className="grid gap-4 border-t pt-5 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
         <div className="space-y-1.5">
           <Label htmlFor="currency_code">Currency</Label>
           <CurrencySelect
@@ -248,18 +247,20 @@ export function EditTripForm({
           />
         </div>
       </div>
+      <CoverImagePicker coverUrl={coverPreviewUrl} onChange={handleCoverChange} />
       <TripDescriptionField defaultValue={trip.description} />
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      <div className="flex gap-3">
-        <Button type="submit" disabled={isSubmitDisabled}>
-          {loading ? "Saving…" : "Save changes"}
-        </Button>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <div className="flex flex-wrap gap-3 border-t pt-5 sm:justify-end">
         <Button
           type="button"
           variant="outline"
+          className="flex-1 sm:flex-none"
           onClick={() => router.push(`/trips/${trip.id}/overview`)}
         >
           Cancel
+        </Button>
+        <Button type="submit" className="flex-1 sm:flex-none" disabled={isSubmitDisabled}>
+          {loading ? "Saving…" : "Save changes"}
         </Button>
       </div>
     </form>

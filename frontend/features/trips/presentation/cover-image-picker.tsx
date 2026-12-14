@@ -62,8 +62,8 @@ export function CoverImagePicker({ coverUrl, onChange }: Props) {
   }
 
   return (
-    <div className="space-y-2">
-      <div className="relative w-full aspect-[16/7] rounded-md overflow-hidden bg-muted">
+    <div className="flex flex-wrap items-center gap-4">
+      <div className="relative h-16 w-24 rounded-lg overflow-hidden bg-muted">
         <TripCoverImage
           coverUrl={coverUrl}
           alt="Trip cover preview"
@@ -94,7 +94,7 @@ export function CoverImagePicker({ coverUrl, onChange }: Props) {
           onChange={handleFileChange}
         />
         {uploadError && (
-          <p className="text-xs text-destructive">{uploadError}</p>
+          <p role="alert" className="text-sm text-destructive">{uploadError}</p>
         )}
       </div>
     </div>

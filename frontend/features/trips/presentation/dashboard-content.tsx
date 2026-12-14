@@ -28,37 +28,32 @@ export function DashboardContent() {
   if (!user) return null;
 
   return (
-    <div key={user.id} className="p-4 sm:p-6">
-      <div className="mb-4 flex items-center justify-between">
-        <h1 className="text-xl font-bold">My Trips</h1>
-        <Button asChild size="sm">
+    <div key={user.id} className="global-workspace @container/trips mx-auto max-w-[1000px] px-4 py-6 sm:px-8 sm:py-10">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl leading-snug font-semibold tracking-tight sm:text-[2rem]">My Trips</h1>
+        <Button asChild className="min-h-11 rounded-lg">
           <Link href="/trips/create">+ New trip</Link>
         </Button>
       </div>
 
       {!status && !query && <DashboardNextAction />}
 
-      <nav aria-label="Trip status" className="mb-4 flex flex-wrap items-center gap-1">
+      <nav aria-label="Trip status" className="flex flex-wrap items-center justify-between border-b pb-3 sm:justify-start sm:gap-1">
         {DASHBOARD_FILTER_TABS.map((tab) => (
           <Link
             key={tab.key}
             href={dashboardHref(tab.status, query)}
             aria-current={status === tab.status ? "page" : undefined}
             className={cn(
-              "rounded-md px-3 py-3 text-sm font-medium transition-colors sm:py-2",
+              "min-w-11 rounded-lg px-1 py-3 text-center text-[0.8125rem] font-medium focus-visible:outline-2 sm:px-4 sm:text-sm",
               status === tab.status
-                ? "bg-accent text-accent-foreground"
+                ? "bg-accent text-accent-foreground underline underline-offset-4"
                 : "text-muted-foreground hover:bg-accent hover:text-foreground",
             )}
           >
             {tab.label}
           </Link>
         ))}
-        {(status || query) && (
-          <Button asChild variant="link" className="h-11 sm:h-9">
-            <Link href="/">Reset filters</Link>
-          </Button>
-        )}
       </nav>
 
       <TripResults key={lastJoin + dashboardHref(status, query)} status={status} query={query} />
@@ -77,31 +72,34 @@ function TripResults({ status, query }: { status: TripStatus | null; query: stri
     focusIndex.current = null;
   }, [loading, trips]);
 
-  if (!loading && !error && trips.length === 0) {
+  const empty = !loading && !error && trips.length === 0;
+  if (empty && !status && !query) {
     return (
-      <div role="status" className="rounded-xl border border-dashed border-border p-12 text-center">
-        {status || query ? (
-          <p className="text-muted-foreground">No trips match your filters.</p>
-        ) : (
-          <>
-            <p className="text-muted-foreground">No trips yet.</p>
-            <Button asChild className="mt-4">
-              <Link href="/trips/create">Create your first trip</Link>
-            </Button>
-          </>
-        )}
+      <div role="status" className="py-12 text-center">
+        <p className="text-muted-foreground">No trips yet.</p>
+        <Button asChild className="mt-4 min-h-11">
+          <Link href="/trips/create">Create your first trip</Link>
+        </Button>
       </div>
     );
   }
 
   return (
     <>
-      <div ref={grid} className="grid gap-4 sm:grid-cols-2 md:gap-5 xl:grid-cols-3">
+      {(status || query) && (
+        <div className={empty ? "py-12 text-center" : undefined}>
+          {empty && <p role="status" className="text-muted-foreground">No trips match your filters.</p>}
+          <Button asChild variant={empty ? "outline" : "link"} className={empty ? "mt-4 min-h-11" : "min-h-11 px-0"}>
+            <Link href="/">Reset filters</Link>
+          </Button>
+        </div>
+      )}
+      <div ref={grid} className="divide-y">
         {trips.map((trip, index) => (
           <TripCard key={trip.id} trip={trip} eagerImage={index === 0} />
         ))}
       </div>
-      {!error && (!loading || hasMore) && (
+      {!empty && !error && (!loading || hasMore) && (
         <p role="status" className="sr-only">
           {loading ? "Loading trips" : `${trips.length} ${trips.length === 1 ? "trip" : "trips"} loaded`}
         </p>

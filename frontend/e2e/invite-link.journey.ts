@@ -39,7 +39,7 @@ async function scan(page: Page) {
   return decoded.data;
 }
 
-test("non-friends review a private invitation, decline, join and handle revocation", async ({ page, browser }) => {
+test("non-friends review a private invitation, defer, join and handle revocation", async ({ page, browser }) => {
   // Each simulated device keeps its own IP-based refresh budget across reloads.
   const device = test.info().project.use.hasTouch ? 20 : 10;
   await page.setExtraHTTPHeaders({ "X-Real-IP": `192.0.2.${device}` });
@@ -89,7 +89,7 @@ test("non-friends review a private invitation, decline, join and handle revocati
   await expect(visitor.getByRole("heading", { name: "Island weekend" })).toBeVisible();
   expect(await visitor.evaluate(value => JSON.stringify([sessionStorage, localStorage, history.state]).includes(value),
     new URL(original).hash.slice(1))).toBe(false);
-  await activate(button(visitor, "Decline"));
+  await activate(button(visitor, "Not now"));
   await expect(visitor.getByRole("heading", { name: "My Trips" })).toBeVisible();
   expect(confirmations).toBe(0);
   await visitor.goto(original);

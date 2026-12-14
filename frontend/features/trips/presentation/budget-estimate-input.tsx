@@ -2,7 +2,7 @@
 
 import {
   formatBudgetInputValue,
-  isVndCurrency,
+  isZeroDecimalTripCurrency,
   normalizeBudgetInput,
 } from "@/features/trips/domain/money";
 import { Input } from "@/shared/ui/input";
@@ -15,20 +15,20 @@ type Props = {
 };
 
 export function BudgetEstimateInput({ id, value, currencyCode, onChange }: Props) {
-  const isVnd = isVndCurrency(currencyCode);
+  const wholeNumbersOnly = isZeroDecimalTripCurrency(currencyCode);
   const displayValue = formatBudgetInputValue(value, currencyCode);
 
   return (
     <Input
       id={id}
       type="text"
-      inputMode={isVnd ? "numeric" : "decimal"}
+      inputMode={wholeNumbersOnly ? "numeric" : "decimal"}
       min="0"
       value={displayValue}
       onChange={(event) => {
         onChange(normalizeBudgetInput(event.target.value, currencyCode));
       }}
-      placeholder={isVnd ? "5.000.000" : "5000000.00"}
+      placeholder={wholeNumbersOnly ? "e.g. 500" : "e.g. 500.00"}
     />
   );
 }
