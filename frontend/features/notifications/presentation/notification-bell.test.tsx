@@ -21,6 +21,7 @@ it("consumes a push click once even when React replays mount effects", async () 
   vi.mocked(canOpenPush).mockResolvedValue(true);
   render(<StrictMode><NotificationBell /></StrictMode>);
   expect(await screen.findByText("Inbox")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Notifications" })).toHaveAccessibleDescription("1 unread");
   expect(canOpenPush).toHaveBeenCalledOnce();
   expect(fetchNotifications).toHaveBeenCalledOnce();
   expect(location.hash).toBe("");

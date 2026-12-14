@@ -8,7 +8,7 @@ import { NotificationItem } from "@/features/notifications/presentation/notifica
 import { ListReadError } from "@/shared/ui/list-read-state";
 import { Spinner } from "@/shared/ui/spinner";
 
-export function NotificationDropdown() {
+export function NotificationDropdown({ onNavigate }: { onNavigate?: () => void }) {
   const {
     unreadCount,
     notifications,
@@ -42,12 +42,12 @@ export function NotificationDropdown() {
 
   return (
     <div className="flex max-h-[var(--radix-popover-content-available-height)] w-[calc(100vw-2rem)] max-w-96 flex-col">
-      <div className="flex items-center justify-between border-b px-4 py-3">
-        <h2 className="text-sm font-semibold">Notifications</h2>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 border-b px-4 py-2">
+        <h2 className="py-2 text-lg font-semibold">Notifications</h2>
         {canMarkAllRead && (
           <button
             type="button"
-            className="shrink-0 text-xs text-blue-600 hover:text-blue-800"
+            className="min-h-11 rounded-lg text-sm font-medium underline underline-offset-4"
             onClick={() => void markAllRead()}
           >
             Mark all read
@@ -55,7 +55,7 @@ export function NotificationDropdown() {
         )}
       </div>
 
-      <div className="max-h-96 overflow-y-auto overscroll-contain wrap-anywhere">
+      <div className="max-h-[min(32rem,65dvh)] divide-y overflow-y-auto overscroll-contain wrap-anywhere">
         {isLoading && !notifications.length && (
           <div className="flex items-center justify-center py-8">
             <Spinner className="h-5 w-5" />
@@ -73,6 +73,7 @@ export function NotificationDropdown() {
             key={notification.id}
             notification={notification}
             onMarkRead={markRead}
+            onNavigate={onNavigate}
             onAcceptInvitation={handleAcceptInvitation}
             onDeclineInvitation={handleDeclineInvitation}
           />
@@ -92,7 +93,7 @@ export function NotificationDropdown() {
           <div className="border-t px-4 py-2">
             <button
               type="button"
-              className="w-full text-center text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
+              className="min-h-11 w-full text-center text-sm text-muted-foreground hover:text-foreground disabled:opacity-50"
               onClick={() => void loadMore()}
             >
               Load more

@@ -59,6 +59,15 @@ describe("NotificationItem", () => {
     vi.clearAllMocks();
   });
 
+  it.each([
+    ["FRIEND_REQUEST", "/friends/requests"],
+    ["FRIEND_ACCEPTED", "/friends"],
+  ] as const)("links %s to the current friends view even after reading", (notification_type, href) => {
+    const notice = buildNotification({ notification_type, is_read: true, payload: {} });
+    render(<NotificationItem notification={notice} onMarkRead={vi.fn()} />);
+    expect(screen.getByRole("link")).toHaveAttribute("href", href);
+  });
+
   it("renders timeline reminder notifications", () => {
     render(<NotificationItem notification={buildNotification()} onMarkRead={vi.fn()} />);
 
@@ -70,10 +79,12 @@ describe("NotificationItem", () => {
 
   it("navigates timeline reminders to the target activity", () => {
     const onMarkRead = vi.fn();
-    render(<NotificationItem notification={buildNotification()} onMarkRead={onMarkRead} />);
+    const onNavigate = vi.fn();
+    render(<NotificationItem notification={buildNotification()} onMarkRead={onMarkRead} onNavigate={onNavigate} />);
 
     fireEvent.click(screen.getByRole("button", { name: /Board train/i }));
 
+    expect(onNavigate).toHaveBeenCalledOnce();
     expect(onMarkRead).toHaveBeenCalledWith("notification-1");
     expect(routerMock.push).toHaveBeenCalledWith(
       "/trips/trip-1/timeline?activity=activity-1",

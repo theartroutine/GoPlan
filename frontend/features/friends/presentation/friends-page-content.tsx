@@ -44,17 +44,17 @@ export function FriendsPageContent() {
   };
 
   return (
-    <div className="space-y-4 p-4 lg:p-6">
-      <div className="flex items-center gap-2">
-        <Button asChild variant="outline" size="sm">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <Button asChild className="min-h-11">
           <Link href="/friends/add">
-            <UserPlus className="mr-1.5 h-4 w-4" />
-            Add Friend
+            <UserPlus className="size-4" />
+            Add friend
           </Link>
         </Button>
-        <Button asChild variant="outline" size="sm">
+        <Button asChild variant="outline" className="min-h-11">
           <Link href="/friends/requests">
-            <Users className="mr-1.5 h-4 w-4" />
+            <Users className="size-4" />
             Requests
           </Link>
         </Button>
@@ -66,22 +66,18 @@ export function FriendsPageContent() {
         </div>
       )}
 
-      {removeError && (
-        <p role="alert" className="text-center text-sm text-destructive">Failed to remove friend.</p>
-      )}
-
       {list.empty && (
-        <div className="rounded-xl border border-border bg-card p-8 text-center">
+        <div className="border-t py-12 text-center">
           <p role="status" className="text-sm text-muted-foreground">
-            No friends yet. Add friends to start planning trips together!
+            No friends yet. Find a friend using their friend tag.
           </p>
         </div>
       )}
 
       {friends.length > 0 && (
-        <div className="space-y-2">
-          <p className="text-xs text-muted-foreground">
-            {friends.length} friend{friends.length !== 1 ? "s" : ""}
+        <div className="divide-y border-t">
+          <p className="py-3 text-sm font-medium text-muted-foreground">
+            {friends.length}{list.hasMore ? "+" : ""} friend{friends.length !== 1 ? "s" : ""}
           </p>
           {friends.map((friend) => (
             <FriendCard
@@ -91,9 +87,10 @@ export function FriendsPageContent() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="text-destructive hover:text-destructive"
+                  className="text-muted-foreground hover:text-destructive"
                   disabled={removingId === friend.friendship_id}
-                  onClick={() => setConfirmTarget(friend)}
+                  aria-label={`Remove ${friend.user.display_name}`}
+                  onClick={() => { setRemoveError(false); setConfirmTarget(friend); }}
                 >
                   {removingId === friend.friendship_id ? (
                     <Spinner className="h-4 w-4" />
@@ -117,20 +114,27 @@ export function FriendsPageContent() {
         <LoadMore loading={list.loadingMore} onClick={list.loadPage} />
       )}
 
-      <AlertDialog open={!!confirmTarget} onOpenChange={(open) => !open && setConfirmTarget(null)}>
-        <AlertDialogContent>
+      <AlertDialog open={!!confirmTarget} onOpenChange={(open) => { if (!open && !removingId) setConfirmTarget(null); }}>
+        <AlertDialogContent className="wrap-anywhere [&_button]:min-h-11">
           <AlertDialogHeader>
             <AlertDialogTitle>Remove friend</AlertDialogTitle>
             <AlertDialogDescription>
-              Remove {confirmTarget?.user.display_name} from your friends? This cannot be undone.
+              Remove {confirmTarget?.user.display_name} from your friends? You can send a new request later.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {removeError && <p role="alert" className="text-sm text-destructive">Could not remove this friend. Try again.</p>}
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={!!removingId}>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => confirmTarget && handleRemove(confirmTarget.friendship_id)}
+              disabled={!!removingId}
+              variant="destructive"
+              className="dark:bg-destructive! dark:text-background!"
+              onClick={(event) => {
+                event.preventDefault();
+                if (confirmTarget) void handleRemove(confirmTarget.friendship_id);
+              }}
             >
-              Remove
+              {removingId ? "Removing…" : "Remove"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

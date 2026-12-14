@@ -8,6 +8,7 @@ import type {
 } from "@/features/notifications/domain/types";
 import { parseTripInvitationPayload } from "@/features/notifications/domain/payload-parsers";
 import { Button } from "@/shared/ui/button";
+import { formatRelativeTime } from "@/shared/utils/relative-time";
 
 type Props = {
   notification: Notification;
@@ -73,52 +74,48 @@ export function TripInvitationNotification({ notification, onAccept, onDecline }
   }
 
   return (
-    <div className={`px-4 py-3 ${notification.is_read ? "opacity-70" : "border-l-2 border-primary"}`}>
-      <div className="flex items-start gap-3">
-        {!notification.is_read && (
-          <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-blue-500" />
-        )}
-        <div className={`min-w-0 flex-1 ${notification.is_read ? "pl-5" : ""}`}>
-          <p className="text-sm leading-snug">
-            <span className="font-medium">{actorName}</span> invited you to join a trip
-          </p>
-          <p className="mt-0.5 text-sm font-semibold text-primary">{payload.trip_name}</p>
-          <p className="text-xs text-muted-foreground">
-            📍 {payload.destination} · {payload.start_date} → {payload.end_date}
-          </p>
-
-          {status !== "PENDING" ? (
-            <p className="mt-2 text-xs text-muted-foreground">
-              {RESOLVED_STATUS_LABELS[status]}
-            </p>
-          ) : (
-            <>
-              <div className="mt-2 flex gap-2">
-                <Button
-                  size="sm"
-                  className="h-7 flex-1 text-xs any-pointer-coarse:min-h-11"
-                  disabled={loading !== null}
-                  onClick={handleAccept}
-                >
-                  {loading === "accept" ? "..." : "Accept"}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 flex-1 text-xs any-pointer-coarse:min-h-11"
-                  disabled={loading !== null}
-                  onClick={handleDecline}
-                >
-                  {loading === "decline" ? "..." : "Decline"}
-                </Button>
-              </div>
-              {actionError && (
-                <p className="mt-1 text-xs text-destructive">{actionError}</p>
-              )}
-            </>
+    <div className="px-4 py-4">
+      <p className="text-sm leading-snug">
+        <span className="font-medium">{actorName}</span> invited you to join a trip
+      </p>
+      <p className="mt-0.5 text-sm font-semibold text-primary">{payload.trip_name}</p>
+      <p className="text-[0.8125rem] text-muted-foreground">
+        {payload.destination} · {payload.start_date}
+        {payload.end_date !== payload.start_date && ` → ${payload.end_date}`}
+      </p>
+      <p className="mt-1 text-[0.8125rem] text-muted-foreground">
+        {!notification.is_read && "Unread · "}{formatRelativeTime(notification.created_at)}
+      </p>
+      {status !== "PENDING" ? (
+        <p className="mt-2 text-[0.8125rem] text-muted-foreground">
+          {RESOLVED_STATUS_LABELS[status]}
+        </p>
+      ) : (
+        <>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              className="min-h-11 flex-1 text-sm"
+              disabled={loading !== null}
+              onClick={handleAccept}
+            >
+              {loading === "accept" ? "Accepting…" : "Accept"}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="min-h-11 flex-1 text-sm"
+              disabled={loading !== null}
+              onClick={handleDecline}
+            >
+              {loading === "decline" ? "Declining…" : "Decline"}
+            </Button>
+          </div>
+          {actionError && (
+            <p role="alert" className="mt-1 text-sm text-destructive">{actionError}</p>
           )}
-        </div>
-      </div>
+        </>
+      )}
     </div>
   );
 }
