@@ -26,8 +26,8 @@ type Props = {
 
 /** Columns shared by the header and every row, so amounts line up whatever the names.
  * Five columns need the full content width, so narrower screens keep the stacked rows. */
-const COLUMNS = "lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_7.5rem]";
-const COLUMNS_WITH_ACTION = "lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_7.5rem_8.5rem]";
+const COLUMNS = "@3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_7.5rem]";
+const COLUMNS_WITH_ACTION = "@3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_7.5rem_8.5rem]";
 
 /** Every settlement transfer in one table: the viewer's rows first and tinted, with the action on the row. */
 export function ExpenseTransfers({ mine, others, tripId, refreshing, onChanged }: Props) {
@@ -80,14 +80,14 @@ export function ExpenseTransfers({ mine, others, tripId, refreshing, onChanged }
         <>
           <div
             aria-hidden="true"
-            className={cn("hidden gap-x-4 border-y border-border px-6 py-2.5 text-sm font-semibold lg:grid", columns)}
+            className={cn("hidden gap-x-4 border-y border-border px-6 py-2.5 text-sm font-semibold @3xl:grid", columns)}
           >
             <span>From</span>
             <span>To</span>
             <span className="text-right">Amount</span>
             <span className="text-right">Status</span>
           </div>
-          <ul className="divide-y divide-border border-t border-border lg:border-t-0">
+          <ul className="divide-y divide-border border-t border-border @3xl:border-t-0">
             {lines.map((line) => (
               <TransferRow
                 key={line.transfer.id}
@@ -133,18 +133,18 @@ function TransferRow({
         mine && "bg-secondary",
       )}
     >
-      <span id={`${id}-who`} className={cn("flex min-w-0 flex-wrap gap-x-1.5 lg:contents", mine && "font-semibold")}>
+      <span id={`${id}-who`} className={cn("flex min-w-0 flex-wrap gap-x-1.5 @3xl:contents", mine && "font-semibold")}>
         <span className="min-w-0 wrap-anywhere">{payer}</span>
-        <span aria-hidden="true" className="lg:hidden">→</span>
+        <span aria-hidden="true" className="@3xl:hidden">→</span>
         <span className="sr-only"> to </span>
         <span className="min-w-0 wrap-anywhere">{recipient}</span>
       </span>
       <span id={`${id}-amount`} className="text-right font-semibold tabular-nums wrap-anywhere">{line.amount}</span>
-      <span className="col-start-2 justify-self-end lg:col-start-auto">
+      <span className="col-start-2 justify-self-end @3xl:col-start-auto">
         <Status status={line.status} />
       </span>
       {action && (
-        <div className="col-span-2 sm:col-span-1 sm:col-start-2 sm:justify-self-end lg:col-start-auto">
+        <div className="col-span-2 sm:col-span-1 sm:col-start-2 sm:justify-self-end @3xl:col-start-auto">
           <TransferActionDialog
             action={action}
             disabled={disabled}

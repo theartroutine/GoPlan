@@ -213,7 +213,7 @@ export function getSettlementTransferRoleState(
   };
 }
 
-function formatSignedAmount(amount: string, currencyCode: string): string {
+export function formatSignedAmount(amount: string, currencyCode: string): string {
   const prefix = Number(amount) > 0 ? "+" : "";
   return prefix + formatExpenseMoney(amount, currencyCode);
 }

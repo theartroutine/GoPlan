@@ -112,7 +112,7 @@ test("member outlay is private until the captain records one verified payment", 
   expect((await page.request.post(decisionPath, { ...approval, headers: captainHeaders })).status()).toBe(409);
   await expect(button(page, "Open Airport taxi")).toHaveCount(1);
   await activate(button(payer, "Open Airport taxi"));
-  const detail = payer.getByRole("dialog", { name: "Details for Airport taxi" });
+  const detail = payer.getByRole("complementary", { name: "Expense details" });
   await expect(detail).toContainText(/Ari Park.*33[.,]333.*100[.,]000.*66[.,]667/);
   await expect(detail).not.toContainText("Dana Day");
   await expect(detail.getByRole("button", { name: /Edit contribution/ })).toHaveCount(0);

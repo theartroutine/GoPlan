@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ChatRoom } from "@/features/chat/presentation/chat-room";
 import { ExpensesTab } from "./expenses-tab";
@@ -11,6 +11,7 @@ import {
   buildExpenseDetailResponse,
   buildExpenseListItem,
   buildTripSettlement,
+  mockWideScreen,
 } from "./expenses-test-helpers";
 
 const api = vi.hoisted(() => ({
@@ -407,6 +408,7 @@ describe("trip tab revisits", () => {
   });
 
   it("cancels deletion when the expense changes under the confirmation", async () => {
+    onTestFinished(mockWideScreen());
     const permissions = { can_manage_expenses: true };
     api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({ permissions }));
     render(visit("expenses"));

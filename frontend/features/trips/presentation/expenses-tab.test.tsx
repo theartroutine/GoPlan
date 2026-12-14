@@ -8,6 +8,7 @@ import {
   buildExpenseParticipantContribution,
   buildSettlementTransfer,
   buildTripSettlement,
+  mockWideScreen,
 } from "@/features/trips/presentation/expenses-test-helpers";
 import type { TripStatus } from "@/features/trips/domain/types";
 
@@ -596,8 +597,7 @@ describe("ExpensesTab", () => {
     await waitFor(() => {
       expect(screen.getAllByRole("heading", { name: "Details for Dinner in Da Nang" }).length).toBeGreaterThan(0);
     });
-    expect(screen.getByText("Expense details")).not.toBeNull();
-    expect(screen.getByText(/Linh Tran has not contributed their share/)).not.toBeNull();
+    expect(screen.getByRole("complementary", { name: "Expense details" })).toHaveTextContent(/Linh Tran.*-600\.000/);
     expect(screen.getByRole("button", { name: "Edit expense" })).not.toBeNull();
     expect(screen.getByRole("button", { name: "Delete expense" })).not.toBeNull();
   });
@@ -829,6 +829,8 @@ describe("ExpensesTab", () => {
   });
 
   it("refreshes the selected expense detail after reopening settlement", async () => {
+    // Wide screens keep the ledger usable while the detail is open.
+    mockWideScreen();
     const selectedExpense = buildExpenseListItem({
       id: "expense-hotel",
       title: "Hotel deposit",
@@ -892,7 +894,7 @@ describe("ExpensesTab", () => {
       expect(expensesApiMock.getExpenseDetail).toHaveBeenCalledTimes(2);
     });
     fireEvent.click(screen.getByRole("button", { name: "Open Hotel deposit" }));
-    expect(await screen.findByRole("dialog", { name: "Details for Hotel deposit" })).not.toBeNull();
+    expect(await screen.findByRole("region", { name: "Details for Hotel deposit" })).not.toBeNull();
     await waitFor(() => {
       expect(
         screen.queryByText("This expense is locked and cannot be changed."),
@@ -1126,6 +1128,8 @@ describe("ExpensesTab", () => {
   });
 
   it("does not reload stale contribution detail after selecting another expense", async () => {
+    // Wide screens keep the ledger usable while the detail is open.
+    mockWideScreen();
     const contributionSave = createDeferred<{
       id: string;
       user: { id: string; display_name: string; identify_tag: string };
@@ -1485,6 +1489,8 @@ describe("ExpensesTab", () => {
   });
 
   it("does not render stale detail participants under another selected expense", async () => {
+    // Wide screens keep the ledger usable while the detail is open.
+    mockWideScreen();
     expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
       buildExpenseDashboardResponse({
         permissions: { can_manage_expenses: true },
@@ -1590,5 +1596,39 @@ describe("ExpensesTab", () => {
     expect(within(transfers).getByText("You")).not.toBeNull();
     expect(within(transfers).getByText("Not sent")).not.toBeNull();
     expect(screen.getByRole("button", { name: "I sent it" })).not.toBeNull();
+  });
+
+  it("docks the detail beside the page on wide screens and closes it with Escape", async () => {
+    mockWideScreen();
+    expensesApiMock.getExpensesDashboard.mockResolvedValue(
+      buildExpenseDashboardResponse({
+        expenses: [
+          buildExpenseListItem(),
+          buildExpenseListItem({ id: "expense-van", title: "Airport van" }),
+        ],
+      }),
+    );
+    expensesApiMock.getExpenseDetail.mockImplementation(async (_trip: string, id: string) =>
+      buildExpenseDetailResponse(id === "expense-van" ? { id, title: "Airport van" } : {}),
+    );
+
+    render(<ExpensesTab />);
+
+    const row = await screen.findByRole("button", { name: "Open Dinner in Da Nang" });
+    fireEvent.click(row);
+    const dock = await screen.findByRole("region", { name: "Details for Dinner in Da Nang" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(dock).getAllByText("Difference").length).toBeGreaterThan(0);
+    expect(within(dock).getAllByText(/^-300\.000\s*₫$/)).toHaveLength(2);
+    expect(within(dock).queryByText(/Still owes|Overpaid/)).toBeNull();
+
+    // The ledger stays usable: another row swaps the content in place.
+    fireEvent.click(screen.getByRole("button", { name: "Open Airport van" }));
+    expect(await screen.findByRole("region", { name: "Details for Airport van" })).not.toBeNull();
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("region", { name: "Details for Airport van" })).toBeNull();
+    });
   });
 });

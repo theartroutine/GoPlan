@@ -18,7 +18,7 @@ type ExpenseListRowProps = {
 };
 
 /** Columns shared with the ledger header, so amounts line up in one column. */
-export const LEDGER_COLUMNS = "sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)_10rem]";
+export const LEDGER_COLUMNS = "@xl:grid-cols-[minmax(0,1fr)_minmax(0,14rem)_10rem]";
 
 /** One ledger line: what, who collected it, how much, and a problem only when there is one. */
 export function ExpenseListRow({ expense, selected, active = selected, currentUserId, onSelect }: ExpenseListRowProps) {
@@ -42,12 +42,12 @@ export function ExpenseListRow({ expense, selected, active = selected, currentUs
       <span className="min-w-0 truncate text-[0.9375rem] font-semibold">{expense.title}</span>
       <span
         id={`${id}-amount`}
-        className="text-right text-[0.9375rem] font-semibold tabular-nums wrap-anywhere sm:col-start-3 sm:row-start-1"
+        className="text-right text-[0.9375rem] font-semibold tabular-nums wrap-anywhere @xl:col-start-3 @xl:row-start-1"
       >
         <span className="sr-only">Total </span>
         {formatExpenseMoney(expense.total_amount, expense.currency_code)}
       </span>
-      <span className="flex min-w-0 items-center gap-2 text-sm sm:col-start-2 sm:row-start-1 sm:text-[0.9375rem]">
+      <span className="flex min-w-0 items-center gap-2 text-sm @xl:col-start-2 @xl:row-start-1 @xl:text-[0.9375rem]">
         <UserAvatar user={{ ...collector, avatar_url: null }} size="sm" className="size-5 text-[0.625rem]" />
         <span id={`${id}-collector`} className="truncate">
           <span className="sr-only">Collector </span>
@@ -57,7 +57,7 @@ export function ExpenseListRow({ expense, selected, active = selected, currentUs
       {problem && (
         <span
           id={`${id}-problem`}
-          className="text-right text-sm font-semibold text-amber-800 tabular-nums wrap-anywhere sm:col-start-3 dark:text-amber-400"
+          className="text-right text-sm font-semibold text-amber-800 tabular-nums wrap-anywhere @xl:col-start-3 dark:text-amber-400"
         >
           <span className="sr-only">Status </span>
           {problem}

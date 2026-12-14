@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import type { RefObject } from "react";
+import type { ComponentProps, RefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type {
@@ -37,7 +37,11 @@ import {
   getExpenseDetail,
   reopenSettlement,
 } from "@/features/trips/infrastructure/expenses-api";
-import { ExpenseDetailDrawer } from "@/features/trips/presentation/expense-detail-drawer";
+import {
+  DOCKED_DETAIL_QUERY,
+  ExpenseDetailDock,
+  ExpenseDetailDrawer,
+} from "@/features/trips/presentation/expense-detail-drawer";
 import { ExpenseFormDialog } from "@/features/trips/presentation/expense-form-dialog";
 import { ExpenseListControls } from "@/features/trips/presentation/expense-list-controls";
 import { ExpenseListRow, LEDGER_COLUMNS } from "@/features/trips/presentation/expense-list-row";
@@ -65,6 +69,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/shared/ui/alert-dialog";
+import { useMediaQuery } from "@/shared/hooks/use-media-query";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
@@ -239,6 +244,7 @@ export function ExpensesTab() {
   }, [selectedExpenseId]);
 
   const tripMembers = tripData?.members ?? [];
+  const docked = useMediaQuery(DOCKED_DETAIL_QUERY);
 
   if (loading && !dashboard) return <ExpensesLoadingState />;
 
@@ -330,6 +336,28 @@ export function ExpensesTab() {
     expenseUrlState.query !== "";
   const canConfirmSettlement = settlementAction === "finalize" ? canFinalizeSettlement : canReopenSettlement;
   const settlementActionCopy = canConfirmSettlement ? getSettlementActionCopy(settlementAction) : null;
+
+  const detailFrame: ComponentProps<typeof ExpenseDetailDrawer> = {
+    open: detailDrawerOpen && selectedExpense !== null,
+    onOpenChange: (open: boolean) => {
+      // Focusing the retry dialog counts as an outside interaction for the drawer.
+      if (!error && !detailNeedsRetry) setDetailDrawerOpen(open);
+    },
+    expense: selectedExpense,
+    detail: selectedExpenseDetail && !canManageExpenses
+      ? { ...selectedExpenseDetail, permissions: { can_manage_expenses: false } }
+      : selectedExpenseDetail,
+    detailLoading: loading || detailLoading || !!detailError,
+    detailError,
+    tripId,
+    mutationLockReason: expenseMutationLockReason,
+    onContributionChanged: handleContributionChanged,
+    onEditExpense: (expense: ExpenseDetailResponse) => {
+      setExpenseForEdit(expense);
+      setEditDialogOpen(true);
+    },
+    onDeleteExpense: setExpensePendingDelete,
+  };
 
   async function handleExpenseCreated(expense: ExpenseResponse) {
     updateExpenseUrlState({ expenseId: expense.id, filter: "all", query: "" });
@@ -466,7 +494,8 @@ export function ExpensesTab() {
   }
 
   return (
-    <div className="w-full max-w-[70rem] space-y-6">
+    <div className="flex w-full min-w-0 items-start">
+    <div className="@container w-full min-w-0 max-w-[70rem] flex-1 space-y-6">
       <div className="flex flex-wrap items-center gap-2">
         {expenseMutationLockReason && (
           <span className="inline-flex h-8 items-center gap-1.5 rounded-full bg-secondary px-3 text-sm font-medium">
@@ -522,12 +551,12 @@ export function ExpensesTab() {
       )}
 
       {/* Two headline cards of equal build on top, full-width lists below: balanced for any number of rows. */}
-      <div className="grid min-w-0 gap-5 lg:grid-cols-2">
-        <div className="grid min-w-0 lg:col-start-2 lg:row-start-1">
+      <div className="grid min-w-0 gap-5 @2xl:grid-cols-2">
+        <div className="grid min-w-0 @2xl:col-start-2 @2xl:row-start-1">
           <ExpenseYourMoney money={viewerMoney} balance={balance} finalized={settlementFinalized} />
         </div>
         {settlementFinalized && (
-          <div className="min-w-0 lg:col-span-2 lg:row-start-2">
+          <div className="min-w-0 @2xl:col-span-2 @2xl:row-start-2">
             <ExpenseTransfers
               mine={viewerMoney.mine}
               others={viewerMoney.others}
@@ -537,7 +566,7 @@ export function ExpensesTab() {
             />
           </div>
         )}
-        <div className="grid min-w-0 lg:col-start-1 lg:row-start-1">
+        <div className="grid min-w-0 @2xl:col-start-1 @2xl:row-start-1">
           <ExpenseSpendCard
             summary={spend}
             budgetHref={canCreateExpense ? `/trips/${tripId}/edit` : null}
@@ -548,7 +577,7 @@ export function ExpensesTab() {
           id="expense-list"
           tabIndex={-1}
           aria-labelledby="expense-list-heading"
-          className="min-w-0 scroll-mt-28 overflow-hidden rounded-xl border border-border bg-card outline-none lg:col-span-2"
+          className="min-w-0 scroll-mt-28 overflow-hidden rounded-xl border border-border bg-card outline-none @2xl:col-span-2"
         >
           <div className="flex items-baseline justify-between gap-3 px-5 py-4 sm:px-6">
             <h2 id="expense-list-heading" className="text-base font-semibold">Group expenses</h2>
@@ -592,7 +621,7 @@ export function ExpensesTab() {
                   <div className="divide-y divide-border">
                     <div
                       aria-hidden="true"
-                      className={cn("hidden gap-x-4 px-6 py-2.5 text-sm font-semibold sm:grid", LEDGER_COLUMNS)}
+                      className={cn("hidden gap-x-4 px-5 py-2.5 text-sm font-semibold sm:px-6 @xl:grid", LEDGER_COLUMNS)}
                     >
                       <span>Expense</span>
                       <span>Collected by</span>
@@ -705,27 +734,9 @@ export function ExpensesTab() {
           }}
         />
       )}
-      <ExpenseDetailDrawer
-        open={detailDrawerOpen && selectedExpense !== null}
-        onOpenChange={(open) => {
-          // Focusing the retry dialog counts as an outside interaction for the drawer.
-          if (!error && !detailNeedsRetry) setDetailDrawerOpen(open);
-        }}
-        expense={selectedExpense}
-        detail={selectedExpenseDetail && !canManageExpenses
-          ? { ...selectedExpenseDetail, permissions: { can_manage_expenses: false } }
-          : selectedExpenseDetail}
-        detailLoading={loading || detailLoading || !!detailError}
-        detailError={detailError}
-        tripId={tripId}
-        mutationLockReason={expenseMutationLockReason}
-        onContributionChanged={handleContributionChanged}
-        onEditExpense={(expense) => {
-          setExpenseForEdit(expense);
-          setEditDialogOpen(true);
-        }}
-        onDeleteExpense={setExpensePendingDelete}
-      />
+      {!docked && <ExpenseDetailDrawer {...detailFrame} />}
+    </div>
+    {docked && <ExpenseDetailDock {...detailFrame} />}
     </div>
   );
 }

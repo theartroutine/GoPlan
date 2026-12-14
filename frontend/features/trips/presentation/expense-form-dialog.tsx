@@ -201,7 +201,8 @@ function ExpenseForm({
     <>
       <DialogHeader>
         <DialogTitle>{dialogTitle}</DialogTitle>
-        <DialogDescription>
+        {/* Adding needs no preamble; editing warns that the saved split is kept. */}
+        <DialogDescription className={isEditMode ? undefined : "sr-only"}>
           {isEditMode
             ? "Keep the saved split or choose a new group."
             : "Choose who shares the cost."}
@@ -307,10 +308,6 @@ function ExpenseForm({
               </option>
             ))}
           </select>
-          <p className="text-xs text-muted-foreground">
-            The collector holds the group&apos;s money for this expense. Choosing one does not record a payment.
-            Record what each person paid in from the expense details.
-          </p>
         </div>
 
         <fieldset disabled={submitting} className="min-w-0 space-y-1">

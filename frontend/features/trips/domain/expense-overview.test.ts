@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { getSettleStep, getViewerMoney } from "@/features/trips/domain/expense-overview";
+import { getExpenseCoverNote, getSettleStep, getViewerMoney } from "@/features/trips/domain/expense-overview";
 import {
   buildExpenseDashboardResponse,
+  buildExpenseDetailResponse,
+  buildExpenseParticipantContribution,
   buildExpenseSummary,
   buildSettlementTransfer,
   buildTripSettlement,
@@ -92,5 +94,30 @@ describe("getViewerMoney", () => {
     expect(money.mine[0]).toMatchObject({ status: "Sent", action: "received", counterparty: { id: "user-payer" } });
     expect(money.others.map((line) => line.transfer.id)).toEqual(["other"]);
     expect(money.others[0].action).toBeNull();
+  });
+});
+
+describe("getExpenseCoverNote", () => {
+  const covered = (status: "FUNDED" | "UNDERFUNDED") => buildExpenseDetailResponse({
+    status,
+    participants: [
+      buildExpenseParticipantContribution({ display_name: "Chi", contributed_amount: "1200000.00", balance: "900000.00" }),
+      buildExpenseParticipantContribution({ user_id: "an", display_name: "An", contributed_amount: "0.00", balance: "-300000.00" }),
+    ],
+  });
+
+  it("explains who covered for the others and how it is paid back", () => {
+    expect(getExpenseCoverNote(covered("FUNDED"), false)).toMatch(
+      /^Chi covered 900\.000\s*₫ for the others\. Settling up pays it back\.$/,
+    );
+    expect(getExpenseCoverNote(covered("FUNDED"), true)).toMatch(/The settlement transfers pay it back\.$/);
+  });
+
+  it("stays quiet while money is missing or nobody paid extra", () => {
+    expect(getExpenseCoverNote(covered("UNDERFUNDED"), false)).toBeNull();
+    expect(getExpenseCoverNote(buildExpenseDetailResponse({
+      status: "FUNDED",
+      participants: [buildExpenseParticipantContribution({ balance: "0.00" })],
+    }), false)).toBeNull();
   });
 });

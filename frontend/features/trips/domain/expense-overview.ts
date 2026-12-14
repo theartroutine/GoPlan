@@ -1,5 +1,6 @@
 import type {
   ExpenseDashboardResponse,
+  ExpenseDetailResponse,
   ExpenseListItem,
   ExpensePerson,
   SettlementTransfer,
@@ -148,4 +149,20 @@ export function getExpenseRowProblem(expense: ExpenseListItem): string | null {
     return `Surplus ${formatExpenseMoney(expense.surplus_amount, expense.currency_code)}`;
   }
   return null;
+}
+
+/**
+ * Why people show a negative difference on a paid expense: someone covered for them,
+ * and settling up pays that back. Missing money is shown elsewhere, so it gets no note.
+ */
+export function getExpenseCoverNote(detail: ExpenseDetailResponse, finalized: boolean): string | null {
+  if (detail.status === "UNDERFUNDED") return null;
+  const covering = detail.participants.filter(({ balance }) => isNonZero(balance) && !balance.startsWith("-"));
+  if (covering.length === 0) return null;
+  const payback = finalized ? "The settlement transfers pay it back." : "Settling up pays it back.";
+  const [first, ...rest] = covering;
+  if (rest.length === 0) {
+    return `${first.display_name} covered ${formatExpenseMoney(first.balance, detail.currency_code)} for the others. ${payback}`;
+  }
+  return `${first.display_name} and ${rest.length === 1 ? "1 other" : `${rest.length} others`} covered extra for the others. ${payback}`;
 }
