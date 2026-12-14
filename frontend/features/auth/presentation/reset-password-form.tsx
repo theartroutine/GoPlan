@@ -37,15 +37,16 @@ export function ResetPasswordForm({ uid, token }: ResetPasswordFormProps) {
   }, []);
 
   const handleSubmit = useCallback(
-    async (e: FormEvent) => {
+    async (e: FormEvent<HTMLFormElement>) => {
+      const form = e.currentTarget;
       e.preventDefault();
       if (!uid || !token) return;
 
       setFieldErrors({});
       setError(null);
-      setIsExpiredToken(false);
 
       if (password !== confirmPassword) {
+        form.querySelector<HTMLInputElement>("#reset-confirm-password")?.focus();
         setFieldErrors({ confirm_password: ["Passwords do not match."] });
         return;
       }
@@ -60,12 +61,12 @@ export function ResetPasswordForm({ uid, token }: ResetPasswordFormProps) {
           const errData = err.response.data;
 
           if (errData.error_code === "INVALID_OR_EXPIRED_TOKEN") {
-            setError(errData.detail ?? "Invalid or expired reset link.");
             setIsExpiredToken(true);
             return;
           }
 
           if (Array.isArray(errData.password)) {
+            form.querySelector<HTMLInputElement>("#reset-password")?.focus();
             setFieldErrors({ password: errData.password });
           } else if (typeof errData.detail === "string") {
             setError(errData.detail);
@@ -82,41 +83,22 @@ export function ResetPasswordForm({ uid, token }: ResetPasswordFormProps) {
     [uid, token, password, confirmPassword, router],
   );
 
-  if (!uid || !token) {
+  if (!uid || !token || isExpiredToken) {
     return (
       <div className="space-y-4">
-        <FormErrorBanner>
-          Invalid password reset link. It may have expired or been used already.
-        </FormErrorBanner>
-        <p className="text-center text-sm text-muted-foreground">
-          <Link
-            href="/forgot-password"
-            className="font-medium text-foreground underline underline-offset-4 hover:text-foreground/80"
-          >
-            Request a new reset link
-          </Link>
+        <p role="alert" className="text-muted-foreground">
+          This link is invalid or has expired. Reset links work only once.
         </p>
+        <Button asChild className="w-full">
+          <Link href="/forgot-password">Request a new reset link</Link>
+        </Button>
       </div>
     );
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
-      {error && (
-        <div className="space-y-2">
-          <FormErrorBanner>{error}</FormErrorBanner>
-          {isExpiredToken && (
-            <p className="text-center text-sm text-muted-foreground">
-              <Link
-                href="/forgot-password"
-                className="font-medium text-foreground underline underline-offset-4 hover:text-foreground/80"
-              >
-                Request a new reset link
-              </Link>
-            </p>
-          )}
-        </div>
-      )}
+      {error && <FormErrorBanner>{error}</FormErrorBanner>}
 
       <FormField
         id="reset-password"
@@ -125,6 +107,7 @@ export function ResetPasswordForm({ uid, token }: ResetPasswordFormProps) {
         autoComplete="new-password"
         required
         minLength={8}
+        hint="Use at least 8 characters."
         value={password}
         onChange={(e) => {
           setPassword(e.target.value);

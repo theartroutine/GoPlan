@@ -20,7 +20,7 @@ export function VerifiedBanner() {
 
   return (
     <FormSuccessBanner>
-      Email verified! Complete your profile to get started.
+      Email verified.
     </FormSuccessBanner>
   );
 }

@@ -30,7 +30,8 @@ export function RegisterForm() {
   }, []);
 
   const handleSubmit = useCallback(
-    async (e: FormEvent) => {
+    async (e: FormEvent<HTMLFormElement>) => {
+      const form = e.currentTarget;
       e.preventDefault();
       setFieldErrors({});
       setGeneralError(null);
@@ -45,17 +46,16 @@ export function RegisterForm() {
 
           // Check if response has field-level errors (object with arrays)
           const fields: FieldErrors = {};
-          let hasFieldErrors = false;
 
           for (const [key, value] of Object.entries(errData)) {
             if (Array.isArray(value) && value.every((v) => typeof v === "string")) {
               fields[key] = value;
-              hasFieldErrors = true;
             }
           }
 
-          if (hasFieldErrors) {
+          if (fields.email || fields.password) {
             setFieldErrors(fields);
+            form.querySelector<HTMLInputElement>(fields.email ? "#register-email" : "#register-password")?.focus();
           } else if (typeof errData.detail === "string") {
             setGeneralError(errData.detail);
           } else {
@@ -96,6 +96,7 @@ export function RegisterForm() {
         autoComplete="new-password"
         required
         minLength={8}
+        hint="Use at least 8 characters."
         value={password}
         onChange={(e) => {
           setPassword(e.target.value);

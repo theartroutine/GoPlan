@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useState, type FormEvent } from "react";
-import Link from "next/link";
 import axios from "axios";
 
 import { bffPasswordResetRequest } from "@/features/auth/infrastructure/auth-api";
@@ -43,19 +42,9 @@ export function ForgotPasswordForm() {
 
   if (success) {
     return (
-      <div className="space-y-4">
-        <FormSuccessBanner>
-          If an account exists with that email, a password reset link has been sent. Please check your inbox.
-        </FormSuccessBanner>
-        <p className="text-center text-sm text-muted-foreground">
-          <Link
-            href="/login"
-            className="font-medium text-foreground underline underline-offset-4 hover:text-foreground/80"
-          >
-            Back to sign in
-          </Link>
-        </p>
-      </div>
+      <FormSuccessBanner>
+        If an account exists with that email, a password reset link has been sent. Check your inbox and spam folder.
+      </FormSuccessBanner>
     );
   }
 
@@ -80,15 +69,6 @@ export function ForgotPasswordForm() {
         {loading && <Spinner className="h-4 w-4" />}
         Send reset link
       </Button>
-
-      <p className="text-center text-sm text-muted-foreground">
-        <Link
-          href="/login"
-          className="font-medium text-foreground underline underline-offset-4 hover:text-foreground/80"
-        >
-          Back to sign in
-        </Link>
-      </p>
     </form>
   );
 }

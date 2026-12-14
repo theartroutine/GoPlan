@@ -113,7 +113,7 @@ test("non-friends review a private invitation, defer, join and handle revocation
   await signIn(newcomer, "new");
   await newcomer.getByLabel("First name").fill("Ari");
   await newcomer.getByLabel("Last name").fill("Lake");
-  await newcomer.getByLabel("Identify name", { exact: true }).fill("arilake");
+  await newcomer.getByLabel("Username", { exact: true }).fill("arilake");
   if (test.info().project.use.hasTouch) {
     // Lose the response only after the real setup request has committed.
     await newcomer.route("**/api/auth/profile/setup", async route => {
