@@ -14,6 +14,7 @@ type Props = {
   /** Trip time zone, so the finalized date matches the trip's local calendar. */
   timeZone?: string;
   transfersStarted: boolean;
+  transferCount: number;
   terminalStatus: "COMPLETED" | "CANCELLED" | null;
   readiness: SettlementReadiness;
   /** Without expenses there is nothing to finalize, so the action stays hidden. */
@@ -30,6 +31,7 @@ export function SettlementStatus({
   finalizedAt,
   timeZone,
   transfersStarted,
+  transferCount,
   terminalStatus,
   readiness,
   hasExpenses,
@@ -44,16 +46,20 @@ export function SettlementStatus({
   let detail: string;
   if (terminalStatus) {
     title = terminalStatus === "CANCELLED" ? "Trip cancelled. Expenses are locked." : "Trip completed. Expenses are locked.";
-    detail = finalized
-      ? "Members can still confirm the transfers below."
-      : "No settlement was finalized for this trip.";
+    detail = !finalized
+      ? "No settlement was finalized for this trip."
+      : transferCount
+        ? "Members can still confirm the transfers below."
+        : "No transfers needed.";
   } else if (finalized) {
     title = "Settlement finalized. Expenses are locked.";
     detail = transfersStarted
       ? "This settlement cannot be reopened because a transfer was marked sent or received."
       : canManage
         ? "Reopen it to edit expenses or contributions. Transfers will be recalculated when you finalize again."
-        : "Each payer marks a transfer as sent and each recipient confirms it.";
+        : transferCount
+          ? "Each payer marks a transfer as sent and each recipient confirms it."
+          : "No transfers needed.";
   } else {
     title = "Settlement not finalized";
     detail = canManage
@@ -77,7 +83,7 @@ export function SettlementStatus({
             {finalized && date && `Finalized ${date}. `}
             {detail}
           </p>
-          {canManage && !finalized && !terminalStatus && hasExpenses && readiness.reason && (
+          {canManage && !finalized && !terminalStatus && readiness.reason && (
             <p id={reasonId} className="mt-1 font-medium text-foreground">{readiness.reason}</p>
           )}
         </div>

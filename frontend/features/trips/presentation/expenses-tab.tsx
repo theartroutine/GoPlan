@@ -452,6 +452,7 @@ export function ExpensesTab() {
         finalizedAt={dashboard.settlement?.finalized_at ?? null}
         timeZone={tripData?.trip.timezone}
         transfersStarted={!!transfersStarted}
+        transferCount={dashboard.settlement?.transfers.length ?? 0}
         terminalStatus={terminalStatus}
         readiness={settlementReadiness}
         hasExpenses={dashboard.expenses.length > 0}
@@ -599,7 +600,7 @@ export function ExpensesTab() {
                   <div
                     aria-hidden="true"
                     className={cn(
-                      "hidden border-b border-border px-3 py-2 text-xs font-medium text-muted-foreground md:grid md:gap-4",
+                      "hidden border-b border-border px-3 py-2 text-xs font-medium text-muted-foreground lg:grid lg:gap-4",
                       EXPENSE_LIST_COLUMNS,
                     )}
                   >

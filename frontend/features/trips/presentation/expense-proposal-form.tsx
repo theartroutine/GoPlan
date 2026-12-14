@@ -106,6 +106,7 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
               setTitle(result.title);
               setTotal(result.amount);
               setError(null);
+              setFieldError(null);
               document.getElementById("proposal-title")?.focus();
             }} />
             <div className="space-y-2">

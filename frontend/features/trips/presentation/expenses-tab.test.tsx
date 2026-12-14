@@ -434,6 +434,18 @@ describe("ExpensesTab", () => {
     expect(await screen.findByText("No expenses yet")).not.toBeNull();
     expect(screen.getByText("The dashboard will show totals and contribution progress after the first expense is added.")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Finalize settlement" })).toBeNull();
+    expect(screen.getByText("Add an expense before finalizing.")).not.toBeNull();
+  });
+
+  it("says no transfers are needed when a finalized settlement has none", async () => {
+    expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
+      buildExpenseDashboardResponse({ settlement: buildTripSettlement({ transfers: [] }) }),
+    );
+
+    render(<ExpensesTab />);
+
+    expect(await screen.findByText(/No transfers needed\./)).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "Settlement transfer list" })).toBeNull();
   });
 
   it("renders an error state with a retry affordance", async () => {
