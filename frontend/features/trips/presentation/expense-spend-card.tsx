@@ -100,7 +100,16 @@ export function ExpenseLedgerFooter({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-border py-4 text-[0.9375rem]">
           <p className="min-w-0 flex-1 basis-48 tabular-nums">
             {step?.kind === "finalize" ? (
-              "Everything is paid in. Ready to settle up."
+              <>
+                Everything is paid in
+                {summary.surplus && (
+                  <>
+                    {" · "}
+                    <span className="font-semibold text-amber-800 dark:text-amber-400">{summary.surplus} collected extra</span>
+                  </>
+                )}
+                . Ready to settle up.
+              </>
             ) : (
               <>
                 {summary.missing && <span className="font-semibold text-amber-800 dark:text-amber-400">{summary.missing} still to collect</span>}

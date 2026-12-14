@@ -113,6 +113,25 @@ describe("ExpenseTransfers", () => {
     expect(expensesApiMock.markSettlementTransferSent).toHaveBeenCalledTimes(2);
   });
 
+  it("tells two recipients with the same name apart by their tag", () => {
+    renderMoney([
+      buildSettlementTransfer({
+        id: "transfer-a",
+        recipient: { id: "an-hn", display_name: "An", identify_tag: "@an.hn" },
+      }),
+      buildSettlementTransfer({
+        id: "transfer-b",
+        recipient: { id: "an-sg", display_name: "An", identify_tag: "@an.sg" },
+      }),
+    ], "user-payer");
+
+    const [first, second] = screen.getAllByRole("button", { name: "I sent it" });
+    expect(first).toHaveAccessibleDescription(/An @an\.hn.*300\.000/);
+    expect(second).toHaveAccessibleDescription(/An @an\.sg.*300\.000/);
+    fireEvent.click(second);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("You are confirming that you sent money to An @an.sg.");
+  });
+
   it("lists other people's transfers without actions and counts what was received", () => {
     renderMoney([
       buildSettlementTransfer({ recipient_confirmed_at: "2026-05-01T12:35:00Z", payer_marked_sent_at: "2026-05-01T12:30:00Z" }),

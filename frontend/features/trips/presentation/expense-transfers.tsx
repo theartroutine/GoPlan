@@ -63,6 +63,7 @@ export function ExpenseTransfers({ mine, others, tripId, refreshing, onChanged }
   }
 
   const lines = [...mine, ...others];
+  const nameOf = personNamer(lines.flatMap(({ transfer }) => [transfer.payer, transfer.recipient]));
   const received = lines.filter((line) => line.status === "Received").length;
   const columns = mine.some((line) => line.action) ? COLUMNS_WITH_ACTION : COLUMNS;
 
@@ -99,6 +100,7 @@ export function ExpenseTransfers({ mine, others, tripId, refreshing, onChanged }
                 key={line.transfer.id}
                 line={line}
                 columns={columns}
+                nameOf={nameOf}
                 disabled={pending.has(line.transfer.id) || refreshing}
                 // A lost response can still succeed; drop the error once the action is gone.
                 error={line.action ? errors[line.transfer.id] : undefined}
@@ -115,12 +117,14 @@ export function ExpenseTransfers({ mine, others, tripId, refreshing, onChanged }
 function TransferRow({
   line,
   columns,
+  nameOf,
   disabled,
   error,
   onConfirm,
 }: {
   line: TransferLine;
   columns: string;
+  nameOf: (person: Person) => string;
   disabled: boolean;
   error?: string;
   onConfirm: (action: "sent" | "received") => void;
@@ -128,8 +132,8 @@ function TransferRow({
   const { transfer, counterparty, action } = line;
   const mine = counterparty !== null;
   const id = `transfer-${transfer.id}`;
-  const payer = mine && transfer.payer.id !== counterparty.id ? YOU : transfer.payer.display_name;
-  const recipient = mine && transfer.recipient.id !== counterparty.id ? YOU : transfer.recipient.display_name;
+  const payer = mine && transfer.payer.id !== counterparty.id ? YOU : nameOf(transfer.payer);
+  const recipient = mine && transfer.recipient.id !== counterparty.id ? YOU : nameOf(transfer.recipient);
 
   return (
     <li
@@ -156,6 +160,7 @@ function TransferRow({
             transfer={transfer}
             context={line.amount}
             describedBy={`${id}-who ${id}-amount`}
+            nameOf={nameOf}
             onConfirm={() => onConfirm(action)}
           />
         </div>
@@ -163,6 +168,18 @@ function TransferRow({
       {error && <p role="alert" className="col-span-full text-sm font-medium text-destructive">{error}</p>}
     </li>
   );
+}
+
+type Person = SettlementTransfer["payer"];
+
+/** Names are not unique; when two people share one, their tags tell them apart. */
+function personNamer(people: Person[]): (person: Person) => string {
+  const byId = new Map(people.map((person) => [person.id, person.display_name]));
+  const names = [...byId.values()];
+  return (person) =>
+    person.identify_tag && names.filter((name) => name === person.display_name).length > 1
+      ? `${person.display_name} ${person.identify_tag}`
+      : person.display_name;
 }
 
 function Status({ status }: { status: TransferLine["status"] }) {

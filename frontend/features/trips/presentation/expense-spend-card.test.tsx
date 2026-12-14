@@ -85,6 +85,21 @@ describe("ExpenseLedgerFooter", () => {
     expect(onFinalize).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps surplus in view while offering to finalize", () => {
+    render(
+      <ExpenseLedgerFooter
+        summary={summary(null, "0", "60000")}
+        step={{ kind: "finalize" }}
+        busy={false}
+        onShowMissing={vi.fn()}
+        onFinalize={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/60\.000\s*₫ collected extra/)).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Finalize settlement" })).not.toBeNull();
+  });
+
   it("shows only the total when nothing is off", () => {
     render(
       <ExpenseLedgerFooter summary={summary(null, "0")} step={null} busy={false} onShowMissing={vi.fn()} onFinalize={vi.fn()} />,

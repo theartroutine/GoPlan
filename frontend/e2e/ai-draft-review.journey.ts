@@ -126,6 +126,9 @@ test("draft review keeps edits separate from execution and respects each viewer"
   await activate(button(fresh, "Confirm"));
   await expect(fresh).toContainText("Changes applied.");
   await activate(button(group, "Open Museum taxi"));
-  await expect(group.getByText("Participants (1)")).toBeVisible();
+  // The panel must be open (not just kept in the DOM) before its contents count.
+  const details = group.getByRole("complementary", { name: "Expense details" });
+  await expect(details).toBeVisible();
+  await expect(details).toContainText("Participants (1)");
   await group.close();
 });

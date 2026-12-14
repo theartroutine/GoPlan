@@ -23,6 +23,7 @@ export function TransferActionDialog({
   onConfirm,
   context,
   describedBy,
+  nameOf = (person) => person.display_name,
 }: {
   action: "sent" | "received";
   disabled: boolean;
@@ -31,13 +32,15 @@ export function TransferActionDialog({
   context?: string;
   /** Ids naming the person and amount, so repeated buttons stay distinguishable. */
   describedBy?: string;
+  /** How to name a person; adds their tag when two people share a name. */
+  nameOf?: (person: SettlementTransfer["payer"]) => string;
 }) {
   const isSentAction = action === "sent";
   const buttonLabel = isSentAction ? "I sent it" : "I received it";
   const title = isSentAction ? "Confirm transfer sent?" : "Confirm transfer received?";
   const description = isSentAction
-    ? `You are confirming that you sent money to ${transfer.recipient.display_name}.`
-    : `You are confirming that you received money from ${transfer.payer.display_name}.`;
+    ? `You are confirming that you sent money to ${nameOf(transfer.recipient)}.`
+    : `You are confirming that you received money from ${nameOf(transfer.payer)}.`;
 
   return (
     <AlertDialog>
