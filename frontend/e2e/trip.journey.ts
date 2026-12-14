@@ -179,8 +179,9 @@ async function settle(page: Page, guest: Page) {
   await activate(button(page, "Edit contribution for Alex Lake"));
   await page.getByLabel("Amount Alex Lake contributed").fill("120000");
   await activate(button(page, "Save contribution for Alex Lake"));
-  await expect(text(page, "Overpaid")).toBeVisible();
-  await expect(text(guest, "Overpaid")).toBeVisible();
+  // Alex paid the whole lunch, so their difference is positive.
+  await expect(page.getByRole("complementary", { name: "Expense details" })).toContainText(/\+[\d.,]+\s*₫/);
+  await expect(guest.getByRole("complementary", { name: "Expense details" })).toContainText(/\+[\d.,]+\s*₫/);
   await activate(button(guest, "Close expense details"));
   await activate(button(page, "Close expense details"));
   await activate(link(page, "Overview"));

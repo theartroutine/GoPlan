@@ -130,3 +130,25 @@ export function buildTripSettlement(overrides: Partial<TripSettlement> = {}): Tr
     ...overrides,
   };
 }
+
+/** Pretend the viewport is wide, so the expense detail docks beside the page instead of covering it. */
+export function mockWideScreen(): () => void {
+  const previous = Object.getOwnPropertyDescriptor(window, "matchMedia");
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: (query: string) => ({
+      matches: query.includes("min-width"),
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  });
+  return () => {
+    if (previous) Object.defineProperty(window, "matchMedia", previous);
+    else Reflect.deleteProperty(window, "matchMedia");
+  };
+}

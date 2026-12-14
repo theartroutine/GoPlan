@@ -49,3 +49,20 @@ describe("equal share preview in server order", () => {
     expect(previewShares("0.00", "USD", ["a"]).size).toBe(0);
   });
 });
+
+describe("Phase 4 acceptance amounts", () => {
+  it("splits 10.000 VND equally with the extra unit first in saved order", () => {
+    const shares = previewShares("10.000", "VND", ["captain", "an", "binh"]);
+    expect([...shares.values()]).toEqual(["3334", "3333", "3333"]);
+  });
+
+  it("splits 10.01 USD by 25%, 37.5% and 37.5% to the exact cent", () => {
+    const draft = {
+      ...initialSplit(), mode: "PERCENTAGE", PERCENTAGE: { captain: "25", an: "37.5", binh: "37.5" },
+    } as const;
+    const result = previewSplit("10.01", "USD", ["captain", "an", "binh"], draft);
+    expect([...result.shares.values()]).toEqual(["2.50", "3.76", "3.75"]);
+    const cents = [...result.shares.values()].reduce((sum, value) => sum + Math.round(Number(value) * 100), 0);
+    expect(cents).toBe(1001);
+  });
+});

@@ -122,12 +122,12 @@ test("custom shares survive editing, payment and settlement across accounts", as
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await activate(button("Create expense"));
   await activate(button("Open Tickets", member));
-  await expect(member.getByRole("dialog")).toContainText(/Percentage split.*25%.*\$2.50.*75%.*\$7.51/);
+  await expect(member.getByRole("complementary", { name: "Expense details" })).toContainText(/Percentage split.*25%.*\$2.50.*75%.*\$7.51/);
   await activate(button("Open Tickets"));
   await activate(button("Edit contribution for Kim Lee"));
   await page.getByLabel("Amount Kim Lee contributed").fill("10.01");
   await activate(button("Save contribution for Kim Lee"));
-  await expect(page.getByText("Overpaid", { exact: true })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Expense details" })).toContainText("+$7.51");
   await page.reload();
   await activate(button("Open Tickets"));
   await activate(button("Edit expense"));
@@ -141,8 +141,10 @@ test("custom shares survive editing, payment and settlement across accounts", as
   await expect(button("Save expense")).toBeDisabled();
   await page.getByLabel(/Amount for Jo Park/).fill("8.99");
   await activate(button("Save expense"));
-  await expect(member.getByRole("dialog")).toContainText(/Exact amounts.*\$1.02.*\$10.01.*\$8.99/);
+  await expect(member.getByRole("complementary", { name: "Expense details" })).toContainText(/Exact amounts.*\$1.02.*\$10.01.*\$8.99/);
   await activate(button("Close expense details", member));
+  // On a phone the details sheet is modal, so the captain closes it before reaching the page.
+  await activate(button("Close expense details"));
   await activate(button("Finalize settlement"));
   await activate(button("Finalize"));
   await expect(member.getByRole("region", { name: "Settlement transfer list" })).toContainText("$8.99");

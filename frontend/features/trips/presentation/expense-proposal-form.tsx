@@ -7,7 +7,11 @@ import { newRequestId } from "@/features/trips/domain/expense-request";
 import { expenseTitleError } from "@/features/trips/domain/expense-title";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
 import { initialSplit, previewSplit, splitLabel } from "@/features/trips/domain/expense-split";
-import { normalizeExpenseMoneyInput } from "@/features/trips/domain/expenses-money";
+import {
+  expenseAmountHint,
+  normalizeExpenseMoneyInput,
+  readBackExpenseAmount,
+} from "@/features/trips/domain/expenses-money";
 import type { TripMemberItem } from "@/features/trips/domain/types";
 import { submitProposal } from "@/features/trips/infrastructure/expense-proposals-api";
 import { ExpenseSplitEditor } from "@/features/trips/presentation/expense-split-editor";
@@ -49,6 +53,8 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
   const preview = previewSplit(total, currencyCode, ids, draft);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldError, setFieldError] = useState<{ field: "title" | "amount"; message: string } | null>(null);
+  const amountReadBack = readBackExpenseAmount(total, currencyCode);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -57,18 +63,19 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
     const cleanTitle = title.trim();
     const amount = normalizeExpenseMoneyInput(total, currencyCode);
     const nameError = expenseTitleError(cleanTitle);
+    setError(null);
     if (nameError) {
-      setError(nameError);
+      setFieldError({ field: "title", message: nameError });
       document.getElementById("proposal-title")?.focus();
       return;
     }
     if (!amount.value || !preview.shares.size) {
-      setError(`Enter a valid amount greater than zero in ${currencyCode}.`);
+      setFieldError({ field: "amount", message: `Enter an amount greater than zero. ${expenseAmountHint(currencyCode)}` });
       document.getElementById("proposal-amount")?.focus();
       return;
     }
+    setFieldError(null);
     setSaving(true);
-    setError(null);
     try {
       onSent(await submitProposal(tripId, {
         request_id: requestId, title: cleanTitle, total_amount: amount.value, currency_code: currencyCode,
@@ -99,22 +106,48 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
               setTitle(result.title);
               setTotal(result.amount);
               setError(null);
+              setFieldError(null);
               document.getElementById("proposal-title")?.focus();
             }} />
             <div className="space-y-2">
               <Label htmlFor="proposal-title">Expense name</Label>
-              <Input id="proposal-title" name="title" value={title} onChange={(event) => setTitle(event.target.value)} required />
+              <Input
+                id="proposal-title" name="title" value={title} required
+                aria-invalid={fieldError?.field === "title"}
+                aria-describedby={fieldError?.field === "title" ? "proposal-title-error" : undefined}
+                onChange={(event) => {
+                  setTitle(event.target.value);
+                  if (fieldError?.field === "title") setFieldError(null);
+                }}
+              />
+              {fieldError?.field === "title" && (
+                <p id="proposal-title-error" role="alert" className="text-sm text-destructive">{fieldError.message}</p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="proposal-amount">Amount you paid ({currencyCode})</Label>
-              <Input id="proposal-amount" name="amount" inputMode="decimal" value={total} onChange={(event) => setTotal(event.target.value)} required />
+              <Input
+                id="proposal-amount" name="amount" inputMode="decimal" value={total} required
+                aria-invalid={fieldError?.field === "amount"}
+                aria-describedby={fieldError?.field === "amount" ? "proposal-amount-error"
+                  : amountReadBack ? "proposal-amount-readback" : undefined}
+                onChange={(event) => {
+                  setTotal(event.target.value);
+                  if (fieldError?.field === "amount") setFieldError(null);
+                }}
+              />
+              {fieldError?.field === "amount" ? (
+                <p id="proposal-amount-error" role="alert" className="text-sm text-destructive">{fieldError.message}</p>
+              ) : amountReadBack && (
+                <p id="proposal-amount-readback" className="text-sm text-muted-foreground tabular-nums">{amountReadBack}</p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="proposal-notes">Notes (optional)</Label>
               <Textarea id="proposal-notes" name="notes" maxLength={2000} />
             </div>
             <fieldset className="min-w-0 space-y-2">
-              <legend className="sr-only">Split method and participants</legend>
+              <legend className="text-sm font-medium">Who shares this cost</legend>
               <ExpenseSplitEditor
                 draft={draft} onChange={(next) => { setDraft(next); setError(null); }}
                 currency={currencyCode} preview={preview} people={members.map(({ user }) => user)}

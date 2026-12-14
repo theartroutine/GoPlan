@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ChatRoom } from "@/features/chat/presentation/chat-room";
 import { ExpensesTab } from "./expenses-tab";
@@ -11,6 +11,7 @@ import {
   buildExpenseDetailResponse,
   buildExpenseListItem,
   buildTripSettlement,
+  mockWideScreen,
 } from "./expenses-test-helpers";
 
 const api = vi.hoisted(() => ({
@@ -407,6 +408,7 @@ describe("trip tab revisits", () => {
   });
 
   it("cancels deletion when the expense changes under the confirmation", async () => {
+    onTestFinished(mockWideScreen());
     const permissions = { can_manage_expenses: true };
     api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({ permissions }));
     render(visit("expenses"));
@@ -450,8 +452,12 @@ describe("trip tab revisits", () => {
       invalidate("expenses");
       await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(index + 2));
       const save = screen.getByRole("button", { name: "Save contribution for Linh Tran" });
-      if (index === 0) expect(save).toBeEnabled();
-      else expect(save).toBeDisabled();
+      // The editor stays locked while the detail read is in flight. Assert the settled state.
+      if (index === 0) await waitFor(() => expect(save).toBeEnabled());
+      else {
+        await screen.findByText(/This contribution changed/);
+        expect(save).toBeDisabled();
+      }
     }
     expect(screen.getByText(/This contribution changed/)).toBeVisible();
     expect(input).toHaveValue("45");
