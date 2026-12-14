@@ -114,7 +114,8 @@ test("home-screen fallback respects anonymous entry, expired sessions and accoun
   await expect(page).toHaveURL(/\/join$/);
   await expect(home).toHaveAttribute("href", "/login");
   await page.goto("/share/memories/unavailable");
-  await expect(page.getByText("404", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Video unavailable" })).toBeVisible();
+  await expect(page.locator("video")).toHaveCount(0);
   await home.press("Enter");
   await expect(page).toHaveURL(/\/login$/);
 
