@@ -122,6 +122,10 @@ def seed(projects):
         seed_documents(index + 2, f"qr-{device}")
         seed_documents(index + 4, f"pdf-{device}")
         seed_draft_review(index, device)
+        # Keep each review journey within its captain's normal request budget.
+        seed_draft_review(index + 2, f"stale-{device}")
+        if device == "phone":
+            seed_draft_review(index + 4, "cancel-phone")
         seed_expense_group(index, device)
         # Switching between captain and member views must not share the
         # active account or its read budget with settlement tests.

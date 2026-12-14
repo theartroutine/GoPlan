@@ -152,8 +152,8 @@ export function AIActionCard({ tripId, draft: remote, onDraftChanged }: CardProp
 
   return (
     <CardShell draft={draft}>
-      <div ref={region} tabIndex={-1} className="mt-3 space-y-2 border-t border-border pt-2 outline-offset-2">
-        <p role="status" className="text-xs leading-relaxed text-muted-foreground">
+      <div ref={region} tabIndex={-1} className="mt-3 space-y-2 border-t border-border pt-2 focus-visible:outline-none focus-visible:[&>p:not(:empty)]:rounded-md focus-visible:[&>p:not(:empty)]:outline-2 focus-visible:[&>p:not(:empty)]:outline-offset-2 focus-visible:[&>p:not(:empty)]:outline-foreground">
+        <p role="status" className="text-[0.8125rem] leading-relaxed text-muted-foreground">
           {open && !busy && !error && !editing && saved === draft.updated_at && "Draft saved. "}
           {hint}
         </p>
@@ -178,7 +178,7 @@ export function AIActionCard({ tripId, draft: remote, onDraftChanged }: CardProp
           />
         )}
         {open && !busy && (error || (!draft.can_confirm && !editable && !splitUnavailable)) && (
-          <Button type="button" variant="outline" size="sm" className="any-pointer-coarse:min-h-10"
+          <Button type="button" variant="outline" size="sm" className="any-pointer-coarse:min-h-11"
             onClick={() => {
               if (conflict && !blocked) {
                 setEditing(null);

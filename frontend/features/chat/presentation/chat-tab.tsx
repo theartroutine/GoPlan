@@ -18,6 +18,7 @@ export function ChatTab() {
   return (
     <ChatRoom
       tripId={tripId}
+      timeZone={data.trip.timezone}
       isTerminal={isTerminal}
       captainUserId={captainUserId}
       currentUser={{

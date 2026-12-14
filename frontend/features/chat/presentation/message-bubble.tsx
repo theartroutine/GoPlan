@@ -8,6 +8,7 @@ import type {
   DeleteChatMessageMode,
 } from "@/features/chat/domain/types";
 import { AIMentionToken } from "@/features/chat/presentation/ai-mention-token";
+import { isOpen } from "@/features/chat/presentation/ai-action-card/review";
 import { AIActionCard } from "@/features/chat/presentation/ai-action-card";
 import { AiMessageContent } from "@/features/chat/presentation/ai-message-content";
 import { UserAvatar } from "@/shared/ui/user-avatar";
@@ -26,6 +27,7 @@ import {
 
 type Props = {
   tripId?: string;
+  timeZone?: string;
   message: ChatMessage;
   isOwn: boolean;
   isPending: boolean;
@@ -53,10 +55,11 @@ type Props = {
   onToggleSelected?: (messageId: string) => void;
 };
 
-function formatTime(iso: string): string {
+function formatTime(iso: string, timeZone?: string): string {
   try {
     const d = new Date(iso);
-    return d.toLocaleTimeString(undefined, {
+    return d.toLocaleTimeString("en-GB", {
+      timeZone,
       hour: "2-digit",
       minute: "2-digit",
     });
@@ -71,35 +74,40 @@ function senderLabel(message: ChatMessage): string {
   return "Deleted user";
 }
 
-function renderActionDrafts(message: ChatMessage, tripId: string) {
-  if (message.sender_kind !== "AI" || message.action_drafts.length === 0) {
-    return null;
-  }
-
+function AIReply({ message, tripId }: { message: ChatMessage; tripId: string }) {
+  const [resolved, setResolved] = useState<Set<string>>(() => new Set());
+  const drafts = message.action_drafts;
+  const finished = drafts.length > 0 && drafts.every(draft => !isOpen(draft) || resolved.has(draft.id));
+  const reply = <AiMessageContent content={message.content} />;
   return (
-    <div className="mt-2 space-y-2">
-      {message.action_drafts.map((draft) => (
-        <AIActionCard
-          key={draft.id}
-          tripId={tripId}
-          draft={draft}
-          onDraftChanged={() => {
-            // The websocket updated-sync path refreshes the authoritative message.
-          }}
-        />
-      ))}
-    </div>
+    <>
+      {finished ? (
+        <details>
+          <summary className="cursor-pointer py-2 text-sm font-medium">Original reply</summary>
+          {reply}
+        </details>
+      ) : reply}
+      {drafts.length > 0 && (
+        <div className="mt-2 space-y-2">
+          {drafts.map(draft => (
+            <AIActionCard
+              key={draft.id}
+              tripId={tripId}
+              draft={draft}
+              onDraftChanged={next => {
+                if (!isOpen(next)) setResolved(ids => new Set(ids).add(next.id));
+              }}
+            />
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
 function renderMessageContent(message: ChatMessage, isOwn: boolean, tripId: string) {
   if (message.sender_kind === "AI") {
-    return (
-      <>
-        <AiMessageContent content={message.content} />
-        {renderActionDrafts(message, tripId)}
-      </>
-    );
+    return <AIReply message={message} tripId={tripId} />;
   }
   if (message.content.startsWith("@GoPlanAI ")) {
     return (
@@ -120,6 +128,7 @@ function canDeleteForEveryone(message: ChatMessage, isOwn: boolean): boolean {
 
 export function MessageBubble({
   tripId,
+  timeZone,
   message,
   isOwn,
   isPending,
@@ -148,7 +157,7 @@ export function MessageBubble({
   const [deleteMode, setDeleteMode] = useState<DeleteChatMessageMode>("for_me");
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const time = formatTime(message.created_at);
+  const time = formatTime(message.created_at, timeZone);
   const isDeletedForEveryone = message.is_deleted_for_everyone;
   const isAIActionMessage =
     message.sender_kind === "AI" && message.action_drafts.length > 0;
@@ -228,6 +237,7 @@ export function MessageBubble({
         onToggleSelected?.(message.id);
       }}
       aria-label="Select message"
+      title="Select message"
       className="flex size-7 any-pointer-coarse:size-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
     >
       <CircleDashed size={14} />
@@ -300,10 +310,10 @@ export function MessageBubble({
     ) : (
       <div
         {...bubbleSurfaceProps}
-        className={`min-w-0 max-w-full wrap-anywhere rounded-2xl px-3 py-2 text-sm shadow-sm ${isAIActionMessage ? "w-full" : ""} ${
+        className={`min-w-0 max-w-full wrap-anywhere text-[0.9375rem] leading-relaxed ${isAIActionMessage ? "w-full" : "rounded-2xl px-3 py-2"} ${
           isOwn
             ? `bg-primary text-primary-foreground${isPending ? " opacity-70" : ""}`
-            : "bg-muted text-foreground"
+            : isAIActionMessage ? "text-foreground" : "bg-muted text-foreground"
         }`}
       >
         {renderMessageContent(message, isOwn, effectiveTripId)}
@@ -475,14 +485,14 @@ export function MessageBubble({
               }
             />
             {(showMeta || isPending || isFailed) && (
-              <div className="flex items-center gap-2 px-1 text-[10px] text-muted-foreground">
+              <div className="flex items-center gap-2 px-1 text-xs tabular-nums text-muted-foreground">
                 {isFailed ? (
                   <button
                     type="button"
                     onClick={onRetry}
-                    className="text-destructive underline underline-offset-2"
+                    className="min-h-11 text-sm font-medium text-destructive underline underline-offset-2"
                   >
-                    Failed — retry
+                    Failed to send. Retry
                   </button>
                 ) : isPending ? (
                   <span>Sending…</span>
@@ -513,22 +523,26 @@ export function MessageBubble({
         <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
           {showSenderName && (
             <span
-              className={`pl-10 wrap-anywhere text-[11px] font-medium ${
+              className={`pl-10 wrap-anywhere text-[0.8125rem] font-semibold ${
                 isCaptainSender
                   ? "text-destructive"
                   : "text-muted-foreground"
               }`}
             >
               {senderLabel(message)}
+              {message.sender_kind === "AI" && !isDeletedForEveryone && message.ai_status !== "ERROR" && (
+                <span className="ml-2 font-normal">{isAIActionMessage ? "Trip changes" : "Advice"}</span>
+              )}
             </span>
           )}
           <div className="flex w-full items-end gap-2">
             <div className="w-8 shrink-0">
-              {showAvatar && (
+              {showAvatar && message.sender_kind === "AI" ? (
+                <span aria-hidden className="flex size-8 items-center justify-center rounded-full bg-muted text-xs font-semibold text-foreground">AI</span>
+              ) : showAvatar && (
                 <UserAvatar
                   user={{
-                    avatar_url:
-                      message.sender_kind === "AI" ? null : message.sender.avatar_url,
+                    avatar_url: message.sender.avatar_url,
                     display_name: senderLabel(message),
                     identify_tag:
                       message.sender.identify_tag ?? message.sender.id ?? null,
@@ -565,7 +579,7 @@ export function MessageBubble({
               }
             />
             {showMeta && (
-              <span className="px-1 text-[10px] text-muted-foreground">{time}</span>
+              <span className="px-1 text-xs tabular-nums text-muted-foreground">{time}</span>
             )}
           </div>
         </div>

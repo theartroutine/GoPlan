@@ -2,22 +2,25 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { openTripSection } from "./responsive";
 
+const button = (scope: Locator | Page, name: string) => scope.getByRole("button", { name, exact: true });
+const activate = (target: Locator) => test.info().project.use.hasTouch ? target.tap() : target.press("Enter");
+
+async function enterChat(viewer: Page, role: "lead" | "rider", scenario: "" | "stale-" | "cancel-" = "") {
+  const device = scenario + test.info().project.name;
+  const base = test.info().project.use.hasTouch ? 103 : 101;
+  const address = { "": base, "stale-": base + 4, "cancel-": 109 }[scenario] + Number(role === "rider");
+  await viewer.setExtraHTTPHeaders({ "X-Real-IP": "192.0.2." + address });
+  await viewer.goto("/login");
+  await viewer.getByLabel("Email", { exact: true }).fill(`review-${role}-${device}@example.test`);
+  await viewer.getByLabel("Password", { exact: true }).fill("testpass123!");
+  await viewer.getByRole("button", { name: "Sign in", exact: true }).click();
+  await viewer.getByRole("link").filter({ has: viewer.getByRole("heading", { name: "Draft review trip", exact: true }) }).click();
+  await viewer.getByRole("link", { name: "Chat", exact: true }).click();
+  await expect(viewer.getByRole("textbox", { name: "Message" })).toBeVisible();
+}
+
 test("draft review keeps edits separate from execution and respects each viewer", async ({ page, browser }, info) => {
   const phone = info.project.use.hasTouch;
-  const activate = (target: Locator) => phone ? target.tap() : target.press("Enter");
-  const button = (scope: Locator | Page, name: string) => scope.getByRole("button", { name, exact: true });
-
-  async function enterChat(viewer: Page, role: "lead" | "rider") {
-    const address = (phone ? 103 : 101) + (role === "rider" ? 1 : 0);
-    await viewer.setExtraHTTPHeaders({ "X-Real-IP": "192.0.2." + address });
-    await viewer.goto("/login");
-    await viewer.getByLabel("Email", { exact: true }).fill(`review-${role}-${info.project.name}@example.test`);
-    await viewer.getByLabel("Password", { exact: true }).fill("testpass123!");
-    await viewer.getByRole("button", { name: "Sign in", exact: true }).click();
-    await viewer.getByRole("link").filter({ has: viewer.getByRole("heading", { name: "Draft review trip", exact: true }) }).click();
-    await viewer.getByRole("link", { name: "Chat", exact: true }).click();
-    await expect(viewer.getByRole("textbox", { name: "Message" })).toBeVisible();
-  }
 
   const member = await browser.newPage();
   await enterChat(member, "rider");
@@ -82,7 +85,7 @@ test("draft review keeps edits separate from execution and respects each viewer"
   ]);
   expect(cancelled.ok()).toBe(true);
   await expect(fare).toContainText("Cancelled");
-  await expect(visit).toContainText("Ready");
+  await expect(visit).toContainText("Draft ready");
   await activate(button(visit, "Confirm"));
   await expect(visit).toContainText("Changes applied.");
   await expect(other).toContainText("Changes applied.");
@@ -91,7 +94,11 @@ test("draft review keeps edits separate from execution and respects each viewer"
   await expect(button(visit, "Confirm")).toHaveCount(0);
   await expect(fare).toContainText("Cancelled");
   await member.close();
+});
 
+test("stale AI splits require a new draft after the group changes", async ({ page }) => {
+  await enterChat(page, "lead", "stale-");
+  const fare = page.getByRole("group", { name: "Add expense" });
   async function requestTaxi() {
     await page.getByRole("textbox", { name: "Message" }).fill("@GoPlanAI review another museum visit");
     await activate(page.getByRole("button", { name: "Send message" }));
@@ -128,4 +135,31 @@ test("draft review keeps edits separate from execution and respects each viewer"
   await activate(button(group, "Open Museum taxi"));
   await expect(group.getByText("Participants (1)")).toBeVisible();
   await group.close();
+});
+
+test("touch cancellation stays on the saved draft after the editor shrinks", async ({ page }, info) => {
+  test.skip(!info.project.use.hasTouch, "Touch interaction");
+  await enterChat(page, "lead", "cancel-");
+  const fares = page.getByRole("group", { name: "Add expense" });
+  for (const title of ["Museum taxi", "Station taxi", "Hotel taxi"]) {
+    await page.getByRole("textbox", { name: "Message" }).fill(`@GoPlanAI review ${title}`);
+    await page.getByRole("button", { name: "Send message" }).tap();
+    const editor = fares.last();
+    await editor.getByRole("textbox", { name: "Title" }).fill(title);
+    await editor.getByRole("button", { name: "Save info" }).tap();
+    const draft = fares.filter({ hasText: title });
+    await expect(draft).toContainText("Draft ready");
+    const cancel = draft.getByRole("button", { name: "Cancel", exact: true });
+    await cancel.scrollIntoViewIfNeeded();
+    await expect(cancel).toBeInViewport({ ratio: 1 });
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/cancel")),
+      cancel.tap(),
+    ]);
+    expect(response.ok()).toBe(true);
+    await expect(draft).toContainText("Draft cancelled. No changes applied.");
+    await expect(draft.getByRole("button", { name: "Confirm" })).toHaveCount(0);
+  }
+  await page.reload();
+  await expect(fares.filter({ hasText: "Cancelled" })).toHaveCount(3);
 });

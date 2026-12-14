@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 
-import { openTripSection, tripMenu, tripNav } from "./responsive";
+import { timelineLink, openTripSection, tripMenu, tripNav } from "./responsive";
 
 async function checkDestinations(scope: Locator, names: string[], base: string) {
   const links = scope.getByRole("link");
@@ -91,6 +91,10 @@ test("trip navigation keeps Chat reachable and returns from tools and Members", 
   const main = page.getByRole("main");
   const composer = page.getByRole("textbox", { name: "Message", exact: true });
   await composer.fill("Hẹn ở đâu?");
+  await timelineLink(page).click();
+  await expect(page).toHaveURL(/schedule|timeline/);
+  await chat.click();
+  await expect(composer).toHaveValue("Hẹn ở đâu?");
   for (const name of tools) {
     await openTripSection(page, name);
     await expect(main.getByRole("heading", { name, exact: true, level: 1 })).toBeVisible();

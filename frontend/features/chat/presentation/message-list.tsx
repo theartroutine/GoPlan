@@ -5,6 +5,7 @@ import {
   memo,
   useCallback,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
@@ -22,6 +23,7 @@ import { Spinner } from "@/shared/ui/spinner";
 
 type Props = {
   tripId?: string;
+  timeZone?: string;
   messages: ChatMessage[];
   currentUserId: string;
   captainUserId?: string | null;
@@ -46,7 +48,7 @@ function senderKey(m: ChatMessage): string {
 }
 
 function sameGroup(a: ChatMessage, b: ChatMessage): boolean {
-  if (senderKey(a) !== senderKey(b)) return false;
+  if (a.sender_kind === "AI" || b.sender_kind === "AI" || senderKey(a) !== senderKey(b)) return false;
   const tA = Date.parse(a.created_at);
   const tB = Date.parse(b.created_at);
   if (Number.isNaN(tA) || Number.isNaN(tB)) return true;
@@ -59,6 +61,7 @@ export function MessageList(props: Props) {
 
 function RoomMessages({
   tripId,
+  timeZone,
   messages,
   currentUserId,
   captainUserId = null,
@@ -73,6 +76,13 @@ function RoomMessages({
   onHideMessagesForMe,
   isAITyping = false,
 }: Props) {
+  const dayFormat = useMemo(() => new Intl.DateTimeFormat("en-GB", {
+    timeZone, dateStyle: "medium",
+  }), [timeZone]);
+  function dayOf(message: ChatMessage) {
+    const timestamp = Date.parse(message.created_at);
+    return Number.isFinite(timestamp) ? dayFormat.format(timestamp) : "";
+  }
   const { scroller, list, rows, offsets, start, end, focusRow, pinDraft, showRow, cancelResume } =
     useMessageWindow(messages, { hasMoreOlder, isLoadingOlder, onLoadOlder });
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -292,8 +302,10 @@ function RoomMessages({
             const prev = idx > 0 ? messages[idx - 1] : null;
             const next =
               idx < messages.length - 1 ? messages[idx + 1] : null;
-            const continuesPrev = prev !== null && sameGroup(prev, message);
-            const continuesNext = next !== null && sameGroup(message, next);
+            const day = dayOf(message);
+            const startsDay = !prev || dayOf(prev) !== day;
+            const continuesPrev = prev !== null && !startsDay && sameGroup(prev, message);
+            const continuesNext = next !== null && sameGroup(message, next) && dayOf(next) === day;
             return (
               <Fragment key={message.id}>
                 {gap(position === 0 ? 0 : rows[position - 1] + 1, idx)}
@@ -308,7 +320,13 @@ function RoomMessages({
                   onClickCapture={message.action_drafts.length ? () => pinDraft(message.id) : undefined}
                   onChangeCapture={message.action_drafts.length ? () => pinDraft(message.id) : undefined}
                 >
+                  {startsDay && day && (
+                    <div className="mt-3 flex items-center gap-3 text-[0.8125rem] font-medium text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+                      <time dateTime={message.created_at}>{day}</time>
+                    </div>
+                  )}
                   <MemoBubble
+                    timeZone={timeZone}
                     tripId={tripId ?? message.trip_id}
                     message={message}
                     isOwn={isOwn}

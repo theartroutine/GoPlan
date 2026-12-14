@@ -89,7 +89,7 @@ describe("AIActionCard", () => {
 
     expect(screen.getByRole("button", { name: "Confirm" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Ready" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Draft ready" })).toBeInTheDocument();
   });
 
   it("hides action buttons for unauthorized ready drafts", () => {
@@ -253,7 +253,7 @@ describe("AIActionCard", () => {
       total_amount: "500000",
     });
     expect(
-      await screen.findByRole("img", { name: "Ready" }),
+      await screen.findByRole("img", { name: "Draft ready" }),
     ).toBeInTheDocument();
   });
 
@@ -372,7 +372,7 @@ describe("AIActionCard", () => {
       start_time: "08:30",
       end_time: "10:00",
     });
-    expect(await screen.findByRole("img", { name: "Ready" })).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: "Draft ready" })).toBeInTheDocument();
   });
 
   it("parses JSON missing fields before patching drafts", async () => {
