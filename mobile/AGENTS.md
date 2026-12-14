@@ -1,4 +1,4 @@
-# GoPlan Mobile — Codex Operating Manual
+# GoPlan Mobile Agent Operating Manual
 
 ## 1. Scope
 
