@@ -30,7 +30,8 @@ jobs:
       - run: python3 -m unittest discover -s tools/ci
       - id: changes
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # The first parent of the checked-out PR merge commit is its tested base.
+          BASE_SHA: HEAD^1
         run: python3 tools/ci/checks.py >> "$GITHUB_OUTPUT"
 
   django:

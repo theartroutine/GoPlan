@@ -19,6 +19,12 @@ class CheckSelectionTests(unittest.TestCase):
         self.assertEqual(select(["README.md\nbackend/foo.py"]), APPLICATION)
         self.assertEqual(select([]), APPLICATION)
 
+    def test_prototypes_use_the_frontend_playwright_install(self):
+        for name in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"):
+            with self.subTest(name=name):
+                self.assertEqual(select([f"frontend/{name}"]), {"web", "browser", "prototype"})
+        self.assertEqual(select([".nvmrc"]), APPLICATION | {"prototype"})
+
     def test_gate_accepts_only_planned_results(self):
         for selected in (set(), {"web", "browser"}, JOBS):
             needs = {name: {"result": "success" if name in selected else "skipped"} for name in JOBS}

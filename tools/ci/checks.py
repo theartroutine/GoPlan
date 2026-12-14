@@ -22,6 +22,8 @@ def select(paths):
     for path in paths:
         if path in DOCUMENTS or path.startswith(".github/assets/readme/"):
             continue
+        if path in (".nvmrc", "frontend/package.json", "frontend/pnpm-lock.yaml", "frontend/pnpm-workspace.yaml"):
+            jobs.add("prototype")
         if path.startswith("frontend/"):
             jobs.update(("web", "browser"))
         elif path.startswith("backend/"):
