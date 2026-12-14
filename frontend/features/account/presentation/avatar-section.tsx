@@ -24,8 +24,8 @@ export function AvatarSection() {
   }
 
   return (
-    <section className="rounded-xl border border-border bg-card p-5">
-      <div className="flex items-center gap-4">
+    <section aria-label="Profile photo">
+      <div className="flex flex-wrap items-center gap-4">
         <button
           type="button"
           onClick={() => setEditing(true)}
@@ -37,12 +37,12 @@ export function AvatarSection() {
             <Camera className="h-6 w-6 text-white" />
           </span>
         </button>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-base font-medium">{user.display_name}</p>
+        <div className="min-w-0 flex-[1_1_12rem] wrap-anywhere">
+          <p className="text-[1.375rem] font-semibold leading-snug">{user.display_name}</p>
           {user.identify_tag && (
-            <p className="truncate text-xs text-muted-foreground">{user.identify_tag}</p>
+            <p className="mt-1 text-sm text-muted-foreground">{user.identify_tag}</p>
           )}
-          <div className="mt-3 flex flex-wrap gap-2 any-pointer-coarse:[&>button]:min-h-11">
+          <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
               Change photo
             </Button>
@@ -59,7 +59,7 @@ export function AvatarSection() {
             )}
           </div>
           {error && (
-            <p className="mt-2 text-xs text-destructive" role="alert">
+            <p className="mt-2 text-sm text-destructive" role="alert">
               {error}
             </p>
           )}

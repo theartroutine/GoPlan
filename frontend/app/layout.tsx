@@ -17,7 +17,15 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* Apply the saved browser preference before the first paint. */}
+        <script dangerouslySetInnerHTML={{ __html: `
+          try {
+            if (localStorage.getItem("goplan:dark-mode:v1") === "true") document.documentElement.classList.add("dark");
+          } catch {}
+        ` }} />
+      </head>
       <body className="antialiased">
         <Providers>{children}</Providers>
       </body>

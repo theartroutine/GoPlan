@@ -58,9 +58,10 @@ function booleanPreference(key: string) {
     else notify();
   }
 
-  return { useValue, set, snapshot, retry };
+  return { useValue, set, snapshot, retry, subscribe };
 }
 
+export const darkMode = booleanPreference("goplan:dark-mode:v1");
 export const collapsedSidebar = booleanPreference("goplan:sidebar");
 export const reduceMotion = booleanPreference("goplan:reduce-motion:v1");
 

@@ -66,7 +66,7 @@ test("opt in on this browser, receive a private background alert and open the si
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByText(/Notifications are blocked/)).toBeVisible();
   await context.grantPermissions(["notifications"], { origin: baseURL });
-  await activate(page.getByRole("button", { name: "Try again", exact: true }));
+  await activate(page.getByRole("button", { name: "Check again", exact: true }));
   await expect(enable).toBeVisible();
   await page.evaluate(() => document.documentElement.requestFullscreen());
   const registered = page.waitForResponse(r => r.url().endsWith("/api/notifications/push")

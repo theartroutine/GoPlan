@@ -8,6 +8,7 @@ test("browser preferences survive reload and account changes, then reset", async
     if (touch) await page.getByRole("button", { name: "Open sidebar" }).tap();
   };
   const settings = page.getByRole("link", { name: "Settings" });
+  const dark = page.getByRole("checkbox", { name: "Dark mode" });
   const motion = page.getByRole("checkbox", { name: "Reduce motion" });
   const collapse = page.getByRole("checkbox", { name: "Collapse desktop sidebar" });
   async function signIn(account: string) {
@@ -23,6 +24,10 @@ test("browser preferences survive reload and account changes, then reset", async
   await page.goto("/settings");
   await expect(page).toHaveURL(/\/login$/);
   await signIn("taxi0");
+  await expect(dark).not.toBeChecked();
+  if (touch) await page.getByText("Dark mode", { exact: true }).tap();
+  else await dark.press("Space");
+  await expect(page.locator("html")).toHaveClass(/dark/);
   await expect(motion).not.toBeChecked();
   if (touch) await motion.tap();
   else await motion.press("Space");
@@ -33,6 +38,8 @@ test("browser preferences survive reload and account changes, then reset", async
   if (!touch) await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
 
   await page.reload();
+  await expect(dark).toBeChecked();
+  await expect(page.locator("html")).toHaveClass(/dark/);
   await expect(motion).toBeChecked();
   await expect(collapse).toBeChecked();
   await openMenu();
@@ -50,12 +57,18 @@ test("browser preferences survive reload and account changes, then reset", async
   await activate(page.getByRole("button", { name: "Log out" }));
 
   await signIn("taxi3");
+  await expect(dark).toBeChecked();
+  await expect(page.locator("html")).toHaveClass(/dark/);
   await expect(motion).toBeChecked();
   await expect(collapse).toBeChecked();
   await activate(page.getByRole("button", { name: "Reset to defaults" }));
   await expect(motion).not.toBeChecked();
   await expect(collapse).not.toBeChecked();
+  await expect(dark).not.toBeChecked();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
   await page.reload();
   await expect(motion).not.toBeChecked();
   await expect(collapse).not.toBeChecked();
+  await expect(dark).not.toBeChecked();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
 });

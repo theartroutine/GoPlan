@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ImagePlus } from "lucide-react";
 import Cropper, { type Area } from "react-easy-crop";
 import { toast } from "sonner";
 
@@ -123,22 +124,23 @@ export function AvatarEditDialog({ open, onOpenChange }: Props) {
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-[480px]">
+      <DialogContent className="rounded-[14px] sm:max-w-[480px] [&_button]:min-h-11">
         <DialogHeader>
           <DialogTitle>Change avatar</DialogTitle>
-          <DialogDescription className="sr-only">
+          <DialogDescription className="text-sm text-muted-foreground">
             Choose a JPEG, PNG, WebP, or HEIC image, then crop it into a square avatar.
           </DialogDescription>
         </DialogHeader>
 
         {!fileUrl ? (
           <>
-            <label className="flex h-40 cursor-pointer items-center justify-center rounded-lg border-2 border-dashed border-border text-sm text-muted-foreground hover:border-primary">
-              {processing ? "Optimizing image…" : "Click to choose an image"}
+            <label className="flex h-40 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-border text-sm text-muted-foreground hover:border-primary focus-within:outline-2 focus-within:outline-foreground focus-within:outline-offset-2">
+              <ImagePlus aria-hidden className="size-6" />
+              {processing ? "Optimizing image…" : "Choose an image"}
               <input
                 type="file"
                 accept={IMAGE_INPUT_ACCEPT}
-                className="hidden"
+                className="sr-only"
                 disabled={processing}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -167,15 +169,18 @@ export function AvatarEditDialog({ open, onOpenChange }: Props) {
                 onCropComplete={onCropComplete}
               />
             </div>
-            <input
-              type="range"
-              min={1}
-              max={3}
-              step={0.01}
-              value={zoom}
-              onChange={(e) => setZoom(parseFloat(e.target.value))}
-              className="w-full"
-            />
+            <label className="flex items-center gap-4 text-sm font-medium">
+              Photo zoom
+              <input
+                type="range"
+                min={1}
+                max={3}
+                step={0.01}
+                value={zoom}
+                onChange={(e) => setZoom(parseFloat(e.target.value))}
+                className="min-h-11 min-w-0 flex-1"
+              />
+            </label>
             {(localError || error) && (
               <p className="text-xs text-destructive" role="alert">
                 {localError ?? error}

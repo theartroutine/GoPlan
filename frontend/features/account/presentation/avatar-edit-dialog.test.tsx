@@ -179,7 +179,7 @@ describe("AvatarEditDialog", () => {
 
     // Reopened dialog must show the empty picker, not a stale cropper.
     expect(
-      await screen.findByText("Click to choose an image"),
+      await screen.findByText("Choose an image"),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("cropper")).not.toBeInTheDocument();
   });

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useLayoutEffect, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -10,6 +10,7 @@ import { AuthProvider } from "@/features/auth/application/auth-context";
 import { WebSocketProvider } from "@/features/realtime/application/ws-context";
 import { useInstalledWindow } from "@/features/shell/application/use-installed-window";
 import { OfflineSession } from "@/features/trips/application/offline-session";
+import { darkMode } from "@/shared/hooks/browser-preferences";
 import { ErrorBoundary } from "@/shared/ui/error-boundary";
 
 function PublicHomeLink() {
@@ -33,6 +34,13 @@ function isPublicSharePath(pathname: string | null): boolean {
 
 export function Providers({ children }: { children: ReactNode }) {
   useInstalledWindow();
+  useLayoutEffect(() => {
+    function applyTheme() {
+      document.documentElement.classList.toggle("dark", darkMode.snapshot().enabled);
+    }
+    applyTheme();
+    return darkMode.subscribe(applyTheme);
+  }, []);
   const pathname = usePathname();
 
   if (isPublicSharePath(pathname)) {

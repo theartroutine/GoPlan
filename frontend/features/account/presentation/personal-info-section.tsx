@@ -3,8 +3,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
-import { Lock } from "lucide-react";
-import { toast } from "sonner";
+import { Check, Lock } from "lucide-react";
+import { useState } from "react";
 
 import { useAuth } from "@/features/auth/application/auth-context";
 import { useUpdateProfile } from "@/features/account/application/use-update-profile";
@@ -47,6 +47,7 @@ type FormValues = z.infer<typeof schema>;
 export function PersonalInfoSection() {
   const { user } = useAuth();
   const { submit, loading, error } = useUpdateProfile();
+  const [result, setResult] = useState<"saved" | "failed" | null>(null);
   const {
     register,
     handleSubmit,
@@ -73,63 +74,63 @@ export function PersonalInfoSection() {
 
   async function onSubmit(values: FormValues) {
     const ok = await submit(values);
+    setResult(ok ? "saved" : "failed");
     if (ok) {
       reset(values);
-      toast.success("Profile updated.");
     }
   }
 
   return (
-    <section className="rounded-xl border border-border bg-card p-5">
-      <h3 className="mb-4 text-base font-semibold">Personal Info</h3>
-      <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        <div>
-          <Label htmlFor="first_name">First name</Label>
-          <Input id="first_name" {...register("first_name")} />
-          {errors.first_name && (
-            <p className="mt-1 text-xs text-destructive">{errors.first_name.message}</p>
-          )}
+    <section className="border-t pt-6">
+      <h2 className="mb-4 text-[1.375rem] leading-snug font-semibold">Personal details</h2>
+      <form onSubmit={handleSubmit(onSubmit)} onChange={() => setResult(null)} className="space-y-5">
+        <div className="grid gap-4 sm:grid-cols-2">
+          {(["first_name", "last_name"] as const).map((field) => (
+            <div key={field}>
+              <Label htmlFor={field}>{field === "first_name" ? "First name" : "Last name"}</Label>
+              <Input
+                id={field}
+                autoComplete={field === "first_name" ? "given-name" : "family-name"}
+                aria-invalid={!!errors[field]}
+                aria-describedby={errors[field] ? `${field}-error` : undefined}
+                readOnly={loading}
+                {...register(field)}
+              />
+              {errors[field] && (
+                <p id={`${field}-error`} role="alert" className="mt-1 text-sm text-destructive">{errors[field].message}</p>
+              )}
+            </div>
+          ))}
         </div>
-        <div>
-          <Label htmlFor="last_name">Last name</Label>
-          <Input id="last_name" {...register("last_name")} />
-          {errors.last_name && (
-            <p className="mt-1 text-xs text-destructive">{errors.last_name.message}</p>
-          )}
+        {isDirty && !errors.first_name && !errors.last_name && (
+          <p className="wrap-anywhere text-sm text-muted-foreground">
+            Display name: <span className="font-medium text-foreground">{previewName}</span>
+          </p>
+        )}
+        <div className="text-sm">
+          <p className="flex items-center gap-1 font-medium">
+            Email <Lock aria-hidden className="size-3.5" />
+          </p>
+          <p className="mt-1 select-all wrap-anywhere text-muted-foreground">{user.email}</p>
         </div>
-
-        <div>
-          <Label className="flex items-center gap-1">
-            Email <Lock className="h-3 w-3" />
-          </Label>
-          <Input value={user.email} disabled aria-readonly />
-        </div>
-        <div>
-          <Label className="flex items-center gap-1">
-            Identify <Lock className="h-3 w-3" />
-          </Label>
-          <Input value={user.identify_tag ?? ""} disabled aria-readonly />
-        </div>
-
-        <p className="text-xs text-muted-foreground">
-          Display preview: <span className="font-medium text-foreground">{previewName}</span>
-        </p>
-
-        {error && <p className="text-xs text-destructive">{error}</p>}
-
-        <div className="flex gap-2">
-          <Button type="submit" disabled={!isDirty || loading}>
-            {loading ? "Saving…" : "Save changes"}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => reset()}
-            disabled={!isDirty || loading}
-          >
-            Cancel
-          </Button>
-        </div>
+        {result === "saved" && (
+          <p role="status" className="flex items-center gap-2 text-sm font-medium">
+            <Check aria-hidden className="size-4" /> Profile updated.
+          </p>
+        )}
+        {isDirty && (
+          <>
+            {result === "failed" && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            <div className="flex flex-wrap gap-3 sm:justify-end">
+              <Button type="button" variant="outline" onClick={() => reset()} disabled={loading}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={loading}>
+                {loading ? "Saving…" : "Save changes"}
+              </Button>
+            </div>
+          </>
+        )}
       </form>
     </section>
   );
