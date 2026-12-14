@@ -2,7 +2,14 @@ import { NextResponse, type NextRequest } from "next/server";
 
 const AUTH_PAGES = ["/login", "/register", "/verify-email", "/setup-profile", "/forgot-password", "/reset-password"];
 const PUBLIC_PAGES = ["/share/memories/"];
-const INSTALL_ASSETS = new Set([
+const PUBLIC_ASSETS = new Set([
+  "/fonts/be-vietnam-pro-latin-400-normal.woff2",
+  "/fonts/be-vietnam-pro-latin-500-normal.woff2",
+  "/fonts/be-vietnam-pro-latin-600-normal.woff2",
+  "/fonts/be-vietnam-pro-vietnamese-400-normal.woff2",
+  "/fonts/be-vietnam-pro-vietnamese-500-normal.woff2",
+  "/fonts/be-vietnam-pro-vietnamese-600-normal.woff2",
+
   "/manifest.webmanifest",
   "/sw.js",
   "/offline.html",
@@ -20,7 +27,7 @@ const INSTALL_ASSETS = new Set([
 
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  if (INSTALL_ASSETS.has(pathname)) return NextResponse.next();
+  if (PUBLIC_ASSETS.has(pathname)) return NextResponse.next();
 
   const hasRefreshToken = request.cookies.has("refresh_token");
   const isAuthPage = AUTH_PAGES.includes(pathname);

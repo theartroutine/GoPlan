@@ -84,12 +84,20 @@ test("review camera photos and retry after a lost upload response", async ({ pag
 
   await loseResponse(submit);
   await expect(dialog.getByRole("img")).toHaveCount(2);
-  await activate(submit);
+  await activate(button("Retry upload"));
   await expect(gallery).toHaveCount(2);
   await expect(dialog).toHaveCount(0);
   await page.reload();
   await expect(gallery).toHaveCount(2);
   await expect(button("Upload photos")).toBeInViewport();
+  await activate(button("Select"));
+  await activate(page.getByRole("button", { name: /Select photo uploaded by Sam Bay/ }).first());
+  await expect(page.getByText("1 selected")).toBeVisible();
+  await activate(button("Select all"));
+  await expect(page.getByText("2 selected")).toBeVisible();
+  await activate(button("Clear"));
+  await expect(button("Download 0 selected photos")).toBeDisabled();
+  await activate(button("Exit selection mode"));
   if (touch) {
     const device = await page.context().newCDPSession(page);
     await device.send("Emulation.setDeviceMetricsOverride", {

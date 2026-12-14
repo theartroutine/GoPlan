@@ -57,7 +57,7 @@ describe("ShareMemoryDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Enable public link" }));
     expect(memoriesApiMock.bffEnableTripMemoryShareLink).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Confirm enable" }));
+    fireEvent.click(screen.getByRole("button", { name: "Make link public" }));
 
     await waitFor(() => {
       expect(memoriesApiMock.bffEnableTripMemoryShareLink).toHaveBeenCalledWith(
@@ -65,6 +65,31 @@ describe("ShareMemoryDialog", () => {
         "memory_1",
       );
     });
+  });
+
+  it("keeps an enable failure in the confirmation so the user can retry", async () => {
+    memoriesApiMock.bffEnableTripMemoryShareLink.mockRejectedValueOnce(new Error("offline"));
+    render(
+      <ShareMemoryDialog tripId="trip_1" memory={MEMORY} onClose={vi.fn()} onShareChanged={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Enable public link" }));
+    fireEvent.click(screen.getByRole("button", { name: "Make link public" }));
+    expect(screen.getByRole("dialog")).toContainElement(await screen.findByRole("alert"));
+    expect(screen.getByRole("button", { name: "Make link public" })).toBeEnabled();
+  });
+
+  it("does not claim success without clipboard support", async () => {
+    Object.assign(navigator, { clipboard: undefined });
+    render(
+      <ShareMemoryDialog
+        tripId="trip_1"
+        memory={{ ...MEMORY, share: { enabled: true, url: "https://goplan.test/m/share-1" } }}
+        onClose={vi.fn()}
+        onShareChanged={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Copy link" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Could not copy link.");
   });
 
   it("copies and disables an enabled share link", async () => {

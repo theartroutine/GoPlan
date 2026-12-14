@@ -81,7 +81,7 @@ describe("MemoryVideoCard", () => {
 
   it("renders the play target and a duration badge for a ready memory", () => {
     render(
-      <MemoryVideoCard memory={memory()} onDelete={vi.fn()} onPlay={vi.fn()} onShare={vi.fn()} />,
+      <MemoryVideoCard onRetry={vi.fn()} memory={memory()} onDelete={vi.fn()} onPlay={vi.fn()} onShare={vi.fn()} />,
     );
     expect(screen.getByRole("button", { name: "Play Da Nang recap" })).toBeInTheDocument();
     expect(screen.getByText("1:35")).toBeInTheDocument();
@@ -91,7 +91,7 @@ describe("MemoryVideoCard", () => {
   it("plays when the poster is clicked", () => {
     const onPlay = vi.fn();
     render(
-      <MemoryVideoCard memory={memory()} onDelete={vi.fn()} onPlay={onPlay} onShare={vi.fn()} />,
+      <MemoryVideoCard onRetry={vi.fn()} memory={memory()} onDelete={vi.fn()} onPlay={onPlay} onShare={vi.fn()} />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Play Da Nang recap" }));
     expect(onPlay).toHaveBeenCalledTimes(1);
@@ -101,7 +101,7 @@ describe("MemoryVideoCard", () => {
     const onShare = vi.fn();
     const onDelete = vi.fn();
     render(
-      <MemoryVideoCard memory={memory()} onDelete={onDelete} onPlay={vi.fn()} onShare={onShare} />,
+      <MemoryVideoCard onRetry={vi.fn()} memory={memory()} onDelete={onDelete} onPlay={vi.fn()} onShare={onShare} />,
     );
     openMenu();
     const menu = screen.getByRole("menu");
@@ -132,6 +132,7 @@ describe("MemoryVideoCard", () => {
   it("does not render an actions menu while queued or rendering", () => {
     render(
       <MemoryVideoCard
+        onRetry={vi.fn()}
         memory={memory({ status: "queued" })}
         onDelete={vi.fn()}
         onPlay={vi.fn()}
@@ -145,6 +146,7 @@ describe("MemoryVideoCard", () => {
   it("shows the rendering badge and no actions while rendering", () => {
     render(
       <MemoryVideoCard
+        onRetry={vi.fn()}
         memory={memory({ status: "rendering" })}
         onDelete={vi.fn()} onPlay={vi.fn()} onShare={vi.fn()}
       />,
@@ -154,8 +156,10 @@ describe("MemoryVideoCard", () => {
   });
 
   it("shows the failed badge and error, and offers only delete in the menu", () => {
+    const onRetry = vi.fn();
     render(
       <MemoryVideoCard
+        onRetry={onRetry}
         memory={memory({
           status: "failed",
           can_download: false,
@@ -168,6 +172,8 @@ describe("MemoryVideoCard", () => {
     );
     expect(screen.getByText("Render failed")).toBeInTheDocument();
     expect(screen.getByText("A source photo file is missing.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Choose photos again" }));
+    expect(onRetry).toHaveBeenCalledOnce();
     openMenu();
     const menu = screen.getByRole("menu");
     expect(within(menu).queryByRole("menuitem", { name: "Share" })).not.toBeInTheDocument();

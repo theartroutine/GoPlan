@@ -133,11 +133,15 @@ describe("CreateMemoryDialog", () => {
     renderDialog();
 
     await screen.findByRole("checkbox", { name: /photo_1/i });
-    fireEvent.click(screen.getByRole("button", { name: "Create memory" }));
-
-    expect(
-      await screen.findByText("Select between 5 and 50 photos."),
-    ).toBeInTheDocument();
+    const create = screen.getByRole("button", { name: "Create memory" });
+    expect(create).toBeDisabled();
+    const photos = screen.getAllByRole("checkbox");
+    for (const photo of photos.slice(0, 4)) fireEvent.click(photo);
+    expect(create).toBeDisabled();
+    fireEvent.click(photos[4]);
+    expect(create).toBeEnabled();
+    fireEvent.click(photos[0]);
+    expect(create).toBeDisabled();
     expect(memoriesApiMock.bffCreateTripMemory).not.toHaveBeenCalled();
   });
 

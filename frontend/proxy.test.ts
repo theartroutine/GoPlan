@@ -15,6 +15,13 @@ describe("proxy", () => {
     expect(response.headers.get("location")).toBeNull();
   });
 
+  it.each([
+    "/fonts/be-vietnam-pro-latin-600-normal.woff2",
+    "/fonts/be-vietnam-pro-vietnamese-400-normal.woff2",
+  ])("loads the shared memory font anonymously at %s", (path) => {
+    expect(proxy(requestFor(path)).status).toBe(200);
+  });
+
   it("redirects anonymous protected pages to login", () => {
     const response = proxy(requestFor("/trips/trip_1/memories"));
 
@@ -39,6 +46,7 @@ describe("install metadata", () => {
   });
 
   it.each([
+    "/fonts/private.woff2", "/fonts/be-vietnam-pro-latin-600-normal.woff2/private",
     "/sw.js.bak", "/offline.html/private", "/offline-reader.js.map", "/offline-store.js.bak",
     "/offline-documents.js/private", "/offline-document-store.js.map",
     "/", "/settings", "/join/private", "/manifest.webmanifest/private",

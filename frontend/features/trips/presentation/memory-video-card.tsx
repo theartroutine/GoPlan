@@ -6,7 +6,9 @@ import {
   Clock3,
   Download,
   Film,
+  Globe,
   Images,
+  LockKeyhole,
   Loader2,
   MoreVertical,
   Music2,
@@ -37,6 +39,7 @@ import {
 
 type MemoryVideoCardProps = {
   memory: TripMemoryVideo;
+  onRetry: () => void;
   onDelete: (memory: TripMemoryVideo) => void;
   onPlay: (memory: TripMemoryVideo) => void;
   onShare: (memory: TripMemoryVideo) => void;
@@ -46,9 +49,6 @@ const FAILED_STATUS_LABEL = "Render failed";
 const QUEUED_STATUS_LABEL = "Queued";
 const RENDERING_STATUS_LABEL = "Rendering…";
 const DOWNLOAD_ERROR = "Could not download this memory video.";
-const POSTER_GRADIENT =
-  "bg-[radial-gradient(circle_at_24%_18%,rgba(255,255,255,0.22),transparent_32%),linear-gradient(135deg,rgba(14,165,233,0.22),transparent_48%,rgba(245,158,11,0.18))]";
-
 function isInProgressStatus(status: TripMemoryVideo["status"]): boolean {
   return status === "queued" || status === "rendering";
 }
@@ -86,6 +86,7 @@ function buildDownloadFileName(title: string): string {
 
 export function MemoryVideoCard({
   memory,
+  onRetry,
   onDelete,
   onPlay,
   onShare,
@@ -144,22 +145,22 @@ export function MemoryVideoCard({
   return (
     <article
       className={cn(
-        "group relative isolate flex flex-col overflow-hidden rounded-lg border text-card-foreground shadow-xs transition-[border-color,box-shadow]",
+        "group relative isolate flex flex-col overflow-hidden rounded-lg text-card-foreground",
         isInProgress
-          ? "memory-progress-border border-transparent p-[3px] shadow-md"
-          : "border-border bg-card hover:border-foreground/15 hover:shadow-md",
+          ? "memory-progress-border border border-transparent p-[3px]"
+          : "bg-background",
       )}
       data-testid={`memory-card-${memory.id}`}
       aria-busy={isInProgress || undefined}
     >
       <div
         className={cn(
-          "relative z-10 flex flex-1 flex-col bg-card",
+          "relative z-10 flex flex-1 flex-col bg-background",
           isInProgress ? "rounded-[6px]" : "rounded-lg",
         )}
       >
-        <div className="relative aspect-video w-full overflow-hidden bg-muted">
-          <span ref={ref} className={cn("absolute inset-0", POSTER_GRADIENT)} />
+        <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-muted">
+          <span ref={ref} className="absolute inset-0" />
           <div className="absolute inset-0 flex items-center justify-center text-muted-foreground">
             <div className="flex size-12 items-center justify-center rounded-full border bg-background/80 shadow-sm backdrop-blur">
               <StatusIcon className="size-5" status={memory.status} />
@@ -179,7 +180,7 @@ export function MemoryVideoCard({
               src={posterUrl}
             />
           ) : null}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/5 to-transparent" />
+          {isReady && <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/5 to-transparent" />}
 
           {isReady ? (
             <button
@@ -201,7 +202,7 @@ export function MemoryVideoCard({
           ) : null}
 
           {isInProgress ? (
-            <span className="pointer-events-none absolute bottom-2 left-2 rounded bg-black/55 px-2 py-0.5 text-xs font-medium text-white">
+            <span className="pointer-events-none absolute top-2 left-2 rounded-md bg-background px-2 py-1 text-xs font-medium text-foreground">
               {memory.status === "rendering" ? RENDERING_STATUS_LABEL : QUEUED_STATUS_LABEL}
             </span>
           ) : null}
@@ -219,7 +220,7 @@ export function MemoryVideoCard({
               <DropdownMenuTrigger asChild>
                 <Button
                   aria-label="Memory actions"
-                  className="absolute right-2 top-2 size-8 bg-background/80 backdrop-blur hover:bg-background"
+                  className="absolute right-2 top-2 size-11 bg-background/95 backdrop-blur hover:bg-background"
                   size="icon-sm"
                   type="button"
                   variant="secondary"
@@ -258,9 +259,9 @@ export function MemoryVideoCard({
           ) : null}
         </div>
 
-        <div className="flex flex-1 flex-col gap-1.5 p-3">
-          <h3 className="truncate text-sm font-semibold">{title}</h3>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        <div className="flex flex-1 flex-col gap-1.5 pt-3">
+          <h3 className="wrap-anywhere text-base font-semibold">{title}</h3>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-muted-foreground">
             <span className="inline-flex items-center gap-1">
               <Images className="size-3.5" />
               {memory.source_photo_count} photos
@@ -270,11 +271,30 @@ export function MemoryVideoCard({
               <span className="truncate">{memory.music.title}</span>
             </span>
           </div>
+          {isInProgress && <p className="text-sm text-muted-foreground">You can leave this page while the video is being made.</p>}
+          {isReady && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span className="inline-flex items-center gap-1.5">
+                {memory.share.enabled ? <Globe className="size-4" /> : <LockKeyhole className="size-4" />}
+                {memory.share.enabled ? "Anyone with the link" : "Trip members only"}
+              </span>
+              {canShare && (
+                <Button type="button" variant="outline" className="h-11" onClick={() => onShare(memory)}>
+                  <Share2 /> {memory.share.enabled ? "Manage link" : "Share"}
+                </Button>
+              )}
+            </div>
+          )}
           {isFailed && memory.render_error ? (
-            <p className="text-xs text-destructive" role="alert">
+            <p className="text-sm text-destructive" role="alert">
               {memory.render_error.message}
             </p>
           ) : null}
+          {isFailed && memory.can_manage && (
+            <Button type="button" variant="outline" className="h-11 self-start" onClick={onRetry}>
+              Choose photos again
+            </Button>
+          )}
           {downloadError ? (
             <p className="text-xs text-destructive" role="alert">
               {downloadError}

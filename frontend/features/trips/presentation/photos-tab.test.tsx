@@ -6,6 +6,7 @@ import type { TripPhoto } from "@/features/trips/domain/photo-types";
 const photosApiMock = vi.hoisted(() => ({
   bffDeleteTripPhoto: vi.fn(),
   bffDownloadTripPhoto: vi.fn(),
+  bffDownloadTripPhotosZip: vi.fn(),
   bffFetchTripPhotoAssetBlob: vi.fn(),
   bffListTripPhotos: vi.fn(),
   bffUploadTripPhotos: vi.fn(),
@@ -147,6 +148,31 @@ describe("PhotosTab", () => {
 
     expect(await screen.findByText("No photos yet.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Upload photos" })).toBeInTheDocument();
+  });
+
+  it("distinguishes loaded photos and keeps ZIP errors next to the selection", async () => {
+    photosApiMock.bffListTripPhotos
+      .mockResolvedValueOnce({ results: [PHOTO], nextCursor: "older" })
+      .mockResolvedValueOnce({ results: [SECOND_PHOTO], nextCursor: null });
+    photosApiMock.bffDownloadTripPhotosZip.mockRejectedValue(new Error("offline"));
+    render(<PhotosTab />);
+    const button = (name: string) => screen.getByRole("button", { name });
+    fireEvent.click(await screen.findByRole("button", { name: "Select" }));
+    fireEvent.click(button("Select loaded"));
+    fireEvent.click(button("Download 1 selected photo"));
+    const toolbar = screen.getByRole("group", { name: "Photo selection" });
+    expect(await within(toolbar).findByRole("alert")).toHaveTextContent("Could not download photos.");
+    expect(photosApiMock.bffDownloadTripPhotosZip).toHaveBeenCalledWith("trip_1", [PHOTO.id]);
+    expect(within(toolbar).getByText("1 selected")).toBeVisible();
+    fireEvent.click(button("Load more photos"));
+    fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
+    fireEvent.click(button("Download 2 selected photos"));
+    await within(toolbar).findByRole("alert");
+    expect(photosApiMock.bffDownloadTripPhotosZip).toHaveBeenLastCalledWith(
+      "trip_1", [PHOTO.id, SECOND_PHOTO.id],
+    );
+    fireEvent.click(button("Exit selection mode"));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("renders gallery photos and loads the next page on demand", async () => {
@@ -566,7 +592,7 @@ describe("PhotosTab", () => {
       fireEvent.change(camera, { target: { files: [new File(["y"], "replacement.jpg")] } });
       await within(dialog).findByAltText("replacement.jpg");
       expect(within(dialog).getByRole("alert")).toHaveTextContent("may already be saved");
-      fireEvent.click(button("Upload 1 photo"));
+      fireEvent.click(button("Retry upload"));
       await screen.findByAltText("Photo uploaded by Lan");
     } else {
       fireEvent.click(button(action === "remove" ? "Remove trip.jpg" : "Cancel"));

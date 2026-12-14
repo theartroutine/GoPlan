@@ -34,16 +34,6 @@ type CreateMemoryDialogProps = {
 const CREATE_ERROR = "Could not create memory video.";
 const OPTIONS_ERROR = "Could not load memory options.";
 
-function validateManualSelection(
-  photoIds: string[],
-  photoLimits: MemoryPhotoLimits,
-): string | null {
-  if (photoIds.length < photoLimits.min || photoIds.length > photoLimits.max) {
-    return `Select between ${photoLimits.min} and ${photoLimits.max} photos.`;
-  }
-  return null;
-}
-
 export function CreateMemoryDialog({
   open,
   tripId,
@@ -56,6 +46,7 @@ export function CreateMemoryDialog({
   const [photoLimits, setPhotoLimits] = useState<MemoryPhotoLimits | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [optionsError, setOptionsError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -90,24 +81,17 @@ export function CreateMemoryDialog({
     return () => {
       controller.abort();
     };
-  }, [open, tripId]);
+  }, [open, tripId, attempt]);
+
+  const canCreate = sourceMode === "auto" || (
+    photoLimits !== null &&
+    selectedPhotoIds.length >= photoLimits.min &&
+    selectedPhotoIds.length <= photoLimits.max
+  );
 
   async function handleSubmit() {
-    if (submitting) return;
-
+    if (submitting || !canCreate) return;
     setError(null);
-    if (sourceMode === "manual") {
-      if (!photoLimits) {
-        setError(OPTIONS_ERROR);
-        return;
-      }
-      const validationError = validateManualSelection(selectedPhotoIds, photoLimits);
-      if (validationError) {
-        setError(validationError);
-        return;
-      }
-    }
-
     setSubmitting(true);
     try {
       const memory = await bffCreateTripMemory(tripId, {
@@ -125,32 +109,20 @@ export function CreateMemoryDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-3xl">
-        <DialogHeader>
+    <Dialog open={open} onOpenChange={(next) => { if (!submitting) onOpenChange(next); }}>
+      <DialogContent showCloseButton={!submitting} className="flex flex-col gap-3 overflow-hidden rounded-[14px] p-4 sm:max-w-3xl sm:p-6">
+        <DialogHeader className="pr-9 text-left">
           <DialogTitle>Create memory</DialogTitle>
           <DialogDescription>
-            Build a private trip video from selected photos or let GoPlan pick them.
+            Only trip members can watch until a public link is enabled.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-5">
-          {error ? (
-            <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-              {error}
-            </div>
-          ) : null}
-
-          {optionsError ? (
-            <div className="rounded-md border border-amber-300/50 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-              {optionsError}
-            </div>
-          ) : null}
-
+        <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-1">
           <label className="grid gap-1.5 text-sm">
             <span className="font-medium">Title</span>
             <input
-              className="h-9 rounded-md border bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="h-11 min-w-0 rounded-lg border bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
               value={title}
               maxLength={120}
               disabled={submitting}
@@ -159,7 +131,7 @@ export function CreateMemoryDialog({
           </label>
 
           <div className="space-y-2">
-            <p className="text-sm font-medium">Source</p>
+            <p className="text-sm font-medium">Choose photos</p>
             <div className="grid grid-cols-2 gap-2 rounded-md bg-muted p-1">
               {(["manual", "auto"] as const).map((mode) => (
                 <button
@@ -167,8 +139,8 @@ export function CreateMemoryDialog({
                   type="button"
                   aria-pressed={sourceMode === mode}
                   disabled={submitting}
-                  onClick={() => setSourceMode(mode)}
-                  className="rounded-md px-3 py-2 text-sm font-medium transition-colors aria-pressed:bg-background aria-pressed:shadow-xs disabled:opacity-50"
+                  onClick={() => { setSourceMode(mode); setError(null); }}
+                  className="min-h-11 rounded-md px-3 py-2 text-sm font-medium transition-colors aria-pressed:bg-background aria-pressed:shadow-xs disabled:opacity-50"
                 >
                   {mode === "manual" ? "Manual" : "Auto"}
                 </button>
@@ -179,8 +151,10 @@ export function CreateMemoryDialog({
           {sourceMode === "manual" ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-medium">Photos</p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-sm font-medium">
+                  {photoLimits ? `Pick ${photoLimits.min} to ${photoLimits.max} in playback order` : "Photos"}
+                </p>
+                <p role="status" className="shrink-0 text-[0.8125rem] tabular-nums text-muted-foreground">
                   {photoLimits
                     ? `${selectedPhotoIds.length}/${photoLimits.max} selected`
                     : `${selectedPhotoIds.length} selected`}
@@ -191,14 +165,29 @@ export function CreateMemoryDialog({
                 selectedIds={selectedPhotoIds}
                 maxSelectable={photoLimits?.max ?? 0}
                 disabled={submitting || !photoLimits}
-                onSelectionChange={setSelectedPhotoIds}
+                onSelectionChange={(ids) => { setSelectedPhotoIds(ids); setError(null); }}
               />
             </div>
-          ) : null}
-
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              GoPlan will choose {photoLimits ? `up to ${photoLimits.auto_pick} ` : ""}photos from the trip.
+            </p>
+          )}
         </div>
+        {sourceMode === "manual" && optionsError && (
+          <div role="alert" className="flex items-center justify-between gap-2 text-sm text-destructive">
+            {optionsError}
+            <Button variant="outline" onClick={() => { setOptionsError(null); setAttempt(attempt + 1); }}>Retry</Button>
+          </div>
+        )}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
-        <DialogFooter>
+        <DialogFooter className="flex-row flex-wrap items-center justify-end border-t pt-3 [&_button]:h-11">
+          {sourceMode === "manual" && photoLimits && selectedPhotoIds.length < photoLimits.min && (
+            <p className="mr-auto text-sm text-muted-foreground">
+              Select {photoLimits.min - selectedPhotoIds.length} more
+            </p>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -209,7 +198,7 @@ export function CreateMemoryDialog({
           </Button>
           <Button
             type="button"
-            disabled={submitting || (sourceMode === "manual" && !photoLimits)}
+            disabled={submitting || !canCreate}
             onClick={() => void handleSubmit()}
           >
             {submitting ? <Loader2 className="animate-spin" /> : null}

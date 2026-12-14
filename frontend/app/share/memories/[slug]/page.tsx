@@ -160,20 +160,20 @@ export default async function PublicMemoryPage({ params }: PageProps) {
   const videoSrc = publicVideoPath(slug);
 
   return (
-    <main className="min-h-screen bg-zinc-950 text-white">
-      <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-4 py-5 sm:px-6 lg:px-8">
+    <main className="trip-shell min-h-dvh bg-background text-foreground">
+      <div className="mx-auto flex min-h-dvh w-full max-w-5xl flex-col px-4 py-5 sm:px-6 lg:px-8">
         <header className="flex items-center justify-between py-2">
           <p className="text-sm font-semibold">GoPlan</p>
         </header>
 
-        <section className="flex flex-1 flex-col justify-center gap-5 py-6">
+        <section className="flex flex-1 flex-col justify-start gap-5 py-6 sm:justify-center">
           <div className="space-y-3">
-            <h1 className="text-2xl font-semibold text-balance sm:text-3xl">
+            <h1 className="wrap-anywhere text-2xl font-semibold text-balance sm:text-3xl">
               {title}
             </h1>
             <video
               aria-label={`${title} video`}
-              className="aspect-video w-full rounded-md bg-black shadow-2xl shadow-black/30"
+              className="aspect-video max-h-[75dvh] w-full rounded-lg bg-black shadow-2xl shadow-black/30"
               controls
               controlsList="nodownload"
               disablePictureInPicture
@@ -183,10 +183,10 @@ export default async function PublicMemoryPage({ params }: PageProps) {
               src={videoSrc}
             />
             {memory.music ? (
-              <p className="text-xs text-zinc-400">
+              <p className="text-[0.8125rem] text-muted-foreground">
                 Music: {memory.music.title} by{" "}
                 <a
-                  className="underline underline-offset-2 hover:text-zinc-200"
+                  className="underline underline-offset-2 hover:text-foreground"
                   href={memory.music.source_url}
                   rel="noopener noreferrer nofollow"
                   target="_blank"
@@ -195,7 +195,7 @@ export default async function PublicMemoryPage({ params }: PageProps) {
                 </a>{" "}
                 —{" "}
                 <a
-                  className="underline underline-offset-2 hover:text-zinc-200"
+                  className="underline underline-offset-2 hover:text-foreground"
                   href={memory.music.license_url}
                   rel="noopener noreferrer nofollow"
                   target="_blank"
