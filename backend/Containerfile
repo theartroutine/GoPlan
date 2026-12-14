@@ -1,21 +1,52 @@
-# -------- Base Image --------
-FROM python:3.12-slim
+# -------- Base Runtime --------
+FROM python:3.12-slim-trixie AS base
 
-# -------- Workspace Location --------
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    DJANGO_SETTINGS_MODULE=configs.settings \
+    VIRTUAL_ENV=/opt/venv \
+    PATH="/opt/venv/bin:$PATH"
+
 WORKDIR /app
 
-# -------- System Dependency Installation --------
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
+# -------- Python Dependencies --------
+FROM base AS python-deps
 
-# -------- Dependency Installation --------
+RUN python -m venv --without-pip /opt/venv
+
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    /usr/local/bin/pip --python /opt/venv/bin/python install -r requirements.txt
 
-# -------- Project Files --------
+# -------- Shared Python Runtime (deduplicates /opt/venv across app & render) --------
+FROM base AS python-runtime
+
+COPY --from=python-deps /opt/venv /opt/venv
+
+# -------- Application Code (without bundled music assets) --------
+FROM base AS source-code
+
+WORKDIR /src
 COPY . .
+RUN rm -rf /src/memories/assets \
+    && python -m compileall -q -s /src -p /app /src
 
-# -------- Runtime Environment --------
-ENV PYTHONUNBUFFERED=1 \
-    DJANGO_SETTINGS_MODULE=configs.settings
+# -------- Lightweight App Image (Web, AI Worker, Scheduler) --------
+FROM python-runtime AS app
+
+COPY --from=source-code /src /app
+
+# -------- Render Image (FFmpeg + Bundled Music Assets) --------
+# Kept as the final stage so untargeted builds remain backward-compatible
+# for compose files that expect ffmpeg and music assets by default.
+FROM python-runtime AS render
+
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get -o APT::Sandbox::User=root update \
+    && apt-get -o APT::Sandbox::User=root install -y --no-install-recommends ffmpeg
+
+COPY memories/assets /app/memories/assets
+COPY --from=source-code /src /app

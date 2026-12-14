@@ -1,5 +1,24 @@
 name: goplan
 
+x-backend-common: &backend-common
+  pull_policy: never
+  security_opt:
+    - no-new-privileges:true
+  volumes:
+    - ./backend:/app:z
+    - mediadata:/app/media_files
+  env_file:
+    - ./backend/.env
+  environment:
+    CELERY_BROKER_URL: redis://redis-messaging:6379/1
+    CELERY_RESULT_BACKEND: redis://redis-messaging:6379/2
+
+x-backend-deps: &backend-deps
+  postgresql-goplan:
+    condition: service_healthy
+  redis-messaging:
+    condition: service_healthy
+
 services:
   # -------- Database Service --------
   postgresql-goplan:
@@ -35,7 +54,7 @@ services:
 
   # -------- Mailpit (Dev Email) --------
   mailpit:
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.29
     container_name: mailpit-goplan
     ports:
       - "8025:8025"   # Web UI — http://localhost:8025
@@ -44,14 +63,17 @@ services:
 
   # -------- Django Backend Service --------
   backend:
+    <<: *backend-common
     build:
       context: ./backend
       dockerfile: Containerfile
-    image: backend:latest
+      target: app
+    image: backend:app
     container_name: backend-goplan
     # Dev only: runserver serves the same ASGI app via the daphne integration
     # (HTTP + WebSocket) and auto-reloads on code changes. Prod keeps daphne.
-    command: bash -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
+    # exec replaces bash as PID 1 so SIGTERM stops runserver cleanly.
+    command: bash -c "python manage.py migrate && exec python manage.py runserver 0.0.0.0:8000"
     healthcheck:
       test:
         - CMD
@@ -62,90 +84,55 @@ services:
           conn = http.client.HTTPConnection("127.0.0.1", 8000, timeout=3)
           conn.request("GET", "/health/ready/")
           sys.exit(conn.getresponse().status != 200)
-      start_period: 30s
-      interval: 15s
+      start_period: 60s
+      interval: 5s
       timeout: 5s
-      retries: 3
+      retries: 5
     ports:
       - "8000:8000"
-    volumes:
-      - ./backend:/app:Z
-      - mediadata:/app/media_files
-    env_file:
-      - ./backend/.env
-    environment:
-      CELERY_BROKER_URL: redis://redis-messaging:6379/1
-      CELERY_RESULT_BACKEND: redis://redis-messaging:6379/2
     depends_on:
-      postgresql-goplan:
-        condition: service_healthy
-      redis-messaging:
-        condition: service_healthy
+      <<: *backend-deps
 
   # -------- Backend AI Worker Service --------
   backend-worker:
-    build:
-      context: ./backend
-      dockerfile: Containerfile
-    image: backend:latest
+    <<: *backend-common
+    image: backend:app
     container_name: backend-worker-goplan
     command: celery -A configs worker -l info
-    volumes:
-      - ./backend:/app:Z
-      - mediadata:/app/media_files
-    env_file:
-      - ./backend/.env
-    environment:
-      CELERY_BROKER_URL: redis://redis-messaging:6379/1
-      CELERY_RESULT_BACKEND: redis://redis-messaging:6379/2
     restart: unless-stopped
     depends_on:
-      postgresql-goplan:
-        condition: service_healthy
-      redis-messaging:
+      <<: *backend-deps
+      backend:
         condition: service_healthy
 
   # -------- Backend Memory Render Worker Service --------
   backend-memory-render-worker:
+    <<: *backend-common
     build:
       context: ./backend
       dockerfile: Containerfile
-    image: backend:latest
+      target: render
+    image: backend:render
     container_name: backend-memory-render-worker-goplan
     command: celery -A configs worker -l info -Q memory_render --concurrency=1
-    volumes:
-      - ./backend:/app:Z
-      - mediadata:/app/media_files
-    env_file:
-      - ./backend/.env
-    environment:
-      CELERY_BROKER_URL: redis://redis-messaging:6379/1
-      CELERY_RESULT_BACKEND: redis://redis-messaging:6379/2
+    stop_grace_period: 30s
     restart: unless-stopped
     depends_on:
-      postgresql-goplan:
-        condition: service_healthy
-      redis-messaging:
+      <<: *backend-deps
+      backend:
         condition: service_healthy
 
   # -------- Backend Scheduler Service --------
   backend-scheduler:
-    image: backend:latest
+    <<: *backend-common
+    image: backend:app
     container_name: backend-scheduler-goplan
-    command: bash -c "while true; do python manage.py dispatch_timeline_reminders || echo 'dispatch_timeline_reminders failed'; python manage.py dispatch_web_push || echo 'dispatch_web_push failed'; python manage.py recover_ai_interactions || echo 'recover_ai_interactions failed'; python manage.py recover_memory_renders || echo 'recover_memory_renders failed'; sleep 60; done"
-    volumes:
-      - ./backend:/app:Z
-      - mediadata:/app/media_files
-    env_file:
-      - ./backend/.env
-    environment:
-      CELERY_BROKER_URL: redis://redis-messaging:6379/1
-      CELERY_RESULT_BACKEND: redis://redis-messaging:6379/2
+    command: bash -c "child=''; trap 'if [ -n \"$$child\" ]; then kill -TERM \"$$child\" 2>/dev/null; wait \"$$child\" 2>/dev/null; fi; exit 0' TERM INT; run() { \"$$@\" & child=$$!; wait \"$$child\"; }; while true; do run python manage.py dispatch_timeline_reminders || echo 'dispatch_timeline_reminders failed'; run python manage.py dispatch_web_push || echo 'dispatch_web_push failed'; run python manage.py recover_ai_interactions || echo 'recover_ai_interactions failed'; run python manage.py recover_memory_renders || echo 'recover_memory_renders failed'; run sleep 60; done"
+    stop_grace_period: 20s
     restart: unless-stopped
     depends_on:
-      postgresql-goplan:
-        condition: service_healthy
-      redis-messaging:
+      <<: *backend-deps
+      backend:
         condition: service_healthy
 
 volumes:
