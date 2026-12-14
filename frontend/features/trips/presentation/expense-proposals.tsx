@@ -114,17 +114,17 @@ export function ExpenseProposals({
     return (
       <li key={proposal.id}>
         <button
-          className="flex min-h-14 w-full items-center gap-2 rounded-md py-2 text-left hover:bg-muted focus-visible:ring-2"
+          className="flex min-h-14 w-full items-center gap-3 py-2.5 text-left hover:bg-secondary/60 focus-visible:ring-2"
           type="button"
           onClick={() => setSelected(proposal)}
         >
           <span className="min-w-0 flex-1">
-            <span className="block truncate font-medium">{proposal.title}</span>
-            <span className="block truncate text-xs text-muted-foreground">
+            <span className="block truncate font-semibold">{proposal.title}</span>
+            <span className="block truncate text-sm">
               {captain && `${proposal.proposer.display_name} · `}{statusLabels[proposal.status]}
             </span>
           </span>
-          <span className="max-w-1/2 text-right font-medium tabular-nums [overflow-wrap:anywhere]">
+          <span className="max-w-1/2 text-right font-semibold tabular-nums [overflow-wrap:anywhere]">
             {formatExpenseMoney(proposal.total_amount, proposal.currency_code)}
           </span>
           <ChevronRight className="size-4 shrink-0" />
@@ -133,8 +133,11 @@ export function ExpenseProposals({
     );
   }
 
+  // A locked trip with nothing proposed has nothing to show or do here.
+  if (locked && !loading && !failed && items.length === 0 && !selected) return null;
+
   return (
-    <section id="proposals" tabIndex={-1} aria-label="Expense proposals" className="scroll-mt-28 space-y-2 border-t border-border pt-6 text-sm outline-none">
+    <section id="proposals" tabIndex={-1} aria-label="Expense proposals" className="scroll-mt-28 space-y-2 rounded-xl border border-border bg-card p-5 text-[0.9375rem] outline-none">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto text-base font-semibold">{captain ? "Expense proposals" : "My proposals"}</h2>
         <Button
@@ -151,7 +154,7 @@ export function ExpenseProposals({
         )}
       </div>
       {feedback && <p role="status">{feedback}</p>}
-      {locked && <p className="text-muted-foreground">Proposals are locked. Pending amounts are excluded.</p>}
+      {locked && <p>Proposals are locked.</p>}
       {loading ? <p role="status">Loading proposals...</p> : failed ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="alert">Could not load proposals.</p>
@@ -159,18 +162,21 @@ export function ExpenseProposals({
         </div>
       ) : (
         <>
-          <p className="text-muted-foreground">
+          <p>
             {pending.length
               ? `${pending.length} pending · ${pending.every((item) => item.currency_code === currencyCode)
-                ? `${formatAmountSum(pending.map((item) => item.total_amount), currencyCode)} not counted`
-                : "Not counted"} in spending or settlement until approved.`
+                ? `${formatAmountSum(pending.map((item) => item.total_amount), currencyCode)} not counted yet`
+                : "not counted yet"}`
               : "No pending proposals."}
           </p>
-          {pending.length > 0 && <ul className="divide-y">{pending.map(row)}</ul>}
+          {pending.length > 0 && <ul className="divide-y divide-border border-t border-border">{pending.map(row)}</ul>}
           {history.length > 0 && (
-            <details>
-              <summary className="cursor-pointer py-3 font-medium">Decisions ({history.length})</summary>
-              <ul className="divide-y">{history.map(row)}</ul>
+            <details className="group">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 font-medium [&::-webkit-details-marker]:hidden">
+                <ChevronRight aria-hidden="true" className="size-4 transition-transform group-open:rotate-90" />
+                Decisions ({history.length})
+              </summary>
+              <ul className="divide-y divide-border border-t border-border">{history.map(row)}</ul>
             </details>
           )}
         </>

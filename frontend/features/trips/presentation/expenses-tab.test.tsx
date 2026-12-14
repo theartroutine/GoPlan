@@ -105,6 +105,15 @@ function render(ui: React.ReactElement) {
   return renderUI(ui, { wrapper: TripTabDataProvider });
 }
 
+// List controls only appear for longer lists, so filter tests pad the list.
+const FILLER_EXPENSES = ["x", "y", "z"].map((id) => buildExpenseListItem({
+  id: `expense-filler-${id}`,
+  title: `Filler ${id}`,
+  status: "FUNDED",
+  missing_amount: "0",
+  surplus_amount: "0",
+}));
+
 describe("ExpensesTab", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -142,12 +151,10 @@ describe("ExpensesTab", () => {
 
     expect(screen.getByTestId("expenses-loading")).not.toBeNull();
 
-    expect(await screen.findByText("Total spending")).not.toBeNull();
-    expect(screen.getAllByText("Collected").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Missing").length).toBeGreaterThan(0);
-    expect(screen.getByText("Balance unavailable")).not.toBeNull();
-    expect(screen.getByRole("button", { name: /Hotel deposit/i })).not.toBeNull();
-    expect(screen.getAllByText("Funded").length).toBeGreaterThan(0);
+    expect(await screen.findByText("Spent")).not.toBeNull();
+    expect(screen.getByText(/400\.000\s*₫ still to collect/)).not.toBeNull();
+    const row = screen.getByRole("button", { name: /Hotel deposit/i });
+    expect(row.textContent).not.toMatch(/Missing|Surplus/);
   });
 
   it("shows the authenticated collector paying out surplus despite contributing above their share", async () => {
@@ -169,16 +176,15 @@ describe("ExpensesTab", () => {
 
     render(<ExpensesTab />);
 
-    expect(await screen.findByText("Total spending")).not.toBeNull();
-    expect(screen.queryByText("Trip money overview")).toBeNull();
-    expect(screen.queryByText("1 expense needs attention")).toBeNull();
-    const summary = screen.getByRole("region", { name: "Expense summary" });
+    const summary = await screen.findByRole("region", { name: "You'd pay" });
+    expect(within(summary).getByText("30.000 ₫")).toBeInTheDocument();
+    expect(screen.getByText("50.000 ₫ collected extra")).toBeInTheDocument();
     expect(within(summary).getByText("Estimated net")).toBeInTheDocument();
     expect(within(summary).getByText("You would pay 30.000 ₫")).toBeInTheDocument();
-    expect(within(summary).getByText("Paid vs. your share")).toBeInTheDocument();
+    expect(within(summary).getByText("You paid minus your share")).toBeInTheDocument();
     expect(within(summary).getByText("+20.000 ₫")).toBeInTheDocument();
-    expect(within(summary).getByText("Group funds held")).toBeInTheDocument();
-    expect(within(summary).getAllByText("50.000 ₫")).toHaveLength(2);
+    expect(within(summary).getByText("Group money you hold")).toBeInTheDocument();
+    expect(within(summary).getByText("50.000 ₫")).toBeInTheDocument();
     expect(within(summary).queryByText(/owed|receive/i)).toBeNull();
   });
 
@@ -220,14 +226,11 @@ describe("ExpensesTab", () => {
     expect(await screen.findByRole("button", { name: /Dinner in Da Nang/i })).not.toBeNull();
     expect(screen.getByRole("button", { name: /Hotel deposit/i })).not.toBeNull();
     expect(screen.getByRole("button", { name: /Boat tickets/i })).not.toBeNull();
-    expect(screen.getAllByText("Missing").length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/400\.000\s*₫/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Overfunded").length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/0\s*₫/).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/2\.000\.000\s*₫/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: /Dinner in Da Nang/i }).textContent).toMatch(/Missing 400\.000\s*₫/);
+    expect(screen.getByRole("button", { name: /Hotel deposit/i }).textContent).toMatch(/2\.000\.000\s*₫/);
     const overfundedRow = screen.getByRole("button", { name: /Boat tickets/i });
-    expect(overfundedRow.textContent).toMatch(/1\.250\.000\s*₫/);
-    expect(overfundedRow.textContent).toContain("Collected");
+    expect(overfundedRow.textContent).toMatch(/Surplus 50\.000\s*₫/);
+    expect(overfundedRow.textContent).toContain("Linh Tran");
   });
 
   it("renders compact expense rows with filters and search", async () => {
@@ -259,6 +262,7 @@ describe("ExpensesTab", () => {
             missing_amount: "0",
             surplus_amount: "100000",
           }),
+          ...FILLER_EXPENSES,
         ],
       }),
     );
@@ -266,10 +270,10 @@ describe("ExpensesTab", () => {
     render(<ExpensesTab />);
 
     expect(await screen.findByRole("button", { name: /Open Book Xe/i })).not.toBeNull();
-    expect(screen.getByRole("button", { name: "All 3" })).not.toBeNull();
+    expect(screen.getByRole("button", { name: "All 6" })).not.toBeNull();
     expect(screen.getByRole("button", { name: "Need attention 2" })).not.toBeNull();
     expect(screen.getByRole("button", { name: "Missing 1" })).not.toBeNull();
-    expect(screen.getByRole("button", { name: "Overfunded 1" })).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Surplus 1" })).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Need attention 2" }));
 
@@ -383,6 +387,7 @@ describe("ExpensesTab", () => {
             missing_amount: "0",
             surplus_amount: "100000",
           }),
+          ...FILLER_EXPENSES,
         ],
       }),
     );
@@ -432,9 +437,10 @@ describe("ExpensesTab", () => {
     render(<ExpensesTab />);
 
     expect(await screen.findByText("No expenses yet")).not.toBeNull();
-    expect(screen.getByText("The dashboard will show totals and contribution progress after the first expense is added.")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Add expense" })).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Finalize settlement" })).toBeNull();
-    expect(screen.getByText("Add an expense before finalizing.")).not.toBeNull();
+    expect(screen.queryByRole("heading", { name: /Needs you/ })).toBeNull();
+    expect(screen.queryByText("How this is calculated")).toBeNull();
   });
 
   it("says no transfers are needed when a finalized settlement has none", async () => {
@@ -445,7 +451,8 @@ describe("ExpensesTab", () => {
     render(<ExpensesTab />);
 
     expect(await screen.findByText(/No transfers needed\./)).not.toBeNull();
-    expect(screen.queryByRole("region", { name: "Settlement transfer list" })).toBeNull();
+    expect(screen.queryByText(/received$/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reopen settlement" })).toBeNull();
   });
 
   it("tells the captain no transfers are needed and keeps reopen available", async () => {
@@ -458,7 +465,7 @@ describe("ExpensesTab", () => {
 
     render(<ExpensesTab />);
 
-    expect(await screen.findByText(/No transfers needed\. Reopen it to edit expenses/)).not.toBeNull();
+    expect(await screen.findByText(/No transfers needed\./)).not.toBeNull();
     expect(screen.getByRole("button", { name: "Reopen settlement" })).not.toBeNull();
   });
 
@@ -689,6 +696,8 @@ describe("ExpensesTab", () => {
   });
 
   it("explains why the captain cannot finalize while money is missing", async () => {
+    // A leftover search must not hide the unpaid expenses this step points to.
+    mockExpenseSearchParams("q=taxi");
     expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(
       buildExpenseDashboardResponse({
         permissions: { can_manage_expenses: true },
@@ -698,10 +707,15 @@ describe("ExpensesTab", () => {
 
     render(<ExpensesTab />);
 
-    const finalize = await screen.findByRole("button", { name: "Finalize settlement" });
-    expect(finalize).toBeDisabled();
-    expect(finalize).toHaveAccessibleDescription(/Collect the missing 1\.000\.000\s*₫ before finalizing/);
-    expect(screen.getByText("Settlement not finalized")).not.toBeNull();
+    expect(await screen.findByText(/1\.000\.000\s*₫ still to collect/)).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Finalize settlement" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show unpaid" }));
+    await waitFor(() => {
+      expect(navigationMock.replace).toHaveBeenLastCalledWith(
+        "/trips/trip-1/expenses?expense=expense-food&filter=missing",
+        { scroll: false },
+      );
+    });
   });
 
   it("lets captain reopen a finalized settlement after confirmation", async () => {
@@ -754,9 +768,8 @@ describe("ExpensesTab", () => {
 
     render(<ExpensesTab />);
 
-    expect(await screen.findByText(/cannot be reopened/i)).not.toBeNull();
+    expect(await screen.findByRole("button", { name: "I sent it" })).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Reopen settlement" })).toBeNull();
-    expect(screen.getByRole("button", { name: "I sent it" })).not.toBeNull();
   });
 
   it("disables reopening while the dashboard refreshes after marking a transfer sent", async () => {
@@ -779,7 +792,7 @@ describe("ExpensesTab", () => {
       permissions,
       settlement: buildTripSettlement({ transfers: [sent] }),
     }));
-    expect(await screen.findByText(/cannot be reopened/i)).not.toBeNull();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reopen settlement" })).toBeNull());
   });
 
   it("refreshes a stale reopen dialog and lets the recipient confirm a sent payment", async () => {
@@ -814,7 +827,6 @@ describe("ExpensesTab", () => {
     expect(await screen.findByRole("button", { name: "I received it" })).not.toBeNull();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.queryByRole("button", { name: "Reopen settlement" })).toBeNull();
-    expect(screen.getByText(/cannot be reopened/i)).not.toBeNull();
     expect(screen.getByText("Sent")).not.toBeNull();
   });
 
@@ -1013,7 +1025,7 @@ describe("ExpensesTab", () => {
 
     const { unmount } = render(<ExpensesTab />);
 
-    expect(await screen.findByText("View only")).not.toBeNull();
+    expect(await screen.findByRole("button", { name: /Dinner in Da Nang/i })).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Add expense" })).toBeNull();
 
     unmount();
@@ -1028,7 +1040,7 @@ describe("ExpensesTab", () => {
 
     render(<ExpensesTab />);
 
-    expect(await screen.findByText("Settlement finalized. Expenses are locked.")).not.toBeNull();
+    expect(await screen.findByText(/^Locked since /)).not.toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Dinner in Da Nang/i }));
     expect(screen.getByText("Expenses and contributions are locked while the settlement is finalized.")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Add expense" })).toBeNull();
@@ -1048,7 +1060,7 @@ describe("ExpensesTab", () => {
 
     render(<ExpensesTab />);
 
-    expect(await screen.findByText("Trip completed. Expenses are locked.")).not.toBeNull();
+    expect(await screen.findByText("Locked")).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Finalize settlement" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add expense" })).toBeNull();
 
@@ -1573,10 +1585,11 @@ describe("ExpensesTab", () => {
 
     render(<ExpensesTab />);
 
-    expect(await screen.findByText("Transfers")).not.toBeNull();
-    expect(screen.getByText("0 of 1 received")).not.toBeNull();
-    expect(screen.getByText("Payer User")).not.toBeNull();
-    expect(screen.getByText("Recipient User")).not.toBeNull();
+    const transfers = await screen.findByRole("region", { name: "Settlement transfer list" });
+    expect(within(transfers).getByRole("heading", { name: /Transfers/ })).not.toBeNull();
+    expect(within(transfers).getByText("0 of 1 received")).not.toBeNull();
+    expect(within(transfers).getByText("To Recipient User")).not.toBeNull();
+    expect(within(transfers).getByText("Not sent")).not.toBeNull();
     expect(screen.getByRole("button", { name: "I sent it" })).not.toBeNull();
   });
 });

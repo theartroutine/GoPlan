@@ -6,7 +6,7 @@ import { buildExpenseListItem } from "@/features/trips/presentation/expenses-tes
 import { ExpenseListRow } from "@/features/trips/presentation/expense-list-row";
 
 describe("ExpenseListRow", () => {
-  it("renders compact row data and emits selection", () => {
+  it("shows the title, collector, amount and one status, and emits selection", () => {
     const onSelect = vi.fn();
 
     render(
@@ -29,35 +29,47 @@ describe("ExpenseListRow", () => {
 
     const row = screen.getByRole("button", { name: "Open Tiền bia" });
     expect(row.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByText("Tiền bia")).not.toBeNull();
-    expect(screen.getByText(byNormalizedText(formatExpenseMoney("1000000", "VND")))).not.toBeNull();
-    expect(screen.getByText(byNormalizedText(formatExpenseMoney("1100000", "VND")))).not.toBeNull();
-    expect(screen.getByText("Overfunded")).not.toBeNull();
-    expect(screen.getByText("Minh Duong")).not.toBeNull();
-    expect(screen.getByText("#MINH")).not.toBeNull();
-    expect(screen.getByText(/Surplus/)).not.toBeNull();
+    expect(row.textContent).toContain("Tiền bia");
+    expect(row.textContent).toContain("Minh Duong");
+    expect(normalize(row.textContent)).toContain(normalize(formatExpenseMoney("1000000", "VND")));
+    expect(normalize(row.textContent)).toContain(`Surplus ${normalize(formatExpenseMoney("100000", "VND"))}`);
+    expect(row.textContent).not.toContain("Late night drinks");
+    expect(row.textContent).not.toContain("#MINH");
 
     fireEvent.click(row);
     expect(onSelect).toHaveBeenCalledTimes(1);
   });
 
-  it("shows locked state accessibly", () => {
-    render(
+  it("shows a status only when an expense is off", () => {
+    const { rerender } = render(
+      <ExpenseListRow expense={buildExpenseListItem({ status: "FUNDED" })} selected={false} onSelect={vi.fn()} />,
+    );
+    expect(screen.getByRole("button").textContent).not.toMatch(/Missing|Surplus|Paid/);
+
+    rerender(
       <ExpenseListRow
-        expense={buildExpenseListItem({ title: "Hotel deposit", locked: true })}
+        expense={buildExpenseListItem({ status: "UNDERFUNDED", missing_amount: "70000" })}
         selected={false}
-        onSelect={() => undefined}
+        onSelect={vi.fn()}
       />,
     );
+    expect(screen.getByRole("button").textContent).toMatch(/Missing 70\.000\s*₫/);
+  });
 
-    expect(screen.getByLabelText("Locked")).not.toBeNull();
+  it("names the viewer's own collections as You", () => {
+    render(
+      <ExpenseListRow
+        expense={buildExpenseListItem({ collector: { id: "me", display_name: "Minh", identify_tag: null } })}
+        currentUserId="me"
+        selected={false}
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button").textContent).toContain("You");
+    expect(screen.getByRole("button").textContent).not.toContain("Minh");
   });
 });
 
-function byNormalizedText(expected: string) {
-  return (content: string) => normalizeText(content) === normalizeText(expected);
-}
-
-function normalizeText(value: string): string {
-  return value.replace(/\s/g, " ");
+function normalize(value: string | null): string {
+  return (value ?? "").replace(/\s/g, " ");
 }
