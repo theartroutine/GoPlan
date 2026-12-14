@@ -11,16 +11,18 @@ import { Checkbox } from "@/shared/ui/checkbox";
 type Props = { tripId: string; onClose: () => void; onInvited: () => void };
 
 export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
-  const [friends, setFriends] = useState<InvitableFriend[]>([]);
+  const [friends, setFriends] = useState<InvitableFriend[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
     bffGetInvitableFriends(tripId)
       .then((d) => setFriends(d.users))
       .catch(() => setFetchError("Failed to load friends. Please try again."));
-  }, [tripId]);
+  }, [tripId, retry]);
 
   function toggleSelect(id: string) {
     setSelected((prev) => {
@@ -56,7 +58,11 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
         className="invite-sheet flex w-full flex-col gap-0 max-w-md translate-y-0 rounded-none rounded-t-2xl bg-card p-5 sm:max-w-md sm:-translate-y-1/2 sm:rounded-2xl"
       >
         <DialogTitle className="mb-4 text-base">Invite friends</DialogTitle>
-        {friends.length === 0 ? (
+        {!friends ? (
+          fetchError ? (
+            <Button variant="outline" onClick={() => { setFetchError(null); setRetry(retry + 1); }}>Retry</Button>
+          ) : <p role="status">Loading friends…</p>
+        ) : friends.length === 0 ? (
           <p className="text-sm text-muted-foreground">No eligible friends to invite.</p>
         ) : (
           <ul className="max-h-64 space-y-2 overflow-y-auto overscroll-contain wrap-anywhere">
@@ -70,6 +76,7 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
                 >
                   <Checkbox
                     id={`invite-${f.id}`}
+                    disabled={loading}
                     checked={selected.has(f.id)}
                     onCheckedChange={() => toggleSelect(f.id)}
                   />
@@ -83,10 +90,10 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
           </ul>
         )}
         {fetchError && (
-          <p className="mt-3 text-sm text-destructive">{fetchError}</p>
+          <p role="alert" className="mt-3 text-sm text-destructive">{fetchError}</p>
         )}
         <div className="mt-4 flex shrink-0 gap-2 any-pointer-coarse:[&>button]:min-h-11">
-          <Button variant="outline" className="flex-1" onClick={onClose}>Cancel</Button>
+          <Button variant="outline" className="flex-1" disabled={loading} onClick={onClose}>Cancel</Button>
           <Button className="flex-1" disabled={selected.size === 0 || loading} onClick={handleSend}>
             {loading ? "Sending..." : `Invite${selected.size > 0 ? ` (${selected.size})` : ""}`}
           </Button>

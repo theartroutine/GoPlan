@@ -54,21 +54,25 @@ export function PollForm({ busy, error, onRetry, onCancel, onCreate }: Props) {
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onCancel(); }}>
-      <DialogContent showCloseButton={!busy}>
-        <DialogHeader>
+      <DialogContent showCloseButton={!busy} className="rounded-[14px] [&_button]:min-h-11">
+        <DialogHeader className="text-left">
           <DialogTitle>New poll</DialogTitle>
-          <DialogDescription>Give the group 2 to 10 choices. You can’t edit them after publishing.</DialogDescription>
+          <DialogDescription>Add 2 to 10 choices. You can’t edit them after publishing. Results won’t change the itinerary.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
           <fieldset disabled={busy || !!onRetry} className="min-w-0 space-y-3">
             <Label htmlFor="poll-question">Question</Label>
             <Textarea id="poll-question" name="question" required maxLength={200} placeholder="Where should we spend Saturday?" />
+            <p className="text-sm font-medium">Choices</p>
             {fields.map((field, index) => (
               <div key={field} className="flex items-center gap-2">
-                <Input name="choice" aria-label={`Choice ${index + 1}`} placeholder={`Choice ${index + 1}`}
+                <Label htmlFor={`choice-${field}`} className="w-5 shrink-0 tabular-nums">
+                  <span className="sr-only">Choice </span>{index + 1}
+                </Label>
+                <Input id={`choice-${field}`} name="choice" placeholder="Enter an option"
                   required maxLength={100} className="h-11" />
                 {fields.length > 2 && (
-                  <Button type="button" variant="ghost" size="icon-lg" aria-label={`Remove choice ${index + 1}`}
+                  <Button type="button" variant="ghost" size="icon-lg" className="min-w-11" aria-label={`Remove choice ${index + 1}`}
                     onClick={() => setFields(fields.filter((item) => item !== field))}><X /></Button>
                 )}
               </div>

@@ -31,6 +31,16 @@ export function TransferCaptaincy({ captainId, candidates, revision }: {
 
   async function confirm() {
     if (!recipient || saving) return;
+    const notice = {
+      id: `captaincy-${tripId}`,
+      position: "bottom-center" as const,
+      style: {
+        bottom: "calc(4rem + env(safe-area-inset-bottom))",
+        background: "var(--card)",
+        color: "var(--card-foreground)",
+        borderColor: "var(--border)",
+      },
+    };
     setSaving(true);
     setError("");
     try {
@@ -39,7 +49,7 @@ export function TransferCaptaincy({ captainId, candidates, revision }: {
         target_membership_id: recipient.membership_id,
         trip_updated_at: revision,
       });
-      toast.success(`${recipient.user.display_name} is now captain. You’re still a member.`);
+      toast.success(`${recipient.user.display_name} is now captain. You’re still a member.`, notice);
     } catch (err) {
       const status = getApiErrorStatus(err);
       if (!status || status >= 500 || status === 429) {
@@ -49,19 +59,19 @@ export function TransferCaptaincy({ captainId, candidates, revision }: {
           : "Could not confirm the transfer. Try again or reload to check who is captain.");
         return;
       }
-      toast.error("The trip or your permissions changed. Check the current members.");
+      toast.error("The trip or your permissions changed. Check the current members.", notice);
     }
     setOpen(false);
     await refresh();
   }
 
   if (!candidates.length) {
-    return <p className="text-xs text-amber-900">Invite another member so you can transfer captaincy before leaving.</p>;
+    return <p className="text-sm text-muted-foreground">Invite another member so you can transfer captaincy before leaving.</p>;
   }
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="text-xs text-amber-900">Transfer captaincy before leaving this trip.</p>
+      <p className="text-sm text-muted-foreground">Transfer captaincy before leaving this trip.</p>
       <AlertDialog open={open} onOpenChange={(next) => {
         if (saving) return;
         setSelected("");
@@ -69,7 +79,7 @@ export function TransferCaptaincy({ captainId, candidates, revision }: {
         setOpen(next);
       }}>
         <AlertDialogTrigger asChild>
-          <Button variant="outline" size="sm" className="any-pointer-coarse:min-h-11">Transfer captaincy</Button>
+          <Button variant="outline" size="sm" className="min-h-11">Transfer captaincy</Button>
         </AlertDialogTrigger>
         <AlertDialogContent className="grid-cols-1 sm:max-w-md">
           <AlertDialogHeader>

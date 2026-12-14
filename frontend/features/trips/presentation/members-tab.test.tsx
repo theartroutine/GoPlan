@@ -5,6 +5,8 @@ import type { TripDetailResponse } from "@/features/trips/domain/types";
 
 const tripsApiMock = vi.hoisted(() => ({
   bffGetInvitations: vi.fn(),
+  bffGetInvitableFriends: vi.fn(),
+  bffSendInvitations: vi.fn(),
   bffLeaveTrip: vi.fn(),
   push: vi.fn(),
   transfer: vi.fn(),
@@ -110,6 +112,27 @@ describe("MembersTab", () => {
     render(<MembersTab />);
     expect(tripsApiMock.bffGetInvitations).not.toHaveBeenCalled();
     expect(screen.queryByText("Loading pending invitations...")).toBeNull();
+  });
+
+  it("distinguishes a failed friend lookup from an empty list and retries in place", async () => {
+    tripsApiMock.bffGetInvitations.mockResolvedValue({ invitations: [] });
+    tripsApiMock.bffGetInvitableFriends.mockRejectedValueOnce(new Error())
+      .mockResolvedValueOnce({ users: [{ id: "friend", display_name: "Minh An", identify_tag: null }] });
+    render(<MembersTab />);
+    fireEvent.click(screen.getByRole("button", { name: "Invite" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to load friends");
+    expect(screen.queryByText("No eligible friends to invite.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Minh An")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    tripsApiMock.bffSendInvitations.mockRejectedValueOnce(new Error());
+    const friend = screen.getByRole("checkbox");
+    fireEvent.click(friend);
+    fireEvent.click(screen.getByRole("button", { name: "Invite (1)" }));
+    expect(friend).toBeDisabled();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to send invitations");
+    expect(friend).toBeEnabled();
+    expect(friend).toBeChecked();
   });
 
   it("shows a scoped error when pending invitation loading is throttled", async () => {
