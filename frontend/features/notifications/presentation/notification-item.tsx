@@ -1,5 +1,8 @@
 "use client";
 
+import Link from "next/link";
+import { ChevronRight } from "lucide-react";
+
 import type {
   Notification,
   TripCancelledPayload,
@@ -50,6 +53,7 @@ function renderSimpleText(notification: Notification): string {
 type NotificationItemProps = {
   notification: Notification;
   onMarkRead: (id: string) => void | Promise<void>;
+  onNavigate?: () => void;
   onAcceptInvitation?: (invitationId: string, notificationId: string) => Promise<void>;
   onDeclineInvitation?: (invitationId: string, notificationId: string) => Promise<void>;
 };
@@ -57,6 +61,7 @@ type NotificationItemProps = {
 export function NotificationItem({
   notification,
   onMarkRead,
+  onNavigate,
   onAcceptInvitation,
   onDeclineInvitation,
 }: NotificationItemProps) {
@@ -75,31 +80,47 @@ export function NotificationItem({
       <TimelineReminderNotification
         notification={notification}
         onMarkRead={onMarkRead}
+        onNavigate={onNavigate}
       />
     );
   }
 
-  return (
-    <button
-      type="button"
-      className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 ${
-        notification.is_read ? "opacity-70" : ""
-      }`}
-      onClick={() => {
-        if (!notification.is_read) {
-          void onMarkRead(notification.id);
-        }
+  const href = notification.notification_type === "FRIEND_REQUEST"
+    ? "/friends/requests"
+    : notification.notification_type === "FRIEND_ACCEPTED" ? "/friends" : null;
+  const markRead = () => {
+    if (!notification.is_read) void onMarkRead(notification.id);
+  };
+  const style = "flex w-full items-center gap-3 px-4 py-4 text-left hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 disabled:hover:bg-transparent";
+  const content = (
+    <>
+      <span className="min-w-0 flex-1">
+        <span className={notification.is_read ? "block text-sm" : "block text-sm font-semibold"}>
+          {renderSimpleText(notification)}
+        </span>
+        <span className="mt-1 block text-[0.8125rem] text-muted-foreground">
+          {!notification.is_read && "Unread · "}{formatRelativeTime(notification.created_at)}
+        </span>
+      </span>
+      {href && <ChevronRight aria-hidden className="size-4 shrink-0" />}
+    </>
+  );
+
+  return href ? (
+    <Link
+      href={href}
+      className={style}
+      onClick={markRead}
+      onNavigate={() => {
+        if (window.location.pathname === href) window.dispatchEvent(new Event("goplan:reopen-friends"));
+        onNavigate?.();
       }}
     >
-      {!notification.is_read && (
-        <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-blue-500" />
-      )}
-      <div className={`min-w-0 flex-1 ${notification.is_read ? "pl-5" : ""}`}>
-        <p className="line-clamp-2 text-sm leading-snug">{renderSimpleText(notification)}</p>
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          {formatRelativeTime(notification.created_at)}
-        </p>
-      </div>
+      {content}
+    </Link>
+  ) : (
+    <button type="button" className={style} disabled={notification.is_read} onClick={markRead}>
+      {content}
     </button>
   );
 }

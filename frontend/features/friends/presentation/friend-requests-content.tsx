@@ -18,21 +18,24 @@ import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 
 type Tab = "incoming" | "outgoing";
+type Action = "accept" | "decline" | "cancel";
 
 export function FriendRequestsContent() {
   const [tab, setTab] = useState<Tab>("incoming");
   const incoming = useCursorList(bffIncomingRequests, (request) => request.id);
   const outgoing = useCursorList(bffOutgoingRequests, (request) => request.id);
   const list = tab === "incoming" ? incoming : outgoing;
-  const [actionId, setActionId] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ id: string; action: Action } | null>(null);
+  const [result, setResult] = useState<{ tab: Tab; message: string } | null>(null);
   const [actionError, setActionError] = useState<Tab | null>(null);
 
   const handleAction = async (
     id: string,
-    action: "accept" | "decline" | "cancel",
+    action: Action,
   ) => {
-    if (actionId !== null) return;
-    setActionId(id);
+    if (pending !== null) return;
+    setResult(null);
+    setPending({ id, action });
     setActionError(null);
     try {
       if (action === "accept") {
@@ -42,29 +45,35 @@ export function FriendRequestsContent() {
       } else {
         await bffCancelRequest(id);
       }
+      const message = {
+        accept: "Friend request accepted.",
+        decline: "Friend request declined.",
+        cancel: "Request cancelled.",
+      }[action];
+      setResult({ tab, message });
       list.setItems((prev) => prev.filter((r) => r.id !== id));
     } catch {
       setActionError(tab);
     } finally {
-      setActionId(null);
+      setPending(null);
     }
   };
 
   return (
-    <div className="space-y-4 p-4 lg:p-6">
-      <Button asChild variant="ghost" size="sm">
+    <div className="space-y-5">
+      <Button asChild variant="link" className="min-h-11 px-0">
         <Link href="/friends">
-          <ArrowLeft className="mr-1.5 h-4 w-4" />
+          <ArrowLeft className="size-4" />
           Back to Friends
         </Link>
       </Button>
 
-      <div className="flex gap-1 rounded-lg bg-muted p-1">
+      <div className="flex flex-wrap gap-1">
         <button
           type="button"
-          className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+          className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
             tab === "incoming"
-              ? "bg-background shadow-sm"
+              ? "bg-muted underline underline-offset-4"
               : "text-muted-foreground hover:text-foreground"
           }`}
           aria-pressed={tab === "incoming"}
@@ -74,9 +83,9 @@ export function FriendRequestsContent() {
         </button>
         <button
           type="button"
-          className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+          className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
             tab === "outgoing"
-              ? "bg-background shadow-sm"
+              ? "bg-muted underline underline-offset-4"
               : "text-muted-foreground hover:text-foreground"
           }`}
           aria-pressed={tab === "outgoing"}
@@ -92,6 +101,7 @@ export function FriendRequestsContent() {
         </div>
       )}
 
+      {result?.tab === tab && <p role="status" className="text-sm font-medium">{result.message}</p>}
       {actionError === tab && (
         <p role="alert" className="text-center text-sm text-destructive">Action failed. Please try again.</p>
       )}
@@ -105,7 +115,7 @@ export function FriendRequestsContent() {
       )}
 
       {!list.loading && (
-        <div className="space-y-2">
+        <div className="divide-y">
           {tab === "incoming" &&
             incoming.items.map((req) => (
               <FriendCard
@@ -115,22 +125,18 @@ export function FriendRequestsContent() {
                   <>
                     <Button
                       size="sm"
-                      disabled={actionId === req.id}
+                      disabled={pending !== null}
                       onClick={() => handleAction(req.id, "accept")}
                     >
-                      {actionId === req.id ? (
-                        <Spinner className="h-4 w-4" />
-                      ) : (
-                        "Accept"
-                      )}
+                      {pending?.id === req.id && pending.action === "accept" ? "Accepting…" : "Accept"}
                     </Button>
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={actionId === req.id}
+                      disabled={pending !== null}
                       onClick={() => handleAction(req.id, "decline")}
                     >
-                      Decline
+                      {pending?.id === req.id && pending.action === "decline" ? "Declining…" : "Decline"}
                     </Button>
                   </>
                 }
@@ -145,14 +151,10 @@ export function FriendRequestsContent() {
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={actionId === req.id}
+                    disabled={pending !== null}
                     onClick={() => handleAction(req.id, "cancel")}
                   >
-                    {actionId === req.id ? (
-                      <Spinner className="h-4 w-4" />
-                    ) : (
-                      "Cancel"
-                    )}
+                    {pending?.id === req.id ? "Cancelling…" : "Cancel request"}
                   </Button>
                 }
               />

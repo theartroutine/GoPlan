@@ -53,11 +53,13 @@ function TripShell({ children }: { children: React.ReactNode }) {
   if (loading) return <TripLoading />;
   if (notFound) {
     return (
-      <TripStatus>
-        <p className="text-muted-foreground">
-          Trip not found or you are not a member.
-        </p>
-      </TripStatus>
+      <main id="main-content" tabIndex={-1} className="overflow-y-auto px-4 py-12 text-center">
+        <h1 className="text-2xl font-semibold">Trip unavailable</h1>
+        <p className="mt-3 text-muted-foreground">Trip not found or you are not a member.</p>
+        <Link href="/" prefetch={false} className="mt-6 inline-flex min-h-11 items-center rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+          Back to dashboard
+        </Link>
+      </main>
     );
   }
   if (!data) {

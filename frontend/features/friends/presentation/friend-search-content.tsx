@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Search } from "lucide-react";
+import { ArrowLeft, Check, Search } from "lucide-react";
 import Link from "next/link";
 
 import type { FriendUser } from "@/features/friends/domain/types";
@@ -10,6 +10,7 @@ import {
   bffSendRequest,
 } from "@/features/friends/infrastructure/friends-api";
 import { FriendCard } from "@/features/friends/presentation/friend-card";
+import { getApiErrorCode } from "@/shared/http/api-errors";
 import { readFailure } from "@/shared/http/read-failure";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
@@ -49,9 +50,13 @@ export function FriendSearchContent() {
       }
     } catch (err) {
       if (controller.signal.aborted) return;
-      setError(readFailure(err) === "throttled"
-        ? "Too many searches. Please wait before retrying."
-        : "Search failed. Please try again.");
+      if (getApiErrorCode(err) === "INVALID_SEARCH_QUERY") {
+        setError("Use 3 to 24 letters (a-z), then # and six letters or digits, like minh#ABC123.");
+      } else {
+        setError(readFailure(err) === "throttled"
+          ? "Too many searches. Please wait before retrying."
+          : "Search failed. Please try again.");
+      }
       setState("error");
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
@@ -88,79 +93,77 @@ export function FriendSearchContent() {
   };
 
   return (
-    <div className="space-y-4 p-4 lg:p-6">
-      <Button asChild variant="ghost" size="sm">
+    <div className="space-y-5">
+      <Button asChild variant="link" className="min-h-11 px-0">
         <Link href="/friends">
-          <ArrowLeft className="mr-1.5 h-4 w-4" />
+          <ArrowLeft className="size-4" />
           Back to Friends
         </Link>
       </Button>
 
-      <div className="flex gap-2">
-        <Input
-          aria-label="Identify tag"
-          placeholder="Enter identify tag (e.g. name#CODE)"
-          value={query}
-          readOnly={sending}
-          onChange={(e) => {
-            const nextQuery = e.target.value;
-            abortRef.current?.abort();
-            setQuery(nextQuery);
-            if (state !== "idle") {
-              setState("idle");
-              setError(null);
-              setFoundUser(null);
-            }
-          }}
-          onKeyDown={handleKeyDown}
-          className="flex-1"
-        />
-        <Button
-          onClick={() => void handleSearch()}
-          disabled={sending || state === "loading" || query.trim().length < 2}
-        >
-          {state === "loading" ? (
-            <Spinner className="h-4 w-4" />
-          ) : (
-            <>
-              <Search className="mr-1.5 h-4 w-4" />
-              Search
-            </>
-          )}
-        </Button>
+      <div className="space-y-2">
+        <label htmlFor="friend-tag" className="block text-sm font-medium">Friend tag</label>
+        <div className="flex flex-wrap gap-2">
+          <Input
+            id="friend-tag"
+            aria-describedby={state === "error" ? "search-error" : undefined}
+            placeholder="e.g. minh#ABC123"
+            value={query}
+            readOnly={sending}
+            onChange={(e) => {
+              const nextQuery = e.target.value;
+              abortRef.current?.abort();
+              setQuery(nextQuery);
+              if (state !== "idle") {
+                setState("idle");
+                setError(null);
+                setFoundUser(null);
+              }
+            }}
+            onKeyDown={handleKeyDown}
+            className="h-11 min-w-40 flex-1"
+          />
+          <Button
+            aria-label="Search"
+            variant="outline"
+            onClick={() => void handleSearch()}
+            disabled={sending || state === "loading" || query.trim().length < 2}
+          >
+            {state === "loading" ? (
+              <Spinner className="h-4 w-4" />
+            ) : (
+              <>
+                <Search className="size-4" />
+                Search
+              </>
+            )}
+          </Button>
+        </div>
       </div>
 
       {error && (
-        <p role="alert" className="text-center text-sm text-destructive">{error}</p>
+        <p id="search-error" role="alert" className="text-sm text-destructive">{error}</p>
       )}
 
       {state === "not-found" && (
         <p role="status" className="py-8 text-center text-sm text-muted-foreground">
-          No user found with that identify tag.
+          No user found with that friend tag.
         </p>
       )}
 
-      {state === "found" && foundUser && (
+      {(state === "found" || state === "sent") && foundUser && (
         <FriendCard
           user={foundUser}
-          actions={
+          actions={state === "sent" ? (
+            <p role="status" className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+              <Check aria-hidden className="size-4" /> Request sent
+            </p>
+          ) : (
             <Button size="sm" disabled={sending} onClick={handleSend}>
-              {sending ? (
-                <Spinner className="h-4 w-4" />
-              ) : (
-                "Send Request"
-              )}
+              {sending ? "Sending…" : "Send request"}
             </Button>
-          }
+          )}
         />
-      )}
-
-      {state === "sent" && (
-        <div className="rounded-xl border border-border bg-card p-6 text-center">
-          <p className="text-sm font-medium text-emerald-600">
-            Friend request sent!
-          </p>
-        </div>
       )}
     </div>
   );

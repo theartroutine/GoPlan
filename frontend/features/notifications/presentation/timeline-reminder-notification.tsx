@@ -10,10 +10,11 @@ import { formatRelativeTime } from "@/shared/utils/relative-time";
 
 type Props = {
   notification: Notification;
+  onNavigate?: () => void;
   onMarkRead: (id: string) => void | Promise<void>;
 };
 
-export function TimelineReminderNotification({ notification, onMarkRead }: Props) {
+export function TimelineReminderNotification({ notification, onMarkRead, onNavigate }: Props) {
   const router = useRouter();
   const payload = parseTripTimelineReminderPayload(notification.payload);
 
@@ -28,13 +29,12 @@ export function TimelineReminderNotification({ notification, onMarkRead }: Props
   return (
     <button
       type="button"
-      className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/50 ${
-        notification.is_read ? "opacity-70" : ""
-      }`}
+      className="w-full px-4 py-4 text-left hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2"
       onClick={() => {
         if (!notification.is_read) {
           void onMarkRead(notification.id);
         }
+        onNavigate?.();
         router.push(buildActivityHref(`/trips/${payload.trip_id}/timeline`, "", payload.activity_id), {
           scroll: false,
         });
@@ -44,24 +44,18 @@ export function TimelineReminderNotification({ notification, onMarkRead }: Props
         });
       }}
     >
-      {!notification.is_read && (
-        <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-blue-500" />
+      <span className="block text-sm font-semibold leading-snug">{payload.activity_title}</span>
+      <span className="mt-1 block text-sm">{payload.trip_name}</span>
+      <span className="block text-[0.8125rem] text-muted-foreground">
+        {payload.section_label} · {payload.activity_date} · {payload.activity_time}
+      </span>
+      {payload.location_label && (
+        <span className="block text-[0.8125rem] text-muted-foreground">{payload.location_label}</span>
       )}
-      <div className={`min-w-0 flex-1 ${notification.is_read ? "pl-5" : ""}`}>
-        <p className="text-sm font-medium leading-snug">{payload.activity_title}</p>
-        <p className="mt-0.5 text-sm text-primary">{payload.trip_name}</p>
-        <p className="text-xs text-muted-foreground">
-          {payload.section_label} · {payload.activity_date} · {payload.activity_time}
-        </p>
-        {payload.location_label && (
-          <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
-            {payload.location_label}
-          </p>
-        )}
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          {formatRelativeTime(notification.created_at)}
-        </p>
-      </div>
+      <span className="mt-2 block text-[0.8125rem] text-muted-foreground">
+        {!notification.is_read && "Unread · "}{formatRelativeTime(notification.created_at)}
+      </span>
+      <span className="mt-2 block text-sm font-medium underline underline-offset-4">View timeline</span>
     </button>
   );
 }

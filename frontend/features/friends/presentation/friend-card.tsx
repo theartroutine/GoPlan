@@ -12,15 +12,15 @@ type FriendCardProps = {
 
 export function FriendCard({ user, actions }: FriendCardProps) {
   return (
-    <div className="flex items-center gap-3 rounded-lg border border-border bg-card p-3">
-      <UserAvatar user={user} />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium">{user.display_name}</p>
-        <p className="truncate text-xs text-muted-foreground">
+    <div role="group" aria-label={user.display_name} className="flex flex-wrap items-center gap-3 py-4">
+      <UserAvatar user={user} size="lg" />
+      <div className="min-w-0 flex-[1_1_8rem] wrap-anywhere">
+        <p className="font-semibold leading-snug">{user.display_name}</p>
+        <p className="mt-1 text-sm text-muted-foreground">
           {user.identify_tag}
         </p>
       </div>
-      {actions && <div className="flex shrink-0 gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2 max-sm:has-[button+button]:w-full max-sm:[&>button]:flex-1">{actions}</div>}
     </div>
   );
 }
