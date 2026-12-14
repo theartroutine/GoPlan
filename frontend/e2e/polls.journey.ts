@@ -111,6 +111,7 @@ test("a captain and member decide together without changing the itinerary", asyn
     res.ok() && (await res.json()).unvoted_polls === 0);
   await activate(button(member, /^Lake/));
   await expect(polls(member)).toContainText("2 votes · Tie");
+  await expect(button(member, /^Lake/)).toContainText("50%");
   await expect(page.locator("article")).toContainText("2 votes · Tie");
   await cleared;
   await checkVoteBadge(member, false);
@@ -118,8 +119,11 @@ test("a captain and member decide together without changing the itinerary", asyn
   await expect(draft).toBeFocused();
   await activate(button(page, "Cancel"));
   const changed = Date.now();
+  const ballotUrl = member.url();
   await activate(button(member, /^Waterfall/));
   await expect(button(member, /^Waterfall/)).toHaveAttribute("aria-pressed", "true");
+  await expect(button(member, /^Waterfall/)).toContainText("100%");
+  await expect(member).toHaveURL(ballotUrl);
   await expect(polls(member)).not.toContainText("Tie");
   await expect(button(page, /^Waterfall/)).toContainText("2 votes");
   console.log(`Vote change visible after ${Date.now() - changed} ms`);

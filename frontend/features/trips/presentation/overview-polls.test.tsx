@@ -80,3 +80,24 @@ it("discards the captain's draft if a reconnect reveals a role change", async ()
   fireEvent.click(await screen.findByText("New poll"));
   expect(screen.getByLabelText("Question")).toHaveValue("");
 });
+
+it("reports participation and vote shares in place without relying on the bars", async () => {
+  const poll = snapshot.polls[0];
+  vi.mocked(vote).mockResolvedValue({
+    ...snapshot,
+    polls: [{ ...poll, total: 3, my_choice_id: "a",
+      choices: [{ ...poll.choices[0], votes: 2 }, { ...poll.choices[1], votes: 1 }] }],
+  });
+  render(<PollPanel tripId="one" terminal={false} />);
+  const river = await screen.findByRole("button", { name: /^River/ });
+  expect(river).toHaveTextContent("0%");
+  fireEvent.click(river);
+  expect(river).toHaveTextContent("Saving…");
+  await waitFor(() => expect(river).toHaveAttribute("aria-pressed", "true"));
+  expect(river).toHaveTextContent("Your vote");
+  expect(river).toHaveTextContent("67%");
+  expect(button(/^Hill/)).toHaveTextContent("33%");
+  const participation = screen.getByText("Open · 3 votes");
+  expect(participation).toHaveAttribute("role", "status");
+  expect(participation).toHaveTextContent("Private trail? Open · 3 votes");
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -35,93 +35,44 @@ import { Spinner } from "@/shared/ui/spinner";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 
-function CaptainSpotlight({ member, children }: { member: TripMemberItem; children?: ReactNode }) {
-  return (
-    <div className="relative overflow-hidden rounded-lg border border-amber-200/80 bg-amber-50/60 px-3 py-3 sm:px-4">
-      <div className="flex items-center gap-4">
-        <div className="relative shrink-0">
-          <UserAvatar
-            user={member.user}
-            size="default"
-            className="ring-2 ring-white shadow-sm"
-          />
-          <span
-            aria-hidden="true"
-            className="absolute -right-1 -top-1 flex size-5 items-center justify-center rounded-full bg-amber-500 text-white shadow-sm ring-2 ring-white"
-          >
-            <Crown className="size-3" />
-          </span>
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold leading-tight">
-            {member.user.display_name}
-          </p>
-          <p className="mt-1 text-[10px] font-bold uppercase tracking-[0.2em] text-amber-700">
-            Captain
-          </p>
-        </div>
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function MemberTile({
-  member,
-  onRequestRemove,
-}: {
+function MemberRow({ member, onRequestRemove }: {
   member: TripMemberItem;
   onRequestRemove?: () => void;
 }) {
+  const { user, role } = member;
   return (
-    <div
-      className="group relative flex min-h-16 items-center gap-3 rounded-lg border border-border/60 bg-background px-3 py-3 transition-colors hover:border-border hover:bg-muted/35"
-      title={
-        member.user.identify_tag
-          ? `${member.user.display_name} · @${member.user.identify_tag}`
-          : member.user.display_name
-      }
-    >
-      <UserAvatar
-        user={member.user}
-        size="default"
-        className="shrink-0 ring-2 ring-white"
-      />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium leading-tight">
-          {member.user.display_name}
-        </p>
-        {member.user.identify_tag && (
-          <p className="mt-1 truncate text-xs text-muted-foreground">
-            @{member.user.identify_tag}
+    <li className="flex min-h-16 items-center gap-3 py-3">
+      <UserAvatar user={user} size="default" className="shrink-0" />
+      <div className="min-w-0 flex-1 wrap-anywhere">
+        <p className="font-medium">{user.display_name}</p>
+        {user.identify_tag && <p className="text-[13px] text-muted-foreground">@{user.identify_tag}</p>}
+        {role === "CAPTAIN" && (
+          <p className="mt-1 flex items-center gap-1 text-[13px] font-semibold">
+            <Crown aria-hidden className="size-4" /> Captain
           </p>
         )}
       </div>
       {onRequestRemove && (
-        <button
-          type="button"
-          onClick={onRequestRemove}
-          aria-label={`Remove ${member.user.display_name}`}
-          className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100 any-pointer-coarse:size-11 any-pointer-coarse:opacity-100 [@media(hover:none)]:opacity-100"
-        >
-          <UserMinus className="size-3.5" />
-        </button>
+        <Button variant="ghost" onClick={onRequestRemove} aria-label={`Remove ${user.display_name}`}
+          className="min-h-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive">
+          <UserMinus aria-hidden /> Remove
+        </Button>
       )}
-    </div>
+    </li>
   );
 }
 
 function PendingInvitationRow({ inv }: { inv: TripInvitation }) {
   const invitee = { ...inv.invitee, avatar_url: null };
   return (
-    <li className="flex items-center gap-3 rounded-xl border border-dashed border-border/70 bg-white/50 px-3 py-2.5">
+    <li className="flex items-center gap-3 py-3">
       <div className="rounded-full border-2 border-dashed border-border/70 p-0.5">
         <UserAvatar user={invitee} size="sm" className="opacity-80" />
       </div>
-      <p className="min-w-0 flex-1 truncate text-sm">
+      <p className="min-w-0 flex-1 wrap-anywhere text-sm">
         {inv.invitee.display_name}
       </p>
-      <span className="shrink-0 rounded-full bg-muted/60 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+      <span className="shrink-0 text-[13px] text-muted-foreground">
         Pending
       </span>
     </li>
@@ -159,6 +110,7 @@ function LeaveTrip() {
       open={confirmLeave}
       onOpenChange={(open) => {
         if (leaving) return;
+        if (open) toast.dismiss(`captaincy-${tripId}`);
         setLeaveError(null);
         setConfirmLeave(open);
       }}
@@ -174,7 +126,7 @@ function LeaveTrip() {
       <AlertDialogContent size="sm">
         <AlertDialogHeader>
           <AlertDialogTitle>Leave this trip?</AlertDialogTitle>
-          <AlertDialogDescription>You will lose access to this trip.</AlertDialogDescription>
+          <AlertDialogDescription>You will lose access to this trip immediately. You can still manage your transfers in My payments.</AlertDialogDescription>
         </AlertDialogHeader>
         {leaveError && <p role="alert" className="text-sm text-destructive">{leaveError}</p>}
         <AlertDialogFooter>
@@ -279,20 +231,20 @@ export function MembersTab() {
   }
 
   return (
-    <div className="space-y-5">
-      <header className="flex flex-col gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-end sm:justify-between">
+    <div className="mx-auto max-w-[1000px] space-y-5 pt-2 @rail/trip:pt-4">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Members</h1>
+          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Members</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {members.length} {members.length === 1 ? "member" : "members"} in this trip
           </p>
         </div>
         {canManage && (
-          <div className="flex gap-2 any-pointer-coarse:[&>button]:min-h-11">
-            <Button size="sm" variant="outline" onClick={() => setShowLink(true)}>
+          <div className="flex flex-wrap gap-2 [&>button]:min-h-11">
+            <Button variant="outline" onClick={() => setShowLink(true)}>
               <QrCode /> Invite by link
             </Button>
-            <Button size="sm" onClick={() => setShowInvite(true)} className="gap-1.5 shadow-sm">
+            <Button onClick={() => setShowInvite(true)}>
               <UserPlus className="size-3.5" />
               Invite
             </Button>
@@ -301,42 +253,19 @@ export function MembersTab() {
       </header>
 
       {actionError && (
-        <p className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           {actionError}
         </p>
       )}
 
       <div className="space-y-5">
-        {captain && (
-          <CaptainSpotlight member={captain}>
-            {canManage && (
-              <div className="mt-3 border-t border-amber-200/80 pt-3">
-                <TransferCaptaincy
-                  key={`${captain.membership_id}:${trip.updated_at}`}
-                  captainId={captain.membership_id}
-                  candidates={others.filter((member) => member.can_receive_captaincy)}
-                  revision={trip.updated_at}
-                />
-              </div>
-            )}
-          </CaptainSpotlight>
-        )}
-
-        {others.length > 0 && (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {others.map((m) => (
-              <MemberTile
-                key={m.membership_id}
-                member={m}
-                onRequestRemove={
-                  canManage
-                    ? () => setMemberToRemove(m)
-                    : undefined
-                }
-              />
-            ))}
-          </div>
-        )}
+        <ul aria-label="Trip members" className="divide-y border-y">
+          {captain && <MemberRow member={captain} />}
+          {others.map((member) => (
+            <MemberRow key={member.membership_id} member={member}
+              onRequestRemove={canManage ? () => setMemberToRemove(member) : undefined} />
+          ))}
+        </ul>
 
         {canManage && loadingInvitations && (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -352,16 +281,8 @@ export function MembersTab() {
         )}
         {canManage && pendingInvitations.length > 0 && (
           <section>
-            <div className="mb-2.5 flex items-center gap-3">
-              <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
-                Pending
-              </span>
-              <span className="h-px flex-1 bg-gradient-to-r from-border/70 to-transparent" />
-              <span className="text-[10px] font-semibold text-muted-foreground">
-                {pendingInvitations.length}
-              </span>
-            </div>
-            <ul className="space-y-2">
+            <h2 className="font-semibold">Pending invitations · {pendingInvitations.length}</h2>
+            <ul className="divide-y">
               {pendingInvitations.map((inv) => (
                 <PendingInvitationRow key={inv.id} inv={inv} />
               ))}
@@ -370,8 +291,18 @@ export function MembersTab() {
         )}
       </div>
 
+      {canManage && captain && (
+        <TransferCaptaincy
+          key={`${captain.membership_id}:${trip.updated_at}`}
+          captainId={captain.membership_id}
+          candidates={others.filter((member) => member.can_receive_captaincy)}
+          revision={trip.updated_at}
+        />
+      )}
+
       {data.my_membership.status === "ACTIVE" && data.my_membership.role === "MEMBER" && !isTerminal && (
-        <div className="border-t pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-muted-foreground">Leaving ends your access to this trip.</p>
           <LeaveTrip key={tripId} />
         </div>
       )}
@@ -398,15 +329,15 @@ export function MembersTab() {
             <AlertDialogMedia className="bg-destructive/10 text-destructive">
               <UserMinus />
             </AlertDialogMedia>
-            <AlertDialogTitle>
+            <AlertDialogTitle className="wrap-anywhere">
               Remove {memberToRemove?.user.display_name}?
             </AlertDialogTitle>
             <AlertDialogDescription>
               They will lose access to this trip immediately. You can invite
-              them back later.
+              them back later. They can still manage their transfers in My payments.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="[&>button]:min-h-11">
             <AlertDialogCancel disabled={actionLoading}>
               Cancel
             </AlertDialogCancel>

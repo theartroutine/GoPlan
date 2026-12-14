@@ -1,6 +1,7 @@
 "use client";
 
-import { Check, Plus, RefreshCcw } from "lucide-react";
+import { useState } from "react";
+import { Check, LockKeyhole, Plus, RefreshCcw } from "lucide-react";
 
 import { pollLeaders, type TripPoll } from "@/features/trips/domain/polls";
 import { closePoll, createPoll, vote } from "@/features/trips/infrastructure/polls-api";
@@ -20,34 +21,36 @@ export function PollPanel({ tripId, terminal }: Props) {
   const writable = data?.can_vote && !terminal;
   const manage = writable && data?.can_manage;
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="lg" disabled={!!busy} onClick={() => void load()}>
+    <div className="mx-auto max-w-[1000px] space-y-4 pt-2 text-sm @rail/trip:pt-4">
+      <header className="flex flex-wrap items-center gap-2 [&>button]:min-h-11">
+        <h1 className="mr-auto text-2xl font-semibold tracking-tight sm:text-3xl">Polls</h1>
+        <Button variant="outline" className="min-w-11" disabled={!!busy} onClick={() => void load()}>
           <RefreshCcw className={busy === "loading" ? "animate-spin motion-reduce:animate-none" : ""} />
-          {error && !data ? "Retry" : "Refresh polls"}
+          {error && !data ? "Retry" : <span className="sr-only sm:not-sr-only">Refresh polls</span>}
         </Button>
         {manage && data.polls.length < 30 && (
           <Button size="lg" disabled={!!busy} onClick={() => toggleForm(true)}>
             <Plus />New poll
           </Button>
         )}
-      </div>
-      {data && (
+      </header>
+      {data && (!writable || data.polls.some((poll) => !poll.closed)) && (
         <p className="text-muted-foreground">
-          {writable ? "Choose one option per poll. You can change your vote until voting closes."
-            : "This trip has ended. Polls are read-only."}
-          {" "}Results don’t change the itinerary.
+          {writable ? "Pick one option or change your vote before voting closes."
+            : terminal ? "This trip has ended. Polls are read-only." : "You can view results but can’t vote."}
         </p>
       )}
       {manage && data.polls.length >= 30 && <p>This trip has reached the limit of 30 polls.</p>}
       {error && !creating && <FormErrorBanner>{error}</FormErrorBanner>}
-      <p role="status" className="text-muted-foreground empty:hidden">
+      <p role="status" className={busy === "loading" && !data ? "text-muted-foreground" : "sr-only"}>
         {busy === "loading" ? "Loading polls..." : busy ? "Saving..." : feedback}
       </p>
-      {data?.polls.length === 0 && <p className="rounded-lg bg-muted/60 p-4">No polls yet.</p>}
+      {data?.polls.length === 0 && <p className="rounded-lg bg-muted/60 p-4">No polls yet. {manage
+        ? "Create a poll to ask the group a question."
+        : writable && "The captain can create a poll for the group."}</p>}
       {data?.polls.map((poll) => (
         <PollCard key={poll.id} poll={poll} busy={!!busy} writable={!!writable} manage={!!manage}
-          onVote={(id) => void save(() => vote(tripId, poll.id, id), "Vote saved.")}
+          onVote={(id) => save(() => vote(tripId, poll.id, id), "Vote saved.")}
           onClose={() => void save(() => closePoll(tripId, poll.id), "Voting closed.")} />
       ))}
       {creating && !terminal && (
@@ -66,23 +69,28 @@ function PollCard({ poll, busy, writable, manage, onVote, onClose }: {
   busy: boolean;
   writable: boolean;
   manage: boolean;
-  onVote: (choiceId: string) => void;
+  onVote: (choiceId: string) => Promise<boolean>;
   onClose: () => void;
 }) {
+  const [savingChoice, setSavingChoice] = useState<string | null>(null);
   const leaders = pollLeaders(poll);
   const open = !poll.closed && writable;
   return (
     <article
-      className="scroll-mt-28 space-y-3 border-t pt-4 [overflow-wrap:anywhere] focus-visible:outline-2">
+      aria-labelledby={`question-${poll.id}`}
+      className="space-y-3 border-t py-4 wrap-anywhere">
+      <h2 id={`question-${poll.id}`} className="text-lg leading-snug font-semibold sm:text-xl">{poll.question}</h2>
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-medium text-muted-foreground">
+        <p role="status" className="text-sm font-medium tabular-nums">
+          <span className="sr-only">{poll.question} </span>
+          {!open && <LockKeyhole aria-hidden className="mr-1 inline size-4" />}
           {poll.closed ? "Closed" : open ? "Open" : "Read-only"} · {poll.total} {poll.total === 1 ? "vote" : "votes"}
           {leaders.length > 1 && " · Tie"}
         </p>
         {open && manage && (
           <AlertDialog>
             <AlertDialogTrigger asChild>
-              <Button variant="ghost" className="min-h-11" disabled={busy}>Close voting</Button>
+              <Button variant="outline" className="min-h-11" disabled={busy}>Close voting</Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
               <AlertDialogHeader>
@@ -91,7 +99,7 @@ function PollCard({ poll, busy, writable, manage, onVote, onClose }: {
                   Voting on “{poll.question}” will end for everyone. This can’t be undone.
                 </AlertDialogDescription>
               </AlertDialogHeader>
-              <AlertDialogFooter>
+              <AlertDialogFooter className="[&>button]:min-h-11">
                 <AlertDialogCancel>Cancel</AlertDialogCancel>
                 <AlertDialogAction disabled={busy} onClick={onClose}>Close poll</AlertDialogAction>
               </AlertDialogFooter>
@@ -99,29 +107,49 @@ function PollCard({ poll, busy, writable, manage, onVote, onClose }: {
           </AlertDialog>
         )}
       </div>
-      <h2 className="text-base font-semibold">{poll.question}</h2>
-      <ul className="space-y-2">
+      <ul className={open ? "space-y-2" : "space-y-4"}>
         {poll.choices.map((choice) => {
           const selected = choice.id === poll.my_choice_id;
+          const percent = poll.total ? 100 * choice.votes / poll.total : 0;
           const row = (
             <>
-              <span aria-hidden className="absolute inset-y-0 left-0 bg-primary/10"
-                style={{ width: `${poll.total ? 100 * choice.votes / poll.total : 0}%` }} />
-              <span className="relative min-w-0 flex-1">
-                {choice.label}
-                {selected && <span className="block text-xs font-semibold"><Check className="inline size-3" /> Your vote</span>}
-                {leaders.includes(choice) && <span className="block text-xs">{leaders.length > 1 ? "Tied for first" : open ? "Leading" : "Most votes"}</span>}
+              <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="font-medium">{choice.label}</span>
+                {savingChoice === choice.id && <span aria-hidden className="text-[13px]">Saving…</span>}
+                {selected && <span className="inline-flex items-center gap-1 text-[13px] font-semibold">
+                  <Check aria-hidden className="size-4" /> Your vote
+                </span>}
+                {leaders.includes(choice) && (
+                  <span className="text-[13px] text-muted-foreground">
+                    {leaders.length > 1 ? "Tied for first" : open ? "Leading" : "Most votes"}
+                  </span>
+                )}
               </span>
-              <span className="relative font-semibold tabular-nums">{choice.votes}<span className="sr-only">{choice.votes === 1 ? " vote" : " votes"}</span></span>
+              <span className="flex items-baseline gap-2 tabular-nums">
+                <span className="text-[13px] text-muted-foreground">{choice.votes} {choice.votes === 1 ? "vote" : "votes"}</span>
+                <strong className="w-12 text-right font-semibold">{Math.round(percent)}%</strong>
+              </span>
+              <span aria-hidden className="col-span-full h-1.5 overflow-hidden rounded-full bg-foreground/10">
+                <span className={`block h-full rounded-full motion-safe:transition-[width] motion-safe:duration-200 ${selected ? "bg-primary" : "bg-muted-foreground"}`}
+                  style={{ width: `${percent}%` }} />
+              </span>
             </>
           );
-          const style = `relative flex min-h-12 w-full items-center gap-2 overflow-hidden rounded-lg border px-3 py-2 text-left ${selected ? "border-primary" : ""}`;
+          const style = "grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 text-left";
           return (
             <li key={choice.id}>
               {open ? (
                 <button type="button" aria-pressed={selected} aria-disabled={busy || selected}
-                  onClick={() => { if (!busy && !selected) onVote(choice.id); }}
-                  className={`${style} hover:border-primary focus-visible:ring-2`}>{row}</button>
+                  onClick={async () => {
+                    if (busy || selected) return;
+                    setSavingChoice(choice.id);
+                    try {
+                      await onVote(choice.id);
+                    } finally {
+                      setSavingChoice(null);
+                    }
+                  }}
+                  className={`${style} rounded-lg border p-3 hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 aria-disabled:cursor-default ${selected ? "border-primary bg-muted/60" : "bg-card"}`}>{row}</button>
               ) : <div className={style}>{row}</div>}
             </li>
           );
