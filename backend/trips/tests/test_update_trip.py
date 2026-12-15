@@ -76,6 +76,8 @@ class UpdateTripTests(APITestCase):
         # Legacy rows with a fractional budget can still change other fields.
         Trip.objects.filter(pk=self.trip.pk).update(budget_estimate=Decimal("7.25"))
         self.assertEqual(send({"name": "Renamed"}).status_code, 200)
+        # Clients that echo the unchanged currency are not blocked either.
+        self.assertEqual(send({"name": "Again", "currency_code": "VND"}).status_code, 200)
 
     def test_captain_cannot_update_negative_budget(self):
         res = self.client.patch(self._url(), {"budget_estimate": "-1.00"}, format="json", **_auth(self.captain))

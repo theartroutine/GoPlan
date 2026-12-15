@@ -322,7 +322,8 @@ class UpdateTripSerializer(serializers.Serializer):
         end   = data.get("end_date",   trip.end_date   if trip else None)
         if start is not None and end is not None and end < start:
             raise serializers.ValidationError({"end_date": "end_date must be on or after start_date."})
-        if "budget_estimate" in data or "currency_code" in data:
+        currency_changed = "currency_code" in data and (trip is None or data["currency_code"] != trip.currency_code)
+        if "budget_estimate" in data or currency_changed:
             # A new currency also applies to the saved budget.
             _validate_budget_for_currency(
                 data.get("budget_estimate", trip.budget_estimate if trip else None),
