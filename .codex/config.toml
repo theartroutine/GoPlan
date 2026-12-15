@@ -1,13 +1,27 @@
 default_permissions = "goplan"
 
+[permissions.goplan.network]
+enabled = true
+
 [permissions.goplan.filesystem]
 ":root" = "read"
 ":tmpdir" = "write"
 ":slash_tmp" = "write"
+"~/.cache/pip" = "write"
+"~/.cache/uv" = "write"
+"~/.cache/ms-playwright" = "write"
+"~/.cache/pnpm" = "write"
+"~/.local/share/pnpm/store" = "write"
+"~/.npm/_cacache" = "write"
+
+# Run container tests on isolated CI runners, never through the host daemons.
+"/run/docker.sock" = "deny"
+"/run/podman" = "deny"
+"/run/containerd" = "deny"
 
 [permissions.goplan.filesystem.":workspace_roots"]
 "." = "write"
-".git" = "read"
+".git" = "write"
 ".codex" = "read"
 ".claude" = "read"
 "scripts/agent-sandbox" = "read"
