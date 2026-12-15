@@ -475,7 +475,7 @@ class TripMemoryVideoServiceTests(TestCase):
         self.assertFalse(video_path.exists())
         self.assertFalse(poster_path.exists())
 
-    def test_cancelled_trip_rejects_delete_and_share_mutations(self):
+    def test_cancelled_trip_rejects_delete_and_share_enable_but_allows_disable(self):
         memory = TripMemoryVideo.objects.create(
             trip=self.trip,
             created_by=self.member,
@@ -483,6 +483,8 @@ class TripMemoryVideoServiceTests(TestCase):
             source_mode=TripMemoryVideoSourceMode.MANUAL,
             source_photo_ids=[],
             music_key=MUSIC_KEY,
+            share_enabled=True,
+            share_slug="cancelled-service-share",
         )
         self.trip.status = TripStatus.CANCELLED
         self.trip.save(update_fields=["status"])
@@ -500,12 +502,13 @@ class TripMemoryVideoServiceTests(TestCase):
                 actor=self.member,
                 public_base_url="http://testserver",
             )
-        with self.assertRaises(TripTerminalError):
-            disable_memory_share_link(
-                trip_id=self.trip.id,
-                memory_id=memory.id,
-                actor=self.member,
-            )
+        disabled = disable_memory_share_link(
+            trip_id=self.trip.id,
+            memory_id=memory.id,
+            actor=self.member,
+        )
+        self.assertFalse(disabled.share_enabled)
+        self.assertIsNone(disabled.share_slug)
 
     def test_enable_share_link_retries_when_unique_slug_save_collides(self):
         memory = TripMemoryVideo.objects.create(

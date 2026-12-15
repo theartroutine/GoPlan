@@ -10,6 +10,7 @@ from django.core.files.base import ContentFile
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts.tokens import AccessToken
@@ -546,7 +547,8 @@ class TripMemoryVideoAPITests(APITestCase):
         ))
         memory.share_enabled = True
         memory.share_slug = slug
-        memory.save(update_fields=["share_enabled", "share_slug"])
+        memory.share_created_at = timezone.now()
+        memory.save(update_fields=["share_enabled", "share_slug", "share_created_at"])
         return memory
 
     def _assert_public_links_gone(self, slug: str) -> None:
