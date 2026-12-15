@@ -14,7 +14,7 @@ from expenses.models import (
     SettlementTransfer, SplitMode, TripSettlement,
 )
 from expenses.serializers import serialize_dashboard_response
-from expenses.services import build_expense_dashboard
+from expenses.services import build_expense_dashboard, expense_rows, list_dashboard_expenses
 from test_helpers import create_completed_user
 from trips.models import (
     MemberStatus, TimelineActivity, TimelineActivityAssigneeScope,
@@ -155,11 +155,10 @@ class BoundedContextTests(TestCase):
                 )
                 for i, section in enumerate(timeline["sections"]):
                     section["activities"] = section["activities"][:1] if i == 0 else []
-                dashboard = serialize_dashboard_response(
-                    build_expense_dashboard(trip_id=self.trip.id, actor=actor), request_user=actor,
-                )
+                full = build_expense_dashboard(trip_id=self.trip.id, actor=actor)
+                full["expenses"] = expense_rows(list_dashboard_expenses(self.trip)[:1])
+                dashboard = serialize_dashboard_response(full, request_user=actor)
                 dashboard.pop("budget_estimate")
-                dashboard["expenses"] = dashboard["expenses"][:1]
                 self.assertEqual(bundle.context["timeline"], timeline)
                 self.assertEqual(bundle.context["expenses"], dashboard)
                 self.assertEqual(bundle.target_versions, {

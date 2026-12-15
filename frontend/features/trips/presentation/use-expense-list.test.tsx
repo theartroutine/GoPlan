@@ -1,0 +1,151 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ExpenseDashboardResponse, ExpenseListFilter } from "@/features/trips/domain/expenses-types";
+import {
+  buildExpenseDashboardResponse,
+  buildExpenseListItem,
+} from "@/features/trips/presentation/expenses-test-helpers";
+
+const api = vi.hoisted(() => ({ getExpensesDashboard: vi.fn(), checkAccess: vi.fn() }));
+vi.mock("@/features/trips/infrastructure/expenses-api", () => ({ getExpensesDashboard: api.getExpensesDashboard }));
+vi.mock("@/features/trips/presentation/trip-previews", () => ({ useTripListAccessCheck: () => api.checkAccess }));
+
+import { useExpenseList } from "@/features/trips/presentation/use-expense-list";
+
+const rows = (from: number, count: number) => Array.from({ length: count }, (_, index) => buildExpenseListItem({
+  id: `expense-${from + index}`, title: `Bill ${from + index}`, status: "FUNDED",
+}));
+
+type Props = {
+  dashboard: ExpenseDashboardResponse | null;
+  filter?: ExpenseListFilter;
+  query?: string;
+  paused?: boolean;
+};
+
+function renderList(initial: Props) {
+  return renderHook(
+    ({ dashboard, filter = "all", query = "", paused }: Props) =>
+      useExpenseList({ tripId: "trip-1", dashboard, filter, query, paused }),
+    { initialProps: initial },
+  );
+}
+
+describe("useExpenseList", () => {
+  beforeEach(() => {
+    api.getExpensesDashboard.mockReset();
+    api.checkAccess.mockReset();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("uses the dashboard page without another read", () => {
+    const dashboard = buildExpenseDashboardResponse({ expenses: rows(0, 3) });
+    const { result } = renderList({ dashboard });
+
+    expect(result.current.rows).toBe(dashboard.expenses);
+    expect(result.current.hasMore).toBe(false);
+    expect(result.current.updating).toBe(false);
+    expect(api.getExpensesDashboard).not.toHaveBeenCalled();
+  });
+
+  it("keeps the opened rows when the dashboard refreshes, in pages of at most 100", async () => {
+    const first = buildExpenseDashboardResponse({ expenses: rows(0, 50), expense_count: 200, next_cursor: "c50" });
+    api.getExpensesDashboard
+      .mockResolvedValueOnce(buildExpenseDashboardResponse({ expenses: rows(50, 50), next_cursor: "c100" }))
+      .mockResolvedValueOnce(buildExpenseDashboardResponse({ expenses: rows(100, 50), next_cursor: "c150" }));
+    const { result, rerender } = renderList({ dashboard: first });
+
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.rows).toHaveLength(100));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.rows).toHaveLength(150));
+    expect(api.getExpensesDashboard).toHaveBeenLastCalledWith("trip-1", expect.objectContaining({ cursor: "c100" }));
+
+    // Another member's write: the newest page changes and the open window reloads.
+    const added = buildExpenseListItem({ id: "expense-new", title: "New bill" });
+    const refreshed = buildExpenseDashboardResponse({
+      expenses: [added, ...rows(0, 49)], expense_count: 201, next_cursor: "n49",
+    });
+    api.getExpensesDashboard.mockReset();
+    api.getExpensesDashboard
+      .mockResolvedValueOnce(buildExpenseDashboardResponse({ expenses: [added, ...rows(0, 99)], next_cursor: "n99" }))
+      .mockResolvedValueOnce(buildExpenseDashboardResponse({ expenses: rows(99, 50), next_cursor: "n149" }));
+    rerender({ dashboard: refreshed });
+
+    expect(result.current.rows).toHaveLength(150);
+    await waitFor(() => expect(result.current.rows[0]).toBe(added));
+    expect(result.current.rows).toHaveLength(150);
+    expect(result.current.hasMore).toBe(true);
+    expect(api.getExpensesDashboard.mock.calls.map(([, options]) => [options.cursor, options.limit])).toEqual([
+      [null, 100],
+      ["n99", 50],
+    ]);
+  });
+
+  it("holds show more until rows for the latest dashboard arrive", async () => {
+    const first = buildExpenseDashboardResponse({ expenses: rows(0, 50), expense_count: 120, next_cursor: "c50" });
+    api.getExpensesDashboard.mockResolvedValueOnce(
+      buildExpenseDashboardResponse({ expenses: rows(50, 50), next_cursor: "c100" }),
+    );
+    const { result, rerender } = renderList({ dashboard: first });
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.rows).toHaveLength(100));
+
+    const reload = Promise.withResolvers<ExpenseDashboardResponse>();
+    api.getExpensesDashboard.mockReset();
+    api.getExpensesDashboard.mockReturnValueOnce(reload.promise);
+    rerender({ dashboard: buildExpenseDashboardResponse({ expenses: rows(0, 50), expense_count: 121, next_cursor: "n" }) });
+
+    expect(result.current.updating).toBe(true);
+    expect(result.current.hasMore).toBe(false);
+    act(() => result.current.loadMore());
+    expect(api.getExpensesDashboard).toHaveBeenCalledTimes(1);
+
+    await act(async () => reload.resolve(buildExpenseDashboardResponse({ expenses: rows(0, 100), next_cursor: "n100" })));
+    expect(result.current.rows).toHaveLength(100);
+    expect(result.current.hasMore).toBe(true);
+  });
+
+  it("waits for a pause in typing before searching on the server", async () => {
+    vi.useFakeTimers();
+    const dashboard = buildExpenseDashboardResponse({ expenses: rows(0, 50), expense_count: 80, next_cursor: "c" });
+    api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({ expenses: rows(70, 1) }));
+    const { result, rerender } = renderList({ dashboard });
+
+    rerender({ dashboard, query: "Bil" });
+    rerender({ dashboard, query: "Bill 70" });
+    expect(result.current.updating).toBe(true);
+    expect(api.getExpensesDashboard).not.toHaveBeenCalled();
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(api.getExpensesDashboard).toHaveBeenCalledExactlyOnceWith("trip-1", expect.objectContaining({
+      q: "Bill 70", filter: "all", cursor: null, limit: 50,
+    }));
+    expect(result.current.rows.map(({ id }) => id)).toEqual(["expense-70"]);
+    expect(result.current.updating).toBe(false);
+  });
+
+  it("holds reads while the dashboard is a preview", () => {
+    const dashboard = buildExpenseDashboardResponse({ expenses: rows(0, 2) });
+    const { result } = renderList({ dashboard, filter: "missing", paused: true });
+
+    expect(result.current.rows).toBe(dashboard.expenses);
+    expect(api.getExpensesDashboard).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed filter read and retries it", async () => {
+    const dashboard = buildExpenseDashboardResponse({ expenses: rows(0, 2) });
+    const failure = new Error("offline");
+    api.getExpensesDashboard
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValueOnce(buildExpenseDashboardResponse({ expenses: rows(9, 1) }));
+    const { result } = renderList({ dashboard, filter: "missing" });
+
+    await waitFor(() => expect(result.current.error).toBe("Could not load these expenses."));
+    expect(api.checkAccess).toHaveBeenCalledWith(failure);
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.rows.map(({ id }) => id)).toEqual(["expense-9"]));
+    expect(result.current.error).toBeNull();
+  });
+});

@@ -67,7 +67,6 @@ it.each([
   ["POST", "/expense-proposals", proposals.POST, 201, true],
   ["POST", "/receipt-scans", scans.POST, 200, true],
   ["POST", "/expense-proposals/p%23/decision", decision.POST, 200, true],
-  ["GET", "/expenses", expenses.GET, 200, false],
   ["POST", "/expenses", expenses.POST, 201, true],
   ["GET", "/expenses/e%2B", expense.GET, 200, false],
   ["PATCH", "/expenses/e%2B", expense.PATCH, 200, true],
@@ -118,6 +117,72 @@ it.each([
     method: "POST", headers: { Authorization: "Bearer fixture" }, body: undefined, signal: expect.any(AbortSignal),
   });
   expect(response.status).toBe(200);
+});
+
+it("forwards the dashboard page query, validator and cursor without the backend URL", async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(
+    { summary: { total_amount: "10" }, expenses: [], next: "https://django.test/api/trips/t/expenses?cursor=abc%3D&limit=50" },
+    { headers: { ETag: '"v1"', "Cache-Control": "private, no-store" } },
+  ));
+  const input = new NextRequest(
+    "https://web.test/api/trips/ignored?user_id=ignored&cursor=c1&limit=50&filter=missing&q=Hu%E1%BA%BF",
+    { headers: { Authorization: "Bearer fixture", "If-None-Match": '"v0"' } },
+  );
+  const response = await expenses.GET(input, context);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    `${base}/expenses?cursor=c1&limit=50&filter=missing&q=Hu%E1%BA%BF`,
+    {
+      method: "GET",
+      headers: { "If-None-Match": '"v0"', Authorization: "Bearer fixture" },
+      body: undefined,
+      signal: expect.any(AbortSignal),
+    },
+  );
+  expect(response.status).toBe(200);
+  expect(response.headers.get("ETag")).toBe('"v1"');
+  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+  expect(await response.json()).toEqual({ summary: { total_amount: "10" }, expenses: [], next_cursor: "abc=" });
+});
+
+it("passes an unchanged dashboard through as 304 with no body", async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 304, headers: { ETag: '"v1"' } }));
+  const input = new NextRequest("https://web.test/api/trips/ignored", {
+    headers: { Authorization: "Bearer fixture", "If-None-Match": '"v1"' },
+  });
+  const response = await expenses.GET(input, context);
+  expect(response.status).toBe(304);
+  expect(response.body).toBeNull();
+  expect(response.headers.get("ETag")).toBe('"v1"');
+  expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+});
+
+it("revalidates after refreshing the access token and returns the new token on 304", async () => {
+  jar.get.mockReturnValue({ value: "old" });
+  vi.mocked(fetch)
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({ refresh: "rotated", access: "new" }))
+    .mockResolvedValueOnce(new Response(null, { status: 304, headers: { ETag: '"v1"' } }));
+  const input = new NextRequest("https://web.test/api/trips/ignored", {
+    headers: { Authorization: "Bearer stale", "If-None-Match": '"v1"' },
+  });
+  const response = await expenses.GET(input, context);
+  expect(fetch).toHaveBeenNthCalledWith(3, base + "/expenses", {
+    method: "GET", headers: { "If-None-Match": '"v1"', Authorization: "Bearer new" }, body: undefined,
+    signal: expect.any(AbortSignal),
+  });
+  expect(response.status).toBe(304);
+  expect(response.headers.get("X-Access-Token")).toBe("new");
+});
+
+it("drops an oversized validator instead of forwarding it", async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ expenses: [] }));
+  const input = new NextRequest("https://web.test/api/trips/ignored", {
+    headers: { Authorization: "Bearer fixture", "If-None-Match": `"${"x".repeat(300)}"` },
+  });
+  await expenses.GET(input, context);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(base + "/expenses", {
+    method: "GET", headers: { Authorization: "Bearer fixture" }, body: undefined, signal: expect.any(AbortSignal),
+  });
 });
 
 it("forwards only the expense version on delete", async () => {

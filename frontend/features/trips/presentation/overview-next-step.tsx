@@ -155,7 +155,7 @@ function CompletedStep({ tripId }: { tripId: string }) {
   let detail = "Checking final expenses…";
   if (!loading && !preview) {
     if (error || !data) detail = "Open Expenses to review the final amounts.";
-    else if (!data.expenses.length) detail = "No expenses recorded.";
+    else if (!data.expense_count) detail = "No expenses recorded.";
     else {
       const cost = formatExpenseMoney(data.summary.total_amount, data.currency_code);
       const transfers = data.settlement?.transfers ?? [];

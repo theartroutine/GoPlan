@@ -1,6 +1,6 @@
-import type { ExpenseListItem } from "@/features/trips/domain/expenses-types";
+import type { ExpenseListFilter, ExpenseListItem } from "@/features/trips/domain/expenses-types";
 
-export type ExpenseFilter = "all" | "attention" | "missing" | "overfunded";
+export type ExpenseFilter = ExpenseListFilter;
 
 type SearchSource = string | URLSearchParams | { toString(): string };
 
@@ -13,6 +13,8 @@ export type ExpensesUrlState = {
 };
 
 const FILTERS = new Set<ExpenseFilter>(["all", "attention", "missing", "overfunded"]);
+// Only a real expense ID can be checked against Django; anything else falls back at once.
+const EXPENSE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function filterExpenses(
   expenses: ExpenseListItem[],
@@ -29,23 +31,35 @@ export function filterExpenses(
   });
 }
 
+/** The list filter and search in the URL, before any rows are loaded. */
+export function readExpenseListParams(search: SearchSource): { filter: ExpenseFilter; query: string } {
+  const params = toParams(search);
+  const rawFilter = params.get("filter");
+  return {
+    filter: isExpenseFilter(rawFilter) ? rawFilter : "all",
+    query: params.get("q")?.trim() ?? "",
+  };
+}
+
 export function resolveExpensesUrlState({
   pathname,
   search,
   expenses,
+  keepUnlisted = false,
 }: {
   pathname: string;
   search: SearchSource;
   expenses: ExpenseListItem[];
+  /** Rows are still loading or more pages exist, so a requested expense may simply not be loaded yet. */
+  keepUnlisted?: boolean;
 }): ExpensesUrlState {
   const params = toParams(search);
-  const rawFilter = params.get("filter");
-  const filter = isExpenseFilter(rawFilter) ? rawFilter : "all";
-  const query = params.get("q")?.trim() ?? "";
+  const { filter, query } = readExpenseListParams(params);
   const visibleExpenses = filterExpenses(expenses, filter, query);
   const requestedExpenseId = params.get("expense");
   const selectedExpenseId =
     visibleExpenses.find((expense) => expense.id === requestedExpenseId)?.id ??
+    (keepUnlisted && requestedExpenseId && EXPENSE_ID.test(requestedExpenseId) ? requestedExpenseId : null) ??
     visibleExpenses[0]?.id ??
     null;
 

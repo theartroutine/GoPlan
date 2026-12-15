@@ -26,6 +26,8 @@ const FILTER_LABELS: Record<ExpenseFilter, string> = {
 };
 
 const FILTERS: ExpenseFilter[] = ["all", "attention", "missing", "overfunded"];
+/** Django rejects longer searches. */
+const EXPENSE_SEARCH_MAX_LENGTH = 200;
 
 export function ExpenseListControls({
   filter,
@@ -73,6 +75,7 @@ export function ExpenseListControls({
           onChange={(event) => onQueryChange(event.target.value)}
           placeholder="Search expenses..."
           autoComplete="off"
+          maxLength={EXPENSE_SEARCH_MAX_LENGTH}
           className="h-9 pl-8"
         />
       </div>}

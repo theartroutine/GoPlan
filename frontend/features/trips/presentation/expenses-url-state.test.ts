@@ -94,6 +94,18 @@ describe("expenses-url-state", () => {
     });
   });
 
+  it("keeps an unloaded expense ID only while more rows may hold it", () => {
+    const unloaded = "0b6e6a51-8c3e-4f61-9d0e-6f7a1c2b3d41";
+    const resolve = (id: string, keepUnlisted: boolean) => resolveExpensesUrlState({
+      pathname: "/trips/trip-1/expenses", search: `expense=${id}`, expenses, keepUnlisted,
+    });
+
+    expect(resolve(unloaded, true)).toMatchObject({ selectedExpenseId: unloaded, replacementHref: null });
+    expect(resolve(unloaded, false).selectedExpenseId).toBe(expenses[0].id);
+    // Anything that is not an expense ID never reaches the detail endpoint.
+    expect(resolve("report", true).selectedExpenseId).toBe(expenses[0].id);
+  });
+
   it("builds hrefs while preserving unrelated query params and omitting defaults", () => {
     expect(
       buildExpensesHref("/trips/trip-1/expenses", "tab=expenses", {

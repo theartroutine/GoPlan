@@ -90,6 +90,7 @@ def seed(projects):
     from e2e.close_out import seed_close_out
     from e2e.documents import seed_documents
     from e2e.draft_review import seed_draft_review
+    from e2e.expense_ledger import seed_expense_ledger
     from e2e.expense_report import seed_expense_report
     from e2e.expense_split import seed_expense_group
     from e2e.itinerary import seed_itinerary
@@ -131,6 +132,7 @@ def seed(projects):
         # active account or its read budget with settlement tests.
         seed_expense_group(index + 2, f"installed-{device}")
         seed_expense_report(index, device)
+        seed_expense_ledger(index, device)
         seed_itinerary(index, device)
         seed_poll_trip(index, device)
         seed_proposal_trip(index, device)

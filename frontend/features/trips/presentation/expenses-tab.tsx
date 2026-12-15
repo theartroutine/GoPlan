@@ -54,9 +54,11 @@ import {
   buildExpensesHref,
   filterExpenses,
   getNearestExpenseIdAfterDelete,
+  readExpenseListParams,
   resolveExpensesUrlState,
   type ExpenseFilter,
 } from "@/features/trips/presentation/expenses-url-state";
+import { useExpenseList } from "@/features/trips/presentation/use-expense-list";
 import { TripTabRefreshError, useExpensesData } from "@/features/trips/presentation/trip-tab-data";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import { useTripPreviews, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
@@ -77,7 +79,7 @@ import { Spinner } from "@/shared/ui/spinner";
 
 type SettlementAction = "finalize" | "reopen";
 
-const EMPTY_EXPENSES: ExpenseListItem[] = [];
+const EMPTY_COUNTS: Record<ExpenseFilter, number> = { all: 0, attention: 0, missing: 0, overfunded: 0 };
 
 export function ExpensesTab() {
   const { tripId, data: tripData } = useTripContext();
@@ -109,6 +111,9 @@ export function ExpensesTab() {
   const finalizeKey = useRetryKey();
   const [detailDrawerOpen, setDetailDrawerOpen] = useState(false);
   const [optimisticSearch, setOptimisticSearch] = useState<string | null>(null);
+  // An expense from the URL known to be outside the list: deleted (any list) or, from its
+  // detail, no longer matching that filter and search. The list may then pick another.
+  const [excludedExpense, setExcludedExpense] = useState<{ id: string; list: string | null } | null>(null);
   const activeDetailRequestRef = useRef<AbortController | null>(null);
   const detailRequestIdRef = useRef(0);
   const mounted = useRef(false);
@@ -116,23 +121,42 @@ export function ExpensesTab() {
   const selectedExpenseIdRef = useRef<string | null>(null);
   const routeSearch = searchParams.toString();
   const effectiveSearch = optimisticSearch ?? routeSearch;
-  const dashboardExpenses = dashboard?.expenses ?? EMPTY_EXPENSES;
+  const listParams = useMemo(() => readExpenseListParams(effectiveSearch), [effectiveSearch]);
+  // The dashboard carries the newest page. Filters, search and "show more" read the rest.
+  const expenseList = useExpenseList({
+    tripId,
+    dashboard,
+    filter: listParams.filter,
+    query: listParams.query,
+    paused: preview,
+  });
+  const listRows = expenseList.rows;
+  const requestedExpenseId = new URLSearchParams(effectiveSearch).get("expense");
+  // Keep a selection beyond the loaded rows (after a reload, or when newer rows push it out)
+  // until its detail read says it is gone.
+  const listScope = `${listParams.filter}\n${listParams.query}`;
+  const requestedExcluded = excludedExpense?.id === requestedExpenseId &&
+    (excludedExpense.list === null || excludedExpense.list === listScope);
+  const keepUnlisted = (expenseList.hasMore || expenseList.updating) && !requestedExcluded;
   const expenseUrlState = useMemo(
     () =>
       resolveExpensesUrlState({
         pathname,
         search: effectiveSearch,
-        expenses: dashboardExpenses,
+        expenses: listRows,
+        keepUnlisted,
       }),
-    [dashboardExpenses, effectiveSearch, pathname],
+    [listRows, effectiveSearch, keepUnlisted, pathname],
   );
   const selectedExpenseId = preview ? null : expenseUrlState.selectedExpenseId;
   selectedExpenseIdRef.current = selectedExpenseId;
   const selectedExpense = useMemo(
-    () => findSelectedExpense(dashboardExpenses, selectedExpenseId),
-    [dashboardExpenses, selectedExpenseId],
+    () => findSelectedExpense(listRows, selectedExpenseId) ??
+      (selectedExpenseDetail?.id === selectedExpenseId ? selectedExpenseDetail : null),
+    [listRows, selectedExpenseDetail, selectedExpenseId],
   );
-  const filterCounts = useMemo(() => getFilterCounts(dashboardExpenses), [dashboardExpenses]);
+  // Counts cover the whole trip, not just the rows loaded so far.
+  const filterCounts = dashboard?.expense_counts ?? EMPTY_COUNTS;
 
   useEffect(() => {
     mounted.current = true;
@@ -177,10 +201,11 @@ export function ExpensesTab() {
   );
 
   useEffect(() => {
-    if (!dashboard || loading || error || !expenseUrlState.replacementHref) return;
+    // Wait for the rows of the current filter and search before choosing a fallback selection.
+    if (!dashboard || loading || error || expenseList.updating || !expenseUrlState.replacementHref) return;
 
     replaceExpensesUrl(expenseUrlState.replacementHref);
-  }, [dashboard, error, expenseUrlState.replacementHref, loading, replaceExpensesUrl]);
+  }, [dashboard, error, expenseList.updating, expenseUrlState.replacementHref, loading, replaceExpensesUrl]);
 
   const loadSelectedExpenseDetail = useCallback(
     async (expenseId: string) => {
@@ -211,6 +236,7 @@ export function ExpensesTab() {
         // Keep an open contribution editor mounted on transient failures only.
         const status = getExpenseErrorStatus(err);
         if (status === 401 || status === 403 || status === 404) setSelectedExpenseDetail(null);
+        if (status === 404) setExcludedExpense({ id: expenseId, list: null });
         setDetailError(getExpenseErrorMessage(err, "Could not load contribution details."));
       } finally {
         if (isActiveRequest(controller, requestId, activeDetailRequestRef, detailRequestIdRef)) {
@@ -245,6 +271,16 @@ export function ExpensesTab() {
   useEffect(() => {
     if (!selectedExpenseId) setDetailDrawerOpen(false);
   }, [selectedExpenseId]);
+
+  useEffect(() => {
+    if (!selectedExpenseDetail) return;
+    const { id } = selectedExpenseDetail;
+    // For example, an expense in "Missing" that is now fully paid, or one that is missing money again.
+    const outside = filterExpenses([selectedExpenseDetail], listParams.filter, listParams.query).length === 0;
+    setExcludedExpense((current) => outside
+      ? { id, list: `${listParams.filter}\n${listParams.query}` }
+      : current?.id === id && current.list !== null ? null : current);
+  }, [listParams, selectedExpenseDetail]);
 
   const tripMembers = tripData?.members ?? [];
   const docked = useMediaQuery(DOCKED_DETAIL_QUERY);
@@ -320,7 +356,8 @@ export function ExpensesTab() {
       JSON.stringify(selectedExpenseDetail) !== JSON.stringify(expensePendingDelete))) {
     setExpensePendingDelete(null);
   }
-  const currentEdit = expenseForEdit && dashboardExpenses.find((row) => row.id === expenseForEdit.id);
+  const currentEdit = expenseForEdit && (listRows.find((row) => row.id === expenseForEdit.id) ??
+    (selectedExpenseDetail?.id === expenseForEdit.id ? selectedExpenseDetail : undefined));
   const editChanged = expenseForEdit && (!currentEdit || currentEdit.updated_at !== expenseForEdit.updated_at ||
     currentEdit.title !== expenseForEdit.title ||
     currentEdit.description !== expenseForEdit.description || currentEdit.total_amount !== expenseForEdit.total_amount ||
@@ -329,12 +366,12 @@ export function ExpensesTab() {
   const spend = getSpendSummary(dashboard, tripMembers.length);
   const settleStep = getSettleStep(dashboard, canCreateExpense);
   const viewerMoney = getViewerMoney(dashboard, user?.id ?? null);
-  const balance = dashboard.expenses.length ? summarizeExpenseDashboard(dashboard, user?.id ?? null).balance : null;
+  const balance = dashboard.expense_count ? summarizeExpenseDashboard(dashboard, user?.id ?? null).balance : null;
   const lockedSince = settlementFinalized && dashboard.settlement?.finalized_at
     ? formatShortDate(dashboard.settlement.finalized_at, tripData?.trip.timezone)
     : null;
   // Short lists are read at a glance; controls return once a filter or search is active.
-  const showListControls = dashboard.expenses.length > 5 || expenseUrlState.filter !== "all" ||
+  const showListControls = dashboard.expense_count > 5 || expenseUrlState.filter !== "all" ||
     expenseUrlState.query !== "";
   const canConfirmSettlement = settlementAction === "finalize" ? canFinalizeSettlement : canReopenSettlement;
   const settlementActionCopy = canConfirmSettlement ? getSettlementActionCopy(settlementAction) : null;
@@ -413,7 +450,7 @@ export function ExpensesTab() {
   }
 
   function handleFilterChange(filter: ExpenseFilter) {
-    const visibleExpenses = filterExpenses(dashboardExpenses, filter, expenseUrlState.query);
+    const visibleExpenses = filterExpenses(listRows, filter, expenseUrlState.query);
     const nextExpenseId =
       visibleExpenses.some((expense) => expense.id === selectedExpenseId)
         ? selectedExpenseId
@@ -423,7 +460,7 @@ export function ExpensesTab() {
   }
 
   function handleQueryChange(query: string) {
-    const visibleExpenses = filterExpenses(dashboardExpenses, expenseUrlState.filter, query);
+    const visibleExpenses = filterExpenses(listRows, expenseUrlState.filter, query);
     const nextExpenseId =
       visibleExpenses.some((expense) => expense.id === selectedExpenseId)
         ? selectedExpenseId
@@ -588,13 +625,13 @@ export function ExpensesTab() {
         >
           <div className="flex items-baseline justify-between gap-3 px-5 pt-5 pb-3 sm:px-6">
             <h2 id="expense-list-heading" className="text-[1.0625rem] font-semibold">Group expenses</h2>
-            {dashboard.expenses.length > 0 && (
+            {dashboard.expense_count > 0 && (
               <p className="text-[0.9375rem] tabular-nums">
-                {dashboard.expenses.length} {dashboard.expenses.length === 1 ? "expense" : "expenses"}
+                {dashboard.expense_count} {dashboard.expense_count === 1 ? "expense" : "expenses"}
               </p>
             )}
           </div>
-          {dashboard.expenses.length === 0 ? (
+          {dashboard.expense_count === 0 ? (
             <ExpensesEmptyState />
           ) : (
             <>
@@ -604,15 +641,24 @@ export function ExpensesTab() {
                     filter={expenseUrlState.filter}
                     query={expenseUrlState.query}
                     counts={filterCounts}
-                    showSearch={dashboard.expenses.length > 5 || expenseUrlState.query !== ""}
+                    showSearch={dashboard.expense_count > 5 || expenseUrlState.query !== ""}
                     onFilterChange={handleFilterChange}
                     onQueryChange={handleQueryChange}
                   />
                 </div>
               )}
 
-              <div className="min-w-0 px-5 sm:px-6" role="region" aria-label="Expense list">
-                {expenseUrlState.visibleExpenses.length === 0 ? (
+              <div
+                className="min-w-0 px-5 sm:px-6"
+                role="region"
+                aria-label="Expense list"
+                aria-busy={expenseList.updating}
+              >
+                {expenseUrlState.visibleExpenses.length === 0 && expenseList.updating && !expenseList.error ? (
+                  <p role="status" className="border-t-[1.5px] border-foreground py-8 text-center text-[0.9375rem]">
+                    Finding expenses...
+                  </p>
+                ) : expenseUrlState.visibleExpenses.length === 0 ? (
                   <div className="border-t-[1.5px] border-foreground py-8 text-center text-[0.9375rem]">
                     <p className="font-medium">No matching expenses found.</p>
                     <Button
@@ -653,6 +699,16 @@ export function ExpensesTab() {
                     </div>
                   </>
                 )}
+                <ExpenseListMore
+                  shown={expenseUrlState.visibleExpenses.length}
+                  total={filterCounts[expenseUrlState.filter]}
+                  searching={expenseUrlState.query !== ""}
+                  hasMore={expenseList.hasMore}
+                  loading={expenseList.loadingMore}
+                  error={expenseList.error}
+                  onLoadMore={expenseList.loadMore}
+                  onRetry={expenseList.retry}
+                />
               </div>
 
               <ExpenseLedgerFooter
@@ -663,7 +719,7 @@ export function ExpensesTab() {
                 onShowMissing={() => {
                   // Start from every missing expense, not whatever was last searched.
                   updateExpenseUrlState({
-                    expenseId: filterExpenses(dashboardExpenses, "missing", "")[0]?.id ?? null,
+                    expenseId: filterExpenses(listRows, "missing", "")[0]?.id ?? null,
                     filter: "missing",
                     query: "",
                   });
@@ -685,7 +741,7 @@ export function ExpensesTab() {
           captain={canManageExpenses}
           locked={expenseMutationLockReason !== null}
           refreshing={loading}
-          expenseIds={dashboardExpenses.map(({ id }) => id).join(",")}
+          expenseIds={`${dashboard.expense_count}:${dashboard.expenses.map(({ id }) => id).join(",")}`}
           draftOpen={proposalDraft}
           onDraftChange={setProposalDraft}
           reloadDashboard={loadDashboard}
@@ -884,13 +940,55 @@ function findSelectedExpense(
   return expenses.find((expense) => expense.id === selectedExpenseId) ?? null;
 }
 
-function getFilterCounts(expenses: ExpenseListItem[]) {
-  return {
-    all: filterExpenses(expenses, "all", "").length,
-    attention: filterExpenses(expenses, "attention", "").length,
-    missing: filterExpenses(expenses, "missing", "").length,
-    overfunded: filterExpenses(expenses, "overfunded", "").length,
-  };
+function ExpenseListMore({
+  shown,
+  total,
+  searching,
+  hasMore,
+  loading,
+  error,
+  onLoadMore,
+  onRetry,
+}: {
+  shown: number;
+  total: number;
+  searching: boolean;
+  hasMore: boolean;
+  loading: boolean;
+  error: string | null;
+  onLoadMore: () => void;
+  onRetry: () => void;
+}) {
+  if (error) {
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-3">
+        <p role="alert" className="text-sm font-medium text-destructive">{error}</p>
+        <Button type="button" variant="outline" size="sm" className="min-h-11 sm:min-h-8" onClick={onRetry}>
+          <RefreshCcw className="size-4" />
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  if (!hasMore) return null;
+  return (
+    <div className="flex flex-col items-stretch gap-2 border-t border-border py-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* A search can match fewer rows than the filter count, so only filters show a total. */}
+      <p className="text-sm tabular-nums" aria-live="polite">
+        {searching ? `Showing ${shown} matches` : `Showing ${shown} of ${total}`}
+      </p>
+      <Button
+        type="button"
+        variant="outline"
+        className="min-h-11 sm:min-h-9"
+        disabled={loading}
+        onClick={onLoadMore}
+      >
+        {loading && <Loader2 className="size-4 animate-spin" />}
+        Show more expenses
+      </Button>
+    </div>
+  );
 }
 
 function isActiveRequest(

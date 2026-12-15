@@ -79,6 +79,8 @@ WebSocket ticket flow to Django ASGI.
 - [Overview](budget.journey.ts) compares the budget with spending across accounts
   and clears obsolete amounts after failed reads. [Report tests](expense-report.journey.ts)
   check the CSV download and loss of access during export.
+- A [long ledger](expense-ledger.journey.ts) with 60 expenses shows trip totals with
+  the newest 50 rows, loads the rest on request and finds an older row by search.
 - [Close-out](close-out.journey.ts) covers a concurrent checklist change, a
   pending proposal with no recorded expenses and a trip with outstanding
   transfers. The parties can finish confirming a payment after completion.

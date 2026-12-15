@@ -48,7 +48,7 @@ export function getSpendSummary(dashboard: ExpenseDashboardResponse, memberCount
 export type SettleStep = { kind: "collect" } | { kind: "finalize" };
 
 export function getSettleStep(dashboard: ExpenseDashboardResponse, canSettle: boolean): SettleStep | null {
-  if (!canSettle || dashboard.settlement?.status === "FINALIZED" || dashboard.expenses.length === 0) return null;
+  if (!canSettle || dashboard.settlement?.status === "FINALIZED" || dashboard.expense_count === 0) return null;
   if (isReadyToFinalize(dashboard)) return { kind: "finalize" };
   return { kind: "collect" };
 }
@@ -79,7 +79,7 @@ export type ViewerMoney = {
 export function getViewerMoney(dashboard: ExpenseDashboardResponse, currentUserId: string | null): ViewerMoney {
   const currency = dashboard.currency_code;
   const settlement = dashboard.settlement?.status === "FINALIZED" ? dashboard.settlement : null;
-  const net = currentUserId && dashboard.expenses.length ? dashboard.member_balances[currentUserId]?.balance : undefined;
+  const net = currentUserId && dashboard.expense_count ? dashboard.member_balances[currentUserId]?.balance : undefined;
   const lines = (settlement?.transfers ?? []).map((transfer) => toLine(transfer, currentUserId, currency));
   const mine = lines.filter((line) => line.counterparty)
     .sort((a, b) => Number(!!b.action) - Number(!!a.action));

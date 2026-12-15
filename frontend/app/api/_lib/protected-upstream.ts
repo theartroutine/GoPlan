@@ -28,12 +28,16 @@ type ProtectedCallOptions = {
   signal?: AbortSignal;
   /** Override the default upstream timeout for slow routes such as uploads. */
   timeoutMs?: number;
+  /** Extra request headers from a route's allowlist, such as `If-None-Match`. */
+  headers?: Record<string, string>;
 };
 
 type ProtectedCallSuccess = {
   ok: true;
   data: unknown;
+  /** 2xx, or 304 when the route sent a validator and Django's copy is unchanged. */
   status: number;
+  headers?: Headers;
   refreshedAccessToken?: string;
 };
 
@@ -43,6 +47,11 @@ type ProtectedCallFailure = {
 };
 
 export type ProtectedCallResult = ProtectedCallSuccess | ProtectedCallFailure;
+
+// Django answers 304 only to a conditional request, so this needs no opt-in.
+function isSuccess(upstream: { ok: boolean; status: number }): boolean {
+  return upstream.ok || upstream.status === 304;
+}
 
 const UNSAFE_PATH_ENCODING_PATTERN = /%(?:00|2f|5c)/i;
 const DOT_SEGMENT_PATTERN = /(?:^|\/)\.{1,2}(?:\/|$)/;
@@ -104,7 +113,7 @@ export async function protectedUpstreamCall(
   const upstreamOptions = { timeoutMs: options.timeoutMs };
 
   const buildHeaders = (token: string): Record<string, string> => {
-    const h: Record<string, string> = { Authorization: `Bearer ${token}` };
+    const h: Record<string, string> = { ...options.headers, Authorization: `Bearer ${token}` };
     if (typeof options.body === "string") h["Content-Type"] = "application/json";
     return h;
   };
@@ -121,9 +130,9 @@ export async function protectedUpstreamCall(
       signal: options.signal,
     }, sourceHeaders, upstreamOptions);
 
-    if (upstream.kind === "response" && upstream.ok) {
+    if (upstream.kind === "response" && isSuccess(upstream)) {
       clearRefreshAuthErrorMarker(jar);
-      return { ok: true, data: upstream.data, status: upstream.status };
+      return { ok: true, data: upstream.data, status: upstream.status, headers: upstream.headers };
     }
 
     if (upstream.kind !== "response") {
@@ -188,7 +197,7 @@ export async function protectedUpstreamCall(
     return { ok: false, response: upstreamFailureResponse(retryUpstream) };
   }
 
-  if (!retryUpstream.ok) {
+  if (!isSuccess(retryUpstream)) {
     if (retryUpstream.status === 401) {
       clearRefreshSession(jar);
       return {
@@ -219,15 +228,16 @@ export async function protectedUpstreamCall(
     ok: true,
     data: retryUpstream.data,
     status: retryUpstream.status,
+    headers: retryUpstream.headers,
     refreshedAccessToken: refreshResult.accessToken,
   };
 }
 
 /**
  * Wrap response data as NextResponse, attaching X-Access-Token header if BFF refreshed.
- * Safe for no-body status codes (204, 205) — uses `new NextResponse(null)` instead of `.json()`.
+ * Safe for no-body status codes (204, 205, 304): uses `new NextResponse(null)` instead of `.json()`.
  */
-const NO_BODY_STATUS_CODES = new Set([204, 205]);
+const NO_BODY_STATUS_CODES = new Set([204, 205, 304]);
 
 export function buildProtectedResponse(
   data: unknown,

@@ -141,13 +141,17 @@ describe("trip tab revisits", () => {
     expect(screen.queryByText("I sent it")).toBeNull();
     expect(api.replace).not.toHaveBeenCalled();
     expect(api.getExpenseDetail).toHaveBeenCalledTimes(1);
-    next.resolve(buildExpenseDashboardResponse({
+    const fresh = buildExpenseDashboardResponse({
       expenses: [buildExpenseListItem({ id: "new", title: "Dinner at home" })],
-    }));
+    });
+    // The search reads matching rows from Django once the fresh dashboard lands.
+    api.getExpensesDashboard.mockResolvedValueOnce(fresh);
+    next.resolve(fresh);
     await screen.findByText("Dinner at home");
     expect(screen.getByRole("searchbox")).toHaveValue("Dinner");
-    expect(api.getExpenseDetail).toHaveBeenLastCalledWith("trip", "new", expect.anything());
-    expect(api.getExpensesDashboard).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(api.getExpensesDashboard).toHaveBeenCalledTimes(3));
+    expect(api.getExpensesDashboard).toHaveBeenLastCalledWith("trip", expect.objectContaining({ q: "Dinner" }));
+    await waitFor(() => expect(api.getExpenseDetail).toHaveBeenLastCalledWith("trip", "new", expect.anything()));
   });
 
   it("drops a former captain's private review on a denied decision without a socket event", async () => {
