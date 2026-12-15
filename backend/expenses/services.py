@@ -553,6 +553,13 @@ def _save_expense_change(expense: Expense, changed_fields: Sequence[str] = ()) -
         Expense.objects.filter(pk=expense.pk).update(updated_at=expense.updated_at)
 
 
+def _assert_expense_version(expense: Expense, expected_updated_at) -> None:
+    # Callers pass the version they last read. Check it under the expense lock
+    # so a stale editor cannot overwrite or delete amounts saved after that read.
+    if expected_updated_at is not None and expected_updated_at != expense.updated_at:
+        raise ParticipantConflictError("This expense changed. Reload it and check the amounts.")
+
+
 @transaction.atomic
 def set_contribution(
     *,
@@ -561,6 +568,7 @@ def set_contribution(
     target_user_id,
     actor,
     amount: Decimal,
+    expected_updated_at=None,
 ) -> ExpenseContribution:
     trip, membership = _get_member_trip(trip_id, actor, for_update=True)
     if membership.role != TripRole.CAPTAIN:
@@ -569,6 +577,7 @@ def set_contribution(
 
     expense = _get_expense_for_update(trip, expense_id)
     _assert_expense_unlocked(expense)
+    _assert_expense_version(expense, expected_updated_at)
     normalized_amount = normalize_non_negative_currency_amount(amount, expense.currency_code)
 
     if not ExpenseParticipant.objects.filter(expense=expense, user_id=target_user_id).exists():
@@ -1043,7 +1052,7 @@ def update_expense(
 
 
 @transaction.atomic
-def delete_expense(*, trip_id, expense_id, actor) -> None:
+def delete_expense(*, trip_id, expense_id, actor, expected_updated_at=None) -> None:
     trip, membership = _get_member_trip(trip_id, actor, for_update=True)
     if membership.role != TripRole.CAPTAIN:
         raise TripPermissionError("Only the trip captain can perform this action.")
@@ -1051,6 +1060,7 @@ def delete_expense(*, trip_id, expense_id, actor) -> None:
     _assert_trip_open_for_expenses(trip)
     expense = _get_expense_for_update(trip, expense_id)
     _assert_expense_unlocked(expense)
+    _assert_expense_version(expense, expected_updated_at)
 
     # Snapshot contributions so the audit trail survives the cascade delete.
     quantum = currency_amount_quantum(expense.currency_code)

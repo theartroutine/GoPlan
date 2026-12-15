@@ -84,7 +84,9 @@ function ExpenseForm({
   const checkWriteAccess = useTripWriteAccessCheck();
   const isEditMode = mode === "edit";
   const [currencyCode] = useState(initialCurrency);
-  const [scanId, setScanId] = useState("");
+  // One id per open form: a retry after a lost response replays the saved expense.
+  const [requestId] = useState(newRequestId);
+  const [scanned, setScanned] = useState(false);
   const [draft, setDraft] = useState(() => initialSplit(expense));
   const [title, setTitle] = useState(expense?.title ?? "");
   const [description, setDescription] = useState(expense?.description ?? "");
@@ -162,8 +164,8 @@ function ExpenseForm({
           total_amount: normalizedAmount.value,
           currency_code: currencyCode,
           ...preview.payload,
-          ...(scanId && {
-            request_id: scanId,
+          request_id: requestId,
+          ...(scanned && {
             participant_membership_ids: roster.filter(({ user }) => selected.has(user.id)).map((m) => m.membership_id),
           }),
           collector_id: collectorId,
@@ -212,7 +214,7 @@ function ExpenseForm({
       <form className="space-y-3" onSubmit={handleSubmit}>
         {!isEditMode && (
           <ReceiptScanner tripId={tripId} currency={currencyCode} disabled={!!readOnly || submitting} onApply={(result) => {
-            setScanId((id) => id || newRequestId());
+            setScanned(true);
             setTitle(result.title);
             setTotalAmount(result.amount);
             setInvalidField(null);
@@ -339,7 +341,7 @@ function ExpenseForm({
           {split.error && <p id={splitErrorId} role="alert" className="text-sm text-destructive">{split.error}</p>}
         </fieldset>
 
-        {scanId && <ReceiptReview key={JSON.stringify([title, totalAmount, split.ids, draft, collectorId])} currency={currencyCode} direct />}
+        {scanned && <ReceiptReview key={JSON.stringify([title, totalAmount, split.ids, draft, collectorId])} currency={currencyCode} direct />}
         {error && <FormErrorBanner>{error}</FormErrorBanner>}
         <DialogFooter className="flex-row flex-wrap justify-end">
           <Button type="button" className="min-h-11" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>

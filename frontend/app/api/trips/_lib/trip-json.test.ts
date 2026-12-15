@@ -105,6 +105,21 @@ it.each([
   else expect(await response.json()).toEqual({ ok: true });
 });
 
+it("forwards only the expense version on delete", async () => {
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 204 }));
+  const version = "2026-12-15T10:00:00.123456+00:00";
+  const input = new NextRequest(
+    `https://web.test/api/trips/ignored?user_id=ignored&expected_updated_at=${encodeURIComponent(version)}`,
+    { method: "DELETE", headers: { Authorization: "Bearer fixture" } },
+  );
+  const response = await expense.DELETE(input, context);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    `${base}/expenses/e%2B?expected_updated_at=${encodeURIComponent(version)}`,
+    { method: "DELETE", headers: { Authorization: "Bearer fixture" }, body: undefined },
+  );
+  expect(response.status).toBe(204);
+});
+
 it("retries with the same text and rotates the cookie after a 401", async () => {
   jar.get.mockReturnValue({ value: "old" });
   vi.mocked(fetch)

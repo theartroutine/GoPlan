@@ -136,7 +136,17 @@ describe("expenses-api", () => {
       "/api/trips/trip_1/expenses/expense_1",
       payload,
     );
-    expect(bffMock.delete).toHaveBeenCalledWith("/api/trips/trip_1/expenses/expense_1");
+    expect(bffMock.delete).toHaveBeenCalledWith("/api/trips/trip_1/expenses/expense_1", undefined);
+  });
+
+  it("sends the expense version the captain saw when deleting", async () => {
+    bffMock.delete.mockResolvedValueOnce({ data: null });
+
+    await deleteExpense("trip_1", "expense_1", "2026-12-15T10:00:00.123456Z");
+
+    expect(bffMock.delete).toHaveBeenCalledWith("/api/trips/trip_1/expenses/expense_1", {
+      params: { expected_updated_at: "2026-12-15T10:00:00.123456Z" },
+    });
   });
 
   it("proxies settlement actions through BFF paths", async () => {

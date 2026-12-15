@@ -645,6 +645,7 @@ describe("ExpensesTab", () => {
         title: "Hotel deposit",
         description: "First night",
         total_amount: "1500000",
+        request_id: expect.any(String),
       });
     });
     await waitFor(() => {
@@ -906,6 +907,48 @@ describe("ExpensesTab", () => {
     expect(screen.getByRole("button", { name: "Edit expense" })).not.toBeNull();
   });
 
+  it("retries a lost create with the same request id and starts a new id for the next form", async () => {
+    expensesApiMock.getExpensesDashboard.mockResolvedValue(
+      buildExpenseDashboardResponse({ permissions: { can_manage_expenses: true } }),
+    );
+    const created = {
+      id: "expense-created",
+      title: "Taxi",
+      description: "",
+      total_amount: "40000",
+      currency_code: "VND",
+      locked_at: null,
+      created_at: "2026-05-01T00:00:00Z",
+    };
+    // The first 201 never reaches the browser, so the dialog stays open.
+    expensesApiMock.createExpense
+      .mockRejectedValueOnce(new Error("Network Error"))
+      .mockResolvedValueOnce(created)
+      .mockResolvedValueOnce({ ...created, id: "expense-next" });
+
+    render(<ExpensesTab />);
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add expense" }))[0]);
+    fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Taxi" } });
+    fireEvent.change(screen.getByLabelText("Total amount"), { target: { value: "40000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create expense" }));
+    await waitFor(() => expect(expensesApiMock.createExpense).toHaveBeenCalledTimes(1));
+    fireEvent.click(await screen.findByRole("button", { name: "Create expense" }));
+    await waitFor(() => expect(expensesApiMock.createExpense).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Create expense" })).toBeNull());
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "Add expense" }))[0]);
+    fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Taxi" } });
+    fireEvent.change(screen.getByLabelText("Total amount"), { target: { value: "40000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create expense" }));
+    await waitFor(() => expect(expensesApiMock.createExpense).toHaveBeenCalledTimes(3));
+
+    const ids = expensesApiMock.createExpense.mock.calls.map(([, payload]) => payload.request_id);
+    expect(ids[0]).toEqual(expect.any(String));
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
   it("normalizes comma-grouped VND create input and rejects VND decimal fractions", async () => {
     expensesApiMock.getExpensesDashboard.mockResolvedValue(
       buildExpenseDashboardResponse({ permissions: { can_manage_expenses: true } }),
@@ -1013,6 +1056,7 @@ describe("ExpensesTab", () => {
         title: "Coffee",
         description: "",
         total_amount: "10.50",
+        request_id: expect.any(String),
       });
     });
     expect(screen.queryByText(/Enter a valid total amount\./)).toBeNull();
@@ -1119,7 +1163,7 @@ describe("ExpensesTab", () => {
         "trip-1",
         "expense-food",
         "user-member",
-        { amount: "1500000" },
+        { amount: "1500000", expected_updated_at: "2026-05-01T12:00:00Z" },
       );
     });
     await waitFor(() => {
@@ -1401,7 +1445,7 @@ describe("ExpensesTab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
 
     await waitFor(() => {
-      expect(expensesApiMock.deleteExpense).toHaveBeenCalledWith("trip-1", "expense-food");
+      expect(expensesApiMock.deleteExpense).toHaveBeenCalledWith("trip-1", "expense-food", "2026-05-01T12:00:00Z");
     });
     await waitFor(() => {
       expect(expensesApiMock.getExpensesDashboard).toHaveBeenCalledTimes(2);
@@ -1437,7 +1481,7 @@ describe("ExpensesTab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
 
     await waitFor(() => {
-      expect(expensesApiMock.deleteExpense).toHaveBeenCalledWith("trip-1", "expense-food");
+      expect(expensesApiMock.deleteExpense).toHaveBeenCalledWith("trip-1", "expense-food", "2026-05-01T12:00:00Z");
     });
     await waitFor(() => {
       expect(expensesApiMock.getExpensesDashboard).toHaveBeenCalledTimes(2);
@@ -1445,6 +1489,38 @@ describe("ExpensesTab", () => {
     expect(
       screen.queryByText("Could not delete the expense. Try again later."),
     ).toBeNull();
+  });
+
+  it("keeps the expense and explains a stale delete conflict", async () => {
+    expensesApiMock.getExpensesDashboard.mockResolvedValue(
+      buildExpenseDashboardResponse({ permissions: { can_manage_expenses: true } }),
+    );
+    expensesApiMock.getExpenseDetail.mockResolvedValue(
+      buildExpenseDetailResponse({ id: "expense-food" }),
+    );
+    expensesApiMock.deleteExpense.mockRejectedValueOnce({
+      response: {
+        status: 409,
+        data: {
+          detail: "This expense changed. Reload it and check the amounts.",
+          error_code: "PARTICIPANT_CONFLICT",
+        },
+      },
+    });
+
+    render(<ExpensesTab />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Dinner in Da Nang/i }));
+    expect(await screen.findByText("Linh Tran")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Delete expense" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+
+    expect(
+      await screen.findByText(/This expense changed\. Reload it and check the amounts\./),
+    ).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).not.toBeNull();
+    expect(expensesApiMock.deleteExpense).toHaveBeenCalledWith("trip-1", "expense-food", "2026-05-01T12:00:00Z");
+    expect(expensesApiMock.getExpensesDashboard).toHaveBeenCalledTimes(1);
   });
 
   it("normalizes comma-grouped contribution input and rejects VND decimal fractions", async () => {
@@ -1474,7 +1550,7 @@ describe("ExpensesTab", () => {
         "trip-1",
         "expense-food",
         "user-member",
-        { amount: "1500000" },
+        { amount: "1500000", expected_updated_at: "2026-05-01T12:00:00Z" },
       );
     });
 

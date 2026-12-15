@@ -8,7 +8,11 @@ import type {
   ExpenseParticipantContribution,
 } from "@/features/trips/domain/expenses-types";
 import { splitLabel } from "@/features/trips/domain/expense-split";
-import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
+import {
+  getExpenseErrorCode,
+  getExpenseErrorMessage,
+  getExpenseErrorStatus,
+} from "@/features/trips/domain/expenses-errors";
 import {
   formatExpenseMoney,
   formatSignedAmount,
@@ -44,12 +48,29 @@ export function ContributionEditor({
   const [draftAmount, setDraftAmount] = useState("");
   const [pendingUserId, setPendingUserId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A 409 means another session saved first; the captain reloads before saving again.
+  const [stale, setStale] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const readOnly = !canManageExpenses || detail.locked || mutationLocked;
 
   function startEditing(participant: ExpenseParticipantContribution) {
     setOriginal(participant);
     setDraftAmount(participant.contributed_amount);
     setError(null);
+    setStale(false);
+  }
+
+  async function reloadExpense() {
+    setReloading(true);
+    try {
+      await onChanged(detail.id);
+      setError(null);
+      setStale(false);
+    } catch {
+      // Defensive: if a reload ever throws, keep the prompt so the captain can retry.
+    } finally {
+      setReloading(false);
+    }
   }
 
   async function saveContribution(participant: ExpenseParticipantContribution) {
@@ -65,14 +86,21 @@ export function ContributionEditor({
 
     setPendingUserId(participant.user_id);
     setError(null);
+    setStale(false);
     try {
       await setExpenseContribution(tripId, detail.id, participant.user_id, {
         amount: normalizedAmount.value,
+        expected_updated_at: detail.updated_at,
       });
       setOriginal(null);
       await onChanged(detail.id);
     } catch (err) {
       checkWriteAccess(err);
+      if (getExpenseErrorStatus(err) === 409 && getExpenseErrorCode(err) === "PARTICIPANT_CONFLICT") {
+        setStale(true);
+        setError("Someone else changed this expense. Reload to see the latest amounts, then save again.");
+        return;
+      }
       setError(
         getExpenseErrorMessage(
           err,
@@ -99,9 +127,24 @@ export function ContributionEditor({
       </div>
 
       {error && (
-        <p role="alert" className="mt-2 text-sm font-medium text-destructive">
-          {error}
-        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p role="alert" className="text-sm font-medium text-destructive">
+            {error}
+          </p>
+          {stale && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="min-h-11 sm:min-h-8"
+              disabled={reloading}
+              onClick={() => void reloadExpense()}
+            >
+              {reloading && <Loader2 className="size-3.5 animate-spin" />}
+              Reload
+            </Button>
+          )}
+        </div>
       )}
 
       {/* Labels once for the whole table, kept light above a firm rule; rows repeat them for screen readers. */}
@@ -204,7 +247,7 @@ export function ContributionEditor({
                     type="button"
                     size="sm"
                     className="h-8"
-                    disabled={isPending || readOnly || changed}
+                    disabled={isPending || readOnly || changed || stale}
                     onClick={() => void saveContribution(participant)}
                     aria-label={`Save contribution for ${label}`}
                   >

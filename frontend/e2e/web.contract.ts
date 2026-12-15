@@ -13,7 +13,7 @@ import type { ExpenseProposal } from "@/features/trips/domain/expense-proposals"
 import type { ExpenseResponse, MyPaymentsPage, SettlementTransfer } from "@/features/trips/domain/expenses-types";
 import { decideProposal, listProposals, submitProposal } from "@/features/trips/infrastructure/expense-proposals-api";
 import {
-  confirmSettlementTransferReceived, createExpense, finalizeSettlement, getExpenseDetail,
+  confirmSettlementTransferReceived, createExpense, deleteExpense, finalizeSettlement, getExpenseDetail,
   getExpenseReport, getExpensesDashboard, getMyPayments, markSettlementTransferSent, setExpenseContribution, updateExpense,
 } from "@/features/trips/infrastructure/expenses-api";
 import {
@@ -163,6 +163,22 @@ test("omitted participants split across all members, explicit ids select only th
   expect(deleted.status).toBe(204);
   expect(deleted.data).toBe("");
   await expectError(getExpenseDetail(id, duplicate.id), 404, "EXPENSE_NOT_FOUND");
+
+  // A retry after a lost response reuses the form's request_id and replays the saved expense.
+  const retry = { ...payload, title: "Retry", request_id: randomUUID() };
+  const saved = await createExpense(id, retry);
+  expect(await createExpense(id, retry)).toEqual(saved);
+  const seen = (await getExpenseDetail(id, saved.id)).updated_at;
+  await setExpenseContribution(id, saved.id, captain, { amount: "8.00", expected_updated_at: seen });
+  await expectError(
+    setExpenseContribution(id, saved.id, captain, { amount: "2.00", expected_updated_at: seen }),
+    409, "PARTICIPANT_CONFLICT",
+  );
+  await expectError(deleteExpense(id, saved.id, seen), 409, "PARTICIPANT_CONFLICT");
+  const fresh = await getExpenseDetail(id, saved.id);
+  expect(fresh.paid_amount).toBe("8.00");
+  await deleteExpense(id, saved.id, fresh.updated_at);
+  await expectError(getExpenseDetail(id, saved.id), 404, "EXPENSE_NOT_FOUND");
   await login("member");
   const subset = await getExpenseDetail(id, ride.id);
   expect(subset.permissions.can_manage_expenses).toBe(false);

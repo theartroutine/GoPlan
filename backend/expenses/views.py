@@ -10,6 +10,7 @@ from accounts.throttling import ReadWriteThrottleScopeMixin
 from expenses.serializers import (
     ContributionResponseSerializer,
     CreateExpenseSerializer,
+    DeleteExpenseSerializer,
     ExpenseResponseSerializer,
     MyPaymentSerializer,
     SetContributionSerializer,
@@ -182,11 +183,16 @@ class ExpenseDetailAPIView(ReadWriteThrottleScopeMixin, APIView):
         return Response(serialize_expense_detail_response(detail))
 
     def delete(self, request, trip_id, expense_id):
+        # DELETE carries the version in the query string because bodies are not portable.
+        serializer = DeleteExpenseSerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+
         try:
             delete_expense(
                 trip_id=trip_id,
                 expense_id=expense_id,
                 actor=request.user,
+                **serializer.validated_data,
             )
         except (TripNotFoundError, ExpenseNotFoundError) as exc:
             return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
@@ -194,7 +200,7 @@ class ExpenseDetailAPIView(ReadWriteThrottleScopeMixin, APIView):
             return _trip_not_visible_response()
         except TripPermissionError as exc:
             return _permission_error_response(exc)
-        except (ExpenseLockedError, TripTerminalError) as exc:
+        except (ExpenseLockedError, TripTerminalError, ParticipantConflictError) as exc:
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
         except ExpenseServiceError as exc:
             return _service_error_response(exc, status_code=status.HTTP_400_BAD_REQUEST)
@@ -216,7 +222,7 @@ class ExpenseContributionAPIView(APIView):
                 expense_id=expense_id,
                 target_user_id=user_id,
                 actor=request.user,
-                amount=serializer.validated_data["amount"],
+                **serializer.validated_data,
             )
         except (ExpenseNotFoundError, TripNotFoundError) as exc:
             return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
@@ -224,7 +230,7 @@ class ExpenseContributionAPIView(APIView):
             return _trip_not_visible_response()
         except TripPermissionError as exc:
             return _permission_error_response(exc)
-        except (ExpenseLockedError, TripTerminalError) as exc:
+        except (ExpenseLockedError, TripTerminalError, ParticipantConflictError) as exc:
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
         except ContributionUserNotParticipantError as exc:
             return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
