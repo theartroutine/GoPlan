@@ -118,7 +118,7 @@ def benchmark(stack, tmp, profile):
     print("Measuring", profile, file=sys.stderr)
     results = scenarios.measure(profile, fixture, web, api)
     return {
-        "schema": 1, "profile": profile,
+        "schema": 2, "profile": profile,
         "environment": {
             "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
             "arch": platform.machine(), "python": platform.python_version(),

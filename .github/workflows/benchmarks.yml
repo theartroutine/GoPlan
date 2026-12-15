@@ -15,7 +15,8 @@ concurrency:
 
 jobs:
   periodic:
-    if: github.ref == 'refs/heads/main'
+    # Manual runs may measure a branch. Only runs on main become the baseline.
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -42,13 +43,14 @@ jobs:
         run: |
           sudo systemd-run --quiet --scope -p MemoryMax=4G -p CPUQuota=200% -p TasksMax=256 -p RuntimeMaxSec=420 \
             sudo -u "$(id -un)" env PATH="$PATH" "$(command -v python)" tools/benchmarks/run.py periodic > current.json
-      - name: Compare with previous successful weekly run
+      - name: Compare with previous successful run on main
         if: success() || failure()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           test -s current.json || exit 1
-          prior=$(gh run list --workflow benchmarks.yml --branch main --event schedule --status success \
+          # Scheduled and manual runs on main both count. Branch runs never do.
+          prior=$(gh run list --workflow benchmarks.yml --branch main --status success \
             --limit 1 --json databaseId --jq '.[0].databaseId // empty')
           args=()
           if [[ -n "$prior" ]]; then
