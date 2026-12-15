@@ -1,16 +1,16 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from concurrent.futures import ThreadPoolExecutor
-
 from django.db import DatabaseError, connections, transaction
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
+from ai import services as ai_services
 from ai.agent.drafts import create_action_draft
 from ai.agent.runner import AgentRunResult
 from ai.deepseek import DeepSeekProviderError
@@ -22,7 +22,6 @@ from ai.models import (
     AIInteractionErrorCode,
     AIInteractionStatus,
 )
-from ai import services as ai_services
 from ai.services import (
     enqueue_ai_interaction,
     message_for_error_code,
