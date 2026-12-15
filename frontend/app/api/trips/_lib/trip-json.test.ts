@@ -115,7 +115,7 @@ it("forwards only the expense version on delete", async () => {
   const response = await expense.DELETE(input, context);
   expect(fetch).toHaveBeenCalledExactlyOnceWith(
     `${base}/expenses/e%2B?expected_updated_at=${encodeURIComponent(version)}`,
-    { method: "DELETE", headers: { Authorization: "Bearer fixture" }, body: undefined },
+    { method: "DELETE", headers: { Authorization: "Bearer fixture" }, body: undefined, signal: expect.any(AbortSignal) },
   );
   expect(response.status).toBe(204);
 });
