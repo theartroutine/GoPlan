@@ -30,6 +30,7 @@ from chat.models import (
     ChatMessageSenderKind,
     MessageReaction,
 )
+from realtime.services import active_trip_membership, check_ws_session
 from trips.models import (
     CHAT_CHANGE_SEQUENCE_MAX,
     MemberStatus,
@@ -364,9 +365,38 @@ def personalize_chat_event_payload_for_viewer(event_payload: dict, viewer) -> di
     return personalized
 
 
+def _check_ws_chat_viewer(viewer, trip_id, *, hidden=None) -> bool:
+    """Recheck session, membership and optional hiding in one query.
+
+    Raises WebSocketSessionExpiredError before TripNotFoundError, matching
+    the order of a separate session check. Returns whether the message is hidden.
+    """
+    try:
+        normalized_trip_id = _chat_trip_id_for_user(trip_id, viewer)
+    except TripNotFoundError:
+        check_ws_session(viewer)
+        raise
+    checks = {"is_member": active_trip_membership(normalized_trip_id, viewer)}
+    if hidden is not None:
+        checks["is_hidden"] = Exists(hidden.filter(message__trip_id=normalized_trip_id))
+    state = check_ws_session(viewer, **checks)
+    if not state["is_member"]:
+        raise TripNotFoundError("Trip not found.")
+    return bool(state.get("is_hidden"))
+
+
+def ensure_ws_viewer_can_access_trip_chat(viewer, trip_id) -> None:
+    """Socket form of ensure_user_can_access_trip_chat that also rechecks the session."""
+    _check_ws_chat_viewer(viewer, trip_id)
+
+
 def build_visible_chat_event_for_viewer(event_payload: dict, viewer) -> dict | None:
-    """Recheck membership and hiding together, before personalizing a queued push."""
-    trip_id = _chat_trip_id_for_user(event_payload["trip_id"], viewer)
+    """Recheck the session, membership and hiding, then personalize a queued push.
+
+    The event already carries the payload built once when it was published.
+    Clients drop a stale replay by change_sequence, so only messages with AI
+    drafts, whose permissions depend on the viewer, are reloaded.
+    """
     message = event_payload.get("message")
     if event_payload["type"] == "chat.reaction_update":
         message_id = event_payload.get("message_id")
@@ -379,31 +409,21 @@ def build_visible_chat_event_for_viewer(event_payload: dict, viewer) -> dict | N
         # Preserve the existing fallback for events without a persisted message ID.
         hidden = ChatMessageHiddenForUser.objects.none()
     else:
-        hidden = ChatMessageHiddenForUser.objects.filter(
-            message_id=normalized_id, message__trip_id=trip_id, user=viewer,
-        )
+        hidden = ChatMessageHiddenForUser.objects.filter(message_id=normalized_id, user=viewer)
 
-    # A missing row means kick the socket. A hidden row only suppresses this push.
-    try:
-        is_hidden = (
-            Trip.objects.filter(
-                pk=trip_id,
-                memberships__user=viewer,
-                memberships__status=MemberStatus.ACTIVE,
-            )
-            .values_list(Exists(hidden), flat=True)
-            .get()
-        )
-    except Trip.DoesNotExist as exc:
-        raise TripNotFoundError("Trip not found.") from exc
-    if is_hidden:
+    # A missing membership means kick the socket. A hidden row only suppresses this push.
+    if _check_ws_chat_viewer(viewer, event_payload["trip_id"], hidden=hidden):
         return None
 
     if event_payload["type"] == "chat.reaction_update":
         return event_payload
-    if event_payload["type"] == "chat.message_deleted":
-        return personalize_chat_event_payload_for_viewer(event_payload, viewer)
-    return build_personalized_chat_event_payload_for_viewer(event_payload, viewer)
+    if (
+        event_payload["type"] == "chat.message"
+        and isinstance(message, dict)
+        and message.get("action_drafts")
+    ):
+        return build_personalized_chat_event_payload_for_viewer(event_payload, viewer)
+    return personalize_chat_event_payload_for_viewer(event_payload, viewer)
 
 
 def build_personalized_chat_event_payload_for_viewer(

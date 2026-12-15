@@ -10,8 +10,13 @@ from django.conf import settings
 from chat.services import (
     build_visible_chat_event_for_viewer,
     ensure_user_can_access_trip_chat,
+    ensure_ws_viewer_can_access_trip_chat,
 )
-from realtime.services import is_ws_user_session_valid
+from realtime.services import (
+    WebSocketSessionExpiredError,
+    can_ws_user_read_trip,
+    is_ws_user_session_valid,
+)
 from realtime.trip_tabs import TRIP_DOMAINS, trip_group
 from trips.services import TripNotFoundError, get_trip_detail
 
@@ -72,9 +77,12 @@ class BaseConsumer(AsyncJsonWebsocketConsumer):
         if is_valid:
             return True
 
+        await self._close_expired_session()
+        return False
+
+    async def _close_expired_session(self):
         await self.send_json({"type": "auth_error", "code": "auth_failed"})
         await self.close(code=settings.WS_CLOSE_CODES["AUTH_FAILED"])
-        return False
 
 
 class RealtimeConsumer(BaseConsumer):
@@ -197,8 +205,21 @@ class RealtimeConsumer(BaseConsumer):
         trip_id, domain = event.get("trip_id"), event.get("domain")
         if not trip_id or trip_id != self._trip_id or domain not in TRIP_DOMAINS:
             return
-        if await self._ensure_current_session() and await self._can_read_trip(trip_id):
-            await self.send_json({"type": "trip.invalidated", "trip_id": trip_id, "domain": domain})
+        # One query per socket: every subscriber shares the database thread.
+        try:
+            can_read = await database_sync_to_async(can_ws_user_read_trip)(self.user, trip_id)
+        except WebSocketSessionExpiredError:
+            await self._close_expired_session()
+            return
+        except Exception:
+            logger.exception("Could not verify trip subscription")
+            await self.close(code=settings.WS_CLOSE_CODES["SERVER_ERROR"])
+            return
+        if not can_read:
+            await self._leave_trip()
+            await self.send_json({"type": "trip.denied", "trip_id": trip_id})
+            return
+        await self.send_json({"type": "trip.invalidated", "trip_id": trip_id, "domain": domain})
 
     async def _handle_chat_subscribe(self, content):
         trip_id = content.get("trip_id")
@@ -297,9 +318,6 @@ class RealtimeConsumer(BaseConsumer):
         await self._forward_message_event(event, "chat.reaction_update")
 
     async def _forward_message_event(self, event, expected_type):
-        if not await self._ensure_current_session():
-            return
-
         data = event.get("data")
         if not isinstance(data, dict) or data.get("type") != expected_type:
             logger.warning("Invalid %s event data", expected_type)
@@ -310,9 +328,13 @@ class RealtimeConsumer(BaseConsumer):
             return
 
         try:
+            # Rechecks the session, membership and hiding in one query.
             payload = await database_sync_to_async(build_visible_chat_event_for_viewer)(
                 data, self.user,
             )
+        except WebSocketSessionExpiredError:
+            await self._close_expired_session()
+            return
         except TripNotFoundError:
             await self._discard_chat_group(trip_id)
             await self.send_json({"type": "chat.kicked", "trip_id": trip_id})
@@ -333,8 +355,6 @@ class RealtimeConsumer(BaseConsumer):
         await self._forward_chat_event_if_authorized(event, "AI typing stopped")
 
     async def _forward_chat_event_if_authorized(self, event, label: str):
-        if not await self._ensure_current_session():
-            return
         data = event.get("data")
         if not isinstance(data, dict):
             logger.warning("%s event received without dict data", label)
@@ -344,10 +364,13 @@ class RealtimeConsumer(BaseConsumer):
             logger.warning("%s event received without trip_id", label)
             return
         try:
-            await database_sync_to_async(ensure_user_can_access_trip_chat)(
+            await database_sync_to_async(ensure_ws_viewer_can_access_trip_chat)(
                 self.user,
                 trip_id,
             )
+        except WebSocketSessionExpiredError:
+            await self._close_expired_session()
+            return
         except TripNotFoundError:
             await self._discard_chat_group(trip_id)
             await self.send_json({"type": "chat.kicked", "trip_id": trip_id})
@@ -358,9 +381,6 @@ class RealtimeConsumer(BaseConsumer):
         await self.send_json(data)
 
     async def chat_kicked_push(self, event):
-        if not await self._ensure_current_session():
-            return
-
         data = event.get("data")
         if not isinstance(data, dict):
             logger.warning("chat_kicked_push received event without dict data")
@@ -368,7 +388,10 @@ class RealtimeConsumer(BaseConsumer):
 
         user_id = data.get("user_id")
         trip_id = data.get("trip_id")
+        # The kick reaches every socket in the chat. Only the target's touches the database.
         if str(user_id) != str(self.user.id) or not isinstance(trip_id, str):
+            return
+        if not await self._ensure_current_session():
             return
 
         await self._discard_chat_group(trip_id)

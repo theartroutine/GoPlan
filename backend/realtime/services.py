@@ -8,14 +8,20 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.db import transaction
+from django.db.models import Exists
 from django.utils import timezone
 from jwt import ExpiredSignatureError, InvalidTokenError
 
 from realtime.models import WebSocketTicket
+from trips.models import MemberStatus, TripMember
 
 User = get_user_model()
 
 WS_TICKET_SCOPE = "realtime:connect"
+
+
+class WebSocketSessionExpiredError(Exception):
+    """The socket's user was deactivated or signed out everywhere."""
 
 
 def issue_ws_ticket(user) -> str:
@@ -107,14 +113,43 @@ def authenticate_ws_ticket(raw_ticket):
     return user, None
 
 
+def check_ws_session(user, **checks) -> dict:
+    """Recheck an open socket's session and evaluate extra checks in the same query.
+
+    Pushes fan out to every socket on one shared database thread, so each
+    delivery folds its access checks into this single read. Raises
+    WebSocketSessionExpiredError when the session no longer matches.
+    """
+    if not user or user.is_anonymous:
+        raise WebSocketSessionExpiredError
+    try:
+        state = (
+            User.objects.filter(pk=user.pk)
+            .values("is_active", "auth_version", **checks)
+            .get()
+        )
+    except (User.DoesNotExist, ValueError, TypeError) as exc:
+        raise WebSocketSessionExpiredError from exc
+    if not state["is_active"] or state["auth_version"] != user.auth_version:
+        raise WebSocketSessionExpiredError
+    return state
+
+
 def is_ws_user_session_valid(user) -> bool:
     """Return whether an already-open WebSocket still matches current auth state."""
-    if not user or user.is_anonymous:
-        return False
-
     try:
-        current_user = User.objects.only("id", "is_active", "auth_version").get(pk=user.pk)
-    except (User.DoesNotExist, ValueError, TypeError):
+        check_ws_session(user)
+    except WebSocketSessionExpiredError:
         return False
+    return True
 
-    return current_user.is_active and current_user.auth_version == user.auth_version
+
+def active_trip_membership(trip_id, user) -> Exists:
+    return Exists(TripMember.objects.filter(
+        trip_id=trip_id, user_id=user.pk, status=MemberStatus.ACTIVE,
+    ))
+
+
+def can_ws_user_read_trip(user, trip_id) -> bool:
+    """Recheck the session and active membership before a trip push."""
+    return check_ws_session(user, can_read=active_trip_membership(trip_id, user))["can_read"]

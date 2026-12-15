@@ -8,14 +8,17 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from chat.models import ChatMessage
+from chat.models import ChatMessage, ChatMessageHiddenForUser
 from chat.services import (
     ChatChangeSequenceExhaustedError,
     ChatInvalidContentError,
     add_reaction,
+    build_chat_message_ws_payload,
+    build_visible_chat_event_for_viewer,
     list_chat_messages,
     send_chat_message,
 )
+from realtime.services import WebSocketSessionExpiredError
 from test_helpers import create_completed_user
 from trips.models import (
     CHAT_CHANGE_SEQUENCE_MAX,
@@ -581,3 +584,42 @@ class ChatSenderAvatarUrlTests(APITestCase):
         payload = build_chat_message_payload(message)
         self.assertIsNone(payload["sender"]["avatar_url"])
         self.assertTrue(payload["sender"]["display_name"])
+
+
+class VisibleChatEventQueryTests(APITestCase):
+    """Every socket in a trip chat runs this check for each push, one after another."""
+
+    def setUp(self):
+        self.sender = create_completed_user("fan-sender@example.com", "fansender", "FNS001")
+        self.viewer = create_completed_user("fan-viewer@example.com", "fanviewer", "FNV001")
+        self.trip = _make_trip(self.sender)
+        _add_member(self.trip, self.viewer)
+        self.message, _ = send_chat_message(
+            user=self.sender, trip_id=self.trip.id, content="Noon", client_message_id=uuid4(),
+        )
+        self.event = build_chat_message_ws_payload(self.message)
+
+    def test_new_message_needs_one_query_and_is_personalized_in_memory(self):
+        with self.assertNumQueries(1):
+            sender_view = build_visible_chat_event_for_viewer(self.event, self.sender)
+        with self.assertNumQueries(1):
+            viewer_view = build_visible_chat_event_for_viewer(self.event, self.viewer)
+        self.assertTrue(sender_view["message"]["can_delete_for_everyone"])
+        self.assertFalse(viewer_view["message"]["can_delete_for_everyone"])
+        self.assertEqual({**viewer_view["message"], "can_delete_for_everyone": True},
+                         sender_view["message"])
+        self.assertFalse(self.event["message"]["can_delete_for_everyone"])
+
+    def test_the_same_query_revokes_access_promptly(self):
+        ChatMessageHiddenForUser.objects.create(message=self.message, user=self.viewer)
+        with self.assertNumQueries(1):
+            self.assertIsNone(build_visible_chat_event_for_viewer(self.event, self.viewer))
+
+        TripMember.objects.filter(trip=self.trip, user=self.viewer).update(status=MemberStatus.LEFT)
+        with self.assertNumQueries(1), self.assertRaises(TripNotFoundError):
+            build_visible_chat_event_for_viewer(self.event, self.viewer)
+
+        stale_session = type(self.sender).objects.get(pk=self.sender.pk)
+        type(self.sender).objects.filter(pk=self.sender.pk).update(auth_version=stale_session.auth_version + 1)
+        with self.assertNumQueries(1), self.assertRaises(WebSocketSessionExpiredError):
+            build_visible_chat_event_for_viewer(self.event, stale_session)

@@ -2,10 +2,12 @@ from datetime import date, time, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
+from asgiref.sync import async_to_sync
 from channels.db import database_sync_to_async
+from channels.layers import get_channel_layer
 from channels.testing import WebsocketCommunicator
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.test import TransactionTestCase, override_settings
 
 from checklists.services import change_task, create_task
@@ -14,6 +16,7 @@ from polls.services import PollConflict, close_poll, create_poll, vote
 from realtime.tests.test_consumers import (
     TEST_CHANNEL_LAYERS, _build_application, _increment_auth_version, _issue_ws_ticket,
 )
+from realtime.trip_tabs import trip_group
 from test_helpers import create_completed_user
 from trips.models import MemberStatus, TripMember, TripRole
 from trips.services import (
@@ -124,6 +127,32 @@ class TripTabSocketTests(TransactionTestCase):
         await self.write()
         self.assertTrue(await socket.receive_nothing(timeout=0.1))
         await socket.disconnect()
+
+    def test_each_hint_costs_one_query_per_socket(self):
+        # Channels runs socket ORM calls on one shared thread. async_to_sync
+        # routes them back here, so the wrapper sees every statement.
+        queries = []
+
+        def record(execute, sql, params, many, context):
+            queries.append(sql)
+            return execute(sql, params, many, context)
+
+        async def deliver():
+            socket = await self.subscribe()
+            try:
+                queries.clear()
+                await get_channel_layer().group_send(trip_group(self.trip.pk), {
+                    "type": "trip_tab_push", "trip_id": str(self.trip.pk), "domain": "expenses",
+                })
+                self.assertEqual(await socket.receive_json_from(), {
+                    "type": "trip.invalidated", **self.key, "domain": "expenses",
+                })
+                self.assertEqual(len(queries), 1)
+            finally:
+                await socket.disconnect()
+
+        with connection.execute_wrapper(record):
+            async_to_sync(deliver)()
 
     async def test_revoked_session_receives_no_hint(self):
         socket = await self.subscribe()
