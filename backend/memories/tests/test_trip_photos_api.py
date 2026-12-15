@@ -466,7 +466,7 @@ class TripPhotosAPITests(APITestCase):
             **_auth(self.member),
         )
         with CaptureQueriesContext(connection) as one:
-            self.client.get(_photos_url(self.trip.id), **_auth(self.member))
+            first = self.client.get(_photos_url(self.trip.id), **_auth(self.member))
         self.client.post(
             _photos_url(self.trip.id),
             {"files": [_make_upload(color="green"), _make_upload(color="blue")]},
@@ -474,7 +474,9 @@ class TripPhotosAPITests(APITestCase):
             **_auth(self.member),
         )
         with CaptureQueriesContext(connection) as three:
-            self.client.get(_photos_url(self.trip.id), **_auth(self.member))
+            second = self.client.get(_photos_url(self.trip.id), **_auth(self.member))
+        self.assertEqual([first.status_code, second.status_code], [200, 200])
+        self.assertEqual([len(first.data["results"]), len(second.data["results"])], [1, 3])
         self.assertEqual(len(one), len(three))
 
     def test_mixed_valid_invalid_batch_creates_no_db_records_and_leaves_no_files(self):
