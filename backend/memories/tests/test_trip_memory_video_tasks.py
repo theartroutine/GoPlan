@@ -14,6 +14,7 @@ from django.db import transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from memories.memory_video_jobs import _enqueue_trip_memory_render
 from memories.memory_video_services import (
     MemoryVideoRenderActiveError,
     _claim_memory_for_render,
@@ -492,6 +493,20 @@ class TripMemoryVideoTaskTests(TestCase):
         self.assertEqual(memory.render_error_code, "")
         self.assertEqual(memory.render_error_message, "")
         self.assertEqual(memory.celery_task_id, "memory-recovery-task")
+
+    @patch("memories.memory_video_services.render_trip_memory_video_task.apply_async")
+    def test_failed_republish_keeps_a_render_that_already_started(self, apply_async):
+        apply_async.side_effect = RuntimeError("broker down")
+        memory = self._memory(self._photos(2), status=TripMemoryVideoStatus.RENDERING)
+
+        _enqueue_trip_memory_render(str(memory.id), source_photo_count=2)
+
+        memory.refresh_from_db()
+        self.assertEqual(memory.status, TripMemoryVideoStatus.RENDERING)
+        queued = self._memory(self._photos(2))
+        _enqueue_trip_memory_render(str(queued.id), source_photo_count=2)
+        queued.refresh_from_db()
+        self.assertEqual(queued.status, TripMemoryVideoStatus.FAILED)
 
     @patch("memories.memory_video_services.render_trip_memory_video_task.apply_async")
     def test_recover_republishes_a_queued_render_whose_message_was_lost(self, apply_async):

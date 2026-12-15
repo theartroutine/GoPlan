@@ -5,7 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from django.test import TestCase
+from concurrent.futures import ThreadPoolExecutor
+
+from django.db import DatabaseError, connections, transaction
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from ai.agent.drafts import create_action_draft
@@ -19,6 +22,7 @@ from ai.models import (
     AIInteractionErrorCode,
     AIInteractionStatus,
 )
+from ai import services as ai_services
 from ai.services import (
     enqueue_ai_interaction,
     message_for_error_code,
@@ -560,3 +564,39 @@ class RetryPolicyTests(TestCase):
         )
         self.assertEqual(self.interaction.status, AIInteractionStatus.FAILED)
         self.assertIsNotNone(self.interaction.response_message_id)
+
+
+class UnclaimedRecoveryLockTests(TransactionTestCase):
+    @patch("ai.tasks.run_goplan_ai_interaction.delay")
+    def test_unclaimed_prompt_fails_while_recovery_still_holds_its_lock(self, mock_delay):
+        interaction = _make_interaction()
+        AIInteraction.objects.filter(pk=interaction.pk).update(
+            lock_expires_at=timezone.now() - timedelta(seconds=1),
+            created_at=timezone.now() - timedelta(minutes=11),
+        )
+        from ai.lifecycle import finish_interaction_failure as real_finish
+        seen = {}
+
+        def worker_claim_attempt():
+            # A worker claiming the prompt locks the same row.
+            try:
+                with transaction.atomic():
+                    AIInteraction.objects.select_for_update(nowait=True).get(pk=interaction.pk)
+                return "claimed"
+            except DatabaseError:
+                return "blocked"
+            finally:
+                connections.close_all()
+
+        def finish(**kwargs):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                seen["worker"] = pool.submit(worker_claim_attempt).result(timeout=10)
+            return real_finish(**kwargs)
+
+        with patch("ai.lifecycle.finish_interaction_failure", side_effect=finish):
+            self.assertEqual(ai_services.recover_stale_ai_interactions()["failed"], 1)
+
+        self.assertEqual(seen["worker"], "blocked")
+        interaction.refresh_from_db()
+        self.assertEqual(interaction.status, AIInteractionStatus.FAILED)
+        mock_delay.assert_not_called()

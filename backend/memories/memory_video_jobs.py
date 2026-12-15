@@ -77,10 +77,12 @@ def _enqueue_trip_memory_render(memory_id: str, *, source_photo_count: int) -> N
         )
     except Exception:
         logger.exception("Failed to enqueue memory video render %s", memory_id)
+        # A republished job may already be rendering from its first message.
         _mark_memory_render_failed(
             memory_id=memory_id,
             error_code=MEMORY_RENDER_ENQUEUE_FAILED,
             message="Memory video render could not be queued.",
+            expected_status=TripMemoryVideoStatus.QUEUED,
         )
         return
 
@@ -145,9 +147,12 @@ def _mark_memory_render_failed(
     error_code: str,
     message: str,
     expected_started_at=None,
+    expected_status=None,
 ) -> None:
     now = timezone.now()
     queryset = TripMemoryVideo.objects.filter(pk=memory_id)
+    if expected_status is not None:
+        queryset = queryset.filter(status=expected_status)
     if expected_started_at is not None:
         queryset = queryset.filter(
             status=TripMemoryVideoStatus.RENDERING,
