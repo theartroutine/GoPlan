@@ -548,11 +548,77 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     return () => { cancelled = true; };
   }, [state.unreadCountHydrated, state.pendingReconcile]);
 
+  // Counts socket events and finished local mark-read requests that change the
+  // unread count, so a count read that overlaps one can be recognised as stale.
+  const countEvents = useRef(0);
+  const pendingMarks = useRef(0);
+  const afterMarks = useRef<(() => void) | null>(null);
+  const trackMark = useCallback(async (request: () => Promise<void>) => {
+    pendingMarks.current += 1;
+    try {
+      await request();
+    } finally {
+      pendingMarks.current -= 1;
+      countEvents.current += 1;
+      if (pendingMarks.current === 0) {
+        const next = afterMarks.current;
+        afterMarks.current = null;
+        next?.();
+      }
+    }
+  }, []);
+
+  // Notification events sent while the socket was down never arrive. Re-read
+  // the count after a recovery so the badge does not drift until a reload.
+  useEffect(() => {
+    if (unavailable) return;
+    let cancelled = false;
+    let latest = 0;
+    let previous = wsManager.getStatus();
+    const MAX_READS = 3;
+    const readCount = (attempt: number) => {
+      const request = ++latest;
+      const seen = countEvents.current;
+      bffUnreadCount().then(
+        (data) => {
+          if (cancelled || request !== latest) return;
+          if (pendingMarks.current > 0) {
+            // The server may not have applied a local mark yet. Read once it has.
+            afterMarks.current = () => {
+              if (!cancelled) readCount(attempt);
+            };
+          } else if (seen === countEvents.current) {
+            dispatch({ type: "SET_UNREAD_COUNT", count: data.unread_count });
+          } else if (attempt + 1 < MAX_READS) {
+            // A live event or local mark raced this read; it may predate it.
+            readCount(attempt + 1);
+          } else {
+            retryCountOnOpen.current = true;
+          }
+        },
+        () => {
+          // Opening the list re-reads the count instead.
+          if (!cancelled) retryCountOnOpen.current = true;
+        },
+      );
+    };
+    const unsubscribe = wsManager.onStatusChange((status) => {
+      const recovered = status === "connected" && previous === "reconnecting";
+      previous = status;
+      if (recovered) readCount(0);
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [unavailable]);
+
   // Subscribe to WS notifications
   useEffect(() => {
     return wsManager.on("notification", (data: WsMessage) => {
       const event = data.event as string | undefined;
       if (!event) return;
+      countEvents.current += 1;
 
       switch (event) {
         case "created": {
@@ -627,16 +693,16 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const fetchNotifications = useCallback(() => readList(false), [readList]);
   const loadMore = useCallback(() => readList(true), [readList]);
 
-  const markRead = useCallback(async (id: string) => {
+  const markRead = useCallback((id: string) => trackMark(async () => {
     dispatch({ type: "MARK_READ", notificationId: id });
     try {
       await bffMarkRead(id);
     } catch {
       dispatch({ type: "MARK_READ_ROLLBACK", notificationId: id });
     }
-  }, []);
+  }), [trackMark]);
 
-  const markAllRead = useCallback(async () => {
+  const markAllRead = useCallback(() => trackMark(async () => {
     dispatch({ type: "MARK_ALL_READ" });
     try {
       await bffMarkAllRead();
@@ -658,7 +724,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
         dispatch({ type: "MARK_ALL_READ_RECONCILE" });
       }
     }
-  }, []);
+  }), [trackMark]);
 
   const confirmTripInvitationStatus = useCallback(
     (

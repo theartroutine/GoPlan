@@ -18,6 +18,8 @@ const notificationsApiMock = vi.hoisted(() => ({
 
 const wsManagerMock = vi.hoisted(() => ({
   on: vi.fn(),
+  onStatusChange: vi.fn(),
+  getStatus: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -158,6 +160,8 @@ function renderNotifications() {
 beforeEach(() => {
   vi.resetAllMocks();
   wsManagerMock.on.mockReturnValue(() => undefined);
+  wsManagerMock.onStatusChange.mockReturnValue(() => undefined);
+  wsManagerMock.getStatus.mockReturnValue("connected");
   notificationsApiMock.bffMarkRead.mockResolvedValue(undefined);
 });
 
@@ -166,6 +170,71 @@ afterEach(() => {
 });
 
 describe("NotificationsProvider", () => {
+  it("re-reads the unread count after the socket recovers, not on the first connect", async () => {
+    notificationsApiMock.bffUnreadCount
+      .mockResolvedValueOnce({ unread_count: 1 })
+      .mockResolvedValueOnce({ unread_count: 4 });
+    wsManagerMock.getStatus.mockReturnValue("disconnected");
+    renderNotifications();
+    await act(async () => {});
+    const setStatus = (status: string) =>
+      act(async () => { wsManagerMock.onStatusChange.mock.calls[0][0](status); });
+    await setStatus("connecting");
+    await setStatus("connected");
+    expect(notificationsApiMock.bffUnreadCount).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("unread-count")).toHaveTextContent("1");
+
+    // Events created while the socket was down are never delivered.
+    await setStatus("reconnecting");
+    await setStatus("connected");
+    expect(notificationsApiMock.bffUnreadCount).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("unread-count")).toHaveTextContent("4");
+  });
+
+  it("does not let a count read that raced a live event overwrite it", async () => {
+    const stale = Promise.withResolvers<{ unread_count: number }>();
+    notificationsApiMock.bffUnreadCount
+      .mockResolvedValueOnce({ unread_count: 4 })
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce({ unread_count: 0 });
+    renderNotifications();
+    await act(async () => {});
+    const setStatus = (status: string) =>
+      act(async () => { wsManagerMock.onStatusChange.mock.calls[0][0](status); });
+    await setStatus("reconnecting");
+    await setStatus("connected");
+    await act(async () => {
+      wsManagerMock.on.mock.calls[0][1]({ type: "notification", event: "read_all" });
+    });
+    expect(screen.getByTestId("unread-count")).toHaveTextContent("0");
+    await act(async () => { stale.resolve({ unread_count: 4 }); });
+    expect(notificationsApiMock.bffUnreadCount).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId("unread-count")).toHaveTextContent("0");
+  });
+
+  it("does not let a count read that raced a local mark-all overwrite it", async () => {
+    const stale = Promise.withResolvers<{ unread_count: number }>();
+    const marked = Promise.withResolvers<void>();
+    notificationsApiMock.bffUnreadCount
+      .mockResolvedValueOnce({ unread_count: 1 })
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce({ unread_count: 0 });
+    notificationsApiMock.bffMarkAllRead.mockReturnValueOnce(marked.promise);
+    renderNotifications();
+    await act(async () => {});
+    const setStatus = (status: string) =>
+      act(async () => { wsManagerMock.onStatusChange.mock.calls[0][0](status); });
+    await setStatus("reconnecting");
+    await setStatus("connected");
+    await act(async () => { fireEvent.click(screen.getByText("mark all")); });
+    await act(async () => { stale.resolve({ unread_count: 1 }); });
+    // The overlapping read waits for the mark instead of re-reading at once.
+    expect(notificationsApiMock.bffUnreadCount).toHaveBeenCalledTimes(2);
+    await act(async () => { marked.resolve(); });
+    expect(screen.getByTestId("unread-count")).toHaveTextContent("0");
+    expect(notificationsApiMock.bffUnreadCount).toHaveBeenCalledTimes(3);
+  });
+
   it("does not restore notifications from late events or a mark-all snapshot after denial", async () => {
     const stale = Promise.withResolvers<NotificationListResponse>();
     notificationsApiMock.bffUnreadCount.mockResolvedValue({ unread_count: 2 });

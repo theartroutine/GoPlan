@@ -17,13 +17,22 @@ export function subscribeTripTabs(
     return wsManager.send({ type: "trip.subscribe", trip_id: tripId });
   };
   const reconcile = () => invalidate("all");
+  // Renewals sent on a socket that stayed open. Their acknowledgements only
+  // confirm the existing membership, so they must not refetch every tab.
+  let pendingRenewals = 0;
   const offStatus = wsManager.onStatusChange((status) => {
+    // A new socket answers only the subscriptions sent on it.
+    pendingRenewals = 0;
     if (status === "connected") subscribe();
   });
   // Re-read after joining to close the gap between the first GET and group_add.
   let joined = false;
   const offReady = wsManager.on("trip.subscribed", (event) => {
     if (event.trip_id !== tripId) return;
+    if (pendingRenewals > 0) {
+      pendingRenewals -= 1;
+      return;
+    }
     if (joined) reconcile();
     else onFirstJoin();
     joined = true;
@@ -54,7 +63,10 @@ export function subscribeTripTabs(
   document.addEventListener("visibilitychange", resume, true);
   // Recover silently dropped hints and renew long-lived Channels memberships.
   const renewal = setInterval(() => {
-    if (!document.hidden && !subscribe()) reconcile();
+    if (document.hidden) return;
+    if (!subscribe()) reconcile();
+    // Before the first acknowledgement, a renewal is just another join attempt.
+    else if (joined) pendingRenewals += 1;
   }, 5 * 60_000);
   return () => {
     attached = false;

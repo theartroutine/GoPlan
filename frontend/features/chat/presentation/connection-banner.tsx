@@ -12,7 +12,8 @@ type Tone = "muted" | "amber";
 const COPY: Record<"reconnecting" | "disconnected", string> = {
   reconnecting:
     "Reconnecting — you can keep reading; new messages will catch up.",
-  disconnected: "Disconnected. Trying again shortly…",
+  // Reconnects keep retrying; only a lost session or sign-out ends here.
+  disconnected: "Disconnected. Refresh the page to reconnect.",
 };
 
 const TONE_CLASS: Record<Tone, string> = {

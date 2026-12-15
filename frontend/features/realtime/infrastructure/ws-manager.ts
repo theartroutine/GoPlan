@@ -12,8 +12,10 @@ const HEARTBEAT_INTERVAL_MS = 25_000;
 // Generous on purpose: a momentarily busy backend (or a proxied hop) must not
 // kill a healthy socket — every reconnect costs a one-time throttled ticket.
 const HEARTBEAT_TIMEOUT_MS = 30_000;
-const MAX_RECONNECT_ATTEMPTS = 10;
+// Backoff grows to this cap and then keeps retrying there. Only a hard auth
+// failure or an explicit disconnect stops reconnecting.
 const MAX_BACKOFF_MS = 30_000;
+const MAX_BACKOFF_EXPONENT = Math.ceil(Math.log2(MAX_BACKOFF_MS / 1000));
 const THROTTLE_FALLBACK_DELAY_MS = 30_000;
 const MAX_THROTTLE_DELAY_MS = 300_000;
 const SOFT_AUTH_ERROR_CODE = "refresh_auth_soft_failed";
@@ -63,6 +65,9 @@ export class WebSocketManager {
   /** Prevents reconnect work during page unload/navigation. */
   private pageUnloading = false;
 
+  /** Retry-After deadline; a resume signal must not cut a throttle wait short. */
+  private throttledUntil = 0;
+
   private messageListeners = new Map<string, Set<MessageListener>>();
   private statusListeners = new Set<StatusListener>();
 
@@ -71,9 +76,21 @@ export class WebSocketManager {
     this.closeSocketForUnload();
   };
 
+  private readonly onOnline = () => {
+    this.retryNow();
+  };
+
+  private readonly onVisibilityChange = () => {
+    if (document.visibilityState === "visible") this.retryNow();
+  };
+
   constructor() {
     if (typeof window !== "undefined") {
       window.addEventListener("beforeunload", this.onBeforeUnload);
+      // Backoff timers are throttled while a laptop sleeps or a tab is hidden.
+      // Coming back online or into view is the moment a retry can succeed.
+      window.addEventListener("online", this.onOnline);
+      document.addEventListener("visibilitychange", this.onVisibilityChange);
     }
   }
 
@@ -86,7 +103,13 @@ export class WebSocketManager {
     }
 
     this.clearReconnectTimer();
-    this.setStatus(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
+    // Report every recovery as one: the immediate retry after a dropped socket,
+    // a throttle wait and a resume signal all start with no counted attempts.
+    const recovering =
+      this.reconnectAttempt > 0 ||
+      this.status === "reconnecting" ||
+      this.status === "connected";
+    this.setStatus(recovering ? "reconnecting" : "connecting");
 
     const requestId = ++this.connectRequestId;
     this.isConnecting = true;
@@ -329,11 +352,12 @@ export class WebSocketManager {
     this.clearReconnectTimer();
     this.setStatus("reconnecting");
 
-    const jitter = Math.random() * 1000;
+    const delay = this.throttleRetryDelayMs(error) + Math.random() * 1000;
+    this.throttledUntil = Date.now() + delay;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connect();
-    }, this.throttleRetryDelayMs(error) + jitter);
+    }, delay);
   }
 
   private isThrottleError(error: unknown): boolean {
@@ -355,15 +379,11 @@ export class WebSocketManager {
   }
 
   private scheduleReconnect(): void {
-    if (this.reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
-      this.transitionToDisconnected();
-      return;
-    }
-
     this.clearReconnectTimer();
     this.setStatus("reconnecting");
 
-    const baseDelay = Math.min(1000 * 2 ** this.reconnectAttempt, MAX_BACKOFF_MS);
+    const exponent = Math.min(this.reconnectAttempt, MAX_BACKOFF_EXPONENT);
+    const baseDelay = Math.min(1000 * 2 ** exponent, MAX_BACKOFF_MS);
     const jitter = Math.random() * 1000;
     const delay = baseDelay + jitter;
 
@@ -386,6 +406,20 @@ export class WebSocketManager {
     this.clearReconnectTimer();
     this.reconnectAttempt = 0;
     this.reconnectBootstrapUsed = false;
+    this.throttledUntil = 0;
+  }
+
+  /**
+   * Skip the remaining backoff after an `online` or visible-tab signal. A live
+   * or in-flight connection, a stopped manager and a server throttle wait are
+   * left alone.
+   */
+  private retryNow(): void {
+    if (this.status !== "reconnecting" || this.pageUnloading || this.isConnecting || this.ws) return;
+    if (Date.now() < this.throttledUntil) return;
+
+    this.cancelReconnect();
+    this.connect();
   }
 
   // -------- Heartbeat --------
