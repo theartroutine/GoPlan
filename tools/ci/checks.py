@@ -1,4 +1,4 @@
-"""Decide which PR checks run and validate their results without filename output."""
+"""Decide which CI checks run and validate their results without filename output."""
 
 import json
 import os
@@ -43,6 +43,11 @@ def select(paths):
     return jobs if paths else APPLICATION
 
 
+def plan(event, paths):
+    """Pull requests run what their diff needs. Every other event checks the whole tree."""
+    return select(paths) if event == "pull_request" else set(JOBS)
+
+
 def validate(needs):
     scope = needs["scope"]
     if scope["result"] != "success":
@@ -58,10 +63,14 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["gate"]:
         validate(json.loads(os.environ["NEEDS"]))
     else:
-        changes = subprocess.check_output([
-            "git", "diff", "--name-only", "--no-renames", "-z",
-            os.environ["BASE_SHA"], "HEAD", "--",
-        ])
-        jobs = select(os.fsdecode(changes).rstrip("\0").split("\0") if changes else [])
+        event = os.environ.get("GITHUB_EVENT_NAME", "pull_request")
+        paths = []
+        if event == "pull_request":
+            changes = subprocess.check_output([
+                "git", "diff", "--name-only", "--no-renames", "-z",
+                os.environ["BASE_SHA"], "HEAD", "--",
+            ])
+            paths = os.fsdecode(changes).rstrip("\0").split("\0") if changes else []
+        jobs = plan(event, paths)
         for name in sorted(JOBS):
             print(f"{name}={str(name in jobs).lower()}")
