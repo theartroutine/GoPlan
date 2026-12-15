@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { useRetryKey } from "@/features/trips/application/retry-key";
 import type { InvitableFriend } from "@/features/trips/domain/types";
 import { bffGetInvitableFriends, bffSendInvitations } from "@/features/trips/infrastructure/trips-api";
 import { Button } from "@/shared/ui/button";
@@ -17,6 +18,7 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
   const [fetchError, setFetchError] = useState<string | null>(null);
 
   const [retry, setRetry] = useState(0);
+  const retryKey = useRetryKey();
 
   useEffect(() => {
     bffGetInvitableFriends(tripId)
@@ -39,11 +41,15 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
   async function handleSend() {
     if (selected.size === 0) return;
     setLoading(true);
+    const inviteeIds = [...selected];
     try {
-      await bffSendInvitations(tripId, [...selected]);
+      // Resending the same selection after a lost response returns the first batch.
+      await bffSendInvitations(tripId, inviteeIds, retryKey.take(JSON.stringify([...inviteeIds].sort())));
+      retryKey.settle();
       onInvited();
       onClose();
-    } catch {
+    } catch (err) {
+      retryKey.settle(err);
       setFetchError("Failed to send invitations. Please try again.");
     } finally {
       setLoading(false);

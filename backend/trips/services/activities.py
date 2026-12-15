@@ -13,15 +13,37 @@ from trips.models import (
 
 from .access import _ensure_captain_can_mutate, _get_locked_trip
 from .activity_planning import plan_timeline_activity_create, plan_timeline_activity_patch
-from .errors import TimelineActivityNotFoundError, TimelineSectionNotFoundError
+from .errors import (
+    RequestAlreadyProcessedError,
+    TimelineActivityNotFoundError,
+    TimelineSectionNotFoundError,
+)
 from .reminder_schedule import replace_unsent_activity_reminders
 
 
-def create_timeline_activity(trip_id, section_id, *, actor, data: dict) -> TimelineActivity:
-    """Create an activity in the given section. Captain only."""
+def create_timeline_activity(trip_id, section_id, *, actor, data: dict, request_id=None) -> TimelineActivity:
+    """Create an activity in the given section. Captain only.
+
+    A retry by the same actor with the same ``request_id`` returns the activity
+    the first call created. The trip lock serializes the lookup with the insert.
+    """
     with transaction.atomic():
         trip = _get_locked_trip(trip_id, actor=actor)
         _ensure_captain_can_mutate(trip, actor)
+        if request_id is not None:
+            previous = TimelineActivity.objects.filter(
+                trip=trip, created_by=actor, request_id=request_id,
+            ).first()
+            if previous is not None:
+                if (
+                    str(previous.section_id) != str(section_id)
+                    or previous.title != data.get("title")
+                    or previous.time_mode != data.get("time_mode")
+                ):
+                    raise RequestAlreadyProcessedError(
+                        "This request was already processed. Check the latest timeline."
+                    )
+                return previous
         try:
             section = TimelineSection.objects.select_for_update().get(pk=section_id, trip=trip)
         except TimelineSection.DoesNotExist:
@@ -72,6 +94,7 @@ def create_timeline_activity(trip_id, section_id, *, actor, data: dict) -> Timel
             contact_phone=data.get("contact_phone", ""),
             booking_reference=data.get("booking_reference", ""),
             external_link=data.get("external_link", ""),
+            request_id=request_id,
             created_by=actor,
             updated_by=actor,
         )

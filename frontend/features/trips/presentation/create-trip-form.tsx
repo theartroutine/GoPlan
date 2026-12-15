@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 
+import { useRetryKey } from "@/features/trips/application/retry-key";
 import {
   budgetInputToPayload,
   DEFAULT_TRIP_CURRENCY,
@@ -30,6 +31,7 @@ import { Label } from "@/shared/ui/label";
 
 export function CreateTripForm() {
   const router = useRouter();
+  const retryKey = useRetryKey();
   const [startDate, setStartDate] = useState<string | undefined>();
   const [endDate, setEndDate] = useState<string | undefined>();
   const [timezone, setTimezone] = useState<string>(() => detectBrowserTimezone());
@@ -120,9 +122,12 @@ export function CreateTripForm() {
     };
 
     try {
-      const res = await bffCreateTrip(payload);
+      // Resubmitting the same details after a lost response returns the first trip.
+      const res = await bffCreateTrip(payload, retryKey.take(JSON.stringify(payload)));
+      retryKey.settle();
       router.push(`/trips/${res.trip.id}`);
-    } catch {
+    } catch (err) {
+      retryKey.settle(err);
       setError("Failed to create trip. Please check your inputs and try again.");
     } finally {
       setLoading(false);

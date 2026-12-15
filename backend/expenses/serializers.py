@@ -82,6 +82,10 @@ class DeleteExpenseSerializer(serializers.Serializer):
     expected_updated_at = serializers.DateTimeField(required=False)
 
 
+class FinalizeSettlementSerializer(serializers.Serializer):
+    request_id = serializers.UUIDField(required=False)
+
+
 def serialize_user(user) -> dict[str, object]:
     return {
         "id": str(user.id),

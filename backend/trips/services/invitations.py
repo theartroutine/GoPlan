@@ -30,6 +30,7 @@ from .errors import (
     InvitationNotFoundError,
     InviteError,
     NotFriendError,
+    RequestAlreadyProcessedError,
     TripNotFoundError,
 )
 
@@ -79,8 +80,12 @@ def get_pending_invitations(trip):
     return trip.invitations.filter(status=InvitationStatus.PENDING).select_related("invitee")
 
 
-def send_trip_invitations(trip, captain, invitee_ids: list) -> list:
-    """Send invitations to a list of user IDs. Validates each and sends realtime notification."""
+def send_trip_invitations(trip, captain, invitee_ids: list, *, request_id=None) -> list:
+    """Send invitations to a list of user IDs. Validates each and sends realtime notification.
+
+    Every invitation in one batch shares the ``request_id``. A retry by the same
+    captain with the same key and invitees returns that batch in its current state.
+    """
     if not invitee_ids:
         raise InviteError("No invitee IDs provided.")
 
@@ -96,6 +101,19 @@ def send_trip_invitations(trip, captain, invitee_ids: list) -> list:
             raise TripNotFoundError("Trip not found.")
 
         _assert_captain(locked_trip, captain)
+        if request_id is not None:
+            batch = list(
+                TripInvitation.objects
+                .filter(trip=locked_trip, inviter=captain, request_id=request_id)
+                .select_related("invitee")
+                .order_by("created_at", "id")
+            )
+            if batch:
+                if {inv.invitee_id for inv in batch} != {invitee.pk for invitee in invitees}:
+                    raise RequestAlreadyProcessedError(
+                        "This request was already processed. Check the latest invitations."
+                    )
+                return batch
         if locked_trip.status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
             raise InviteError("Cannot invite members to a trip that is completed or cancelled.")
 
@@ -118,6 +136,7 @@ def send_trip_invitations(trip, captain, invitee_ids: list) -> list:
                     inviter=captain,
                     invitee=invitee,
                     status=InvitationStatus.PENDING,
+                    request_id=request_id,
                 )
             except IntegrityError as exc:
                 raise AlreadyInvitedError("Cannot invite this user.") from exc

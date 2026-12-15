@@ -109,6 +109,7 @@ describe("CreateTripForm", () => {
           currency_code: "VND",
           budget_estimate: "1000",
         }),
+        expect.any(String),
       );
     });
   });
@@ -153,8 +154,36 @@ describe("CreateTripForm", () => {
           currency_code: "USD",
           budget_estimate: "1000.50",
         }),
+        expect.any(String),
       );
     });
+  });
+
+  it("resubmits the same trip with the same retry key after a timeout", async () => {
+    tripsApiMock.bffCreateTrip
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 504 } })
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 400 } });
+    render(<CreateTripForm />);
+    fireEvent.change(screen.getByLabelText(/trip name/i), { target: { value: "Summer Trip" } });
+    fireEvent.change(screen.getByLabelText(/destination/i), { target: { value: "Da Nang" } });
+    fireEvent.change(screen.getByLabelText(/start date/i), { target: { value: "2026-06-01" } });
+    fireEvent.change(screen.getByLabelText(/end date/i), { target: { value: "2026-06-05" } });
+    const submit = screen.getByRole("button", { name: /create trip/i });
+
+    fireEvent.click(submit);
+    await waitFor(() => expect(tripsApiMock.bffCreateTrip).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(tripsApiMock.bffCreateTrip).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/trips/trip-1"));
+
+    const keys = tripsApiMock.bffCreateTrip.mock.calls.map(([, key]) => key);
+    expect(keys[0]).toEqual(expect.any(String));
+    expect(keys[1]).toBe(keys[0]);
+    // A 400 is a final answer, so the next attempt is a new action.
+    expect(keys[2]).not.toBe(keys[0]);
   });
 
   it("recommends timezone options while creating a trip", () => {

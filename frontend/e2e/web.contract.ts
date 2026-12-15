@@ -11,6 +11,7 @@ import { compareTripBudget, getSettlementTransferRoleState, summarizeExpenseDash
 import { initialSplit, previewShares, previewSplit } from "@/features/trips/domain/expense-split";
 import type { ExpenseProposal } from "@/features/trips/domain/expense-proposals";
 import type { ExpenseResponse, MyPaymentsPage, SettlementTransfer } from "@/features/trips/domain/expenses-types";
+import type { CreateActivityPayload } from "@/features/trips/domain/types";
 import { decideProposal, listProposals, submitProposal } from "@/features/trips/infrastructure/expense-proposals-api";
 import {
   confirmSettlementTransferReceived, createExpense, deleteExpense, finalizeSettlement, getExpenseDetail,
@@ -96,10 +97,18 @@ test("timeline revalidation returns the current viewer's permissions and committ
   await login("captain");
   const id = await tripId("Group split");
   const { sections } = await bffGetTimeline(id);
-  const { activity } = await bffCreateTimelineActivity(id, sections[0].id, {
+  const draft: CreateActivityPayload = {
     title: "Catch the bus", system_type: "TRANSPORTATION", time_mode: "AT_TIME",
     start_time: "09:00", assignee_scope: "EVERYONE", reminder_offsets_minutes: [30],
-  });
+  };
+  const activityKey = randomUUID();
+  const { activity } = await bffCreateTimelineActivity(id, sections[0].id, draft, activityKey);
+  // Saving the same draft with the same key returns the first activity.
+  expect((await bffCreateTimelineActivity(id, sections[0].id, draft, activityKey)).activity.id).toBe(activity.id);
+  await expectError(
+    bffCreateTimelineActivity(id, sections[0].id, { ...draft, title: "Other bus" }, activityKey),
+    409, "REQUEST_ALREADY_PROCESSED",
+  );
   await login("member");
   const memberView = await bffGetTimeline(id);
   expect(memberView.permissions.can_edit_timeline).toBe(false);
@@ -247,7 +256,11 @@ test("settlement uses net balances and preserves only the departed payer's payme
   const review = () => bffGetTripCloseOut(id, new AbortController().signal);
   await expectError(review(), 409, "INVALID_STATUS_TRANSITION");
   await expectError(bffCompleteTrip(id), 409, "INVALID_STATUS_TRANSITION");
-  await bffStartTrip(id);
+  // A retry with the same key after a lost response succeeds instead of returning 409.
+  const startKey = randomUUID();
+  await bffStartTrip(id, startKey);
+  await bffStartTrip(id, startKey);
+  await expectError(bffStartTrip(id, randomUUID()), 409, "INVALID_STATUS_TRANSITION");
   const before = await review();
   expect(before).toMatchObject({ expense_count: 0, total_amount: "0.00", settlement_finalized: false });
   await bffUpdateTrip(id, { budget_estimate: "11.20" });
@@ -264,7 +277,10 @@ test("settlement uses net balances and preserves only the departed payer's payme
   });
   expect(summarizeExpenseDashboard(dashboard, captain).balance?.net).toBe("You would receive $5.10");
   await expectError(bffCompleteTrip(id), 409, "SETTLEMENT_REQUIRED");
-  const settlement = await finalizeSettlement(id);
+  const finalizeKey = randomUUID();
+  const settlement = await finalizeSettlement(id, finalizeKey);
+  expect(await finalizeSettlement(id, finalizeKey)).toEqual(settlement);
+  await expectError(finalizeSettlement(id), 409, "SETTLEMENT_ALREADY_FINALIZED");
   await expectError(bffCompleteTrip(id, before.revision), 409, "CLOSE_OUT_CHANGED");
   expect(await review()).toMatchObject({ expense_count: 1, unsent: 1, awaiting_receipt: 0, settlement_finalized: true });
   expect(compareTripBudget(await getExpensesDashboard(id), 3)).toMatchObject({

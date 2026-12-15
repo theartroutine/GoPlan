@@ -89,8 +89,11 @@ export async function deleteExpense(
   );
 }
 
-export async function finalizeSettlement(tripId: string): Promise<TripSettlement> {
-  const res = await bff.post<TripSettlement>(`/api/trips/${tripId}/settlement/finalize`);
+export async function finalizeSettlement(tripId: string, requestId?: string): Promise<TripSettlement> {
+  const res = await bff.post<TripSettlement>(
+    `/api/trips/${tripId}/settlement/finalize`,
+    requestId ? { request_id: requestId } : undefined,
+  );
   return res.data;
 }
 

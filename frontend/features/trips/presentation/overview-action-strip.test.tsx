@@ -172,6 +172,26 @@ describe("OverviewActionStrip", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("reuses the start retry key after a timeout and gets a new one after an answer", async () => {
+    vi.mocked(bffStartTrip)
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 504 } })
+      .mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } });
+    render(<OverviewActionStrip {...props} />);
+    click("Start trip");
+    click("Yes, start");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not start the trip. Please try again.");
+    click("Yes, start");
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    click("Start trip");
+    vi.mocked(bffStartTrip).mockResolvedValueOnce();
+    click("Yes, start");
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));
+    const keys = vi.mocked(bffStartTrip).mock.calls.map(([tripId, key]) => [tripId, key]);
+    expect(keys[0]).toEqual(["trip-1", expect.any(String)]);
+    expect(keys[1]).toEqual(keys[0]);
+    expect(keys[2][1]).not.toBe(keys[0][1]);
+  });
+
   it("keeps cancellation open for retry on a transient failure", async () => {
     vi.mocked(bffCancelTrip).mockRejectedValueOnce(new Error("failed"));
     render(<OverviewActionStrip {...props} />);

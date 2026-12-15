@@ -16,6 +16,7 @@ import {
   bffPatchTimelineSection,
   bffUpdateTimelineActivityStatus,
 } from "@/features/trips/infrastructure/trips-api";
+import { useRetryKey } from "@/features/trips/application/retry-key";
 import { getApiErrorData } from "@/shared/http/api-errors";
 import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import type { useTimelineData } from "@/features/trips/presentation/trip-tab-data";
@@ -65,6 +66,7 @@ export function useTimelineActions(
   const [activityModal, setActivityModal] = useState<ActivityModalState>({ kind: "closed" });
   const [sectionModal, setSectionModal] = useState<SectionModalState>({ kind: "closed" });
   const [deleteDialog, setDeleteDialog] = useState<DeleteDialogState>({ kind: "closed" });
+  const createRetryKey = useRetryKey();
 
   if (data && !loading && !deleting && deleteDialog.kind !== "closed") {
     const target = deleteDialog.kind === "activity" ? deleteDialog.activity : deleteDialog.section;
@@ -172,7 +174,15 @@ export function useTimelineActions(
     try {
       if (activityModal.kind === "create") {
         if (!isCreatePayload(payload)) return;
-        await bffCreateTimelineActivity(tripId, activityModal.sectionId, payload);
+        // Saving the same draft after a lost response returns the first activity.
+        const requestId = createRetryKey.take(JSON.stringify([activityModal.sectionId, payload]));
+        try {
+          await bffCreateTimelineActivity(tripId, activityModal.sectionId, payload, requestId);
+        } catch (err) {
+          createRetryKey.settle(err);
+          throw err;
+        }
+        createRetryKey.settle();
       } else {
         await bffPatchTimelineActivity(tripId, activityModal.activity.id, payload);
       }

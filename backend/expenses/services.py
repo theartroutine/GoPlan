@@ -1092,11 +1092,23 @@ def delete_expense(*, trip_id, expense_id, actor, expected_updated_at=None) -> N
 
 
 @transaction.atomic
-def finalize_settlement(*, trip_id, actor) -> TripSettlement:
+def finalize_settlement(*, trip_id, actor, request_id: UUID | None = None) -> TripSettlement:
     trip, membership = _get_member_trip(trip_id, actor, for_update=True)
     if membership.role != TripRole.CAPTAIN:
         raise TripPermissionError("Only the trip captain can perform this action.")
     _assert_trip_open_for_expenses(trip)
+
+    # Like expense creation, the finalized event carries the retry key under the trip lock.
+    if request_id is not None:
+        previous = ExpenseLedgerEntry.objects.filter(
+            trip=trip, actor=actor, event_type=ExpenseLedgerEventType.SETTLEMENT_FINALIZED,
+            payload__request_id=str(request_id),
+        ).first()
+        if previous is not None:
+            active = _active_settlement(trip, prefetch_transfers=True)
+            if active is not None and str(active.pk) == previous.payload.get("settlement_id"):
+                return active
+            raise SettlementNotFinalizedError("This settlement changed. Refresh expenses before finalizing again.")
 
     if _active_settlement(trip) is not None:
         raise SettlementAlreadyFinalizedError("This trip already has a finalized settlement.")
@@ -1150,6 +1162,7 @@ def finalize_settlement(*, trip_id, actor) -> TripSettlement:
         payload={
             "settlement_id": str(settlement.id),
             "transfer_count": len(transfer_rows),
+            **({"request_id": str(request_id)} if request_id is not None else {}),
         },
     )
 

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from expenses.models import SettlementStatus
@@ -20,6 +20,7 @@ from trips.models import (
 from .access import _assert_captain, _assert_not_terminal
 from .close_out import CloseOutChangedError, close_out_snapshot
 from .errors import (
+    RequestAlreadyProcessedError,
     SettlementRequiredError,
     StatusTransitionError,
     TripCurrencyLockedError,
@@ -47,34 +48,70 @@ def create_trip(
     currency_code: str = "VND",
     timezone: str = "Asia/Ho_Chi_Minh",
     budget_estimate=None,
+    request_id=None,
 ) -> Trip:
-    """Create a trip and add the creator as CAPTAIN. Auto-generates starter timeline days."""
-    with transaction.atomic():
-        trip = Trip.objects.create(
-            name=name,
-            destination=destination,
-            destination_provider=destination_provider,
-            destination_provider_id=destination_provider_id,
-            destination_lat=destination_lat,
-            destination_lng=destination_lng,
-            destination_country_code=destination_country_code,
-            cover_image_url=cover_image_url,
-            start_date=start_date,
-            end_date=end_date,
-            description=description,
-            currency_code=currency_code,
-            timezone=timezone,
-            budget_estimate=budget_estimate,
-            status=TripStatus.PLANNING,
-            created_by=captain,
+    """Create a trip and add the creator as CAPTAIN. Auto-generates starter timeline days.
+
+    With a ``request_id``, a retry by the same creator returns the trip the first
+    call created instead of a second trip.
+    """
+    fields = {
+        "name": name,
+        "destination": destination,
+        "destination_provider": destination_provider,
+        "destination_provider_id": destination_provider_id,
+        "destination_lat": destination_lat,
+        "destination_lng": destination_lng,
+        "destination_country_code": destination_country_code,
+        "cover_image_url": cover_image_url,
+        "start_date": start_date,
+        "end_date": end_date,
+        "description": description,
+        "currency_code": currency_code,
+        "timezone": timezone,
+        "budget_estimate": budget_estimate,
+    }
+    if request_id is not None:
+        previous = _replay_created_trip(captain, request_id, fields)
+        if previous is not None:
+            return previous
+    try:
+        with transaction.atomic():
+            trip = Trip.objects.create(
+                **fields,
+                request_id=request_id,
+                status=TripStatus.PLANNING,
+                created_by=captain,
+            )
+            TripMember.objects.create(
+                trip=trip,
+                user=captain,
+                role=TripRole.CAPTAIN,
+                status=MemberStatus.ACTIVE,
+            )
+            seed_starter_timeline_days(trip)
+    except IntegrityError:
+        # No trip row exists to lock yet: a concurrent retry with the same key
+        # loses on the unique constraint and replays the winner's trip.
+        previous = (
+            _replay_created_trip(captain, request_id, fields)
+            if request_id is not None else None
         )
-        TripMember.objects.create(
-            trip=trip,
-            user=captain,
-            role=TripRole.CAPTAIN,
-            status=MemberStatus.ACTIVE,
-        )
-        seed_starter_timeline_days(trip)
+        if previous is None:
+            raise
+        return previous
+    return trip
+
+
+def _replay_created_trip(captain, request_id, fields) -> Trip | None:
+    trip = Trip.objects.filter(created_by=captain, request_id=request_id).first()
+    if trip is None:
+        return None
+    if (
+        any(getattr(trip, field) != value for field, value in fields.items())
+        or not TripMember.objects.filter(trip=trip, user=captain, status=MemberStatus.ACTIVE).exists()
+    ):
+        raise RequestAlreadyProcessedError("This request was already processed. Check your trips.")
     return trip
 
 _UNSET = object()
@@ -132,8 +169,12 @@ def update_trip(trip, *, actor, name=_UNSET, destination=_UNSET,
     return trip
 
 
-def start_trip(trip_id, actor) -> Trip:
-    """Transition PLANNING → ONGOING. Captain only."""
+def start_trip(trip_id, actor, *, request_id=None) -> Trip:
+    """Transition PLANNING → ONGOING. Captain only.
+
+    A retry with the ``request_id`` that started the trip, by the same actor,
+    returns the current trip instead of a status conflict.
+    """
     with transaction.atomic():
         try:
             trip = Trip.objects.select_for_update().get(pk=trip_id)
@@ -142,11 +183,20 @@ def start_trip(trip_id, actor) -> Trip:
 
         _assert_captain(trip, actor)
 
+        if (
+            request_id is not None
+            and trip.start_request_id == request_id
+            and trip.started_by_id == actor.pk
+        ):
+            return trip
+
         if trip.status != TripStatus.PLANNING:
             raise StatusTransitionError("Trip must be in PLANNING status to start.")
 
         trip.status = TripStatus.ONGOING
-        trip.save(update_fields=["status", "updated_at"])
+        trip.start_request_id = request_id
+        trip.started_by = actor
+        trip.save(update_fields=["status", "start_request_id", "started_by", "updated_at"])
         invalidate_trip_tab(trip.id, "trip")
 
     return trip

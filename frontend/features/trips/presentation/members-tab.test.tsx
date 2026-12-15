@@ -134,6 +134,13 @@ describe("MembersTab", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Failed to send invitations");
     expect(friend).toBeEnabled();
     expect(friend).toBeChecked();
+    // The outcome is unknown, so resending the same selection reuses the retry key.
+    tripsApiMock.bffSendInvitations.mockResolvedValueOnce({ invitations: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Invite (1)" }));
+    await waitFor(() => expect(tripsApiMock.bffSendInvitations).toHaveBeenCalledTimes(2));
+    const [first, second] = tripsApiMock.bffSendInvitations.mock.calls;
+    expect(first).toEqual(["trip-1", ["friend"], expect.any(String)]);
+    expect(second).toEqual(first);
   });
 
   it("shows a scoped error when pending invitation loading is throttled", async () => {

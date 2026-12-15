@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { useRetryKey } from "@/features/trips/application/retry-key";
 import { canManageTrip } from "@/features/trips/domain/trip-permissions";
 import type { TripRole, TripStatus } from "@/features/trips/domain/types";
 import { bffCancelTrip, bffStartTrip } from "@/features/trips/infrastructure/trips-api";
@@ -28,13 +29,11 @@ const actions = {
     verb: "Start",
     pending: "Starting…",
     description: "The trip will be ongoing immediately. You cannot move it back to planning.",
-    submit: bffStartTrip,
   },
   cancel: {
     verb: "Cancel",
     pending: "Cancelling…",
     description: "Other members will be notified and pending invitations cancelled. This cannot be undone.",
-    submit: bffCancelTrip,
   },
 };
 
@@ -51,7 +50,9 @@ function TripAction({
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const { verb, pending, description, submit } = actions[action];
+  // A retry after a lost start response reuses the key and gets success, not 409.
+  const retryKey = useRetryKey();
+  const { verb, pending, description } = actions[action];
   const cancelling = action === "cancel";
   const Icon = cancelling ? Ban : Play;
 
@@ -60,8 +61,10 @@ function TripAction({
     setLoading(true);
     setFailed(false);
     try {
-      await submit(tripId);
+      await (cancelling ? bffCancelTrip(tripId) : bffStartTrip(tripId, retryKey.take(action)));
+      retryKey.settle();
     } catch (err) {
+      retryKey.settle(err);
       const response = axios.isAxiosError<{ error_code?: string }>(err) ? err.response : undefined;
       const status = response?.status;
       if (status !== 403 && status !== 404 && status !== 409) {
