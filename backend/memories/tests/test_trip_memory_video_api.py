@@ -86,6 +86,10 @@ def _share_link_url(trip_id, memory_id) -> str:
     return f"/api/trips/{trip_id}/memories/{memory_id}/share-link"
 
 
+def _public_memory_url(slug: str) -> str:
+    return f"/api/public/memories/{slug}"
+
+
 def _status_url(trip_id) -> str:
     return f"/api/trips/{trip_id}/memories/status"
 
@@ -531,7 +535,29 @@ class TripMemoryVideoAPITests(APITestCase):
             self.assertEqual(response.status_code, 409)
             self.assertEqual(response.data["error_code"], "MEMORY_DELETE_BLOCKED")
 
-    def test_cancelled_trip_rejects_delete_and_share_mutations(self):
+    def _shared_ready_memory(self, *, created_by, slug: str) -> TripMemoryVideo:
+        memory = self._save_ready_files(TripMemoryVideo.objects.create(
+            trip=self.trip,
+            created_by=created_by,
+            status=TripMemoryVideoStatus.READY,
+            source_mode=TripMemoryVideoSourceMode.MANUAL,
+            source_photo_ids=[],
+            music_key=MUSIC_KEY,
+        ))
+        memory.share_enabled = True
+        memory.share_slug = slug
+        memory.save(update_fields=["share_enabled", "share_slug"])
+        return memory
+
+    def _assert_public_links_gone(self, slug: str) -> None:
+        for url in (
+            _public_memory_url(slug),
+            f"{_public_memory_url(slug)}/poster",
+            f"{_public_memory_url(slug)}/video",
+        ):
+            self.assertEqual(self.client.get(url).status_code, 404, url)
+
+    def test_cancelled_trip_rejects_delete_and_share_enable(self):
         memory = self._save_ready_files(TripMemoryVideo.objects.create(
             trip=self.trip,
             created_by=self.member,
@@ -553,17 +579,84 @@ class TripMemoryVideoAPITests(APITestCase):
             format="json",
             **_auth(self.member),
         )
-        share_disable_response = self.client.delete(
-            _share_link_url(self.trip.id, memory.id),
-            **_auth(self.member),
-        )
 
         self.assertEqual(delete_response.status_code, 409)
         self.assertEqual(delete_response.data["error_code"], "TRIP_TERMINAL")
         self.assertEqual(share_enable_response.status_code, 409)
         self.assertEqual(share_enable_response.data["error_code"], "TRIP_TERMINAL")
-        self.assertEqual(share_disable_response.status_code, 409)
-        self.assertEqual(share_disable_response.data["error_code"], "TRIP_TERMINAL")
+        self.assertTrue(TripMemoryVideo.objects.filter(pk=memory.pk).exists())
+
+    def test_cancelled_trip_allows_creator_and_captain_to_disable_share(self):
+        creator_memory = self._shared_ready_memory(
+            created_by=self.member, slug="cancelled-creator-share",
+        )
+        captain_memory = self._shared_ready_memory(
+            created_by=self.member, slug="cancelled-captain-share",
+        )
+        self.assertEqual(
+            self.client.get(_public_memory_url("cancelled-creator-share")).status_code, 200,
+        )
+        response = self.client.post(
+            f"/api/trips/{self.trip.id}/cancel", {}, format="json", **_auth(self.captain),
+        )
+        self.assertEqual(response.status_code, 200)
+
+        for memory, actor, slug in (
+            (creator_memory, self.member, "cancelled-creator-share"),
+            (captain_memory, self.captain, "cancelled-captain-share"),
+        ):
+            response = self.client.delete(
+                _share_link_url(self.trip.id, memory.id),
+                **_auth(actor),
+            )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["share"], {"enabled": False, "url": None})
+            self._assert_public_links_gone(slug)
+            memory.refresh_from_db()
+            self.assertFalse(memory.share_enabled)
+            self.assertIsNone(memory.share_slug)
+
+        self.assertEqual(
+            self.client.delete(
+                _share_link_url(self.trip.id, creator_memory.id),
+                **_auth(self.other_member),
+            ).status_code,
+            403,
+        )
+
+    def test_departure_revokes_departing_member_share_links(self):
+        self.client.credentials()
+        for depart in ("remove", "leave"):
+            with self.subTest(depart=depart):
+                departing = self.member if depart == "remove" else self.other_member
+                slug = f"departing-{depart}-share"
+                memory = self._shared_ready_memory(created_by=departing, slug=slug)
+                kept = self._shared_ready_memory(
+                    created_by=self.captain, slug=f"kept-{depart}-share",
+                )
+                self.assertEqual(self.client.get(_public_memory_url(slug)).status_code, 200)
+
+                if depart == "remove":
+                    response = self.client.delete(
+                        f"/api/trips/{self.trip.id}/members/{departing.id}",
+                        **_auth(self.captain),
+                    )
+                else:
+                    response = self.client.post(
+                        f"/api/trips/{self.trip.id}/leave", {}, format="json",
+                        **_auth(departing),
+                    )
+                self.assertIn(response.status_code, (200, 204))
+
+                self._assert_public_links_gone(slug)
+                memory.refresh_from_db()
+                self.assertFalse(memory.share_enabled)
+                self.assertIsNone(memory.share_slug)
+                self.assertIsNone(memory.share_created_at)
+                self.assertEqual(
+                    self.client.get(_public_memory_url(f"kept-{depart}-share")).status_code,
+                    200,
+                )
 
     def test_share_link_post_enables_share_and_returns_url(self):
         memory = self._save_ready_files(TripMemoryVideo.objects.create(

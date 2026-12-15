@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 # Keep the existing service imports for Celery, recovery and health checks.
@@ -658,7 +659,8 @@ def disable_memory_share_link(*, trip_id, memory_id, actor) -> TripMemoryVideo:
             actor=actor,
             for_update=True,
         )
-        _assert_trip_accepts_memory_mutation(membership.trip.status)
+        # Stopping a public link stays allowed on cancelled trips so privacy
+        # can always be restored; re-enabling remains blocked.
         _assert_can_manage(memory, membership)
         memory.share_enabled = False
         memory.share_slug = None
@@ -672,3 +674,18 @@ def disable_memory_share_link(*, trip_id, memory_id, actor) -> TripMemoryVideo:
             ]
         )
         return memory
+
+
+def revoke_departing_memory_shares(membership) -> None:
+    # The caller holds the trip lock, which share-link changes also take first.
+    TripMemoryVideo.objects.filter(
+        trip_id=membership.trip_id,
+        created_by_id=membership.user_id,
+    ).filter(
+        Q(share_enabled=True) | Q(share_slug__isnull=False)
+    ).update(
+        share_enabled=False,
+        share_slug=None,
+        share_created_at=None,
+        updated_at=timezone.now(),
+    )
