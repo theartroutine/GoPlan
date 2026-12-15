@@ -598,7 +598,10 @@ class UnclaimedRecoveryLockTests(TransactionTestCase):
                 with transaction.atomic():
                     AIInteraction.objects.select_for_update(nowait=True).get(pk=interaction.pk)
                 return "claimed"
-            except DatabaseError:
+            except DatabaseError as exc:
+                # Only "lock not available" proves recovery still held the row.
+                if getattr(exc.__cause__, "sqlstate", None) != "55P03":
+                    raise
                 return "blocked"
             finally:
                 connections.close_all()
