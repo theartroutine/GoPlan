@@ -25,7 +25,8 @@ export function contentLengthRequiredResponse(): NextResponse {
 /**
  * Reject an upload before reading it. Returns a response when the declared
  * length is missing or above `maxBytes`, otherwise null. `tooLarge` builds the
- * route's own 413 so each route keeps its documented error payload.
+ * route's own error (413, or 400 for the avatar to match Django) so each
+ * route keeps its documented status and payload.
  */
 export function rejectUploadByContentLength(
   headers: Headers,
