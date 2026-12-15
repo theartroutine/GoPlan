@@ -166,6 +166,18 @@ describe("BFF /api/trips/[tripId]/photos", () => {
     await expect(response.json()).resolves.toEqual({ photos: [{ id: "photo-1" }] });
   });
 
+  it("rejects an unauthenticated upload before reading the body", async () => {
+    jar.get.mockReturnValue(undefined);
+    const request = buildPostRequestWithHeaders(new Headers({ "Content-Length": "2048" }));
+    const { POST } = await import("@/app/api/trips/[tripId]/photos/route");
+
+    const response = await POST(request as never, { params: Promise.resolve({ tripId: TRIP_ID }) });
+
+    expect(response.status).toBe(401);
+    expect(request.formData).not.toHaveBeenCalled();
+    expect(protectedUpstreamMock.protectedUpstreamCall).not.toHaveBeenCalled();
+  });
+
   it("rejects oversized multipart bodies from Content-Length before parsing form data", async () => {
     const { POST } = await import("@/app/api/trips/[tripId]/photos/route");
     const request = buildPostRequestWithHeaders(

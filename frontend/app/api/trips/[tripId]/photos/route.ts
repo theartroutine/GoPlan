@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
@@ -7,6 +8,7 @@ import {
   protectedUpstreamCall,
 } from "@/app/api/_lib/protected-upstream";
 import { rejectUploadByContentLength } from "@/app/api/_lib/upload-limits";
+import { REFRESH_COOKIE_NAME } from "@/app/api/auth/_lib/session-state";
 import { UPLOAD_UPSTREAM_TIMEOUT_MS } from "@/app/api/auth/_lib/upstream";
 import {
   TRIP_PHOTO_MAX_BODY_BYTES,
@@ -136,6 +138,10 @@ export async function POST(request: NextRequest, context: RouteContext) {
     uploadTooLargeResponse,
   );
   if (bodyRejected) return bodyRejected;
+  // Do not buffer an upload that cannot be authenticated.
+  if (!request.headers.get("Authorization") && !(await cookies()).get(REFRESH_COOKIE_NAME)?.value) {
+    return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
+  }
 
   let formData: FormData;
   try {

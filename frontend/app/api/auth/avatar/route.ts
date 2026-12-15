@@ -9,6 +9,7 @@ import {
   setRefreshToken,
 } from "@/app/api/auth/_lib/session-state";
 import { rejectUploadByContentLength } from "@/app/api/_lib/upload-limits";
+import { genericUpstreamDetail, withRetryAfter } from "@/app/api/_lib/upstream-error";
 import { mergeHeadersWithTrustedClient } from "@/app/api/_lib/upstream-headers";
 import { API_BASE_URL } from "@/shared/http/config";
 
@@ -22,7 +23,8 @@ function avatarTooLargeResponse(): NextResponse {
       detail: `Avatar file exceeds ${MAX_AVATAR_BYTES / 1024}KB limit.`,
       error_code: "AVATAR_TOO_LARGE",
     },
-    { status: 413 },
+    // Same status Django uses for this code, so one code has one status.
+    { status: 400 },
   );
 }
 
@@ -79,13 +81,13 @@ async function callAvatarUpstream(
       body,
     });
     const text = await res.text();
-    let data: unknown;
     try {
-      data = text ? JSON.parse(text) : {};
+      return { data: text ? JSON.parse(text) : {}, status: res.status, headers: res.headers };
     } catch {
-      data = { detail: "Avatar request failed." };
+      // Never reflect a non-JSON body, and never pass one off as a success.
+      const status = res.ok ? 502 : res.status;
+      return { data: { detail: genericUpstreamDetail(status, "auth") }, status, headers: res.headers };
     }
-    return { data, status: res.status, headers: res.headers };
   } catch {
     return {
       data: { detail: "Avatar service unavailable." },
@@ -98,11 +100,10 @@ function finalize(
   result: { data: unknown; status: number; headers?: Headers },
   refreshedAccessToken: string | null,
 ): NextResponse {
-  const response = NextResponse.json(result.data, { status: result.status });
-  const retryAfter = result.headers?.get("Retry-After");
-  if (retryAfter) {
-    response.headers.set("Retry-After", retryAfter);
-  }
+  const response = withRetryAfter(
+    NextResponse.json(result.data, { status: result.status }),
+    result.headers,
+  );
   if (refreshedAccessToken) {
     response.headers.set("X-Access-Token", refreshedAccessToken);
     setNoStoreHeaders(response);

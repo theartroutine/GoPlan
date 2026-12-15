@@ -226,7 +226,7 @@ describe("PATCH /api/auth/avatar", () => {
     expect(request.formData).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
     expect(refreshMock.refreshWithSingleFlight).not.toHaveBeenCalled();
-    expect(response.status).toBe(413);
+    expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({
       detail: "Avatar file exceeds 500KB limit.",
       error_code: "AVATAR_TOO_LARGE",
@@ -253,7 +253,33 @@ describe("PATCH /api/auth/avatar", () => {
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toEqual({
-      detail: "Avatar request failed.",
+      detail: "Request failed.",
     });
   });
+
+  it.each(["PATCH", "DELETE"] as const)(
+    "treats a non-JSON 2xx from %s upstream as a failure",
+    async (method) => {
+      vi.mocked(fetch).mockResolvedValue(
+        new Response("<!doctype html><title>portal</title>", {
+          status: 200,
+          headers: { "Content-Type": "text/html", "Retry-After": "30" },
+        }),
+      );
+      const formData = new FormData();
+      formData.append("avatar", new File(["avatar"], "avatar.webp", { type: "image/webp" }));
+      const request = {
+        headers: new Headers({ Authorization: "Bearer access-token", "Content-Length": "2048" }),
+        formData: vi.fn().mockResolvedValue(formData),
+      };
+
+      const response = await (method === "PATCH" ? PATCH : DELETE)(request as never);
+
+      expect(response.status).toBe(502);
+      expect(response.headers.get("Retry-After")).toBe("30");
+      const body = await response.json();
+      expect(body).not.toHaveProperty("user");
+      expect(JSON.stringify(body)).not.toContain("portal");
+    },
+  );
 });
