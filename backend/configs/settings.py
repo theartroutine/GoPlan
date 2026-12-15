@@ -182,6 +182,14 @@ DATABASES = {
         'CONN_MAX_AGE': env_int('DB_CONN_MAX_AGE', 0),
     }
 }
+# Optional psycopg pool, off by default. Daphne gives each HTTP request its own
+# thread, so persistent connections (CONN_MAX_AGE > 0) pile up per thread under
+# ASGI. A pool keeps a bounded set and requires CONN_MAX_AGE=0.
+DB_POOL_MAX_SIZE = env_int('DB_POOL_MAX_SIZE', 0)
+if DB_POOL_MAX_SIZE > 0:
+    DATABASES['default']['OPTIONS'] = {
+        'pool': {'min_size': 1, 'max_size': DB_POOL_MAX_SIZE, 'timeout': 10},
+    }
 
 # -------- Authentication Policies --------
 AUTH_PASSWORD_VALIDATORS = [

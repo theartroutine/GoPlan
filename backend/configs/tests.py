@@ -173,6 +173,24 @@ class SettingsEnvironmentTests(SimpleTestCase):
             with self.assertRaises(ImproperlyConfigured):
                 env_int("DB_CONN_MAX_AGE", 0)
 
+    def test_database_pool_is_opt_in(self):
+        script = (
+            "import json, configs.settings as s;"
+            "print(json.dumps(s.DATABASES['default'].get('OPTIONS')))"
+        )
+        for value, expected in (
+            ("", "null"),
+            ("0", "null"),
+            ("8", '{"pool": {"min_size": 1, "max_size": 8, "timeout": 10}}'),
+        ):
+            with self.subTest(value=value):
+                environment = {**os.environ, "DB_POOL_MAX_SIZE": value}
+                result = subprocess.run(
+                    [sys.executable, "-c", script],
+                    capture_output=True, check=True, env=environment, text=True,
+                )
+                self.assertEqual(result.stdout.strip(), expected)
+
     def test_http_client_request_url_logging_is_disabled_below_warning(self):
         for logger_name in ("httpx", "httpcore"):
             with self.subTest(logger_name=logger_name):

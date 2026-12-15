@@ -30,6 +30,7 @@ from ai.models import (
 from chat.models import ChatMessage, ChatMessageHiddenForUser, ChatMessageSenderKind
 from chat.services import (
     add_reaction,
+    build_chat_message_ws_payload,
     delete_message_for_everyone,
     list_chat_messages,
     send_chat_message,
@@ -201,13 +202,19 @@ class ChatConsumerTests(TransactionTestCase):
         await _add_member(trip, member)
         message = await _make_chat_message(trip, captain)
         ai = await _make_ai_message_with_draft(trip, captain)
+        published = await database_sync_to_async(build_chat_message_ws_payload)(message)
+        ai_published = await database_sync_to_async(build_chat_message_ws_payload)(ai)
+        self.assertTrue(ai_published["message"]["action_drafts"])
         socket = await self._subscribe(member, trip)
         trip_id = str(trip.id)
+        # One query rechecks the session, membership and hiding. Only AI drafts,
+        # whose permissions depend on the viewer, reload the message.
         events = [
-            ("chat_message_push", "chat.message", {"message": {"id": str(message.id)}}, 5),
-            ("chat_message_push", "chat.message", {"message": {"id": str(ai.id)}}, 7),
-            ("chat_reaction_update_push", "chat.reaction_update", {"message_id": str(message.id)}, 2),
-            ("chat_message_deleted_push", "chat.message_deleted", {"message": {"id": str(message.id)}}, 2),
+            ("chat_message_push", "chat.message", {"message": published["message"]}, 1),
+            ("chat_message_push", "chat.message", {"message": ai_published["message"]}, 6),
+            ("chat_reaction_update_push", "chat.reaction_update", {"message_id": str(message.id)}, 1),
+            ("chat_message_deleted_push", "chat.message_deleted", {"message": {"id": str(message.id)}}, 1),
+            ("chat_ai_typing_started_push", "chat.ai_typing_started", {}, 1),
         ]
         try:
             for handler, kind, fields, expected in events:
@@ -219,6 +226,14 @@ class ChatConsumerTests(TransactionTestCase):
                     )
                     self.assertEqual((await socket.receive_json_from())["type"], kind)
                     self.assertEqual(len(queries), expected)
+            with self.subTest(kind="chat.kicked for another member"):
+                queries.clear()
+                await get_channel_layer().group_send(
+                    f"trip_chat_{trip_id}",
+                    {"type": "chat_kicked_push", "data": {"trip_id": trip_id, "user_id": str(captain.id)}},
+                )
+                self.assertTrue(await socket.receive_nothing(timeout=0.2))
+                self.assertEqual(queries, [])
         finally:
             await socket.disconnect()
 
@@ -268,7 +283,7 @@ class ChatConsumerTests(TransactionTestCase):
             for socket in (sender, muted, kicked, expired):
                 await socket.disconnect()
 
-    async def test_replayed_message_matches_reconciliation_after_deletion(self):
+    async def test_late_copy_never_restores_a_message_deleted_for_everyone(self):
         captain = await _create_user("sender@example.com", "sender", "SND001")
         trip = await _make_trip(captain)
         socket = await self._subscribe(captain, trip)
@@ -278,7 +293,7 @@ class ChatConsumerTests(TransactionTestCase):
         original = await socket.receive_json_from()
         self.assertTrue(original["message"]["can_delete_for_everyone"])
         with (
-            patch("chat.services.build_chat_message_payload", side_effect=RuntimeError),
+            patch("chat.services.personalize_chat_message_payload_for_viewer", side_effect=RuntimeError),
             self.assertLogs("realtime.consumers", level="ERROR"),
         ):
             await get_channel_layer().group_send(
@@ -297,14 +312,15 @@ class ChatConsumerTests(TransactionTestCase):
             await get_channel_layer().group_send(
                 f"trip_chat_{trip.id}", {"type": "chat_message_push", "data": original},
             )
-            latest = (await socket.receive_json_from())["message"]
+            # Pushes carry the payload built when they were published, so the
+            # delivery check must drop one whose message was deleted since.
+            self.assertTrue(await socket.receive_nothing(timeout=0.2))
             changes = await database_sync_to_async(list_chat_messages)(
                 user=captain, trip_id=trip.id, changed_since=message.change_sequence,
             )
-            self.assertEqual(changes["results"], [latest])
+            (latest,) = changes["results"]
             self.assertEqual(latest["content"], "")
             self.assertTrue(latest["is_deleted_for_everyone"])
-            self.assertFalse(latest["can_delete_for_everyone"])
         finally:
             await socket.disconnect()
 
@@ -573,16 +589,11 @@ class ChatConsumerTests(TransactionTestCase):
             await communicator.receive_json_from(timeout=1)
 
         channel_layer = get_channel_layer()
+        published = await database_sync_to_async(build_chat_message_ws_payload)(ai_message)
+        self.assertFalse(published["message"]["action_drafts"][0]["can_confirm"])
         await channel_layer.group_send(
             f"trip_chat_{trip.id}",
-            {
-                "type": "chat_message_push",
-                "data": {
-                    "type": "chat.message",
-                    "trip_id": str(trip.id),
-                    "message": {"id": str(ai_message.id)},
-                },
-            },
+            {"type": "chat_message_push", "data": published},
         )
 
         captain_push = await captain_socket.receive_json_from(timeout=1)
