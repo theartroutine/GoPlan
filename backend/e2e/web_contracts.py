@@ -43,6 +43,8 @@ def seed_web_contracts():
     # Photo uploads need an active trip that no other contract changes. Two
     # finished memories let the memory list cross a one-row page.
     photos = trip("Photo contracts", owner=guest)
+    # A dedicated non-member stays clear of the busy accounts' per-user rate limit.
+    create_completed_user("contract-outsider@example.test", "outsider", "API020", display_name="Outsider")
     for _ in range(2):
         TripMemoryVideo.objects.create(
             trip=photos, created_by=guest, status=TripMemoryVideoStatus.FAILED,

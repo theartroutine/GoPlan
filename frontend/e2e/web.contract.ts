@@ -42,7 +42,7 @@ test.beforeEach(({ baseURL }) => {
 
 test.afterEach(() => tokenManager.clear());
 
-async function login(role: "captain" | "member" | "other" | "host" | "crew" | "guest") {
+async function login(role: "captain" | "member" | "other" | "host" | "crew" | "guest" | "outsider") {
   tokenManager.clear();
   const { data } = await bff.post<BffAuthResponse>("/api/auth/login", {
     email: `contract-${role}@example.test`, password: "testpass123!",
@@ -486,7 +486,7 @@ test("photo and memory lists give the browser bare cursors and stay hidden from 
   expect(olderMemories.results[0].id).not.toBe(memories.data.results[0].id);
   expectBareCursor(olderMemories.previousCursor);
 
-  await login("captain");
+  await login("outsider");
   await expectError(bffListTripPhotos(id), 404, "TRIP_NOT_FOUND");
   await expectError(bffListTripMemories(id), 404, "TRIP_NOT_FOUND");
 });
