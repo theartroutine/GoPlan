@@ -75,6 +75,11 @@ class UpdateExpenseSerializer(ParticipantSelectionSerializer):
 
 class SetContributionSerializer(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal("0"))
+    expected_updated_at = serializers.DateTimeField(required=False)
+
+
+class DeleteExpenseSerializer(serializers.Serializer):
+    expected_updated_at = serializers.DateTimeField(required=False)
 
 
 def serialize_user(user) -> dict[str, object]:

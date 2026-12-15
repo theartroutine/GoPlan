@@ -41,6 +41,7 @@ def seed_web_contracts():
     TripInvitation.objects.create(trip=direct, inviter=host, invitee=guest)
     # Use a separate captain so the contracts fit the normal per-user rate limit.
     trip("Chat history", owner=other)
+    trip("Expense retries", owner=member)
     for name in ("Group split", "Settlement", "Member proposal"):
         group = trip(name)
         for user in (member, other):

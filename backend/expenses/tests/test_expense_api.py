@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from urllib.parse import urlencode
+from uuid import uuid4
 
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -630,3 +632,104 @@ class ExpenseAPITests(APITestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertFalse(Expense.objects.filter(trip=usd_trip).exists())
+
+    def test_manual_create_retry_after_lost_response_records_one_expense(self):
+        # The browser keeps one request_id per open form, so a retry after a
+        # lost 201 replays the saved expense instead of creating a second one.
+        payload = {"title": "Taxi", "total_amount": "40000", "request_id": str(uuid4())}
+
+        first = self.client.post(self.expenses_url, payload, format="json", **_auth(self.captain))
+        retry = self.client.post(self.expenses_url, payload, format="json", **_auth(self.captain))
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(retry.status_code, 201)
+        self.assertEqual(retry.data["id"], first.data["id"])
+        self.assertEqual(Expense.objects.filter(trip=self.trip).count(), 1)
+        self.assertEqual(
+            ExpenseLedgerEntry.objects.filter(event_type=ExpenseLedgerEventType.EXPENSE_CREATED).count(), 1,
+        )
+        dashboard = self.client.get(self.expenses_url, **_auth(self.captain)).data
+        self.assertEqual(dashboard["summary"]["total_amount"], "40000")
+
+    def _contribution_conflict_fixture(self):
+        expense_id = self.client.post(
+            self.expenses_url, {"title": "Dinner", "total_amount": "100000"}, format="json", **_auth(self.captain),
+        ).data["id"]
+        seen = self.client.get(f"{self.expenses_url}/{expense_id}", **_auth(self.captain)).data["updated_at"]
+        return expense_id, seen
+
+    def test_stale_contribution_write_returns_conflict_and_keeps_ledger(self):
+        expense_id, seen = self._contribution_conflict_fixture()
+        url = f"{self.expenses_url}/{expense_id}/contributions/{self.member.id}"
+
+        first = self.client.patch(
+            url, {"amount": "80000", "expected_updated_at": seen}, format="json", **_auth(self.captain),
+        )
+        ledger_before = list(ExpenseLedgerEntry.objects.order_by("created_at", "id").values_list("id", "payload"))
+        stale = self.client.patch(
+            url, {"amount": "20000", "expected_updated_at": seen}, format="json", **_auth(self.captain),
+        )
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.data["error_code"], "PARTICIPANT_CONFLICT")
+        self.assertEqual(ExpenseContribution.objects.get().amount, Decimal("80000"))
+        self.assertEqual(
+            list(ExpenseLedgerEntry.objects.order_by("created_at", "id").values_list("id", "payload")),
+            ledger_before,
+        )
+
+    def test_contribution_write_from_current_version_succeeds(self):
+        expense_id, seen = self._contribution_conflict_fixture()
+        url = f"{self.expenses_url}/{expense_id}/contributions/{self.member.id}"
+        self.client.patch(url, {"amount": "80000", "expected_updated_at": seen}, format="json", **_auth(self.captain))
+        fresh = self.client.get(f"{self.expenses_url}/{expense_id}", **_auth(self.captain)).data["updated_at"]
+
+        response = self.client.patch(
+            url, {"amount": "20000", "expected_updated_at": fresh}, format="json", **_auth(self.captain),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ExpenseContribution.objects.get().amount, Decimal("20000"))
+
+    def test_contribution_write_without_version_keeps_working(self):
+        expense_id, _ = self._contribution_conflict_fixture()
+        url = f"{self.expenses_url}/{expense_id}/contributions/{self.member.id}"
+
+        for amount in ("80000", "20000"):
+            response = self.client.patch(url, {"amount": amount}, format="json", **_auth(self.captain))
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(ExpenseContribution.objects.get().amount, Decimal("20000"))
+
+    def test_stale_expense_delete_returns_conflict_and_keeps_contributions(self):
+        expense_id, seen = self._contribution_conflict_fixture()
+        self.client.patch(
+            f"{self.expenses_url}/{expense_id}/contributions/{self.member.id}",
+            {"amount": "80000"}, format="json", **_auth(self.captain),
+        )
+        ledger_count = ExpenseLedgerEntry.objects.count()
+
+        stale = self.client.delete(
+            f"{self.expenses_url}/{expense_id}?{urlencode({'expected_updated_at': seen})}", **_auth(self.captain),
+        )
+
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.data["error_code"], "PARTICIPANT_CONFLICT")
+        self.assertTrue(Expense.objects.filter(pk=expense_id).exists())
+        self.assertEqual(ExpenseContribution.objects.get().amount, Decimal("80000"))
+        self.assertEqual(ExpenseLedgerEntry.objects.count(), ledger_count)
+
+        fresh = self.client.get(f"{self.expenses_url}/{expense_id}", **_auth(self.captain)).data["updated_at"]
+        response = self.client.delete(
+            f"{self.expenses_url}/{expense_id}?{urlencode({'expected_updated_at': fresh})}", **_auth(self.captain),
+        )
+        self.assertEqual(response.status_code, 204)
+        self.assertFalse(Expense.objects.filter(pk=expense_id).exists())
+
+    def test_expense_delete_rejects_invalid_version(self):
+        expense_id, _ = self._contribution_conflict_fixture()
+
+        response = self.client.delete(f"{self.expenses_url}/{expense_id}?expected_updated_at=soon", **_auth(self.captain))
+
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(Expense.objects.filter(pk=expense_id).exists())

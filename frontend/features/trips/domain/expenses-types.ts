@@ -115,6 +115,8 @@ export type UpdateExpensePayload = Partial<Omit<CreateExpensePayload, "currency_
 
 export type SetContributionPayload = {
   amount: string;
+  /** The expense version the editor read; Django returns 409 when it changed. */
+  expected_updated_at?: string;
 };
 
 export type ExpenseResponse = {

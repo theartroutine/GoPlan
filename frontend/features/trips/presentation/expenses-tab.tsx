@@ -381,7 +381,7 @@ export function ExpensesTab() {
     const targetExpenseId = expensePendingDelete.id;
     try {
       try {
-        await deleteExpense(tripId, targetExpenseId);
+        await deleteExpense(tripId, targetExpenseId, expensePendingDelete.updated_at);
       } catch (err) {
         // The expense may already have been removed by another captain. Treat
         // 404 as an authoritative "already deleted" so the UI converges.

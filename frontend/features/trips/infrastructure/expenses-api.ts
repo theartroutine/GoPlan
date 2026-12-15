@@ -78,8 +78,15 @@ export async function updateExpense(
   return res.data;
 }
 
-export async function deleteExpense(tripId: string, expenseId: string): Promise<void> {
-  await bff.delete(`/api/trips/${tripId}/expenses/${expenseId}`);
+export async function deleteExpense(
+  tripId: string,
+  expenseId: string,
+  expectedUpdatedAt?: string,
+): Promise<void> {
+  await bff.delete(
+    `/api/trips/${tripId}/expenses/${expenseId}`,
+    expectedUpdatedAt ? { params: { expected_updated_at: expectedUpdatedAt } } : undefined,
+  );
 }
 
 export async function finalizeSettlement(tripId: string): Promise<TripSettlement> {
