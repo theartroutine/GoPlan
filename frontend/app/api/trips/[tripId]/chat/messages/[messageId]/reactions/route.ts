@@ -25,6 +25,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     method: "POST",
     body,
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;

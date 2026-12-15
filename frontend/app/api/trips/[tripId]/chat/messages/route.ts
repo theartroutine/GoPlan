@@ -35,6 +35,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     method: "GET",
     query: buildQuery(request.nextUrl.searchParams),
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;
@@ -64,6 +65,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     method: "POST",
     body,
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;

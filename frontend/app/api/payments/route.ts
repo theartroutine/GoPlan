@@ -18,6 +18,7 @@ export async function GET(request: NextRequest) {
     path: "/api/payments/",
     method: "GET",
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
     query: query.toString(),
   });
   if (!result.ok) return result.response;

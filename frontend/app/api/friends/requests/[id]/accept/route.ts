@@ -16,6 +16,7 @@ export async function POST(
     path: `/api/friends/requests/${encodeURIComponent(id)}/accept`,
     method: "POST",
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;

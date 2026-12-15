@@ -3,6 +3,17 @@ import { API_BASE_URL } from "@/shared/http/config";
 
 const DEFAULT_UPSTREAM_ERROR_DETAIL =
   "Authentication service is temporarily unavailable.";
+const UPSTREAM_TIMEOUT_DETAIL =
+  "The server took too long to respond. Your request may still have gone through, so check before trying again.";
+
+/**
+ * Django JSON endpoints answer in well under a second; slow work (AI, video
+ * rendering) runs in Celery. 30 s is three times the browser's 10 s default,
+ * so it only fires when nothing else stopped a stuck request.
+ */
+export const DEFAULT_UPSTREAM_TIMEOUT_MS = 30_000;
+/** Matches the browser's 120 s budget for multipart uploads. */
+export const UPLOAD_UPSTREAM_TIMEOUT_MS = 120_000;
 
 type JsonObject = Record<string, unknown>;
 
@@ -17,7 +28,16 @@ export type UpstreamCallResult =
   | {
       kind: "network_error";
       detail: string;
+    }
+  | {
+      kind: "timeout";
+      detail: string;
     };
+
+type UpstreamCallOptions = {
+  /** Abort the call and report `timeout` after this many milliseconds. */
+  timeoutMs?: number;
+};
 
 async function parseResponseBody(response: Response): Promise<unknown> {
   const raw = await response.text();
@@ -32,15 +52,27 @@ async function parseResponseBody(response: Response): Promise<unknown> {
   }
 }
 
+/**
+ * Call Django from a route handler. Pass the client's `request.signal` as
+ * `init.signal` so a cancelled browser request stops the upstream call too.
+ */
 export async function callAuthUpstream(
   path: string,
   init: RequestInit,
   sourceHeaders?: Headers | null,
+  { timeoutMs = DEFAULT_UPSTREAM_TIMEOUT_MS }: UpstreamCallOptions = {},
 ): Promise<UpstreamCallResult> {
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), timeoutMs);
+  const signal = init.signal
+    ? AbortSignal.any([init.signal, timeout.signal])
+    : timeout.signal;
+
   try {
     const response = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
       headers: mergeHeadersWithTrustedClient(init.headers, sourceHeaders),
+      signal,
     });
     const data = await parseResponseBody(response);
 
@@ -52,10 +84,15 @@ export async function callAuthUpstream(
       headers: response.headers,
     };
   } catch {
+    if (timeout.signal.aborted && !init.signal?.aborted) {
+      return { kind: "timeout", detail: UPSTREAM_TIMEOUT_DETAIL };
+    }
     return {
       kind: "network_error",
       detail: DEFAULT_UPSTREAM_ERROR_DETAIL,
     };
+  } finally {
+    clearTimeout(timer);
   }
 }
 

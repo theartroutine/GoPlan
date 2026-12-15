@@ -12,6 +12,7 @@ import {
   setRefreshToken,
 } from "@/app/api/auth/_lib/session-state";
 import {
+  type UpstreamCallResult,
   callAuthUpstream,
   extractDetail,
   normalizeErrorPayload,
@@ -23,6 +24,10 @@ type ProtectedCallOptions = {
   body?: BodyInit;
   query?: string;
   authorization?: string | null;
+  /** The route's `request.signal`, so a cancelled browser request stops the Django call. */
+  signal?: AbortSignal;
+  /** Override the default upstream timeout for slow routes such as uploads. */
+  timeoutMs?: number;
 };
 
 type ProtectedCallSuccess = {
@@ -63,6 +68,15 @@ function buildProtectedErrorResponse(
   return response;
 }
 
+function upstreamFailureResponse(
+  upstream: Exclude<UpstreamCallResult, { kind: "response" }>,
+): NextResponse {
+  return NextResponse.json(
+    { detail: upstream.detail },
+    { status: upstream.kind === "timeout" ? 504 : 503 },
+  );
+}
+
 export async function protectedUpstreamCall(
   options: ProtectedCallOptions,
 ): Promise<ProtectedCallResult> {
@@ -87,6 +101,8 @@ export async function protectedUpstreamCall(
     };
   }
 
+  const upstreamOptions = { timeoutMs: options.timeoutMs };
+
   const buildHeaders = (token: string): Record<string, string> => {
     const h: Record<string, string> = { Authorization: `Bearer ${token}` };
     if (typeof options.body === "string") h["Content-Type"] = "application/json";
@@ -102,22 +118,17 @@ export async function protectedUpstreamCall(
         Authorization: options.authorization,
       },
       body: options.body,
-    }, sourceHeaders);
+      signal: options.signal,
+    }, sourceHeaders, upstreamOptions);
 
-    if (upstream.kind !== "network_error" && upstream.ok) {
+    if (upstream.kind === "response" && upstream.ok) {
       clearRefreshAuthErrorMarker(jar);
       return { ok: true, data: upstream.data, status: upstream.status };
     }
 
-    if (upstream.kind === "network_error") {
+    if (upstream.kind !== "response") {
       clearRefreshAuthErrorMarker(jar);
-      return {
-        ok: false,
-        response: NextResponse.json(
-          { detail: upstream.detail },
-          { status: 503 },
-        ),
-      };
+      return { ok: false, response: upstreamFailureResponse(upstream) };
     }
 
     if (upstream.status !== 401) {
@@ -169,17 +180,12 @@ export async function protectedUpstreamCall(
     method: options.method,
     headers: buildHeaders(refreshResult.accessToken),
     body: options.body,
-  }, sourceHeaders);
+    signal: options.signal,
+  }, sourceHeaders, upstreamOptions);
 
-  if (retryUpstream.kind === "network_error") {
+  if (retryUpstream.kind !== "response") {
     clearRefreshAuthErrorMarker(jar);
-    return {
-      ok: false,
-      response: NextResponse.json(
-        { detail: retryUpstream.detail },
-        { status: 503 },
-      ),
-    };
+    return { ok: false, response: upstreamFailureResponse(retryUpstream) };
   }
 
   if (!retryUpstream.ok) {

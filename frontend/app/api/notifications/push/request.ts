@@ -24,6 +24,7 @@ export async function pushRequest(
     method,
     body,
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   return setNoStoreHeaders(result.ok
     ? buildProtectedResponse(result.data, result.refreshedAccessToken, result.status)

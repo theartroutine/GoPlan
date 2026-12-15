@@ -26,6 +26,7 @@ it("forwards only pagination and authorization and keeps payment data private", 
     path: "/api/payments/",
     query: "limit=1&offset=0",
     authorization: "Bearer fixture",
+    signal: expect.any(AbortSignal),
   });
   expect(response.headers.get("Cache-Control")).toContain("no-store");
   expect(response.headers.get("X-Access-Token")).toBe("refreshed");

@@ -19,6 +19,7 @@ it("uses the session only and preserves private responses, refresh and denial", 
   const success = await GET(request);
   expect(protectedUpstreamCall).toHaveBeenCalledWith({
     method: "GET", authorization: "Bearer fixture", path: "/api/trips/next-action",
+    signal: request.signal,
   });
   expect(success.headers.get("Cache-Control")).toContain("no-store");
   expect(success.headers.get("X-Access-Token")).toBe("renewed");

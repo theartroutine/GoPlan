@@ -44,10 +44,14 @@ export async function POST(request: NextRequest) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ token, password }),
+    signal: request.signal,
   }, request.headers);
 
-  if (upstream.kind === "network_error") {
-    return NextResponse.json({ detail: upstream.detail }, { status: 503 });
+  if (upstream.kind !== "response") {
+    return NextResponse.json(
+      { detail: upstream.detail },
+      { status: upstream.kind === "timeout" ? 504 : 503 },
+    );
   }
 
   if (!upstream.ok) {

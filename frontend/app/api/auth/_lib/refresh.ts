@@ -41,10 +41,10 @@ async function performRefresh(
     body: JSON.stringify({ refresh: refreshToken }),
   }, sourceHeaders);
 
-  if (upstream.kind === "network_error") {
+  if (upstream.kind !== "response") {
     return {
       kind: "transient_error",
-      status: 503,
+      status: upstream.kind === "timeout" ? 504 : 503,
       detail: upstream.detail,
     };
   }

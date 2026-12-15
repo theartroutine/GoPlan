@@ -8,6 +8,7 @@ export async function GET(request: NextRequest) {
     path: "/api/trips/next-action",
     method: "GET",
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
 
   return setNoStoreHeaders(result.ok

@@ -26,6 +26,7 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     path: `/api/trips/${encodeURIComponent(canonicalTripId)}/chat/messages/${encodeURIComponent(messageId)}/reactions/${encodeURIComponent(emoji)}`,
     method: "DELETE",
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;

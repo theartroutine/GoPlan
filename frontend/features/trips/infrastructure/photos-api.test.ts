@@ -80,7 +80,7 @@ describe("photos-api", () => {
     expect(bffMock.postForm).toHaveBeenCalledWith(
       "/api/trips/trip_1/photos",
       expect.any(FormData),
-      expect.objectContaining({ signal: review.signal }),
+      expect.objectContaining({ signal: review.signal, timeout: 120_000 }),
     );
     const form = bffMock.postForm.mock.calls[0][1] as FormData;
     expect(form.get("review_id")).toBe(review.id);
@@ -129,7 +129,7 @@ describe("photos-api", () => {
 
     expect(bffMock.get).toHaveBeenCalledWith(
       "/api/trips/trip%201/photos/photo%2F1/download",
-      { responseType: "blob" },
+      { responseType: "blob", timeout: 120_000 },
     );
   });
 
@@ -157,7 +157,7 @@ describe("photos-api", () => {
     expect(bffMock.post).toHaveBeenCalledWith(
       "/api/trips/trip_1/photos/download",
       { photo_ids: ["photo_1", "photo_2"] },
-      { responseType: "blob" },
+      { responseType: "blob", timeout: 120_000 },
     );
   });
 });

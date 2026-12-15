@@ -67,4 +67,33 @@ describe("POST /api/auth/register", () => {
       detail: "If registration can continue, check your email.",
     });
   });
+
+  it("returns 504 and forwards the client signal when the auth service times out", async () => {
+    const { POST } = await import("@/app/api/auth/register/route");
+
+    upstreamMock.callAuthUpstream.mockResolvedValue({
+      kind: "timeout",
+      detail: "The server took too long to respond.",
+    });
+    const request = new Request("http://localhost/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "owner@example.com",
+        password: "StrongPass#2026",
+      }),
+    });
+
+    const response = await POST(request as never);
+
+    expect(upstreamMock.callAuthUpstream).toHaveBeenCalledWith(
+      "/api/auth/register",
+      expect.objectContaining({ signal: request.signal }),
+      request.headers,
+    );
+    expect(response.status).toBe(504);
+    await expect(response.json()).resolves.toEqual({
+      detail: "The server took too long to respond.",
+    });
+  });
 });

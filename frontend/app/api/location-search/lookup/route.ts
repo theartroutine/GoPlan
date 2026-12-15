@@ -75,6 +75,7 @@ export async function GET(request: NextRequest) {
     path: "/api/auth/me",
     method: "GET",
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   if (!authResult.ok) {
     return authResult.response;

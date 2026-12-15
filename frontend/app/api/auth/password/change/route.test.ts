@@ -109,6 +109,7 @@ describe("POST /api/auth/password/change", () => {
         new_password: "BrandNewPw456!",
       }),
       authorization: "Bearer old-access-token",
+      signal: expect.any(AbortSignal),
     });
     expect(sessionStateMock.clearRefreshAuthErrorMarker).toHaveBeenCalledWith(jar);
     expect(sessionStateMock.setRefreshToken).toHaveBeenCalledWith(

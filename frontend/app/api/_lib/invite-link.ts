@@ -12,6 +12,7 @@ export async function proxyInviteLink(request: NextRequest, path: string) {
     path,
     method: post ? "POST" : "GET",
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
     body: post ? await request.text() : undefined,
   });
   return setNoStoreHeaders(result.ok

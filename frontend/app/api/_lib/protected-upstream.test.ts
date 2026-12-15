@@ -88,6 +88,69 @@ describe("protectedUpstreamCall", () => {
     }
   });
 
+  it("returns 504 with the timeout detail when Django is too slow", async () => {
+    const { protectedUpstreamCall } = await import(
+      "@/app/api/_lib/protected-upstream"
+    );
+
+    upstreamMock.callAuthUpstream.mockResolvedValueOnce({
+      kind: "timeout",
+      detail: "The server took too long to respond.",
+    });
+
+    const result = await protectedUpstreamCall({
+      path: "/api/trips/",
+      method: "POST",
+      body: JSON.stringify({ name: "Ha Long" }),
+      authorization: "Bearer access-token",
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.response.status).toBe(504);
+      await expect(result.response.json()).resolves.toEqual({
+        detail: "The server took too long to respond.",
+      });
+    }
+  });
+
+  it("forwards the client signal and timeout to both upstream attempts", async () => {
+    const { protectedUpstreamCall } = await import(
+      "@/app/api/_lib/protected-upstream"
+    );
+    const { signal } = new AbortController();
+
+    jar.get.mockReturnValue({ value: "refresh-token" });
+    upstreamMock.callAuthUpstream
+      .mockResolvedValueOnce({ kind: "response", ok: false, status: 401, data: {} })
+      .mockResolvedValueOnce({ kind: "response", ok: true, status: 201, data: { id: 1 } });
+    refreshMock.refreshWithSingleFlight.mockResolvedValueOnce({
+      kind: "success",
+      accessToken: "fresh-access-token",
+      refreshToken: "rotated-refresh-token",
+    });
+
+    const result = await protectedUpstreamCall({
+      path: "/api/trips/11111111-1111-1111-1111-111111111111/photos",
+      method: "POST",
+      authorization: "Bearer stale-access-token",
+      signal,
+      timeoutMs: 120_000,
+    });
+
+    expect(result).toMatchObject({ ok: true, status: 201 });
+    expect(upstreamMock.callAuthUpstream).toHaveBeenCalledTimes(2);
+    for (const [, init, , options] of upstreamMock.callAuthUpstream.mock.calls) {
+      expect(init.signal).toBe(signal);
+      expect(options).toEqual({ timeoutMs: 120_000 });
+    }
+    // The shared refresh must not be cancelled by one client's abort.
+    expect(refreshMock.refreshWithSingleFlight).toHaveBeenCalledWith(
+      "refresh-token",
+      expect.any(Headers),
+    );
+  });
+
   it("marks refreshed access-token responses as no-store", async () => {
     const { buildProtectedResponse } = await import(
       "@/app/api/_lib/protected-upstream"

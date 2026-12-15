@@ -15,6 +15,7 @@ export async function GET(request: NextRequest) {
     path: "/api/friends/requests/outgoing",
     method: "GET",
     authorization,
+    signal: request.signal,
     query: query || undefined,
   });
 

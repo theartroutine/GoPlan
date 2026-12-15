@@ -80,6 +80,7 @@ describe("POST /api/auth/profile/setup", () => {
       method: "POST",
       body: JSON.stringify(body),
       authorization: null,
+      signal: expect.any(AbortSignal),
     });
     expect(response.headers.get("X-Access-Token")).toBe("fresh-access-token");
     await expect(response.json()).resolves.toEqual({ user: USER_PAYLOAD });

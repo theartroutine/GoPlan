@@ -9,6 +9,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     path: `/api/trips/${encodeURIComponent(tripId)}/complete`,
     method: "POST",
     authorization,
+    signal: request.signal,
     body: await request.text() || undefined,
   });
   if (!result.ok) return result.response;

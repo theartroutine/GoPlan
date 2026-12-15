@@ -35,6 +35,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     path: memoryPath(tripId, memoryId),
     method: "GET",
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   if (!result.ok) return result.response;
   return buildProtectedResponse(
@@ -54,6 +55,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     method: "PATCH",
     body: bodyResult.body,
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   if (!result.ok) return result.response;
   return buildProtectedResponse(
@@ -69,6 +71,7 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     path: memoryPath(tripId, memoryId),
     method: "DELETE",
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   if (!result.ok) return result.response;
   return buildProtectedResponse(

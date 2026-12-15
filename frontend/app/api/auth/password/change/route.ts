@@ -26,6 +26,7 @@ export async function POST(request: NextRequest) {
     method: "POST",
     body: JSON.stringify(body),
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
 
   if (!upstream.ok) {

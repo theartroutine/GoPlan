@@ -16,6 +16,7 @@ export async function POST(
     path: `/api/notifications/${encodeURIComponent(id)}/read`,
     method: "POST",
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;

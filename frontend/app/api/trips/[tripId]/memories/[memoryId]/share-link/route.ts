@@ -17,6 +17,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     path: shareLinkPath(tripId, memoryId),
     method: "POST",
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   if (!result.ok) return result.response;
   return buildProtectedResponse(
@@ -32,6 +33,7 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     path: shareLinkPath(tripId, memoryId),
     method: "DELETE",
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   if (!result.ok) return result.response;
   return buildProtectedResponse(

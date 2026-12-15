@@ -12,6 +12,7 @@ export function checklistRoute(method: "GET" | "POST" | "PATCH" | "DELETE") {
       method,
       body: method === "GET" ? undefined : await request.text(),
       authorization: request.headers.get("Authorization"),
+      signal: request.signal,
     });
     return setNoStoreHeaders(result.ok
       ? buildProtectedResponse(result.data, result.refreshedAccessToken, result.status)

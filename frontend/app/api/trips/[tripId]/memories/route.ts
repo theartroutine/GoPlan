@@ -33,6 +33,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     method: "GET",
     query: query || undefined,
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   if (!result.ok) return result.response;
   return buildProtectedResponse(
@@ -52,6 +53,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     method: "POST",
     body: bodyResult.body,
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   if (!result.ok) return result.response;
   return buildProtectedResponse(

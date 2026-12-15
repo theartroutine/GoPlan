@@ -19,6 +19,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     path: draftPath(tripId, draftId),
     method: "GET",
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;
@@ -39,6 +40,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
     method: "PATCH",
     body,
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;
