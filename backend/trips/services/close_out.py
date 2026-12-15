@@ -6,18 +6,22 @@ from django.db.models import Count, Max, Q
 
 from checklists.models import Task
 from expenses.models import ExpenseProposal
-from trips.models import InvitationStatus, TimelineActivityStatus, TripStatus
+from trips.models import InvitationStatus, TimelineActivityStatus, TripRole, TripStatus
 
-from .access import _assert_captain, _get_locked_trip
-from .errors import StatusTransitionError
+from .access import _get_active_trip_membership_for_share
+from .errors import StatusTransitionError, TripPermissionError
 
 
 class CloseOutChangedError(StatusTransitionError):
     error_code = "CLOSE_OUT_CHANGED"
 
 
-def close_out_snapshot(trip, actor):
-    """Read the reviewed facts while the caller holds the trip mutation lock."""
+def close_out_snapshot(trip, actor, *, lock_invitations=True):
+    """Read the reviewed facts while the caller holds a trip lock.
+
+    Completion holds the mutation lock and locks invitations. The preview only
+    needs a consistent read, because completion recomputes the revision.
+    """
     # Expenses consumes the public trip services, so import only at call time.
     from expenses.services import build_expense_dashboard
 
@@ -28,7 +32,8 @@ def close_out_snapshot(trip, actor):
         status=ExpenseProposal.Status.PENDING,
     ).order_by("id").values_list("id", flat=True))
     # An invitee can decline while holding just the invitation lock.
-    invitations = list(trip.invitations.select_for_update().filter(
+    invitation_rows = trip.invitations.select_for_update() if lock_invitations else trip.invitations.all()
+    invitations = list(invitation_rows.filter(
         status=InvitationStatus.PENDING,
     ).order_by("id").values_list("id", flat=True))
     tasks = list(Task.objects.filter(trip=trip, deleted=False).values_list("id", "version", "completed_at"))
@@ -61,8 +66,11 @@ def close_out_snapshot(trip, actor):
 
 @transaction.atomic
 def get_trip_close_out(trip_id, actor):
-    trip = _get_locked_trip(trip_id)
-    _assert_captain(trip, actor)
+    # A preview is a read. Check access before any row lock and share the trip
+    # lock with other readers. complete_trip keeps the exclusive locks.
+    trip, membership = _get_active_trip_membership_for_share(trip_id, actor)
+    if membership.role != TripRole.CAPTAIN:
+        raise TripPermissionError("Only the trip captain can perform this action.")
     if trip.status != TripStatus.ONGOING:
         raise StatusTransitionError("Only an ongoing trip can be reviewed for completion.")
-    return close_out_snapshot(trip, actor)
+    return close_out_snapshot(trip, actor, lock_invitations=False)

@@ -44,6 +44,7 @@ from trips.services import (
     TripPermissionError,
     TripTerminalError,
 )
+from trips.services.access import _get_active_trip_membership_for_share
 
 
 ZERO_DECIMAL_CURRENCIES = {"VND", "JPY", "KRW"}
@@ -874,8 +875,10 @@ def expense_dashboard_summary(trip, membership) -> dict[str, object]:
 
 @transaction.atomic
 def build_expense_report(*, trip_id, actor):
-    # Serialize the report's separate reads with expense, transfer and roster writes.
-    trip, membership = _get_member_trip(trip_id, actor, for_update=True)
+    # Keep the report's separate reads consistent with expense, transfer and
+    # roster writes. Writers lock the trip FOR UPDATE, so FOR SHARE excludes
+    # them while concurrent report readers proceed together.
+    trip, membership = _get_active_trip_membership_for_share(trip_id, actor)
     dashboard = expense_dashboard_summary(trip, membership)
     # The report lists every expense, so it reads all rows and their snapshots.
     dashboard["expenses"] = expense_rows(
