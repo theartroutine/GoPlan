@@ -63,16 +63,6 @@ function tripMemoryCreateOptionsPath(tripId: string): string {
   return `${tripMemoriesPath(tripId)}/create-options`;
 }
 
-function extractCursor(url: string | null): string | null {
-  if (!url) return null;
-
-  try {
-    return new URL(url, "http://localhost").searchParams.get("cursor");
-  } catch {
-    return null;
-  }
-}
-
 function buildMemoryStatusParams(ids: string[]): URLSearchParams {
   const params = new URLSearchParams();
   for (const id of ids) params.append("ids", id);
@@ -95,8 +85,8 @@ export async function bffListTripMemories(
 
   return {
     results: res.data.results,
-    nextCursor: extractCursor(res.data.next),
-    previousCursor: extractCursor(res.data.previous),
+    nextCursor: res.data.next,
+    previousCursor: res.data.previous,
   };
 }
 

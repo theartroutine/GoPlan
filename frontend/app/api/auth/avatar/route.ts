@@ -8,8 +8,23 @@ import {
   setNoStoreHeaders,
   setRefreshToken,
 } from "@/app/api/auth/_lib/session-state";
+import { rejectUploadByContentLength } from "@/app/api/_lib/upload-limits";
 import { mergeHeadersWithTrustedClient } from "@/app/api/_lib/upstream-headers";
 import { API_BASE_URL } from "@/shared/http/config";
+
+// Must match MAX_AVATAR_BYTES on the Django side, plus multipart overhead.
+const MAX_AVATAR_BYTES = 500 * 1024;
+const MAX_AVATAR_BODY_BYTES = MAX_AVATAR_BYTES + 64 * 1024;
+
+function avatarTooLargeResponse(): NextResponse {
+  return NextResponse.json(
+    {
+      detail: `Avatar file exceeds ${MAX_AVATAR_BYTES / 1024}KB limit.`,
+      error_code: "AVATAR_TOO_LARGE",
+    },
+    { status: 413 },
+  );
+}
 
 async function resolveBearer(
   jar: Awaited<ReturnType<typeof cookies>>,
@@ -96,6 +111,14 @@ function finalize(
 }
 
 export async function PATCH(request: NextRequest) {
+  // Check the declared size first: formData() buffers the whole body.
+  const rejected = rejectUploadByContentLength(
+    request.headers,
+    MAX_AVATAR_BODY_BYTES,
+    avatarTooLargeResponse,
+  );
+  if (rejected) return rejected;
+
   const jar = await cookies();
   const incomingAuth = request.headers.get("Authorization");
   const auth = await resolveBearer(jar, incomingAuth, request.headers);

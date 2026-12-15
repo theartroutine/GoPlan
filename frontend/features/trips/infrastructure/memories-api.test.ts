@@ -48,12 +48,12 @@ describe("memories-api", () => {
     vi.resetAllMocks();
   });
 
-  it("lists trip memories through encoded BFF path and extracts cursors", async () => {
+  it("lists trip memories through encoded BFF path and reads the bare cursors it returns", async () => {
     const signal = new AbortController().signal;
     bffMock.get.mockResolvedValue({
       data: {
-        next: "https://api.example.com/api/trips/trip%201/memories?cursor=next-page",
-        previous: "https://api.example.com/api/trips/trip%201/memories?cursor=prev-page",
+        next: "next-page",
+        previous: "prev-page",
         results: [MEMORY],
       },
     });

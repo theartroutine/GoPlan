@@ -40,16 +40,6 @@ function tripPhotoAssetPath(
   return `${tripPhotosPath(tripId)}/${encodeURIComponent(photoId)}/${variant}`;
 }
 
-function extractCursor(url: string | null): string | null {
-  if (!url) return null;
-
-  try {
-    return new URL(url, "http://localhost").searchParams.get("cursor");
-  } catch {
-    return null;
-  }
-}
-
 export async function bffListTripPhotos(
   tripId: string,
   options: ListTripPhotosOptions = {},
@@ -64,8 +54,8 @@ export async function bffListTripPhotos(
   });
   return {
     results: res.data.results,
-    nextCursor: extractCursor(res.data.next),
-    previousCursor: extractCursor(res.data.previous),
+    nextCursor: res.data.next,
+    previousCursor: res.data.previous,
   };
 }
 

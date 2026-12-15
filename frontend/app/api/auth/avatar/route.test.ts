@@ -64,7 +64,10 @@ describe("PATCH /api/auth/avatar", () => {
     formData.append("avatar", new File(["avatar"], "avatar.webp", { type: "image/webp" }));
 
     const response = await PATCH({
-      headers: new Headers({ Authorization: "Bearer access-token" }),
+      headers: new Headers({
+        Authorization: "Bearer access-token",
+        "Content-Length": "2048",
+      }),
       formData: vi.fn().mockResolvedValue(formData),
     } as never);
 
@@ -104,7 +107,10 @@ describe("PATCH /api/auth/avatar", () => {
     formData.append("avatar", new File(["avatar"], "avatar.webp", { type: "image/webp" }));
 
     const response = await PATCH({
-      headers: new Headers({ Authorization: "Bearer stale-access-token" }),
+      headers: new Headers({
+        Authorization: "Bearer stale-access-token",
+        "Content-Length": "2048",
+      }),
       formData: vi.fn().mockResolvedValue(formData),
     } as never);
 
@@ -175,7 +181,10 @@ describe("PATCH /api/auth/avatar", () => {
     formData.append("avatar", new File(["avatar"], "avatar.webp", { type: "image/webp" }));
 
     const response = await PATCH({
-      headers: new Headers({ Authorization: "Bearer access-token" }),
+      headers: new Headers({
+        Authorization: "Bearer access-token",
+        "Content-Length": "2048",
+      }),
       formData: vi.fn().mockResolvedValue(formData),
     } as never);
 
@@ -183,6 +192,44 @@ describe("PATCH /api/auth/avatar", () => {
     expect(response.headers.get("Retry-After")).toBe("30");
     await expect(response.json()).resolves.toEqual({
       detail: "Request was throttled.",
+    });
+  });
+
+  it("rejects an upload without a Content-Length before reading the body", async () => {
+    const request = {
+      headers: new Headers({ Authorization: "Bearer access-token" }),
+      formData: vi.fn(),
+    };
+
+    const response = await PATCH(request as never);
+
+    expect(request.formData).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      detail: "Expected a multipart upload with a content length.",
+      error_code: "CONTENT_LENGTH_REQUIRED",
+    });
+  });
+
+  it("rejects an oversized upload by Content-Length before reading the body", async () => {
+    const request = {
+      headers: new Headers({
+        Authorization: "Bearer access-token",
+        "Content-Length": String(10 * 1024 * 1024),
+      }),
+      formData: vi.fn(),
+    };
+
+    const response = await PATCH(request as never);
+
+    expect(request.formData).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(refreshMock.refreshWithSingleFlight).not.toHaveBeenCalled();
+    expect(response.status).toBe(413);
+    await expect(response.json()).resolves.toEqual({
+      detail: "Avatar file exceeds 500KB limit.",
+      error_code: "AVATAR_TOO_LARGE",
     });
   });
 
@@ -197,7 +244,10 @@ describe("PATCH /api/auth/avatar", () => {
     formData.append("avatar", new File(["avatar"], "avatar.webp", { type: "image/webp" }));
 
     const response = await PATCH({
-      headers: new Headers({ Authorization: "Bearer access-token" }),
+      headers: new Headers({
+        Authorization: "Bearer access-token",
+        "Content-Length": "2048",
+      }),
       formData: vi.fn().mockResolvedValue(formData),
     } as never);
 
