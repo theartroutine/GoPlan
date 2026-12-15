@@ -365,11 +365,12 @@ def personalize_chat_event_payload_for_viewer(event_payload: dict, viewer) -> di
     return personalized
 
 
-def _check_ws_chat_viewer(viewer, trip_id, *, hidden=None) -> bool:
-    """Recheck session, membership and optional hiding in one query.
+def _check_ws_chat_viewer(viewer, trip_id, **suppress) -> bool:
+    """Recheck session, membership and optional suppressing rows in one query.
 
     Raises WebSocketSessionExpiredError before TripNotFoundError, matching
-    the order of a separate session check. Returns whether the message is hidden.
+    the order of a separate session check. Returns whether any of the
+    ``suppress`` querysets has a row, which only skips this push.
     """
     try:
         normalized_trip_id = _chat_trip_id_for_user(trip_id, viewer)
@@ -377,12 +378,12 @@ def _check_ws_chat_viewer(viewer, trip_id, *, hidden=None) -> bool:
         check_ws_session(viewer)
         raise
     checks = {"is_member": active_trip_membership(normalized_trip_id, viewer)}
-    if hidden is not None:
-        checks["is_hidden"] = Exists(hidden.filter(message__trip_id=normalized_trip_id))
+    for name, queryset in suppress.items():
+        checks[f"suppress_{name}"] = Exists(queryset)
     state = check_ws_session(viewer, **checks)
     if not state["is_member"]:
         raise TripNotFoundError("Trip not found.")
-    return bool(state.get("is_hidden"))
+    return any(state[f"suppress_{name}"] for name in suppress)
 
 
 def ensure_ws_viewer_can_access_trip_chat(viewer, trip_id) -> None:
@@ -405,14 +406,22 @@ def build_visible_chat_event_for_viewer(event_payload: dict, viewer) -> dict | N
 
     try:
         normalized_id = UUID(str(message_id))
+        trip_id = UUID(str(event_payload["trip_id"]))
     except (TypeError, ValueError):
         # Preserve the existing fallback for events without a persisted message ID.
-        hidden = ChatMessageHiddenForUser.objects.none()
+        # An invalid trip ID is rejected by the membership check below.
+        suppress = {}
     else:
-        hidden = ChatMessageHiddenForUser.objects.filter(message_id=normalized_id, user=viewer)
+        message_rows = ChatMessage.objects.filter(pk=normalized_id, trip_id=trip_id)
+        suppress = {"hidden": ChatMessageHiddenForUser.objects.filter(
+            message__in=message_rows, user=viewer,
+        )}
+        if event_payload["type"] == "chat.message":
+            # A late copy must never bring back content deleted for everyone.
+            suppress["deleted"] = message_rows.filter(deleted_for_everyone_at__isnull=False)
 
-    # A missing membership means kick the socket. A hidden row only suppresses this push.
-    if _check_ws_chat_viewer(viewer, event_payload["trip_id"], hidden=hidden):
+    # A missing membership means kick the socket. A suppressing row only skips this push.
+    if _check_ws_chat_viewer(viewer, event_payload["trip_id"], **suppress):
         return None
 
     if event_payload["type"] == "chat.reaction_update":

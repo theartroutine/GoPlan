@@ -283,7 +283,7 @@ class ChatConsumerTests(TransactionTestCase):
             for socket in (sender, muted, kicked, expired):
                 await socket.disconnect()
 
-    async def test_stale_replay_keeps_its_sequence_so_clients_drop_it(self):
+    async def test_late_copy_never_restores_a_message_deleted_for_everyone(self):
         captain = await _create_user("sender@example.com", "sender", "SND001")
         trip = await _make_trip(captain)
         socket = await self._subscribe(captain, trip)
@@ -312,15 +312,13 @@ class ChatConsumerTests(TransactionTestCase):
             await get_channel_layer().group_send(
                 f"trip_chat_{trip.id}", {"type": "chat_message_push", "data": original},
             )
-            # Pushes carry the payload built when they were published. The
-            # client keeps the higher change_sequence from reconciliation.
-            replayed = (await socket.receive_json_from())["message"]
-            self.assertEqual(replayed, original["message"])
+            # Pushes carry the payload built when they were published, so the
+            # delivery check must drop one whose message was deleted since.
+            self.assertTrue(await socket.receive_nothing(timeout=0.2))
             changes = await database_sync_to_async(list_chat_messages)(
                 user=captain, trip_id=trip.id, changed_since=message.change_sequence,
             )
             (latest,) = changes["results"]
-            self.assertGreater(latest["change_sequence"], replayed["change_sequence"])
             self.assertEqual(latest["content"], "")
             self.assertTrue(latest["is_deleted_for_everyone"])
         finally:

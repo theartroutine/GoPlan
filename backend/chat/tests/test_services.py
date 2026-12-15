@@ -13,6 +13,7 @@ from chat.services import (
     ChatChangeSequenceExhaustedError,
     ChatInvalidContentError,
     add_reaction,
+    delete_message_for_everyone,
     build_chat_message_ws_payload,
     build_visible_chat_event_for_viewer,
     list_chat_messages,
@@ -614,6 +615,10 @@ class VisibleChatEventQueryTests(APITestCase):
         ChatMessageHiddenForUser.objects.create(message=self.message, user=self.viewer)
         with self.assertNumQueries(1):
             self.assertIsNone(build_visible_chat_event_for_viewer(self.event, self.viewer))
+
+        delete_message_for_everyone(user=self.sender, trip_id=self.trip.id, message_id=self.message.id)
+        with self.assertNumQueries(1):
+            self.assertIsNone(build_visible_chat_event_for_viewer(self.event, self.sender))
 
         TripMember.objects.filter(trip=self.trip, user=self.viewer).update(status=MemberStatus.LEFT)
         with self.assertNumQueries(1), self.assertRaises(TripNotFoundError):
