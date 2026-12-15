@@ -2,6 +2,7 @@
 
 from datetime import date
 
+from memories.models import TripMemoryVideo, TripMemoryVideoSourceMode, TripMemoryVideoStatus
 from test_helpers import create_completed_user
 from trips.models import TripInvitation, TripMember, TripRole, TripStatus
 from trips.services import create_trip
@@ -39,6 +40,16 @@ def seed_web_contracts():
     direct = trip("Direct invitation", owner=host)
     TripMember.objects.create(trip=direct, user=crew, role=TripRole.MEMBER)
     TripInvitation.objects.create(trip=direct, inviter=host, invitee=guest)
+    # Photo uploads need an active trip that no other contract changes. Two
+    # finished memories let the memory list cross a one-row page.
+    photos = trip("Photo contracts", owner=guest)
+    # A dedicated non-member stays clear of the busy accounts' per-user rate limit.
+    create_completed_user("contract-outsider@example.test", "outsider", "API020", display_name="Outsider")
+    for _ in range(2):
+        TripMemoryVideo.objects.create(
+            trip=photos, created_by=guest, status=TripMemoryVideoStatus.FAILED,
+            source_mode=TripMemoryVideoSourceMode.MANUAL, music_key="life-of-riley",
+        )
     # Retry key replays add writes, so they use another captain as well.
     trip("Retry keys", owner=crew)
     # Use a separate captain so the contracts fit the normal per-user rate limit.

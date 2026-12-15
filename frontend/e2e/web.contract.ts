@@ -7,16 +7,22 @@ import { tokenManager } from "@/features/auth/infrastructure/token-manager";
 import {
   bffAddReaction, bffListChatHistory, bffSendChatMessage, bffSyncChangedChatMessages,
 } from "@/features/chat/infrastructure/chat-api";
+import { bffAcceptRequest, bffFriendList, bffIncomingRequests, bffOutgoingRequests, bffSendRequest } from "@/features/friends/infrastructure/friends-api";
+import { bffMarkRead, bffNotificationsList, bffUnreadCount } from "@/features/notifications/infrastructure/notifications-api";
 import { compareTripBudget, getSettlementTransferRoleState, summarizeExpenseDashboard } from "@/features/trips/domain/expenses-money";
 import { initialSplit, previewShares, previewSplit } from "@/features/trips/domain/expense-split";
 import type { ExpenseProposal } from "@/features/trips/domain/expense-proposals";
 import type { ExpenseResponse, MyPaymentsPage, SettlementTransfer } from "@/features/trips/domain/expenses-types";
+import type { TripMemoryListResponse } from "@/features/trips/domain/memory-types";
+import type { TripPhotoListResponse } from "@/features/trips/domain/photo-types";
 import type { CreateActivityPayload } from "@/features/trips/domain/types";
 import { decideProposal, listProposals, submitProposal } from "@/features/trips/infrastructure/expense-proposals-api";
 import {
   confirmSettlementTransferReceived, createExpense, deleteExpense, finalizeSettlement, getExpenseDetail,
   getExpenseReport, getExpensesDashboard, getMyPayments, markSettlementTransferSent, setExpenseContribution, updateExpense,
 } from "@/features/trips/infrastructure/expenses-api";
+import { bffListTripMemories } from "@/features/trips/infrastructure/memories-api";
+import { bffListTripPhotos, bffUploadTripPhotos } from "@/features/trips/infrastructure/photos-api";
 import {
   acceptInvite, changeInviteLink, getInviteLink, previewInvite, type InvitePreview,
 } from "@/features/trips/infrastructure/invite-link-api";
@@ -36,7 +42,7 @@ test.beforeEach(({ baseURL }) => {
 
 test.afterEach(() => tokenManager.clear());
 
-async function login(role: "captain" | "member" | "other" | "host" | "crew" | "guest") {
+async function login(role: "captain" | "member" | "other" | "host" | "crew" | "guest" | "outsider") {
   tokenManager.clear();
   const { data } = await bff.post<BffAuthResponse>("/api/auth/login", {
     email: `contract-${role}@example.test`, password: "testpass123!",
@@ -432,4 +438,113 @@ test("chat history and mutation sync agree on the server's change sequence", asy
     change_sequence: reaction.change_sequence,
     reactions: [{ emoji: "👍", count: 1, reacted_by_ids: [captain] }],
   }]);
+});
+
+// Two valid 2 x 2 PNGs, so the upload runs Django's real image pipeline.
+const PHOTO_PNGS = [
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGM4IScHRAwQCgAfJgQRoo8irwAAAABJRU5ErkJggg==",
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGOQkzsBRAwQCgAZ1gQRShBSHAAAAABJRU5ErkJggg==",
+];
+
+// A cursor is an opaque token. A URL would expose Django's host to the browser.
+function expectBareCursor(cursor: string | null) {
+  if (!cursor) throw new Error("Missing cursor");
+  expect(cursor).not.toMatch(/^https?:|:\/\//);
+}
+
+test("photo and memory lists give the browser bare cursors and stay hidden from non-members", async () => {
+  bff.defaults.headers.common["X-Real-IP"] = "192.0.2.252";
+  const owner = await login("guest");
+  const id = await tripId("Photo contracts");
+  const files = PHOTO_PNGS.map(
+    (data, index) => new File([Buffer.from(data, "base64")], `photo-${index}.png`, { type: "image/png" }),
+  );
+  const uploaded = await bffUploadTripPhotos(id, files, {
+    id: randomUUID(), actorId: owner, signal: new AbortController().signal,
+  });
+  expect(uploaded).toHaveLength(2);
+
+  // Read the raw envelope: the page helper renames the cursor fields.
+  const first = await bff.get<TripPhotoListResponse>(`/api/trips/${id}/photos`, { params: { page_size: 1 } });
+  expect(Object.keys(first.data).sort()).toEqual(["next", "previous", "results"]);
+  expect(first.data.results).toHaveLength(1);
+  expect(first.data.previous).toBeNull();
+  expectBareCursor(first.data.next);
+  const second = await bffListTripPhotos(id, { cursor: first.data.next ?? undefined, pageSize: 1 });
+  expect(second.results).toHaveLength(1);
+  expect(second.results[0].id).not.toBe(first.data.results[0].id);
+  expect([first.data.results[0].id, second.results[0].id].sort()).toEqual(uploaded.map((photo) => photo.id).sort());
+  expect(second.nextCursor).toBeNull();
+  expectBareCursor(second.previousCursor);
+
+  const memories = await bff.get<TripMemoryListResponse>(`/api/trips/${id}/memories`, { params: { page_size: 1 } });
+  expect(Object.keys(memories.data).sort()).toEqual(["next", "previous", "results"]);
+  expect(memories.data.results).toHaveLength(1);
+  expectBareCursor(memories.data.next);
+  const olderMemories = await bffListTripMemories(id, { cursor: memories.data.next ?? undefined, pageSize: 1 });
+  expect(olderMemories.results).toHaveLength(1);
+  expect(olderMemories.results[0].id).not.toBe(memories.data.results[0].id);
+  expectBareCursor(olderMemories.previousCursor);
+
+  await login("outsider");
+  await expectError(bffListTripPhotos(id), 404, "TRIP_NOT_FOUND");
+  await expectError(bffListTripMemories(id), 404, "TRIP_NOT_FOUND");
+});
+
+test("a friend request is sent, listed for the receiver and accepted into both friend lists", async () => {
+  bff.defaults.headers.common["X-Real-IP"] = "192.0.2.253";
+  await login("host");
+  const { friend_request: sent } = await bffSendRequest("crew#API011");
+  expect(sent).toMatchObject({
+    status: "PENDING",
+    sender: { identify_tag: "host#API010" },
+    receiver: { identify_tag: "crew#API011" },
+  });
+  expect((await bffOutgoingRequests()).results.map((request) => request.id)).toEqual([sent.id]);
+  expect((await bffFriendList()).results).toEqual([]);
+
+  await login("crew");
+  const incoming = await bffIncomingRequests();
+  expect(incoming.next).toBeNull();
+  expect(incoming.results).toEqual([sent]);
+  const { friendship, friend_request_id } = await bffAcceptRequest(sent.id);
+  expect(friend_request_id).toBe(sent.id);
+  expect(friendship.user).toMatchObject({ identify_tag: "host#API010" });
+  expect((await bffIncomingRequests()).results).toEqual([]);
+  const crewFriends = await bffFriendList();
+  expect(crewFriends).toEqual({ next: null, previous: null, results: [friendship] });
+
+  await login("host");
+  const hostFriends = await bffFriendList();
+  expect(hostFriends.results).toEqual([
+    expect.objectContaining({ friendship_id: friendship.friendship_id, user: expect.objectContaining({ identify_tag: "crew#API011" }) }),
+  ]);
+  expect((await bffOutgoingRequests()).results).toEqual([]);
+  await expectError(bffAcceptRequest(sent.id), 404, "FRIEND_REQUEST_NOT_FOUND");
+});
+
+test("a friend request notifies its receiver with a bare-cursor list and an unread count that clears", async () => {
+  bff.defaults.headers.common["X-Real-IP"] = "192.0.2.253";
+  await login("other");
+  await bffSendRequest("member#API001");
+
+  await login("member");
+  const list = await bffNotificationsList();
+  expect(Object.keys(list).sort()).toEqual(["next_cursor", "previous_cursor", "results"]);
+  expect(list.next_cursor).toBeNull();
+  expect(list.previous_cursor).toBeNull();
+  const [latest] = list.results;
+  expect(latest).toMatchObject({
+    notification_type: "FRIEND_REQUEST",
+    actor: { identify_tag: "other#API002" },
+    is_read: false,
+    read_at: null,
+  });
+  expect(await bffUnreadCount()).toEqual({ unread_count: list.results.filter((note) => !note.is_read).length });
+  expect((await bffUnreadCount()).unread_count).toBeGreaterThan(0);
+
+  await bffMarkRead(latest.id);
+  const after = await bffNotificationsList();
+  expect(after.results.find((note) => note.id === latest.id)).toMatchObject({ is_read: true });
+  expect((await bffUnreadCount()).unread_count).toBe(list.results.filter((note) => !note.is_read).length - 1);
 });
