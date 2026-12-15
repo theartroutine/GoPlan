@@ -12,6 +12,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     path: `/api/trips/${encodeURIComponent(tripId)}/transfer-captaincy`,
     method: "POST",
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
     body: await request.text(),
   });
   return setNoStoreHeaders(result.ok

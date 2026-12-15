@@ -6,6 +6,7 @@ import type {
   TripPhotoVariant,
 } from "@/features/trips/domain/photo-types";
 import { bff } from "@/shared/http/bff-client";
+import { LONG_TRANSFER_TIMEOUT_MS } from "@/shared/http/timeouts";
 import { throwWithParsedBlobJsonError } from "@/shared/http/api-errors";
 import { parseContentDispositionFilename } from "@/features/trips/infrastructure/download-file";
 
@@ -81,7 +82,7 @@ export async function bffUploadTripPhotos(
   }
   const res = await bff.postForm<TripPhotoUploadResponse>(tripPhotosPath(tripId), form, {
     signal: review.signal,
-    timeout: 120_000,
+    timeout: LONG_TRANSFER_TIMEOUT_MS,
   });
   return res.data.photos;
 }
@@ -100,7 +101,7 @@ export async function bffDownloadTripPhoto(
   try {
     const res = await bff.get<Blob>(
       `${tripPhotosPath(tripId)}/${encodeURIComponent(photoId)}/download`,
-      { responseType: "blob" },
+      { responseType: "blob", timeout: LONG_TRANSFER_TIMEOUT_MS },
     );
     return {
       blob: res.data,
@@ -122,7 +123,7 @@ export async function bffDownloadTripPhotosZip(
     const res = await bff.post<Blob>(
       `${tripPhotosPath(tripId)}/download`,
       { photo_ids: photoIds },
-      { responseType: "blob" },
+      { responseType: "blob", timeout: LONG_TRANSFER_TIMEOUT_MS },
     );
     return {
       blob: res.data,

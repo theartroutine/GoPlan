@@ -14,6 +14,7 @@ export async function GET(request: NextRequest) {
     path: "/api/trips/",
     method: "GET",
     authorization,
+    signal: request.signal,
     query: query || undefined,
   });
 
@@ -32,6 +33,7 @@ export async function POST(request: NextRequest) {
     path: "/api/trips/",
     method: "POST",
     authorization,
+    signal: request.signal,
     body,
   });
 

@@ -15,6 +15,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     path: `/api/trips/${encodeURIComponent(tripId)}/ai/action-drafts/${encodeURIComponent(draftId)}/confirm`,
     method: "POST",
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;

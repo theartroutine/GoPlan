@@ -13,6 +13,7 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     path: `/api/trips/${encodeURIComponent(tripId)}/photos/${encodeURIComponent(photoId)}`,
     method: "DELETE",
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   if (!result.ok) return result.response;
   return buildProtectedResponse(result.data, result.refreshedAccessToken, result.status);

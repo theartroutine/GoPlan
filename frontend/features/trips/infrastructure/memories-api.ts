@@ -12,6 +12,7 @@ import type {
 } from "@/features/trips/domain/memory-types";
 import { parseContentDispositionFilename } from "@/features/trips/infrastructure/download-file";
 import { bff } from "@/shared/http/bff-client";
+import { LONG_TRANSFER_TIMEOUT_MS } from "@/shared/http/timeouts";
 import { throwWithParsedBlobJsonError } from "@/shared/http/api-errors";
 
 type ListTripMemoriesOptions = {
@@ -213,7 +214,7 @@ export async function bffDownloadTripMemoryVideo(
   try {
     const res = await bff.get<Blob>(
       tripMemoryAssetPath(tripId, memoryId, "download"),
-      { responseType: "blob" },
+      { responseType: "blob", timeout: LONG_TRANSFER_TIMEOUT_MS },
     );
     return {
       blob: res.data,

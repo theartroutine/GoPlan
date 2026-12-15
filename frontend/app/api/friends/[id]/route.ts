@@ -16,6 +16,7 @@ export async function DELETE(
     path: `/api/friends/${encodeURIComponent(id)}`,
     method: "DELETE",
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;

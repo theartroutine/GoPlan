@@ -194,7 +194,7 @@ describe("memories-api", () => {
 
     expect(bffMock.get).toHaveBeenCalledWith(
       "/api/trips/trip%2F1/memories/memory%2F1/download",
-      { responseType: "blob" },
+      { responseType: "blob", timeout: 120_000 },
     );
   });
 

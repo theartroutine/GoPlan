@@ -13,6 +13,7 @@ export async function POST(request: NextRequest) {
     path: "/api/friends/requests",
     method: "POST",
     authorization,
+    signal: request.signal,
     body,
   });
 

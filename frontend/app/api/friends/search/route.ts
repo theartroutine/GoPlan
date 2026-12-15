@@ -14,6 +14,7 @@ export async function GET(request: NextRequest) {
     path: "/api/friends/search",
     method: "GET",
     authorization,
+    signal: request.signal,
     query: query || undefined,
   });
 

@@ -12,6 +12,7 @@ export async function POST(request: NextRequest) {
     path: "/api/realtime/ws-ticket/refresh",
     method: "POST",
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;

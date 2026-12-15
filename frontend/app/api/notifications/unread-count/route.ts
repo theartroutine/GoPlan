@@ -12,6 +12,7 @@ export async function GET(request: NextRequest) {
     path: "/api/notifications/unread-count",
     method: "GET",
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;

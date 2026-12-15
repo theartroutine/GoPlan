@@ -95,6 +95,7 @@ it.each([
     method,
     headers: { Authorization: "Bearer fixture", ...(readsBody && { "Content-Type": "application/json" }) },
     body: readsBody ? raw : undefined,
+    signal: expect.any(AbortSignal),
   });
   expect(response.status).toBe(status);
   expect(response.headers.has("X-Access-Token")).toBe(false);
@@ -111,6 +112,7 @@ it("retries with the same text and rotates the cookie after a 401", async () => 
   const response = await expenses.POST(request("POST"), context);
   expect(fetch).toHaveBeenNthCalledWith(3, base + "/expenses", {
     method: "POST", headers: { Authorization: "Bearer new", "Content-Type": "application/json" }, body: raw,
+    signal: expect.any(AbortSignal),
   });
   expect(jar.set).toHaveBeenCalledWith("refresh_token", "rotated", expect.objectContaining({ httpOnly: true }));
   expect(response.status).toBe(201);

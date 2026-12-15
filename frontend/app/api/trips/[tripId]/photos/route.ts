@@ -5,6 +5,7 @@ import {
   buildProtectedResponse,
   protectedUpstreamCall,
 } from "@/app/api/_lib/protected-upstream";
+import { UPLOAD_UPSTREAM_TIMEOUT_MS } from "@/app/api/auth/_lib/upstream";
 import {
   TRIP_PHOTO_MAX_BODY_BYTES,
   TRIP_PHOTO_MAX_FILE_BYTES,
@@ -123,6 +124,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     method: "GET",
     query: buildQuery(request.nextUrl.searchParams),
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   if (!result.ok) return result.response;
   return buildProtectedResponse(result.data, result.refreshedAccessToken, result.status);
@@ -148,7 +150,9 @@ export async function POST(request: NextRequest, context: RouteContext) {
     path: `/api/trips/${encodeURIComponent(tripId)}/photos`,
     method: "POST",
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
     body: buildDjangoForm(files, formData),
+    timeoutMs: UPLOAD_UPSTREAM_TIMEOUT_MS,
   });
   if (!result.ok) return result.response;
   return buildProtectedResponse(result.data, result.refreshedAccessToken, result.status);

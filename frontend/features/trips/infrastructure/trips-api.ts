@@ -26,6 +26,7 @@ import axios from "axios";
 
 import { clearOfflineTrip } from "@/shared/offline/session";
 import { bff } from "@/shared/http/bff-client";
+import { LONG_TRANSFER_TIMEOUT_MS } from "@/shared/http/timeouts";
 
 export async function bffDashboardAction(signal: AbortSignal) {
   const { data } = await bff.get<{ action: DashboardAction | null }>("/api/trips/next-action", {
@@ -244,6 +245,8 @@ export async function bffUploadTripCover(file: File): Promise<string> {
   // the instance default of application/json. The XHR adapter then removes the
   // header and lets the browser attach the correct multipart boundary.
   // Using bff also ensures the rolling X-Access-Token response header is captured.
-  const res = await bff.postForm<{ url: string }>("/api/trips/cover-upload", formData);
+  const res = await bff.postForm<{ url: string }>("/api/trips/cover-upload", formData, {
+    timeout: LONG_TRANSFER_TIMEOUT_MS,
+  });
   return res.data.url;
 }

@@ -13,6 +13,7 @@ export async function GET(request: NextRequest, context: RouteContext) {
     path: `/api/trips/${encodeURIComponent(tripId)}/memories/create-options`,
     method: "GET",
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   if (!result.ok) return result.response;
   return buildProtectedResponse(

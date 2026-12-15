@@ -15,6 +15,7 @@ export async function GET(request: NextRequest) {
     method: "GET",
     query: cursor ? `cursor=${cursor}` : undefined,
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;

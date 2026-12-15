@@ -23,6 +23,7 @@ export async function proxyTripJson(
     path: `/api/trips/${segments.map(encodeURIComponent).join("/")}`,
     method: options.method,
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
     body: options.body,
   });
   if (!result.ok) return result.response;

@@ -21,6 +21,7 @@ it("keeps the invitation in a JSON body and never caches a refreshed or rejected
   const success = await POST(request());
   expect(protectedUpstreamCall).toHaveBeenCalledWith({
     path: "/api/invitations/link", method: "POST", authorization: "Bearer fixture", body,
+    signal: expect.any(AbortSignal),
   });
   expect(success.headers.get("X-Access-Token")).toBe("fresh");
   expect(success.headers.get("Cache-Control")).toContain("no-store");

@@ -16,6 +16,7 @@ export async function POST(
     method: "POST",
     body: await request.text(),
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
   return setNoStoreHeaders(result.ok
     ? buildProtectedResponse(result.data, result.refreshedAccessToken, result.status)

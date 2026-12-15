@@ -25,6 +25,7 @@ export async function PATCH(request: NextRequest) {
     method: "PATCH",
     body: JSON.stringify(body),
     authorization: request.headers.get("Authorization"),
+    signal: request.signal,
   });
 
   if (!upstream.ok) {

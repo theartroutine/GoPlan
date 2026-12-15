@@ -53,9 +53,12 @@ export async function GET() {
     },
   }, sourceHeaders);
 
-  if (meUpstream.kind === "network_error") {
+  if (meUpstream.kind !== "response") {
     clearRefreshAuthErrorMarker(jar);
-    return NextResponse.json({ detail: meUpstream.detail }, { status: 503 });
+    return NextResponse.json(
+      { detail: meUpstream.detail },
+      { status: meUpstream.kind === "timeout" ? 504 : 503 },
+    );
   }
 
   if (!meUpstream.ok) {

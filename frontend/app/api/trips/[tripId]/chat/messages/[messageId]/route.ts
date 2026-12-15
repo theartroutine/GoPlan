@@ -25,6 +25,7 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     method: "DELETE",
     body,
     authorization,
+    signal: request.signal,
   });
 
   if (!result.ok) return result.response;

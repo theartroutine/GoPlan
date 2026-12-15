@@ -43,10 +43,11 @@ function buildGetRequest(query = "") {
   };
 }
 
-function buildPostRequest(formData: FormData) {
+function buildPostRequest(formData: FormData, signal = new AbortController().signal) {
   return {
     headers: new Headers({ Authorization: "Bearer access-token" }),
     formData: vi.fn().mockResolvedValue(formData),
+    signal,
   };
 }
 
@@ -110,7 +111,8 @@ describe("BFF /api/trips/[tripId]/photos", () => {
     formData.append("files", new File(["one"], "one.jpg", { type: "image/jpeg" }));
     formData.append("files", new File(["two"], "two.png", { type: "image/png" }));
 
-    const response = await POST(buildPostRequest(formData) as never, {
+    const { signal } = new AbortController();
+    const response = await POST(buildPostRequest(formData, signal) as never, {
       params: Promise.resolve({ tripId: TRIP_ID }),
     });
 
@@ -120,6 +122,9 @@ describe("BFF /api/trips/[tripId]/photos", () => {
         method: "POST",
         authorization: "Bearer access-token",
         body: expect.any(FormData),
+        // Uploads get the browser's 120 s budget instead of the 30 s default.
+        timeoutMs: 120_000,
+        signal,
       }),
     );
     const { body } = protectedUpstreamMock.protectedUpstreamCall.mock.calls[0][0];
