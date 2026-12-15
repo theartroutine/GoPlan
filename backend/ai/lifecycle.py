@@ -86,6 +86,13 @@ def claim_interaction_for_run(interaction_id):
                 "updated_at",
             ]
         )
+        if interaction.attempt_count > 1:
+            # Drafts stay detached until the reply is posted. A retry after a
+            # crash runs the agent again, so drop the earlier attempt's drafts
+            # instead of attaching both sets to one reply. A retry can only
+            # claim after the lock expires, which assumes GOPLAN_AI_LOCK_TTL_SECONDS
+            # is not shorter than CELERY_TASK_TIME_LIMIT.
+            AIActionDraft.objects.filter(interaction=interaction, response_message__isnull=True).delete()
     return interaction
 
 
@@ -174,6 +181,8 @@ def finish_interaction_failure(*, interaction, error_code: str) -> ChatMessage:
         )
         if interaction.response_message_id is not None:
             return interaction.response_message
+        # No reply will attach drafts a failed attempt left behind.
+        AIActionDraft.objects.filter(interaction=interaction, response_message__isnull=True).delete()
         change_sequence = allocate_chat_change_sequence(locked_trip=locked_trip)
         message = ChatMessage.objects.create(
             trip=locked_trip,

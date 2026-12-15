@@ -173,7 +173,15 @@ def recover_stale_ai_interactions(*, limit: int = 50) -> dict[str, int]:
                 skipped += 1
                 continue
 
+            unclaimed_for = now - interaction.created_at
             if interaction.attempt_count >= settings.GOPLAN_AI_MAX_ATTEMPTS:
+                should_fail = True
+            elif (
+                interaction.attempt_count == 0
+                and unclaimed_for.total_seconds() > settings.GOPLAN_AI_UNCLAIMED_MAX_AGE_SECONDS
+            ):
+                # No worker picked it up, so the attempt cap never moves.
+                interaction.error_code = AIInteractionErrorCode.PROVIDER_UNAVAILABLE
                 should_fail = True
             else:
                 interaction.status = AIInteractionStatus.PENDING
@@ -183,13 +191,15 @@ def recover_stale_ai_interactions(*, limit: int = 50) -> dict[str, int]:
                 )
                 should_enqueue = True
 
-        if should_fail and interaction is not None:
-            finish_interaction_failure(
-                interaction=interaction,
-                error_code=interaction.error_code or AIInteractionErrorCode.TASK_ERROR,
-            )
-            failed += 1
-            continue
+            if should_fail:
+                # Fail while still holding the trip and interaction locks, so a
+                # worker cannot claim the prompt in between and be overwritten.
+                finish_interaction_failure(
+                    interaction=interaction,
+                    error_code=interaction.error_code or AIInteractionErrorCode.TASK_ERROR,
+                )
+                failed += 1
+                continue
 
         if should_enqueue and interaction is not None:
             if enqueue_ai_interaction(interaction):

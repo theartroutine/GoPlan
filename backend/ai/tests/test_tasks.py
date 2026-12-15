@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from django.test import TestCase
+from django.db import DatabaseError, connections, transaction
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
+from ai import services as ai_services
 from ai.agent.drafts import create_action_draft
 from ai.agent.runner import AgentRunResult
 from ai.deepseek import DeepSeekProviderError
@@ -307,6 +310,72 @@ class GoPlanAITaskTests(TestCase):
         mock_delay.assert_not_called()
 
 
+    @patch("ai.tasks.run_goplan_ai_interaction.delay")
+    def test_recovery_fails_a_prompt_no_worker_claimed(self, mock_delay):
+        mock_delay.return_value = SimpleNamespace(id="task")
+        interaction = _make_interaction()
+        past_lock = timezone.now() - timedelta(seconds=1)
+        AIInteraction.objects.filter(pk=interaction.pk).update(
+            lock_expires_at=past_lock, created_at=timezone.now() - timedelta(minutes=11),
+        )
+
+        result = recover_stale_ai_interactions()
+
+        interaction.refresh_from_db()
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(interaction.status, AIInteractionStatus.FAILED)
+        self.assertEqual(interaction.error_code, AIInteractionErrorCode.PROVIDER_UNAVAILABLE)
+        mock_delay.assert_not_called()
+
+        # A recent unclaimed prompt is still republished.
+        young = _make_active_sibling_interaction(interaction)
+        AIInteraction.objects.filter(pk=young.pk).update(
+            status=AIInteractionStatus.PENDING, lock_expires_at=past_lock,
+        )
+        self.assertEqual(recover_stale_ai_interactions()["recovered"], 1)
+        mock_delay.assert_called_once_with(str(young.id))
+
+    def test_a_retry_drops_drafts_left_by_the_crashed_attempt(self):
+        interaction = _make_interaction()
+        AIInteraction.objects.filter(pk=interaction.pk).update(
+            status=AIInteractionStatus.RUNNING, attempt_count=1,
+            lock_expires_at=timezone.now() - timedelta(seconds=1),
+        )
+        orphan = create_action_draft(
+            trip=interaction.trip, interaction=interaction, action_type="expense.create",
+            payload={"title": "Dinner", "total_amount": "100000", "collector_id": str(interaction.requested_by_id)},
+        )
+        other = _make_active_sibling_interaction(interaction)
+        AIInteraction.objects.filter(pk=other.pk).update(
+            status=AIInteractionStatus.SUCCEEDED, lock_expires_at=timezone.now() - timedelta(seconds=1),
+        )
+        kept = create_action_draft(
+            trip=other.trip, interaction=other, action_type="expense.create",
+            payload={"title": "Lunch", "total_amount": "100000", "collector_id": str(other.requested_by_id)},
+        )
+
+        claimed = claim_interaction_for_run(str(interaction.id))
+
+        self.assertEqual(claimed.attempt_count, 2)
+        self.assertFalse(AIActionDraft.objects.filter(pk=orphan.pk).exists())
+        self.assertTrue(AIActionDraft.objects.filter(pk=kept.pk).exists())
+
+    def test_a_final_failure_drops_detached_drafts(self):
+        interaction = _make_interaction()
+        orphan = create_action_draft(
+            trip=interaction.trip, interaction=interaction, action_type="expense.create",
+            payload={"title": "Dinner", "total_amount": "100000", "collector_id": str(interaction.requested_by_id)},
+        )
+        AIInteraction.objects.filter(pk=interaction.pk).update(
+            status=AIInteractionStatus.RUNNING, attempt_count=3,
+            lock_expires_at=timezone.now() - timedelta(seconds=1),
+        )
+
+        self.assertEqual(recover_stale_ai_interactions()["failed"], 1)
+
+        self.assertFalse(AIActionDraft.objects.filter(pk=orphan.pk).exists())
+
+
 class TaskDispatchTests(TestCase):
     def setUp(self):
         self.interaction = _make_interaction()
@@ -509,3 +578,42 @@ class RetryPolicyTests(TestCase):
         )
         self.assertEqual(self.interaction.status, AIInteractionStatus.FAILED)
         self.assertIsNotNone(self.interaction.response_message_id)
+
+
+class UnclaimedRecoveryLockTests(TransactionTestCase):
+    @patch("ai.tasks.run_goplan_ai_interaction.delay")
+    def test_unclaimed_prompt_fails_while_recovery_still_holds_its_lock(self, mock_delay):
+        interaction = _make_interaction()
+        AIInteraction.objects.filter(pk=interaction.pk).update(
+            lock_expires_at=timezone.now() - timedelta(seconds=1),
+            created_at=timezone.now() - timedelta(minutes=11),
+        )
+        from ai.lifecycle import finish_interaction_failure as real_finish
+        seen = {}
+
+        def worker_claim_attempt():
+            # A worker claiming the prompt locks the same row.
+            try:
+                with transaction.atomic():
+                    AIInteraction.objects.select_for_update(nowait=True).get(pk=interaction.pk)
+                return "claimed"
+            except DatabaseError as exc:
+                # Only "lock not available" proves recovery still held the row.
+                if getattr(exc.__cause__, "sqlstate", None) != "55P03":
+                    raise
+                return "blocked"
+            finally:
+                connections.close_all()
+
+        def finish(**kwargs):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                seen["worker"] = pool.submit(worker_claim_attempt).result(timeout=10)
+            return real_finish(**kwargs)
+
+        with patch("ai.lifecycle.finish_interaction_failure", side_effect=finish):
+            self.assertEqual(ai_services.recover_stale_ai_interactions()["failed"], 1)
+
+        self.assertEqual(seen["worker"], "blocked")
+        interaction.refresh_from_db()
+        self.assertEqual(interaction.status, AIInteractionStatus.FAILED)
+        mock_delay.assert_not_called()

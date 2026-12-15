@@ -14,6 +14,7 @@ from django.db import transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from memories.memory_video_jobs import _enqueue_trip_memory_render, memory_render_summary
 from memories.memory_video_services import (
     MemoryVideoRenderActiveError,
     _claim_memory_for_render,
@@ -492,6 +493,52 @@ class TripMemoryVideoTaskTests(TestCase):
         self.assertEqual(memory.render_error_code, "")
         self.assertEqual(memory.render_error_message, "")
         self.assertEqual(memory.celery_task_id, "memory-recovery-task")
+
+    @patch("memories.memory_video_services.render_trip_memory_video_task.apply_async")
+    def test_failed_republish_keeps_a_render_that_already_started(self, apply_async):
+        apply_async.side_effect = RuntimeError("broker down")
+        memory = self._memory(self._photos(2), status=TripMemoryVideoStatus.RENDERING)
+
+        _enqueue_trip_memory_render(str(memory.id), source_photo_count=2)
+
+        memory.refresh_from_db()
+        self.assertEqual(memory.status, TripMemoryVideoStatus.RENDERING)
+        queued = self._memory(self._photos(2))
+        _enqueue_trip_memory_render(str(queued.id), source_photo_count=2)
+        queued.refresh_from_db()
+        self.assertEqual(queued.status, TripMemoryVideoStatus.FAILED)
+
+    @patch("memories.memory_video_services.render_trip_memory_video_task.apply_async")
+    def test_recover_republishes_a_queued_render_whose_message_was_lost(self, apply_async):
+        apply_async.return_value = SimpleNamespace(id="memory-lost-task")
+        lost = self._memory(self._photos(2))
+        fresh = self._memory(self._photos(2))
+        capped = self._memory(self._photos(2))
+        TripMemoryVideo.objects.filter(pk=capped.pk).update(render_recovery_count=2)
+        hour_ago = timezone.now() - timezone.timedelta(minutes=61)
+        TripMemoryVideo.objects.filter(pk__in=[lost.pk, capped.pk]).update(updated_at=hour_ago)
+        self.assertEqual(memory_render_summary()["overdue"], 2)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            result = recover_stale_memory_renders(limit=25)
+
+        self.assertEqual(result, {"requeued": 1, "failed": 1, "skipped": 0})
+        apply_async.assert_called_once()
+        self.assertEqual(apply_async.call_args.kwargs["args"], [str(lost.id)])
+        lost.refresh_from_db()
+        self.assertEqual((lost.status, lost.render_recovery_count, lost.celery_task_id),
+                         (TripMemoryVideoStatus.QUEUED, 1, "memory-lost-task"))
+        self.assertGreater(lost.updated_at, hour_ago)
+        fresh.refresh_from_db()
+        self.assertEqual((fresh.status, fresh.render_recovery_count), (TripMemoryVideoStatus.QUEUED, 0))
+        capped.refresh_from_db()
+        self.assertEqual((capped.status, capped.render_error_code), (TripMemoryVideoStatus.FAILED, "MEMORY_RENDER_STALE"))
+
+        # The republished job waits another full interval before the next recovery.
+        apply_async.reset_mock()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(recover_stale_memory_renders(limit=25)["requeued"], 0)
+        apply_async.assert_not_called()
 
     @patch("memories.memory_video_services.render_trip_memory_video_task.apply_async")
     def test_recover_stale_rendering_memory_marks_failed_after_max_recoveries(
