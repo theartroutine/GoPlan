@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import IsProfileCompleted
+from accounts.throttling import ReadWriteThrottleScopeMixin
 from trips.models import MemberStatus, TripRole, TripStatus
 from trips.serializers import (
     CompleteTripSerializer,
@@ -135,9 +136,10 @@ class DashboardActionAPIView(APIView):
         )
 
 
-class TripListCreateAPIView(APIView):
+class TripListCreateAPIView(ReadWriteThrottleScopeMixin, APIView):
     permission_classes = TRIP_PERMISSIONS
-    throttle_scope = "trips_list_create"
+    read_throttle_scope = "trips_list"
+    write_throttle_scope = "trips_create"
 
     def get(self, request):
         query = TripListQuerySerializer(data=request.query_params)
@@ -177,9 +179,10 @@ class TripListCreateAPIView(APIView):
         )
 
 
-class TripDetailUpdateAPIView(APIView):
+class TripDetailUpdateAPIView(ReadWriteThrottleScopeMixin, APIView):
     permission_classes = TRIP_PERMISSIONS
-    throttle_scope = "trips_detail_update"
+    read_throttle_scope = "trips_detail"
+    write_throttle_scope = "trips_update"
 
     def get(self, request, trip_id):
         try:

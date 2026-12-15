@@ -2,6 +2,8 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.throttling import ReadWriteThrottleScopeMixin
+
 from expenses.proposal_serializers import DecideProposalSerializer, ProposalSerializer, SubmitProposalSerializer
 from expenses.proposals import ProposalConflict, ProposalNotFound, decide_proposal, list_proposals, submit_proposal
 from expenses.services import ExpenseServiceError, SettlementAlreadyFinalizedError
@@ -24,8 +26,9 @@ class ProposalView(APIView):
         return super().handle_exception(exc)
 
 
-class ProposalListCreateView(ProposalView):
-    throttle_scope = "expense_proposals"
+class ProposalListCreateView(ReadWriteThrottleScopeMixin, ProposalView):
+    read_throttle_scope = "expense_proposals"
+    write_throttle_scope = "expense_proposal_submit"
 
     def get(self, request, trip_id):
         proposals = list_proposals(trip_id=trip_id, actor=request.user)
