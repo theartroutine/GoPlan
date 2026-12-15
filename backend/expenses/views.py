@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import IsProfileCompleted
+from accounts.throttling import ReadWriteThrottleScopeMixin
 from expenses.serializers import (
     ContributionResponseSerializer,
     CreateExpenseSerializer,
@@ -73,9 +74,10 @@ def _trip_not_visible_response():
     )
 
 
-class ExpenseListCreateAPIView(APIView):
+class ExpenseListCreateAPIView(ReadWriteThrottleScopeMixin, APIView):
     permission_classes = EXPENSE_PERMISSIONS
-    throttle_scope = "expenses_list_create"
+    read_throttle_scope = "expenses_list"
+    write_throttle_scope = "expenses_create"
 
     def get(self, request, trip_id):
         try:
@@ -129,9 +131,10 @@ class ExpenseReportAPIView(APIView):
         )
 
 
-class ExpenseDetailAPIView(APIView):
+class ExpenseDetailAPIView(ReadWriteThrottleScopeMixin, APIView):
     permission_classes = EXPENSE_PERMISSIONS
-    throttle_scope = "expenses_detail"
+    read_throttle_scope = "expenses_detail"
+    write_throttle_scope = "expenses_change"
 
     def get(self, request, trip_id, expense_id):
         try:

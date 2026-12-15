@@ -4,6 +4,7 @@ import hmac
 from ipaddress import ip_address
 
 from django.conf import settings
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle, UserRateThrottle
 
 
@@ -89,3 +90,20 @@ class TripMemoryBurstThrottle(DevBypassUserRateThrottle):
 
 class DevBypassScopedRateThrottle(DevThrottleBypassMixin, ScopedRateThrottle):
     pass
+
+
+class ReadWriteThrottleScopeMixin:
+    """Charge reads and writes on one endpoint to separate scoped buckets.
+
+    Clients refetch after every realtime hint, so a shared bucket lets
+    routine reads exhaust the budget a user needs to save changes.
+    """
+
+    read_throttle_scope: str
+    write_throttle_scope: str
+
+    @property
+    def throttle_scope(self):
+        if self.request.method in SAFE_METHODS:
+            return self.read_throttle_scope
+        return self.write_throttle_scope
