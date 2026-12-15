@@ -84,6 +84,11 @@ export async function bffGetInvitableFriends(tripId: string): Promise<{ users: I
   return res.data;
 }
 
+export async function bffCancelInvitation(tripId: string, invitationId: string): Promise<TripInvitation> {
+  const res = await bff.post<{ invitation: TripInvitation }>(`/api/trips/${tripId}/invitations/${invitationId}/cancel`);
+  return res.data.invitation;
+}
+
 export async function bffAcceptInvitation(invitationId: string): Promise<void> {
   await bff.post(`/api/invitations/${invitationId}/accept`);
 }

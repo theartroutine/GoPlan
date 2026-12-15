@@ -54,6 +54,14 @@ class AlreadyActiveTripMemberError(InvitationError):
     error_code = "ALREADY_MEMBER"
 
 
+class InvitationCancelledError(InvitationError):
+    error_code = "INVITATION_CANCELLED"
+
+
+class InvitationNotFoundError(TripNotFoundError):
+    error_code = "INVITATION_NOT_FOUND"
+
+
 class StatusTransitionError(TripServiceError):
     error_code = "INVALID_STATUS_TRANSITION"
 

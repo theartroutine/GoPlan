@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Crown, LogOut, QrCode, UserMinus, UserPlus } from "lucide-react";
+import { Crown, LogOut, MailX, QrCode, UserMinus, UserPlus } from "lucide-react";
 
 import type { TripInvitation, TripMemberItem } from "@/features/trips/domain/types";
 import {
+  bffCancelInvitation,
   bffGetInvitations,
   bffLeaveTrip,
   bffRemoveMember,
@@ -62,19 +63,25 @@ function MemberRow({ member, onRequestRemove }: {
   );
 }
 
-function PendingInvitationRow({ inv }: { inv: TripInvitation }) {
+function PendingInvitationRow({ inv, onRequestCancel }: {
+  inv: TripInvitation;
+  onRequestCancel: (trigger: HTMLButtonElement) => void;
+}) {
   const invitee = { ...inv.invitee, avatar_url: null };
   return (
     <li className="flex items-center gap-3 py-3">
       <div className="rounded-full border-2 border-dashed border-border/70 p-0.5">
         <UserAvatar user={invitee} size="sm" className="opacity-80" />
       </div>
-      <p className="min-w-0 flex-1 wrap-anywhere text-sm">
-        {inv.invitee.display_name}
-      </p>
-      <span className="shrink-0 text-[13px] text-muted-foreground">
-        Pending
-      </span>
+      <div className="min-w-0 flex-1 wrap-anywhere">
+        <p className="text-sm">{inv.invitee.display_name}</p>
+        <p className="text-[13px] text-muted-foreground">Pending</p>
+      </div>
+      <Button variant="ghost" onClick={(event) => onRequestCancel(event.currentTarget)}
+        aria-label={`Cancel invite for ${inv.invitee.display_name}`}
+        className="min-h-11 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive">
+        <MailX aria-hidden /> Cancel invite
+      </Button>
     </li>
   );
 }
@@ -156,6 +163,12 @@ export function MembersTab() {
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [memberToRemove, setMemberToRemove] = useState<TripMemberItem | null>(null);
+  const [invitationToCancel, setInvitationToCancel] = useState<TripInvitation | null>(null);
+  const [cancellingInvitation, setCancellingInvitation] = useState(false);
+  const [cancelInvitationError, setCancelInvitationError] = useState<string | null>(null);
+  // The dialog has no Radix trigger. Return focus to the row, or to Invite once the row is gone.
+  const inviteButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const isCaptain = data?.my_membership.status === "ACTIVE" && data.my_membership.role === "CAPTAIN";
   const isTerminal =
@@ -224,6 +237,51 @@ export function MembersTab() {
     }
   }
 
+  const cancelling = canManage && pendingInvitations.some((inv) => inv.id === invitationToCancel?.id);
+
+  function closeCancelInvitation() {
+    setInvitationToCancel(null);
+    setCancelInvitationError(null);
+  }
+
+  async function handleConfirmCancelInvitation() {
+    if (!cancelling || !invitationToCancel || cancellingInvitation) return;
+    const invitation = invitationToCancel;
+    const name = invitation.invitee.display_name;
+    setCancellingInvitation(true);
+    setCancelInvitationError(null);
+    const removeInvitation = () => {
+      setPendingInvitations((current) => current.filter((inv) => inv.id !== invitation.id));
+      // Supersede any list read that started before this change.
+      setInvitationRequest((current) => current + 1);
+    };
+    try {
+      await bffCancelInvitation(trip.id, invitation.id);
+      removeInvitation();
+      closeCancelInvitation();
+      toast.success(`Invitation for ${name} cancelled.`);
+    } catch (error) {
+      const code = getApiErrorCode(error);
+      if (code === "INVITATION_ERROR" || code === "INVITATION_NOT_FOUND") {
+        // It was answered or cancelled elsewhere. Keep this tab mounted while the roster reloads.
+        removeInvitation();
+        closeCancelInvitation();
+        setActionError(`The invitation for ${name} is no longer pending.`);
+        void refresh({ background: true });
+      } else if (code === "NOT_CAPTAIN" || code === "TRIP_TERMINAL") {
+        closeCancelInvitation();
+        void refresh({ background: true });
+      } else if (code === "TRIP_NOT_FOUND") {
+        closeCancelInvitation();
+        checkAccess(error);
+      } else {
+        setCancelInvitationError(`Could not cancel the invitation for ${name}. Please try again.`);
+      }
+    } finally {
+      setCancellingInvitation(false);
+    }
+  }
+
   function refreshInvitations() {
     setInvitationError(null);
     setLoadingInvitations(true);
@@ -244,7 +302,7 @@ export function MembersTab() {
             <Button variant="outline" onClick={() => setShowLink(true)}>
               <QrCode /> Invite by link
             </Button>
-            <Button onClick={() => setShowInvite(true)}>
+            <Button ref={inviteButtonRef} onClick={() => setShowInvite(true)}>
               <UserPlus className="size-3.5" />
               Invite
             </Button>
@@ -284,7 +342,11 @@ export function MembersTab() {
             <h2 className="font-semibold">Pending invitations · {pendingInvitations.length}</h2>
             <ul className="divide-y">
               {pendingInvitations.map((inv) => (
-                <PendingInvitationRow key={inv.id} inv={inv} />
+                <PendingInvitationRow key={inv.id} inv={inv} onRequestCancel={(trigger) => {
+                  cancelTriggerRef.current = trigger;
+                  setActionError(null);
+                  setInvitationToCancel(inv);
+                }} />
               ))}
             </ul>
           </section>
@@ -350,6 +412,53 @@ export function MembersTab() {
               }}
             >
               {actionLoading ? "Removing..." : "Remove"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={cancelling}
+        onOpenChange={(open) => {
+          if (!open && !cancellingInvitation) closeCancelInvitation();
+        }}
+      >
+        <AlertDialogContent
+          size="sm"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const trigger = cancelTriggerRef.current;
+            cancelTriggerRef.current = null;
+            (trigger?.isConnected ? trigger : inviteButtonRef.current)?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogMedia className="bg-destructive/10 text-destructive">
+              <MailX />
+            </AlertDialogMedia>
+            <AlertDialogTitle className="wrap-anywhere">
+              Cancel invitation for {invitationToCancel?.invitee.display_name}?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              They will no longer be able to join with this invitation.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {cancelInvitationError && (
+            <p role="alert" className="text-sm text-destructive">{cancelInvitationError}</p>
+          )}
+          <AlertDialogFooter className="[&>button]:min-h-11">
+            <AlertDialogCancel disabled={cancellingInvitation}>
+              Keep invitation
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={cancellingInvitation}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleConfirmCancelInvitation();
+              }}
+            >
+              {cancellingInvitation ? "Cancelling..." : "Cancel invitation"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

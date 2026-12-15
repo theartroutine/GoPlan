@@ -20,7 +20,8 @@ import {
   acceptInvite, changeInviteLink, getInviteLink, previewInvite, type InvitePreview,
 } from "@/features/trips/infrastructure/invite-link-api";
 import {
-  bffCompleteTrip, bffCreateTimelineActivity, bffGetTimeline, bffGetTrip, bffGetTripCloseOut, bffLeaveTrip, bffListTrips,
+  bffAcceptInvitation, bffCancelInvitation, bffCompleteTrip, bffCreateTimelineActivity, bffDeclineInvitation,
+  bffGetInvitations, bffGetTimeline, bffGetTrip, bffGetTripCloseOut, bffLeaveTrip, bffListTrips,
   bffStartTrip, bffUpdateTimelineActivityStatus, bffUpdateTrip,
 } from "@/features/trips/infrastructure/trips-api";
 import { bff } from "@/shared/http/bff-client";
@@ -34,7 +35,7 @@ test.beforeEach(({ baseURL }) => {
 
 test.afterEach(() => tokenManager.clear());
 
-async function login(role: "captain" | "member" | "other") {
+async function login(role: "captain" | "member" | "other" | "host" | "crew" | "guest") {
   tokenManager.clear();
   const { data } = await bff.post<BffAuthResponse>("/api/auth/login", {
     email: `contract-${role}@example.test`, password: "testpass123!",
@@ -328,6 +329,25 @@ test("invite preview stays private and a revoked credential no longer grants mem
   const other = await login("other");
   await expectError(previewInvite(link.credential, other, signal), 404, "INVITE_LINK_UNAVAILABLE");
   await expectError(acceptInvite(link.credential, other), 404, "INVITE_LINK_UNAVAILABLE");
+});
+
+test("only the current captain cancels a pending invitation, which then cannot be answered", async () => {
+  // A separate address keeps these sign-ins outside the shared login budget.
+  bff.defaults.headers.common["X-Real-IP"] = "192.0.2.250";
+  await login("host");
+  const id = await tripId("Direct invitation");
+  const [invitation] = (await bffGetInvitations(id)).invitations;
+  expect(invitation).toMatchObject({ status: "PENDING", invitee: { display_name: "Guest" } });
+  await login("crew");
+  await expectError(bffCancelInvitation(id, invitation.id), 403, "NOT_CAPTAIN");
+  await login("host");
+  expect(await bffCancelInvitation(id, invitation.id)).toEqual({ ...invitation, status: "CANCELLED" });
+  expect((await bffGetInvitations(id)).invitations).toEqual([]);
+  await expectError(bffCancelInvitation(id, invitation.id), 409, "INVITATION_ERROR");
+  await login("guest");
+  await expectError(bffAcceptInvitation(invitation.id), 409, "INVITATION_CANCELLED");
+  await expectError(bffDeclineInvitation(invitation.id), 409, "INVITATION_CANCELLED");
+  await expectError(bffGetTrip(id), 404, "TRIP_NOT_FOUND");
 });
 
 test("chat history and mutation sync agree on the server's change sequence", async () => {

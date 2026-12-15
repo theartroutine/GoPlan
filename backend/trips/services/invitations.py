@@ -20,12 +20,14 @@ from trips.models import (
     TripStatus,
 )
 
-from .access import _assert_captain
+from .access import _assert_captain, _ensure_captain_can_mutate, _get_locked_trip
 from .errors import (
     AlreadyActiveTripMemberError,
     AlreadyInvitedError,
     AlreadyMemberError,
+    InvitationCancelledError,
     InvitationError,
+    InvitationNotFoundError,
     InviteError,
     NotFriendError,
     TripNotFoundError,
@@ -63,6 +65,13 @@ def get_invitable_friends(trip, captain):
             eligible.append(fid)
 
     return User.objects.filter(pk__in=eligible, is_profile_completed=True)
+
+
+def _assert_invitation_pending(invitation):
+    if invitation.status == InvitationStatus.CANCELLED:
+        raise InvitationCancelledError("This invitation is no longer pending because it was cancelled.")
+    if invitation.status != InvitationStatus.PENDING:
+        raise InvitationError("This invitation is no longer pending.")
 
 
 def get_pending_invitations(trip):
@@ -159,8 +168,7 @@ def accept_invitation(invitation_id, actor) -> TripMember:
         except TripInvitation.DoesNotExist:
             raise TripNotFoundError("Invitation not found.")
 
-        if invitation.status != InvitationStatus.PENDING:
-            raise InvitationError("This invitation is no longer pending.")
+        _assert_invitation_pending(invitation)
 
         if trip.status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
             raise InvitationError("This trip is no longer open to new members.")
@@ -213,8 +221,7 @@ def decline_invitation(invitation_id, actor) -> TripInvitation:
         except TripInvitation.DoesNotExist:
             raise TripNotFoundError("Invitation not found.")
 
-        if invitation.status != InvitationStatus.PENDING:
-            raise InvitationError("This invitation is no longer pending.")
+        _assert_invitation_pending(invitation)
 
         invitation.status = InvitationStatus.DECLINED
         invitation.responded_at = timezone.now()
@@ -230,5 +237,34 @@ def decline_invitation(invitation_id, actor) -> TripInvitation:
                 "declined_by_name": actor.display_name,
             },
         )
+
+    return invitation
+
+
+def cancel_trip_invitation(trip_id, invitation_id, actor) -> TripInvitation:
+    """Cancel a PENDING invitation. Only the current captain of an open trip may do this.
+
+    The trip lock serializes cancellation with acceptance, invite-link joins and
+    lifecycle changes, so an invitee can never join through a cancelled invitation.
+    """
+    with transaction.atomic():
+        trip = _get_locked_trip(trip_id)
+        _ensure_captain_can_mutate(trip, actor)
+
+        try:
+            invitation = (
+                TripInvitation.objects
+                .select_related("invitee")
+                .select_for_update(of=("self",))
+                .get(pk=invitation_id, trip=trip)
+            )
+        except TripInvitation.DoesNotExist:
+            raise InvitationNotFoundError("Invitation not found.")
+
+        if invitation.status != InvitationStatus.PENDING:
+            raise InvitationError("This invitation is no longer pending.")
+
+        invitation.status = InvitationStatus.CANCELLED
+        invitation.save(update_fields=["status"])
 
     return invitation

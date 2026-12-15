@@ -3,7 +3,7 @@
 from datetime import date
 
 from test_helpers import create_completed_user
-from trips.models import TripMember, TripRole, TripStatus
+from trips.models import TripInvitation, TripMember, TripRole, TripStatus
 from trips.services import create_trip
 
 
@@ -29,6 +29,16 @@ def seed_web_contracts():
     cancelled.save(update_fields=["status"])
 
     trip("Private invitation")
+    # Separate users keep invitation cancellation within the per-user rate limit.
+    host, crew, guest = [
+        create_completed_user(
+            f"contract-{role}@example.test", role, f"API01{i}", display_name=role.title(),
+        )
+        for i, role in enumerate(("host", "crew", "guest"))
+    ]
+    direct = trip("Direct invitation", owner=host)
+    TripMember.objects.create(trip=direct, user=crew, role=TripRole.MEMBER)
+    TripInvitation.objects.create(trip=direct, inviter=host, invitee=guest)
     # Use a separate captain so the contracts fit the normal per-user rate limit.
     trip("Chat history", owner=other)
     for name in ("Group split", "Settlement", "Member proposal"):

@@ -60,6 +60,7 @@ from trips.services import (
     TripTerminalError,
     accept_invitation,
     cancel_trip,
+    cancel_trip_invitation,
     complete_trip,
     create_custom_type,
     create_timeline_day,
@@ -315,6 +316,24 @@ class TripInvitationsAPIView(APIView):
             {"invitations": TripInvitationSerializer(invitations, many=True).data},
             status=status.HTTP_201_CREATED,
         )
+
+
+class CancelTripInvitationAPIView(APIView):
+    permission_classes = TRIP_PERMISSIONS
+    throttle_scope = "trips_cancel_invitation"
+
+    def post(self, request, trip_id, invitation_id):
+        try:
+            invitation = cancel_trip_invitation(
+                trip_id=trip_id, invitation_id=invitation_id, actor=request.user,
+            )
+        except TripNotFoundError as exc:
+            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
+        except TripPermissionError as exc:
+            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_403_FORBIDDEN)
+        except (InvitationError, StatusTransitionError) as exc:
+            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
+        return Response({"invitation": TripInvitationSerializer(invitation).data}, status=status.HTTP_200_OK)
 
 
 class InvitableFriendsAPIView(APIView):
