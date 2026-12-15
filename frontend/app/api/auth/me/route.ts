@@ -42,6 +42,10 @@ export async function GET() {
 
   if (refreshResult.kind !== "success") return; // unreachable, satisfies TS
 
+  // Django has already revoked the old refresh token. Keep the new one even if
+  // loading the user fails below, or the next retry would sign the user out.
+  setRefreshToken(jar, refreshResult.refreshToken);
+
   const meUpstream = await callAuthUpstream("/api/auth/me", {
     method: "GET",
     headers: {
@@ -85,7 +89,6 @@ export async function GET() {
   }
 
   clearRefreshAuthErrorMarker(jar);
-  setRefreshToken(jar, refreshResult.refreshToken);
 
   return setNoStoreHeaders(NextResponse.json({
     user: userPayload,
