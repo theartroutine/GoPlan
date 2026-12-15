@@ -9,7 +9,20 @@ from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch, Q
+from django.db.models import (
+    CharField,
+    Count,
+    DecimalField,
+    F,
+    Max,
+    OuterRef,
+    Prefetch,
+    Q,
+    Subquery,
+    Sum,
+    Value,
+)
+from django.db.models.functions import Coalesce, Concat, Greatest
 from django.utils import timezone
 
 from expenses.models import (
@@ -649,70 +662,213 @@ def _expense_financials(expense: Expense) -> dict[str, object]:
     }
 
 
-def build_expense_dashboard(*, trip_id, actor) -> dict[str, object]:
-    trip, membership = _get_member_trip(trip_id, actor)
-    return _expense_dashboard(trip, membership)
+EXPENSE_LIST_FILTERS = ("all", "attention", "missing", "overfunded")
+EXPENSE_LIST_ORDERING = ("-created_at", "-id")
+# Sums can outgrow one stored amount (14 digits); PostgreSQL numeric stays exact.
+_MONEY_FIELD = DecimalField(max_digits=30, decimal_places=2)
+_ZERO_MONEY = Value(Decimal("0"), output_field=_MONEY_FIELD)
 
 
-def _expense_dashboard(trip, membership) -> dict[str, object]:
-    expenses = (
-        Expense.objects.filter(trip=trip)
-        .select_related("collector", "created_by")
-        .prefetch_related(
-            Prefetch("participants", queryset=ExpenseParticipant.objects.select_related("user")),
-            Prefetch("contributions", queryset=ExpenseContribution.objects.select_related("user")),
-        )
-        .order_by("-created_at")
+def _paid_amount_expression():
+    # A correlated sum keeps one row per expense, so trip totals can aggregate
+    # it without multiplying amounts by the contribution count.
+    paid = (
+        ExpenseContribution.objects.filter(expense_id=OuterRef("pk"))
+        .order_by()
+        .values("expense_id")
+        .annotate(total=Sum("amount"))
+        .values("total")
+    )
+    return Coalesce(Subquery(paid, output_field=_MONEY_FIELD), _ZERO_MONEY, output_field=_MONEY_FIELD)
+
+
+def _expenses_with_paid_amount(trip):
+    return Expense.objects.filter(trip=trip).annotate(paid_amount=_paid_amount_expression())
+
+
+def _expense_totals(trip) -> dict[str, object]:
+    # Each bill's missing amount and surplus are clamped before summing, the
+    # same order as the per-expense financials shown on each row.
+    paid = F("paid_amount")
+    total = F("total_amount")
+    totals = _expenses_with_paid_amount(trip).aggregate(
+        expense_count=Count("pk"),
+        sum_total=Coalesce(Sum("total_amount"), _ZERO_MONEY, output_field=_MONEY_FIELD),
+        sum_paid=Coalesce(Sum(paid), _ZERO_MONEY, output_field=_MONEY_FIELD),
+        sum_surplus=Coalesce(
+            Sum(Greatest(paid - total, _ZERO_MONEY, output_field=_MONEY_FIELD)), _ZERO_MONEY,
+            output_field=_MONEY_FIELD,
+        ),
+        sum_missing=Coalesce(
+            Sum(Greatest(total - paid, _ZERO_MONEY, output_field=_MONEY_FIELD)), _ZERO_MONEY,
+            output_field=_MONEY_FIELD,
+        ),
+        missing_count=Count("pk", filter=Q(paid_amount__lt=total)),
+        overfunded_count=Count("pk", filter=Q(paid_amount__gt=total)),
     )
 
-    total_amount = Decimal("0")
-    paid_amount = Decimal("0")
-    surplus_amount = Decimal("0")
-    missing_amount = Decimal("0")
-    expense_rows: list[dict[str, object]] = []
-    member_balances: dict[str, dict[str, Decimal]] = {}
-
-    for expense in expenses:
-        financials = _expense_financials(expense)
-        expense_rows.append({"expense": expense, "financials": financials})
-
-        total_amount += expense.total_amount
-        paid_amount += financials["paid_amount"]
-        surplus_amount += financials["surplus_amount"]
-        missing_amount += financials["missing_amount"]
-
-        for user_key, balance in financials["balances"].items():
-            entry = member_balances.setdefault(
-                user_key, {"balance": Decimal("0"), "personal_balance": Decimal("0"), "surplus_held": Decimal("0")}
+    # Snapshots and contributions are both unique per (expense, user). Join
+    # them on both keys so a share is never multiplied by the payer count.
+    contribution = (
+        ExpenseContribution.objects.filter(expense_id=OuterRef("expense_id"), user_id=OuterRef("user_id"))
+        .order_by()
+        .values("amount")
+    )
+    personal_rows = (
+        ExpenseParticipant.objects.filter(expense__trip=trip)
+        .order_by()
+        .values("user_id")
+        .annotate(
+            personal=Sum(
+                Coalesce(Subquery(contribution, output_field=_MONEY_FIELD), _ZERO_MONEY, output_field=_MONEY_FIELD)
+                - F("share_amount"),
+                output_field=_MONEY_FIELD,
             )
-            entry["balance"] += balance
+        )
+    )
+    member_balances: dict[str, dict[str, Decimal]] = {
+        str(row["user_id"]): {
+            "balance": row["personal"],
+            "personal_balance": row["personal"],
+            "surplus_held": Decimal("0"),
+        }
+        for row in personal_rows
+    }
 
-        for user_key, personal_balance in financials["personal_balances"].items():
-            entry = member_balances.setdefault(
-                user_key, {"balance": Decimal("0"), "personal_balance": Decimal("0"), "surplus_held": Decimal("0")}
-            )
-            entry["personal_balance"] += personal_balance
+    # The collector holds any surplus, which lowers what the group owes them.
+    held_rows = (
+        _expenses_with_paid_amount(trip)
+        .filter(paid_amount__gt=F("total_amount"))
+        .order_by()
+        .values("collector_id")
+        .annotate(held=Sum(F("paid_amount") - F("total_amount"), output_field=_MONEY_FIELD))
+    )
+    for row in held_rows:
+        entry = member_balances.setdefault(
+            str(row["collector_id"]),
+            {"balance": Decimal("0"), "personal_balance": Decimal("0"), "surplus_held": Decimal("0")},
+        )
+        entry["balance"] -= row["held"]
+        entry["surplus_held"] += row["held"]
 
-        if financials["surplus_amount"] > 0:
-            collector_key = str(expense.collector_id)
-            entry = member_balances.setdefault(
-                collector_key, {"balance": Decimal("0"), "personal_balance": Decimal("0"), "surplus_held": Decimal("0")}
-            )
-            entry["surplus_held"] += financials["surplus_amount"]
+    missing_count = totals["missing_count"]
+    overfunded_count = totals["overfunded_count"]
+    return {
+        "summary": {
+            "total_amount": totals["sum_total"],
+            "paid_amount": totals["sum_paid"],
+            "surplus_amount": totals["sum_surplus"],
+            "missing_amount": totals["sum_missing"],
+        },
+        "expense_count": totals["expense_count"],
+        "expense_counts": {
+            "all": totals["expense_count"],
+            "attention": missing_count + overfunded_count,
+            "missing": missing_count,
+            "overfunded": overfunded_count,
+        },
+        "member_balances": member_balances,
+    }
 
+
+def expense_row_financials(expense: Expense) -> dict[str, Decimal]:
+    """Per-row amounts from a `paid_amount` annotation, matching `_expense_financials`."""
+    paid_total = expense.paid_amount
+    return {
+        "paid_amount": paid_total,
+        "surplus_amount": max(paid_total - expense.total_amount, Decimal("0")),
+        "missing_amount": max(expense.total_amount - paid_total, Decimal("0")),
+    }
+
+
+def expense_rows(expenses) -> list[dict[str, object]]:
+    return [{"expense": expense, "financials": expense_row_financials(expense)} for expense in expenses]
+
+
+def get_expense_dashboard_access(*, trip_id, actor) -> tuple[Trip, TripMember]:
+    return _get_member_trip(trip_id, actor)
+
+
+def list_dashboard_expenses(trip, *, filter: str = "all", query: str = ""):
+    """Rows for the paginated dashboard list, newest first, with a `paid_amount` annotation."""
+    expenses = _expenses_with_paid_amount(trip).select_related("collector").only(
+        "trip_id", "title", "description", "total_amount", "currency_code", "split_mode",
+        "collector_id", "locked_at", "created_at", "updated_at",
+        "collector__id", "collector__display_name", "collector__identify_name", "collector__identify_code",
+    )
+    if filter == "missing":
+        expenses = expenses.filter(paid_amount__lt=F("total_amount"))
+    elif filter == "overfunded":
+        expenses = expenses.filter(paid_amount__gt=F("total_amount"))
+    elif filter == "attention":
+        expenses = expenses.exclude(paid_amount=F("total_amount"))
+    query = query.strip()
+    if query:
+        expenses = expenses.annotate(
+            collector_tag=Concat(
+                "collector__identify_name", Value("#"), "collector__identify_code", output_field=CharField(),
+            ),
+        ).filter(
+            Q(title__icontains=query)
+            | Q(description__icontains=query)
+            | Q(collector__display_name__icontains=query)
+            | Q(collector_tag__icontains=query)
+        )
+    return expenses.order_by(*EXPENSE_LIST_ORDERING)
+
+
+def expense_dashboard_etag(trip, membership, *, variant: Sequence[str] = ()) -> str:
+    """A version tag for one viewer's dashboard response, without building it.
+
+    Every expense, contribution, settlement and transfer write appends a ledger
+    entry under the trip lock, so the entry count and newest time change with
+    each committed write. Member profile edits change the names shown in rows.
+    """
+    version = (
+        Trip.objects.filter(pk=trip.pk)
+        .annotate(
+            ledger_count=Subquery(
+                ExpenseLedgerEntry.objects.filter(trip_id=OuterRef("pk")).order_by()
+                .values("trip_id").annotate(count=Count("pk")).values("count")
+            ),
+            ledger_latest=Subquery(
+                ExpenseLedgerEntry.objects.filter(trip_id=OuterRef("pk")).order_by()
+                .values("trip_id").annotate(latest=Max("created_at")).values("latest")
+            ),
+            people_latest=Subquery(
+                TripMember.objects.filter(trip_id=OuterRef("pk")).order_by()
+                .values("trip_id").annotate(latest=Max("user__updated_at")).values("latest")
+            ),
+        )
+        .values_list("ledger_count", "ledger_latest", "people_latest")
+        .get()
+    )
+    facts = [
+        "expense-dashboard-v1",
+        str(membership.user_id),
+        membership.role,
+        trip.currency_code,
+        str(trip.budget_estimate),
+        *[str(value) for value in version],
+        *variant,
+    ]
+    digest = hashlib.sha256(json.dumps(facts).encode()).hexdigest()[:32]
+    return f'"{digest}"'
+
+
+def build_expense_dashboard(*, trip_id, actor) -> dict[str, object]:
+    trip, membership = _get_member_trip(trip_id, actor)
+    return expense_dashboard_summary(trip, membership)
+
+
+def expense_dashboard_summary(trip, membership) -> dict[str, object]:
+    """Trip totals, balances and settlement. List rows are paginated separately."""
     return {
         "trip": trip,
         "currency_code": trip.currency_code,
         "settlement": _active_settlement(trip, prefetch_transfers=True),
         "permissions": {"can_manage_expenses": membership.role == TripRole.CAPTAIN},
-        "summary": {
-            "total_amount": total_amount,
-            "paid_amount": paid_amount,
-            "surplus_amount": surplus_amount,
-            "missing_amount": missing_amount,
-        },
-        "expenses": expense_rows,
-        "member_balances": member_balances,
+        **_expense_totals(trip),
     }
 
 
@@ -720,7 +876,14 @@ def _expense_dashboard(trip, membership) -> dict[str, object]:
 def build_expense_report(*, trip_id, actor):
     # Serialize the report's separate reads with expense, transfer and roster writes.
     trip, membership = _get_member_trip(trip_id, actor, for_update=True)
-    dashboard = _expense_dashboard(trip, membership)
+    dashboard = expense_dashboard_summary(trip, membership)
+    # The report lists every expense, so it reads all rows and their snapshots.
+    dashboard["expenses"] = expense_rows(
+        _expenses_with_paid_amount(trip)
+        .select_related("collector")
+        .prefetch_related("participants")
+        .order_by(*EXPENSE_LIST_ORDERING)
+    )
     active = set(trip.memberships.filter(status=MemberStatus.ACTIVE).values_list("user_id", flat=True))
     people = {}
     # Keep the saved name from the newest expense that includes this person, even after departure.

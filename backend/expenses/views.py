@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from django.utils.http import parse_etags
 from rest_framework import permissions, status
-from rest_framework.pagination import LimitOffsetPagination
+from rest_framework.exceptions import NotFound
+from rest_framework.pagination import CursorPagination, LimitOffsetPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -11,6 +13,7 @@ from expenses.serializers import (
     ContributionResponseSerializer,
     CreateExpenseSerializer,
     DeleteExpenseSerializer,
+    ExpenseDashboardQuerySerializer,
     FinalizeSettlementSerializer,
     ExpenseResponseSerializer,
     MyPaymentSerializer,
@@ -18,11 +21,12 @@ from expenses.serializers import (
     SettlementTransferSerializer,
     TripSettlementSerializer,
     UpdateExpenseSerializer,
-    serialize_dashboard_response,
+    serialize_dashboard_page_response,
     serialize_expense_detail_response,
     serialize_report_response,
 )
 from expenses.services import (
+    EXPENSE_LIST_ORDERING,
     CollectorNotParticipantError,
     ContributionUserNotParticipantError,
     ExpenseLockedError,
@@ -36,13 +40,17 @@ from expenses.services import (
     SettlementTransferActivityError,
     SettlementUnderfundedError,
     TransferNotFoundError,
-    build_expense_dashboard,
     build_expense_detail,
     build_expense_report,
     confirm_transfer_received,
     create_expense,
     delete_expense,
+    expense_dashboard_etag,
+    expense_dashboard_summary,
+    expense_rows,
     finalize_settlement,
+    get_expense_dashboard_access,
+    list_dashboard_expenses,
     list_my_payments,
     mark_transfer_sent,
     reopen_settlement,
@@ -76,20 +84,68 @@ def _trip_not_visible_response():
     )
 
 
+class ExpenseListPagination(CursorPagination):
+    page_size = 50
+    max_page_size = 100
+    page_size_query_param = "limit"
+    cursor_query_param = "cursor"
+    ordering = EXPENSE_LIST_ORDERING
+
+
+# The dashboard holds private amounts. Clients keep it in memory and revalidate with the ETag.
+DASHBOARD_CACHE_CONTROL = "private, no-store"
+
+
+def _etag_matches(request, etag: str) -> bool:
+    tags = parse_etags(request.headers.get("If-None-Match", ""))
+    return "*" in tags or etag in {tag.removeprefix("W/") for tag in tags}
+
+
 class ExpenseListCreateAPIView(ReadWriteThrottleScopeMixin, APIView):
     permission_classes = EXPENSE_PERMISSIONS
     read_throttle_scope = "expenses_list"
     write_throttle_scope = "expenses_create"
 
     def get(self, request, trip_id):
+        query = ExpenseDashboardQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        filter_name = query.validated_data["filter"]
+        search = query.validated_data["q"].strip()
         try:
-            dashboard = build_expense_dashboard(trip_id=trip_id, actor=request.user)
+            trip, membership = get_expense_dashboard_access(trip_id=trip_id, actor=request.user)
         except TripNotFoundError as exc:
             return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
         except NotTripMemberError:
             return _trip_not_visible_response()
 
-        return Response(serialize_dashboard_response(dashboard, request_user=request.user))
+        variant = (
+            filter_name,
+            search,
+            request.query_params.get("cursor", ""),
+            request.query_params.get("limit", ""),
+        )
+        etag = expense_dashboard_etag(trip, membership, variant=variant)
+        headers = {"ETag": etag, "Cache-Control": DASHBOARD_CACHE_CONTROL}
+        if _etag_matches(request, etag):
+            return Response(status=status.HTTP_304_NOT_MODIFIED, headers=headers)
+
+        paginator = ExpenseListPagination()
+        try:
+            page = paginator.paginate_queryset(
+                list_dashboard_expenses(trip, filter=filter_name, query=search), request, view=self,
+            )
+        except NotFound:
+            return Response(
+                {"detail": "Invalid cursor.", "error_code": "INVALID_CURSOR"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        dashboard = {**expense_dashboard_summary(trip, membership), "expenses": expense_rows(page)}
+        return Response(
+            serialize_dashboard_page_response(
+                dashboard, request_user=request.user, next_link=paginator.get_next_link(),
+            ),
+            headers=headers,
+        )
 
     def post(self, request, trip_id):
         serializer = CreateExpenseSerializer(data=request.data, context={"request": request})

@@ -38,7 +38,7 @@ def close_out_snapshot(trip, actor):
     latest_activity = activities.pop("latest")
     review = {
         "currency_code": trip.currency_code,
-        "expense_count": len(dashboard["expenses"]),
+        "expense_count": dashboard["expense_count"],
         "total_amount": dashboard["summary"]["total_amount"],
         "missing_amount": dashboard["summary"]["missing_amount"],
         "settlement_finalized": settlement is not None,

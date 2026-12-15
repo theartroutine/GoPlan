@@ -6,7 +6,9 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from expenses.models import EXPENSE_TITLE_MAX_LENGTH, SplitMode
-from expenses.services import currency_amount_quantum
+from expenses.services import EXPENSE_LIST_FILTERS, currency_amount_quantum
+
+EXPENSE_SEARCH_MAX_LENGTH = 100
 
 
 def format_decimal(value: Decimal, currency_code: str | None = None) -> str:
@@ -220,6 +222,25 @@ def serialize_dashboard_response(dashboard: dict[str, object], *, request_user) 
             }
             for row in dashboard["expenses"]
         ],
+    }
+
+
+class ExpenseDashboardQuerySerializer(serializers.Serializer):
+    filter = serializers.ChoiceField(choices=EXPENSE_LIST_FILTERS, required=False, default="all")
+    q = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=EXPENSE_SEARCH_MAX_LENGTH,
+    )
+
+
+def serialize_dashboard_page_response(
+    dashboard: dict[str, object], *, request_user, next_link: str | None,
+) -> dict[str, object]:
+    # Totals and filter counts cover the whole trip. `expenses` is one page.
+    return {
+        **serialize_dashboard_response(dashboard, request_user=request_user),
+        "expense_count": dashboard["expense_count"],
+        "expense_counts": dashboard["expense_counts"],
+        "next": next_link,
     }
 
 

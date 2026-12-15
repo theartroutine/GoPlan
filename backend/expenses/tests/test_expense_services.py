@@ -22,6 +22,7 @@ from expenses.services import (
     SettlementAlreadyFinalizedError,
     SettlementTransferActivityError,
     build_expense_dashboard,
+    list_dashboard_expenses,
     confirm_transfer_received,
     create_expense,
     delete_expense,
@@ -592,7 +593,8 @@ class ExpenseDashboardServiceTests(TestCase):
             dashboard["member_balances"][str(self.member_a.id)]["balance"],
             Decimal("-300000"),
         )
-        self.assertEqual(dashboard["expenses"][0]["expense"], expense)
+        self.assertEqual(dashboard["expense_count"], 1)
+        self.assertEqual(list(list_dashboard_expenses(self.trip)), [expense])
 
     def test_overfunding_reduces_collector_balance(self):
         expense = create_expense(
