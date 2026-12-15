@@ -7,18 +7,21 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.db import IntegrityError, connection, connections, transaction
-from django.test import TransactionTestCase
+from django.test import TestCase, TransactionTestCase
+from django.urls import reverse
 from rest_framework.test import APITestCase
 from rest_framework.throttling import ScopedRateThrottle
 
+from accounts.models import User
 from expenses.proposals import decide_proposal, submit_proposal
 from expenses.services import create_expense
 from notifications.models import Notification, NotificationType
 from test_helpers import create_completed_user, create_verified_user
-from trips.models import MemberStatus, TripInvitation, TripMember, TripRole, TripStatus
+from trips.models import MemberStatus, Trip, TripInvitation, TripMember, TripRole, TripStatus
 from trips.tests.timeline_helpers import make_timeline_activity
 from trips.services import (
     CaptainCannotLeaveError, TripPermissionError, accept_invitation, cancel_trip, create_trip,
+    get_captaincies_blocking_user_deletion,
     leave_trip, manage_invite_link, remove_member, send_trip_invitations, transfer_captaincy,
     update_trip, use_invite_link,
 )
@@ -153,6 +156,85 @@ class CaptaincyTests(APITestCase):
         approved = decide_proposal(trip_id=self.trip.pk, proposal_id=other.pk, actor=self.new, decision="APPROVED")
         self.assertEqual(approved.decided_by, self.new)
         self.assertEqual(self.trip.expenses.count(), 1)
+
+
+class AdminUserDeletionTests(TestCase):
+    """The admin must not delete a user who is the only captain of a live trip."""
+
+    def setUp(self):
+        self.creator = create_completed_user("creator@example.test", "creator", "CRE001")
+        self.captain = create_completed_user("captain@example.test", "captain", "CAP001")
+        self.ordinary = create_completed_user("ordinary@example.test", "ordinary", "ORD001")
+        self.trip = make_trip(self.creator)
+        old = self.trip.memberships.get()
+        new = self.trip.memberships.create(user=self.captain, role=TripRole.MEMBER)
+        self.trip.memberships.create(user=self.ordinary, role=TripRole.MEMBER)
+        transfer_captaincy(
+            self.trip.pk, self.creator, captain_membership_id=old.pk,
+            target_membership_id=new.pk, trip_updated_at=self.trip.updated_at,
+        )
+        self.trip.refresh_from_db()
+        admin = create_completed_user("admin@example.test", "admin", "ADM001")
+        admin.is_staff = admin.is_superuser = True
+        admin.save()
+        self.client.force_login(admin)
+
+    def delete_url(self, user):
+        return reverse("admin:accounts_user_delete", args=[user.pk])
+
+    def assert_one_active_captain(self, expected_user):
+        self.assertEqual(self.trip.memberships.get(status=MemberStatus.ACTIVE, role=TripRole.CAPTAIN).user, expected_user)
+
+    def test_admin_delete_view_refuses_active_captain_of_a_live_trip(self):
+        for status in (TripStatus.PLANNING, TripStatus.ONGOING):
+            with self.subTest(status):
+                Trip.objects.filter(pk=self.trip.pk).update(status=status)
+                page = self.client.get(self.delete_url(self.captain))
+                self.assertContains(page, "Transfer captaincy to another member")
+                response = self.client.post(self.delete_url(self.captain), {"post": "yes"})
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(User.objects.filter(pk=self.captain.pk).exists())
+                self.assert_one_active_captain(self.captain)
+
+    def test_admin_bulk_delete_refuses_the_whole_batch_when_one_user_is_a_captain(self):
+        response = self.client.post(
+            reverse("admin:accounts_user_changelist"),
+            {
+                "action": "delete_selected",
+                "_selected_action": [str(self.captain.pk), str(self.ordinary.pk)],
+                "post": "yes",
+            },
+        )
+        self.assertContains(response, "Transfer captaincy to another member")
+        self.assertEqual(User.objects.filter(pk__in=[self.captain.pk, self.ordinary.pk]).count(), 2)
+        self.assert_one_active_captain(self.captain)
+
+    def test_admin_deletes_an_ordinary_member(self):
+        response = self.client.post(self.delete_url(self.ordinary), {"post": "yes"})
+        self.assertRedirects(response, reverse("admin:accounts_user_changelist"))
+        self.assertFalse(User.objects.filter(pk=self.ordinary.pk).exists())
+        self.assert_one_active_captain(self.captain)
+
+    def test_admin_deletes_a_user_after_captaincy_was_handed_off(self):
+        old = self.trip.memberships.get(user=self.captain)
+        target = self.trip.memberships.get(user=self.ordinary)
+        transfer_captaincy(
+            self.trip.pk, self.captain, captain_membership_id=old.pk,
+            target_membership_id=target.pk, trip_updated_at=self.trip.updated_at,
+        )
+        response = self.client.post(self.delete_url(self.captain), {"post": "yes"})
+        self.assertRedirects(response, reverse("admin:accounts_user_changelist"))
+        self.assert_one_active_captain(self.ordinary)
+
+    def test_a_captain_of_a_terminal_trip_stays_deletable(self):
+        # Captaincy cannot be transferred on a terminal trip, so blocking here would be a dead end.
+        for status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
+            with self.subTest(status):
+                Trip.objects.filter(pk=self.trip.pk).update(status=status)
+                self.assertEqual(get_captaincies_blocking_user_deletion([self.captain.pk]), [])
+        response = self.client.post(self.delete_url(self.captain), {"post": "yes"})
+        self.assertRedirects(response, reverse("admin:accounts_user_changelist"))
+        self.assertFalse(User.objects.filter(pk=self.captain.pk).exists())
 
 
 class CaptaincyConcurrencyTests(TransactionTestCase):

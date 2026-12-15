@@ -7,7 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from PIL import Image as PILImage
 from rest_framework.test import APITestCase
 
@@ -426,6 +428,56 @@ class TripPhotosAPITests(APITestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.data["error_code"], "TRIP_TERMINAL")
         self.assertEqual(TripPhoto.objects.count(), 0)
+
+    def test_can_delete_is_false_on_a_cancelled_trip_where_delete_is_rejected(self):
+        upload_response = self.client.post(
+            _photos_url(self.trip.id),
+            {"files": [_make_upload(), _make_upload(color="green")]},
+            format="multipart",
+            **_auth(self.member),
+        )
+        photo_id = upload_response.data["photos"][0]["id"]
+
+        for user in (self.member, self.captain):
+            listed = self.client.get(_photos_url(self.trip.id), **_auth(user))
+            self.assertEqual([p["can_delete"] for p in listed.data["results"]], [True, True])
+            detail = self.client.get(_photo_detail_url(self.trip.id, photo_id), **_auth(user))
+            self.assertTrue(detail.data["can_delete"])
+
+        self.trip.status = TripStatus.CANCELLED
+        self.trip.save(update_fields=["status"])
+
+        for user in (self.member, self.captain):
+            listed = self.client.get(_photos_url(self.trip.id), **_auth(user))
+            self.assertEqual([p["can_delete"] for p in listed.data["results"]], [False, False])
+            detail = self.client.get(_photo_detail_url(self.trip.id, photo_id), **_auth(user))
+            self.assertFalse(detail.data["can_delete"])
+
+        rejected = self.client.delete(_photo_detail_url(self.trip.id, photo_id), **_auth(self.member))
+        self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(rejected.data["error_code"], "TRIP_TERMINAL")
+        self.assertTrue(TripPhoto.objects.filter(pk=photo_id).exists())
+
+    def test_photo_list_query_count_does_not_grow_with_photos_for_can_delete(self):
+        self.client.post(
+            _photos_url(self.trip.id),
+            {"files": [_make_upload()]},
+            format="multipart",
+            **_auth(self.member),
+        )
+        with CaptureQueriesContext(connection) as one:
+            first = self.client.get(_photos_url(self.trip.id), **_auth(self.member))
+        self.client.post(
+            _photos_url(self.trip.id),
+            {"files": [_make_upload(color="green"), _make_upload(color="blue")]},
+            format="multipart",
+            **_auth(self.member),
+        )
+        with CaptureQueriesContext(connection) as three:
+            second = self.client.get(_photos_url(self.trip.id), **_auth(self.member))
+        self.assertEqual([first.status_code, second.status_code], [200, 200])
+        self.assertEqual([len(first.data["results"]), len(second.data["results"])], [1, 3])
+        self.assertEqual(len(one), len(three))
 
     def test_mixed_valid_invalid_batch_creates_no_db_records_and_leaves_no_files(self):
         response = self.client.post(
