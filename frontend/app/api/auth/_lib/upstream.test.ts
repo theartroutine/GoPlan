@@ -49,9 +49,10 @@ describe("callAuthUpstream", () => {
     vi.mocked(fetch).mockImplementation(hangUntilAborted);
 
     let settled = false;
+    // Routes pass the client's signal too; it must not disable the timer.
     const pending = callAuthUpstream(
       "/api/trips/trip/photos",
-      { method: "POST" },
+      { method: "POST", signal: new AbortController().signal },
       null,
       { timeoutMs: 120_000 },
     ).finally(() => {
