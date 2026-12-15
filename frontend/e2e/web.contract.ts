@@ -97,18 +97,10 @@ test("timeline revalidation returns the current viewer's permissions and committ
   await login("captain");
   const id = await tripId("Group split");
   const { sections } = await bffGetTimeline(id);
-  const draft: CreateActivityPayload = {
+  const { activity } = await bffCreateTimelineActivity(id, sections[0].id, {
     title: "Catch the bus", system_type: "TRANSPORTATION", time_mode: "AT_TIME",
     start_time: "09:00", assignee_scope: "EVERYONE", reminder_offsets_minutes: [30],
-  };
-  const activityKey = randomUUID();
-  const { activity } = await bffCreateTimelineActivity(id, sections[0].id, draft, activityKey);
-  // Saving the same draft with the same key returns the first activity.
-  expect((await bffCreateTimelineActivity(id, sections[0].id, draft, activityKey)).activity.id).toBe(activity.id);
-  await expectError(
-    bffCreateTimelineActivity(id, sections[0].id, { ...draft, title: "Other bus" }, activityKey),
-    409, "REQUEST_ALREADY_PROCESSED",
-  );
+  });
   await login("member");
   const memberView = await bffGetTimeline(id);
   expect(memberView.permissions.can_edit_timeline).toBe(false);
@@ -256,11 +248,7 @@ test("settlement uses net balances and preserves only the departed payer's payme
   const review = () => bffGetTripCloseOut(id, new AbortController().signal);
   await expectError(review(), 409, "INVALID_STATUS_TRANSITION");
   await expectError(bffCompleteTrip(id), 409, "INVALID_STATUS_TRANSITION");
-  // A retry with the same key after a lost response succeeds instead of returning 409.
-  const startKey = randomUUID();
-  await bffStartTrip(id, startKey);
-  await bffStartTrip(id, startKey);
-  await expectError(bffStartTrip(id, randomUUID()), 409, "INVALID_STATUS_TRANSITION");
+  await bffStartTrip(id);
   const before = await review();
   expect(before).toMatchObject({ expense_count: 0, total_amount: "0.00", settlement_finalized: false });
   await bffUpdateTrip(id, { budget_estimate: "11.20" });
@@ -277,10 +265,7 @@ test("settlement uses net balances and preserves only the departed payer's payme
   });
   expect(summarizeExpenseDashboard(dashboard, captain).balance?.net).toBe("You would receive $5.10");
   await expectError(bffCompleteTrip(id), 409, "SETTLEMENT_REQUIRED");
-  const finalizeKey = randomUUID();
-  const settlement = await finalizeSettlement(id, finalizeKey);
-  expect(await finalizeSettlement(id, finalizeKey)).toEqual(settlement);
-  await expectError(finalizeSettlement(id), 409, "SETTLEMENT_ALREADY_FINALIZED");
+  const settlement = await finalizeSettlement(id);
   await expectError(bffCompleteTrip(id, before.revision), 409, "CLOSE_OUT_CHANGED");
   expect(await review()).toMatchObject({ expense_count: 1, unsent: 1, awaiting_receipt: 0, settlement_finalized: true });
   expect(compareTripBudget(await getExpensesDashboard(id), 3)).toMatchObject({
@@ -379,6 +364,35 @@ test("only the current captain cancels a pending invitation, which then cannot b
   await expectError(bffAcceptInvitation(invitation.id), 409, "INVITATION_CANCELLED");
   await expectError(bffDeclineInvitation(invitation.id), 409, "INVITATION_CANCELLED");
   await expectError(bffGetTrip(id), 404, "TRIP_NOT_FOUND");
+});
+
+test("retry keys replay start, activity and finalize through the BFF", async () => {
+  // Its own captain and address keep these extra writes within the per-user and login limits.
+  bff.defaults.headers.common["X-Real-IP"] = "192.0.2.251";
+  const captain = await login("crew");
+  const id = await tripId("Retry keys");
+  // A retry with the same key after a lost response succeeds instead of returning 409.
+  const startKey = randomUUID();
+  await bffStartTrip(id, startKey);
+  await bffStartTrip(id, startKey);
+  await expectError(bffStartTrip(id, randomUUID()), 409, "INVALID_STATUS_TRANSITION");
+
+  const { sections } = await bffGetTimeline(id);
+  const draft: CreateActivityPayload = { title: "Ferry", system_type: "TRANSPORTATION", time_mode: "FLEXIBLE" };
+  const activityKey = randomUUID();
+  const { activity } = await bffCreateTimelineActivity(id, sections[0].id, draft, activityKey);
+  expect((await bffCreateTimelineActivity(id, sections[0].id, draft, activityKey)).activity.id).toBe(activity.id);
+  await expectError(
+    bffCreateTimelineActivity(id, sections[0].id, { ...draft, title: "Other ferry" }, activityKey),
+    409, "REQUEST_ALREADY_PROCESSED",
+  );
+
+  const expense = await createExpense(id, { title: "Tickets", total_amount: "4.00", participant_ids: [captain] });
+  await setExpenseContribution(id, expense.id, captain, { amount: "4.00" });
+  const finalizeKey = randomUUID();
+  const settlement = await finalizeSettlement(id, finalizeKey);
+  expect(await finalizeSettlement(id, finalizeKey)).toEqual(settlement);
+  await expectError(finalizeSettlement(id), 409, "SETTLEMENT_ALREADY_FINALIZED");
 });
 
 test("chat history and mutation sync agree on the server's change sequence", async () => {
