@@ -144,6 +144,19 @@ describe("Expense proposals", () => {
     expect(listProposals).toHaveBeenCalledTimes(2);
   });
 
+  it("restarts an in-flight proposal read when the trip reconciles", async () => {
+    const listeners = new Set<TripListener>();
+    const first = Promise.withResolvers<ExpenseProposal[]>();
+    vi.mocked(listProposals).mockReturnValueOnce(first.promise).mockResolvedValueOnce([pending]);
+    render(<TripInvalidations.Provider value={listeners}><ExpenseProposals {...props} captain /></TripInvalidations.Provider>);
+    await waitFor(() => expect(listProposals).toHaveBeenCalledTimes(1));
+    await act(async () => listeners.forEach((listener) => listener("all")));
+    await screen.findByText("Taxi");
+    await act(async () => first.resolve([]));
+    expect(screen.getByText("Taxi")).toBeInTheDocument();
+    expect(vi.mocked(listProposals).mock.calls[0][1].aborted).toBe(true);
+  });
+
   it("clears trip content on a denied list read", async () => {
     vi.mocked(listProposals).mockRejectedValueOnce({ response: { status: 404 } });
     render(<TripPreviewProvider><ExpenseProposals {...props} /></TripPreviewProvider>);

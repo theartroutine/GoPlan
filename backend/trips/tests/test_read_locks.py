@@ -39,7 +39,10 @@ class TripReadLockTests(TransactionTestCase):
                         cursor.execute("SET LOCAL lock_timeout = '300ms'")
                     read()
                 return "read"
-            except OperationalError:
+            except OperationalError as exc:
+                # Only a lock timeout proves the read waited for the row.
+                if getattr(exc.__cause__, "sqlstate", None) != "55P03":
+                    raise
                 return "blocked"
             finally:
                 connections.close_all()

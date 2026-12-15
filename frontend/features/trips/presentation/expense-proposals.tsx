@@ -101,7 +101,8 @@ export function ExpenseProposals({
   // Submissions and rejections stay private, so no hint announces them (#148).
   // Re-read when the trip reconciles after a reconnect or a return to the tab.
   useTripInvalidation((domain) => {
-    if (domain === "all" && !loading) void load();
+    // Restart even an in-flight read, which may predate the change.
+    if (domain === "all") void load();
   });
 
   function saved(proposal: ExpenseProposal) {
