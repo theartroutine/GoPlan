@@ -11,6 +11,7 @@ import type { TripMemberItem } from "@/features/trips/domain/types";
 import { decideProposal, listProposals } from "@/features/trips/infrastructure/expense-proposals-api";
 import { ExpenseProposalForm } from "@/features/trips/presentation/expense-proposal-form";
 import { useTripAttention } from "@/features/trips/presentation/trip-attention";
+import { useTripInvalidation } from "@/features/trips/presentation/trip-invalidation";
 import { useTripListAccessCheck, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import {
@@ -96,6 +97,12 @@ export function ExpenseProposals({
       request.current?.abort();
     };
   }, [load, expenseIds]);
+
+  // Submissions and rejections stay private, so no hint announces them (#148).
+  // Re-read when the trip reconciles after a reconnect or a return to the tab.
+  useTripInvalidation((domain) => {
+    if (domain === "all" && !loading) void load();
+  });
 
   function saved(proposal: ExpenseProposal) {
     invalidate?.();

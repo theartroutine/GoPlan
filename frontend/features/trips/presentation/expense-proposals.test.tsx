@@ -1,10 +1,11 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ExpenseProposal } from "@/features/trips/domain/expense-proposals";
 import type { TripMemberItem } from "@/features/trips/domain/types";
 import { decideProposal, listProposals, submitProposal } from "@/features/trips/infrastructure/expense-proposals-api";
 import { ExpenseProposals } from "@/features/trips/presentation/expense-proposals";
+import { TripInvalidations, type TripListener } from "@/features/trips/presentation/trip-invalidation";
 import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 
 vi.mock("@/features/trips/infrastructure/expense-proposals-api", () => ({
@@ -125,6 +126,22 @@ describe("Expense proposals", () => {
     fireEvent.click(button("Approve and record payment"));
     await waitFor(() => expect(props.reloadDashboard).toHaveBeenCalledTimes(1));
     expect(decideProposal).toHaveBeenCalledWith("trip", "proposal", "APPROVED");
+  });
+
+  it("re-reads private proposals when the trip reconciles, not on shared domain hints", async () => {
+    const listeners = new Set<TripListener>();
+    const notify = (domain: Parameters<TripListener>[0]) => act(async () => {
+      listeners.forEach((listener) => listener(domain));
+    });
+    vi.mocked(listProposals).mockResolvedValueOnce([]).mockResolvedValue([pending]);
+    render(<TripInvalidations.Provider value={listeners}><ExpenseProposals {...props} captain /></TripInvalidations.Provider>);
+    await screen.findByText("No pending proposals.");
+    await notify("timeline");
+    await notify("checklist");
+    expect(listProposals).toHaveBeenCalledTimes(1);
+    await notify("all");
+    await screen.findByText("Taxi");
+    expect(listProposals).toHaveBeenCalledTimes(2);
   });
 
   it("clears trip content on a denied list read", async () => {

@@ -4,7 +4,9 @@ from django.utils import timezone
 
 from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import MemberStatus, TripMember, TripRole, TripStatus
-from trips.services.access import _assert_not_terminal, _get_active_trip_membership_for_update
+from trips.services.access import (
+    _assert_not_terminal, _get_active_trip_membership_for_share, _get_active_trip_membership_for_update,
+)
 from trips.services.errors import TripPermissionError, TripServiceError
 
 from .models import Task
@@ -58,7 +60,9 @@ def _snapshot(trip, viewer):
 
 @transaction.atomic
 def read_checklist(trip_id, actor):
-    return _snapshot(*_get_active_trip_membership_for_update(trip_id, actor))
+    # Members and tasks are separate queries. A shared lock keeps them consistent
+    # with task writes without making concurrent readers wait for each other.
+    return _snapshot(*_get_active_trip_membership_for_share(trip_id, actor))
 
 
 @transaction.atomic
