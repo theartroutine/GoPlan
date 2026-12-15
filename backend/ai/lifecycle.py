@@ -86,6 +86,11 @@ def claim_interaction_for_run(interaction_id):
                 "updated_at",
             ]
         )
+        if interaction.attempt_count > 1:
+            # Drafts stay detached until the reply is posted. A retry after a
+            # crash runs the agent again, so drop the earlier attempt's drafts
+            # instead of attaching both sets to one reply.
+            AIActionDraft.objects.filter(interaction=interaction, response_message__isnull=True).delete()
     return interaction
 
 

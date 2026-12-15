@@ -179,6 +179,17 @@ def _overdue_render_ids(now: datetime):
     )
 
 
+def _lost_queued_render_ids(now: datetime):
+    # updated_at moves when a task ID is stored after publishing, so it is the
+    # time since the job was last handed to the broker.
+    cutoff = now - timedelta(seconds=_setting("TRIP_MEMORY_RENDER_QUEUED_STALE_SECONDS", 60 * 60))
+    return (
+        TripMemoryVideo.objects.filter(status=TripMemoryVideoStatus.QUEUED, updated_at__lt=cutoff)
+        .order_by("updated_at", "created_at")
+        .values_list("id", flat=True)
+    )
+
+
 def memory_render_summary() -> dict[str, int | None]:
     now = timezone.now()
     status = TripMemoryVideoStatus
@@ -193,13 +204,14 @@ def memory_render_summary() -> dict[str, int | None]:
     return {
         **counts,
         "oldest_queued_seconds": max(0, int((now - oldest).total_seconds())) if oldest else None,
-        "overdue": sum(1 for _ in _overdue_render_ids(now)),
+        "overdue": sum(1 for _ in _overdue_render_ids(now)) + _lost_queued_render_ids(now).count(),
     }
 
 
 def recover_stale_memory_renders(*, limit: int = 25) -> dict[str, int]:
     now = timezone.now()
     candidate_ids = list(islice(_overdue_render_ids(now), limit))
+    queued_ids = list(_lost_queued_render_ids(now)[: max(0, limit - len(candidate_ids))])
 
     requeued = 0
     failed = 0
@@ -261,6 +273,31 @@ def recover_stale_memory_renders(*, limit: int = 25) -> dict[str, int]:
                 ]
             )
 
+            enqueue_render_on_commit(memory)
+            requeued += 1
+
+    cutoff = now - timedelta(seconds=_setting("TRIP_MEMORY_RENDER_QUEUED_STALE_SECONDS", 60 * 60))
+    for memory_id in queued_ids:
+        with transaction.atomic():
+            memory = TripMemoryVideo.objects.select_for_update().filter(pk=memory_id).first()
+            if memory is None or memory.status != TripMemoryVideoStatus.QUEUED or memory.updated_at >= cutoff:
+                skipped += 1
+                continue
+            # A lost message counts as a recovery, so a broker that keeps losing
+            # it ends in a failure instead of an endless republish loop.
+            if memory.render_recovery_count >= _max_render_recoveries():
+                memory.status = TripMemoryVideoStatus.FAILED
+                memory.render_finished_at = timezone.now()
+                memory.render_error_code = MEMORY_RENDER_STALE
+                memory.render_error_message = "Memory video render was never picked up."
+                memory.save(update_fields=[
+                    "status", "render_finished_at", "render_error_code", "render_error_message", "updated_at",
+                ])
+                failed += 1
+                continue
+            memory.render_recovery_count += 1
+            memory.celery_task_id = ""
+            memory.save(update_fields=["render_recovery_count", "celery_task_id", "updated_at"])
             enqueue_render_on_commit(memory)
             requeued += 1
 

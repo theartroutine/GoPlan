@@ -127,7 +127,7 @@ services:
     <<: *backend-common
     image: backend:app
     container_name: backend-scheduler-goplan
-    command: bash -c "child=''; trap 'if [ -n \"$$child\" ]; then kill -TERM \"$$child\" 2>/dev/null; wait \"$$child\" 2>/dev/null; fi; exit 0' TERM INT; run() { \"$$@\" & child=$$!; wait \"$$child\"; }; while true; do run python manage.py dispatch_timeline_reminders || echo 'dispatch_timeline_reminders failed'; run python manage.py dispatch_web_push || echo 'dispatch_web_push failed'; run python manage.py recover_ai_interactions || echo 'recover_ai_interactions failed'; run python manage.py recover_memory_renders || echo 'recover_memory_renders failed'; run sleep 60; done"
+    command: bash -c "child=''; trap 'if [ -n \"$$child\" ]; then kill -TERM \"$$child\" 2>/dev/null; wait \"$$child\" 2>/dev/null; fi; exit 0' TERM INT; run() { \"$$@\" & child=$$!; wait \"$$child\"; }; tick=0; while true; do run python manage.py dispatch_timeline_reminders || echo 'dispatch_timeline_reminders failed'; run python manage.py dispatch_web_push || echo 'dispatch_web_push failed'; run python manage.py recover_ai_interactions || echo 'recover_ai_interactions failed'; run python manage.py recover_memory_renders || echo 'recover_memory_renders failed'; if [ $$((tick % 60)) -eq 0 ]; then run python manage.py prune_expired_auth_records || echo 'prune_expired_auth_records failed'; fi; tick=$$((tick + 1)); run sleep 60; done"
     stop_grace_period: 20s
     restart: unless-stopped
     depends_on:

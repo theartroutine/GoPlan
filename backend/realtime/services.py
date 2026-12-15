@@ -153,3 +153,10 @@ def active_trip_membership(trip_id, user) -> Exists:
 def can_ws_user_read_trip(user, trip_id) -> bool:
     """Recheck the session and active membership before a trip push."""
     return check_ws_session(user, can_read=active_trip_membership(trip_id, user))["can_read"]
+
+
+def prune_expired_ws_tickets(*, now=None, grace=timedelta(hours=1)) -> int:
+    """Delete tickets that expired more than ``grace`` ago, used or not."""
+    cutoff = (now or timezone.now()) - grace
+    deleted, _ = WebSocketTicket.objects.filter(expires_at__lt=cutoff).delete()
+    return deleted

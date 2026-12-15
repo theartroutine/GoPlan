@@ -32,11 +32,14 @@ Read the fields even if the command exits successfully.
   and broker connectivity if backlog grows or replies stay missing.
 - Compare `media` snapshots. Rising oldest queued age (seconds since last
   update) calls for checking the render worker. Overdue renders use the
-  scheduler's photo-dependent recovery deadline. Failed counts include
-  historical failures. Check worker logs for new failures and scheduler
-  logs for repeated errors or missing cycles. The dev scheduler runs reminder,
-  AI and render recovery commands then sleeps 60 seconds. Its status cannot
-  be inferred from HTTP probes or worker replies.
+  scheduler's photo-dependent recovery deadline, and include queued renders
+  untouched for an hour, which recovery republishes in case the broker lost
+  them. Failed counts include historical failures. Check worker logs for new
+  failures and scheduler logs for repeated errors or missing cycles. The dev
+  scheduler runs reminder, AI and render recovery commands then sleeps 60
+  seconds. Once an hour it also prunes expired WebSocket tickets and refresh
+  token records. AI recovery fails a prompt that no worker claimed within ten
+  minutes. Its status cannot be inferred from HTTP probes or worker replies.
 
 Filter backend JSON logs on `message=http_request`. Group by route and method,
 track 4xx and 5xx separately, and compare `duration_ms` percentiles over time.

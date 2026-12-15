@@ -307,6 +307,57 @@ class GoPlanAITaskTests(TestCase):
         mock_delay.assert_not_called()
 
 
+    @patch("ai.tasks.run_goplan_ai_interaction.delay")
+    def test_recovery_fails_a_prompt_no_worker_claimed(self, mock_delay):
+        mock_delay.return_value = SimpleNamespace(id="task")
+        interaction = _make_interaction()
+        past_lock = timezone.now() - timedelta(seconds=1)
+        AIInteraction.objects.filter(pk=interaction.pk).update(
+            lock_expires_at=past_lock, created_at=timezone.now() - timedelta(minutes=11),
+        )
+
+        result = recover_stale_ai_interactions()
+
+        interaction.refresh_from_db()
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(interaction.status, AIInteractionStatus.FAILED)
+        self.assertEqual(interaction.error_code, AIInteractionErrorCode.PROVIDER_UNAVAILABLE)
+        mock_delay.assert_not_called()
+
+        # A recent unclaimed prompt is still republished.
+        young = _make_active_sibling_interaction(interaction)
+        AIInteraction.objects.filter(pk=young.pk).update(
+            status=AIInteractionStatus.PENDING, lock_expires_at=past_lock,
+        )
+        self.assertEqual(recover_stale_ai_interactions()["recovered"], 1)
+        mock_delay.assert_called_once_with(str(young.id))
+
+    def test_a_retry_drops_drafts_left_by_the_crashed_attempt(self):
+        interaction = _make_interaction()
+        AIInteraction.objects.filter(pk=interaction.pk).update(
+            status=AIInteractionStatus.RUNNING, attempt_count=1,
+            lock_expires_at=timezone.now() - timedelta(seconds=1),
+        )
+        orphan = create_action_draft(
+            trip=interaction.trip, interaction=interaction, action_type="expense.create",
+            payload={"title": "Dinner", "total_amount": "100000", "collector_id": str(interaction.requested_by_id)},
+        )
+        other = _make_active_sibling_interaction(interaction)
+        AIInteraction.objects.filter(pk=other.pk).update(
+            status=AIInteractionStatus.SUCCEEDED, lock_expires_at=timezone.now() - timedelta(seconds=1),
+        )
+        kept = create_action_draft(
+            trip=other.trip, interaction=other, action_type="expense.create",
+            payload={"title": "Lunch", "total_amount": "100000", "collector_id": str(other.requested_by_id)},
+        )
+
+        claimed = claim_interaction_for_run(str(interaction.id))
+
+        self.assertEqual(claimed.attempt_count, 2)
+        self.assertFalse(AIActionDraft.objects.filter(pk=orphan.pk).exists())
+        self.assertTrue(AIActionDraft.objects.filter(pk=kept.pk).exists())
+
+
 class TaskDispatchTests(TestCase):
     def setUp(self):
         self.interaction = _make_interaction()

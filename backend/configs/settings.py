@@ -254,6 +254,9 @@ TRIP_MEMORY_KEN_BURNS_SUPERSAMPLE = 2.5
 TRIP_MEMORY_BACKGROUND_BLUR_SIGMA = 20
 TRIP_MEMORY_VIDEO_PRESET = "faster"
 TRIP_MEMORY_RENDER_STALE_SECONDS = 15 * 60
+# A queued render waits behind one worker. Republish it only after this long,
+# in case the broker lost its message.
+TRIP_MEMORY_RENDER_QUEUED_STALE_SECONDS = 60 * 60
 TRIP_MEMORY_RENDER_ACTIVE_RETRY_MAX_RETRIES = 3
 TRIP_MEMORY_FFMPEG_TIMEOUT_SECONDS = 540
 TRIP_MEMORY_RENDER_SOFT_TIME_LIMIT_SECONDS = 600
@@ -503,6 +506,9 @@ DEEPSEEK_TIMEOUT_SECONDS = int(os.environ.get("DEEPSEEK_TIMEOUT_SECONDS", "60"))
 DEEPSEEK_MAX_OUTPUT_TOKENS = int(os.environ.get("DEEPSEEK_MAX_OUTPUT_TOKENS", "4000"))
 GOPLAN_AI_LOCK_TTL_SECONDS = int(os.environ.get("GOPLAN_AI_LOCK_TTL_SECONDS", "120"))
 GOPLAN_AI_MAX_ATTEMPTS = int(os.environ.get("GOPLAN_AI_MAX_ATTEMPTS", "3"))
+# Fail a prompt no worker has claimed in this long instead of republishing it
+# every lock interval while the AI worker is down.
+GOPLAN_AI_UNCLAIMED_MAX_AGE_SECONDS = 10 * 60
 GOPLAN_AI_ACTION_DRAFT_TTL_SECONDS = int(
     os.environ.get("GOPLAN_AI_ACTION_DRAFT_TTL_SECONDS", str(60 * 60 * 24))
 )
