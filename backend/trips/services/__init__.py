@@ -23,7 +23,11 @@ from .activity_status import (
     update_timeline_activity_status,
 )
 from .attention import get_trip_attention
-from .captaincy import CaptaincyChangedError, transfer_captaincy
+from .captaincy import (
+    CaptaincyChangedError,
+    get_captaincies_blocking_user_deletion,
+    transfer_captaincy,
+)
 from .close_out import get_trip_close_out
 from .custom_types import create_custom_type, delete_custom_type, patch_custom_type
 from .dashboard import get_dashboard_action
@@ -146,6 +150,7 @@ __all__ = [
     "delete_section",
     "delete_timeline_activity",
     "dispatch_due_timeline_reminders",
+    "get_captaincies_blocking_user_deletion",
     "get_dashboard_action",
     "get_invitable_friends",
     "get_pending_invitations",

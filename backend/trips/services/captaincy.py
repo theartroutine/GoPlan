@@ -4,7 +4,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import transaction
 
-from trips.models import MemberStatus, TripRole
+from trips.models import MemberStatus, TripMember, TripRole, TripStatus
 
 from .access import _assert_not_terminal, _get_active_trip_membership_for_update
 from .errors import NotTripCaptainError, TripServiceError
@@ -19,6 +19,26 @@ async def _notify_members(trip_id, user_ids):
     layer = get_channel_layer()
     event = {"type": "notification_push", "data": {"type": "trip.captain_changed", "trip_id": str(trip_id)}}
     await asyncio.gather(*(layer.group_send(f"notifications_{user_id}", event) for user_id in user_ids))
+
+
+def get_captaincies_blocking_user_deletion(user_ids):
+    """Return the active captain memberships that must be handed off before deleting these users.
+
+    Deleting a user cascades to their memberships, so an active captain of a
+    live (PLANNING or ONGOING) trip would leave that trip without a captain.
+    Terminal trips are excluded because captaincy can no longer be transferred
+    there, so including them would make the user impossible to delete.
+    """
+    return list(
+        TripMember.objects.filter(
+            user_id__in=user_ids,
+            status=MemberStatus.ACTIVE,
+            role=TripRole.CAPTAIN,
+            trip__status__in=(TripStatus.PLANNING, TripStatus.ONGOING),
+        )
+        .select_related("trip", "user")
+        .order_by("user__email", "trip__name", "trip_id")
+    )
 
 
 @transaction.atomic

@@ -16,6 +16,7 @@ from memories.models import (
     TripMemoryVideoStatus,
     TripPhoto,
 )
+from memories.services import trip_accepts_photo_mutation
 from trips.models import TripRole
 
 
@@ -80,6 +81,10 @@ class TripPhotoSerializer(serializers.ModelSerializer):
         actor = self.context.get("actor")
         membership = self.context.get("membership")
         if actor is None or membership is None:
+            return False
+        # Mirror delete_trip_photo: a cancelled trip rejects the delete with 409.
+        # The membership carries its trip, so a list response adds no queries.
+        if not trip_accepts_photo_mutation(membership.trip.status):
             return False
         return obj.uploaded_by_id == actor.id or membership.role == TripRole.CAPTAIN
 

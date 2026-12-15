@@ -147,8 +147,12 @@ def _get_active_membership(trip_id, actor, *, for_update: bool = False):
         raise TripNotFoundError("Trip not found.") from exc
 
 
+def trip_accepts_photo_mutation(status: str) -> bool:
+    return status != TripStatus.CANCELLED
+
+
 def _assert_trip_accepts_photo_mutation(status: str) -> None:
-    if status == TripStatus.CANCELLED:
+    if not trip_accepts_photo_mutation(status):
         raise TripTerminalError("Cancelled trips cannot change photos.")
 
 
