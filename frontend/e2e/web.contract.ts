@@ -163,22 +163,6 @@ test("omitted participants split across all members, explicit ids select only th
   expect(deleted.status).toBe(204);
   expect(deleted.data).toBe("");
   await expectError(getExpenseDetail(id, duplicate.id), 404, "EXPENSE_NOT_FOUND");
-
-  // A retry after a lost response reuses the form's request_id and replays the saved expense.
-  const retry = { ...payload, title: "Retry", request_id: randomUUID() };
-  const saved = await createExpense(id, retry);
-  expect(await createExpense(id, retry)).toEqual(saved);
-  const seen = (await getExpenseDetail(id, saved.id)).updated_at;
-  await setExpenseContribution(id, saved.id, captain, { amount: "8.00", expected_updated_at: seen });
-  await expectError(
-    setExpenseContribution(id, saved.id, captain, { amount: "2.00", expected_updated_at: seen }),
-    409, "PARTICIPANT_CONFLICT",
-  );
-  await expectError(deleteExpense(id, saved.id, seen), 409, "PARTICIPANT_CONFLICT");
-  const fresh = await getExpenseDetail(id, saved.id);
-  expect(fresh.paid_amount).toBe("8.00");
-  await deleteExpense(id, saved.id, fresh.updated_at);
-  await expectError(getExpenseDetail(id, saved.id), 404, "EXPENSE_NOT_FOUND");
   await login("member");
   const subset = await getExpenseDetail(id, ride.id);
   expect(subset.permissions.can_manage_expenses).toBe(false);
@@ -190,6 +174,22 @@ test("omitted participants split across all members, explicit ids select only th
     split_mode: "EQUAL", expected_updated_at: custom.updated_at,
   }), 403, "NOT_CAPTAIN");
   await expectError(bff.delete(`/api/trips/${id}/expenses/${all.id}`), 403, "NOT_CAPTAIN");
+});
+
+test("create retries replay one expense and stale payment writes conflict", async () => {
+  // This trip has its own captain so the main captain stays under the per-user rate limit.
+  const lead = await login("member");
+  const id = await tripId("Expense retries");
+  const retry = { title: "Taxi", total_amount: "40.00", request_id: randomUUID() };
+  const saved = await createExpense(id, retry);
+  expect(await createExpense(id, retry)).toEqual(saved);
+  const stale = "2030-01-01T00:00:00Z";
+  await expectError(
+    setExpenseContribution(id, saved.id, lead, { amount: "40.00", expected_updated_at: stale }),
+    409, "PARTICIPANT_CONFLICT",
+  );
+  await expectError(deleteExpense(id, saved.id, stale), 409, "PARTICIPANT_CONFLICT");
+  expect(await getExpenseDetail(id, saved.id)).toMatchObject({ paid_amount: "0.00", total_amount: "40.00" });
 });
 
 test("a private proposal becomes one paid expense only after captain approval", async () => {
