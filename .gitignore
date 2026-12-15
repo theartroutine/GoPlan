@@ -50,3 +50,6 @@ output/
 /.impeccable/config.local.json
 /.impeccable/review/
 /.impeccable/reports/
+
+# Temporary policy directories created by scripts/agent-sandbox
+/.codex/sandbox.*/

@@ -1,0 +1,23 @@
+default_permissions = "goplan"
+
+[permissions.goplan.filesystem]
+":root" = "read"
+":tmpdir" = "write"
+":slash_tmp" = "write"
+
+[permissions.goplan.filesystem.":workspace_roots"]
+"." = "write"
+".git" = "read"
+".codex" = "read"
+".claude" = "read"
+"scripts/agent-sandbox" = "read"
+
+# Match .env and db.env, including all suffixes except the literal "example".
+# Deny wins on ties, so an allow rule cannot reopen a matching template.
+"**/*.env" = "deny"
+"**/*.env.{?,??,???,????,?????,??????,????????*}" = "deny"
+"**/*.env.{[!e]*,e[!x]*,ex[!a]*,exa[!m]*,exam[!p]*,examp[!l]*,exampl[!e]*}" = "deny"
+"**/secrets/**" = "deny"
+"**/.secrets/**" = "deny"
+"**/{credentials,service-account,serviceAccountKey}.json" = "deny"
+"**/*.{pem,key,p8,p12,pfx,jks,keystore,mobileprovision}" = "deny"

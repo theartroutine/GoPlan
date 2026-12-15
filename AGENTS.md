@@ -80,6 +80,13 @@ Execution context:
 - Never expose secrets, tokens, or sensitive logs.
 - Never commit real environment values.
 
+### Agent access to secrets (P0)
+
+- All agents and subagents must leave real secret files untouched, regardless of filename or location. Never read, search, source, create, edit, copy, rename, delete, stage or change their permissions. This includes indirect access through scripts, containers, tools, logs and symlinks. Never dump the environment.
+- Treat `.env`, `*.env`, their variants and backups, `secrets/`, `.secrets/`, credentials, private keys and signing files as protected. Only use placeholder templates such as `.env.example` and `db.env.example`. Use synthetic test data. Leave real configuration and service startup that loads it to the owner.
+- Start Codex agents at the repository root with the project sandbox enabled. If the host overrides or skips it (including T3 Full Access), run shell commands through `scripts/agent-sandbox <command> [args...]` from the root or `../scripts/agent-sandbox` from an app directory. Put entire pipelines inside the sandbox. If protection is unavailable, stop the affected operation. Never bypass the restrictions, weaken the policy or ask for secret values.
+- Keep Claude Code sandboxing enabled. Treat filesystem filters as defense in depth. They may restrict templates or miss files created after a command starts. Use synthetic inputs and never disable protection to run a check.
+
 ## 7. Quality Gates
 
 [Pull request checks](.github/workflows/web-backend.yml) run Django checks, migration validation and tests, web lint, TypeScript, Vitest, a build and Playwright. Follow the [local verification guide](README.md#verification) and [browser setup](frontend/e2e/README.md) for isolated services and real HTTP contracts.

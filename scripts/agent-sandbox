@@ -1,0 +1,16 @@
+#!/bin/sh
+# Run from any GoPlan subdirectory, even when the host overrides project profiles.
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+cwd=$(pwd -P)
+case "$cwd/" in
+    "$root/"*) ;;
+    *) echo "Run this command inside GoPlan." >&2; exit 1 ;;
+esac
+
+# Load just the repository policy without changing the user's Codex trust settings.
+policy=$(mktemp -d "$root/.codex/sandbox.XXXXXXXX")
+trap 'rm -rf -- "$policy"' EXIT
+cp "$root/.codex/config.toml" "$policy/config.toml"
+CODEX_HOME="$policy" codex sandbox -C "$root" -P goplan -- \
+    sh -c 'unset CODEX_HOME; cd "$1"; shift; exec "$@"' sh "$cwd" "$@"
