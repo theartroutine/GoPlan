@@ -192,6 +192,9 @@ async def sample(operation, warmup, samples, workers=1, probe=None):
                 first_body = await operation()
         except Exception:
             return None
+        if isinstance(first_body, tuple):
+            # The operation timed itself, excluding work after its end point.
+            return first_body
         return perf_counter() - start, first_body
 
     async def batch(n):
@@ -310,7 +313,8 @@ async def fanout(client, web, api, members, trip, warmup, samples, probe=None):
                     json={"content": "Meet at noon", "client_message_id": client_id},
                 )
                 require(response.status_code == 201)
-            return min(arrivals)
+            # Delivery ends at the last socket even if the POST response is slower.
+            return max(arrivals), min(arrivals)
 
         return await sample(deliver, warmup, samples, probe=probe)
     finally:

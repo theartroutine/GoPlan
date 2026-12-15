@@ -175,7 +175,7 @@ class FanoutTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((row["samples"], row["errors"]), (3, 1))
         self.assertEqual(Probe.calls, [("start", 2), ("stop", 6, 4)])
         self.assertEqual(row["pg_peak_connections"], 1)
-        self.assertIsNotNone(row["first_body_p50_ms"])
+        self.assertLessEqual(row["first_body_p50_ms"], row["p50_ms"])
         self.assertTrue(all(ws.close.await_count == 1 for ws in sockets))
 
     def test_report_flags_extra_transactions_and_describes_fanout(self):
@@ -188,3 +188,38 @@ class FanoutTest(unittest.IsolatedAsyncioTestCase):
         with redirect_stdout(io.StringIO()) as output:
             render(current)
         self.assertIn("about 41.0 new sessions and 101.0 transactions", output.getvalue())
+
+    async def test_delivery_time_ends_at_last_socket_not_post_response(self):
+        import json
+        import httpx
+        from unittest.mock import AsyncMock
+        from scenarios import fanout
+
+        sockets = []
+
+        async def connect(*args, **kwargs):
+            ws = AsyncMock()
+            ws.inbox = asyncio.Queue()
+            ws.inbox.put_nowait(json.dumps({"type": "chat.subscribed", "trip_id": "trip"}))
+
+            async def receive():
+                return await ws.inbox.get()
+
+            ws.recv.side_effect = receive
+            sockets.append(ws)
+            return ws
+
+        async def handle(request):
+            if request.url.path.endswith("ws-ticket"):
+                return httpx.Response(200, json={"ticket": "t"})
+            sent = json.loads(request.content)
+            for ws in sockets:
+                ws.inbox.put_nowait(json.dumps({"type": "chat.message", "trip_id": "trip", "message": sent}))
+            await asyncio.sleep(0.3)  # A slow 201 after every socket has the message.
+            return httpx.Response(201, json={"message": sent})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            with patch("scenarios.connect", connect):
+                row = await fanout(client, "http://x", "http://x", [{}, {}], "trip", 0, 2)
+        self.assertEqual(row["errors"], 0)
+        self.assertLess(row["p95_ms"], 200)
