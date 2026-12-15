@@ -273,11 +273,13 @@ export function ExpensesTab() {
   }, [selectedExpenseId]);
 
   useEffect(() => {
-    // For example, an expense in "Missing" that is now fully paid.
-    if (selectedExpenseDetail &&
-      filterExpenses([selectedExpenseDetail], listParams.filter, listParams.query).length === 0) {
-      setExcludedExpense({ id: selectedExpenseDetail.id, list: `${listParams.filter}\n${listParams.query}` });
-    }
+    if (!selectedExpenseDetail) return;
+    const { id } = selectedExpenseDetail;
+    // For example, an expense in "Missing" that is now fully paid, or one that is missing money again.
+    const outside = filterExpenses([selectedExpenseDetail], listParams.filter, listParams.query).length === 0;
+    setExcludedExpense((current) => outside
+      ? { id, list: `${listParams.filter}\n${listParams.query}` }
+      : current?.id === id && current.list !== null ? null : current);
   }, [listParams, selectedExpenseDetail]);
 
   const tripMembers = tripData?.members ?? [];
