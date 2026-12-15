@@ -43,10 +43,13 @@ export function resolveExpensesUrlState({
   pathname,
   search,
   expenses,
+  keepUnlisted = false,
 }: {
   pathname: string;
   search: SearchSource;
   expenses: ExpenseListItem[];
+  /** Rows are still loading or more pages exist, so a requested expense may simply not be loaded yet. */
+  keepUnlisted?: boolean;
 }): ExpensesUrlState {
   const params = toParams(search);
   const { filter, query } = readExpenseListParams(params);
@@ -54,6 +57,7 @@ export function resolveExpensesUrlState({
   const requestedExpenseId = params.get("expense");
   const selectedExpenseId =
     visibleExpenses.find((expense) => expense.id === requestedExpenseId)?.id ??
+    (keepUnlisted ? requestedExpenseId : null) ??
     visibleExpenses[0]?.id ??
     null;
 

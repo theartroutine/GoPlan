@@ -8,7 +8,8 @@ from rest_framework import serializers
 from expenses.models import EXPENSE_TITLE_MAX_LENGTH, SplitMode
 from expenses.services import EXPENSE_LIST_FILTERS, currency_amount_quantum
 
-EXPENSE_SEARCH_MAX_LENGTH = 100
+# Matches the web search box. Longer than any title so a pasted title still searches.
+EXPENSE_SEARCH_MAX_LENGTH = 200
 
 
 def format_decimal(value: Decimal, currency_code: str | None = None) -> str:

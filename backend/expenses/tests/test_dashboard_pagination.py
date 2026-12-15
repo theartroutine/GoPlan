@@ -243,7 +243,7 @@ class DashboardPaginationAPITests(MixedLedgerMixin, APITestCase):
 
     def test_invalid_query_and_cursor_are_bad_requests(self):
         self.assertEqual(self.client.get(f"{self.url}?filter=paid", **_auth(self.viewer)).status_code, 400)
-        self.assertEqual(self.client.get(f"{self.url}?q={'x' * 101}", **_auth(self.viewer)).status_code, 400)
+        self.assertEqual(self.client.get(f"{self.url}?q={'x' * 201}", **_auth(self.viewer)).status_code, 400)
         response = self.client.get(f"{self.url}?cursor=not-a-cursor", **_auth(self.viewer))
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["error_code"], "INVALID_CURSOR")

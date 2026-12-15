@@ -83,6 +83,30 @@ describe("useExpenseList", () => {
     ]);
   });
 
+  it("holds show more until rows for the latest dashboard arrive", async () => {
+    const first = buildExpenseDashboardResponse({ expenses: rows(0, 50), expense_count: 120, next_cursor: "c50" });
+    api.getExpensesDashboard.mockResolvedValueOnce(
+      buildExpenseDashboardResponse({ expenses: rows(50, 50), next_cursor: "c100" }),
+    );
+    const { result, rerender } = renderList({ dashboard: first });
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.rows).toHaveLength(100));
+
+    const reload = Promise.withResolvers<ExpenseDashboardResponse>();
+    api.getExpensesDashboard.mockReset();
+    api.getExpensesDashboard.mockReturnValueOnce(reload.promise);
+    rerender({ dashboard: buildExpenseDashboardResponse({ expenses: rows(0, 50), expense_count: 121, next_cursor: "n" }) });
+
+    expect(result.current.updating).toBe(true);
+    expect(result.current.hasMore).toBe(false);
+    act(() => result.current.loadMore());
+    expect(api.getExpensesDashboard).toHaveBeenCalledTimes(1);
+
+    await act(async () => reload.resolve(buildExpenseDashboardResponse({ expenses: rows(0, 100), next_cursor: "n100" })));
+    expect(result.current.rows).toHaveLength(100);
+    expect(result.current.hasMore).toBe(true);
+  });
+
   it("waits for a pause in typing before searching on the server", async () => {
     vi.useFakeTimers();
     const dashboard = buildExpenseDashboardResponse({ expenses: rows(0, 50), expense_count: 80, next_cursor: "c" });

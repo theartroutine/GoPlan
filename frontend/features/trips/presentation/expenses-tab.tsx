@@ -111,6 +111,8 @@ export function ExpensesTab() {
   const finalizeKey = useRetryKey();
   const [detailDrawerOpen, setDetailDrawerOpen] = useState(false);
   const [optimisticSearch, setOptimisticSearch] = useState<string | null>(null);
+  // An expense from the URL that Django no longer has, so the list may pick another.
+  const [unavailableExpenseId, setUnavailableExpenseId] = useState<string | null>(null);
   const activeDetailRequestRef = useRef<AbortController | null>(null);
   const detailRequestIdRef = useRef(0);
   const mounted = useRef(false);
@@ -128,20 +130,26 @@ export function ExpensesTab() {
     paused: preview,
   });
   const listRows = expenseList.rows;
+  const requestedExpenseId = new URLSearchParams(effectiveSearch).get("expense");
+  // Keep a selection beyond the loaded rows (after a reload, or when newer rows push it out)
+  // until its detail read says it is gone.
+  const keepUnlisted = (expenseList.hasMore || expenseList.updating) && requestedExpenseId !== unavailableExpenseId;
   const expenseUrlState = useMemo(
     () =>
       resolveExpensesUrlState({
         pathname,
         search: effectiveSearch,
         expenses: listRows,
+        keepUnlisted,
       }),
-    [listRows, effectiveSearch, pathname],
+    [listRows, effectiveSearch, keepUnlisted, pathname],
   );
   const selectedExpenseId = preview ? null : expenseUrlState.selectedExpenseId;
   selectedExpenseIdRef.current = selectedExpenseId;
   const selectedExpense = useMemo(
-    () => findSelectedExpense(listRows, selectedExpenseId),
-    [listRows, selectedExpenseId],
+    () => findSelectedExpense(listRows, selectedExpenseId) ??
+      (selectedExpenseDetail?.id === selectedExpenseId ? selectedExpenseDetail : null),
+    [listRows, selectedExpenseDetail, selectedExpenseId],
   );
   // Counts cover the whole trip, not just the rows loaded so far.
   const filterCounts = dashboard?.expense_counts ?? EMPTY_COUNTS;
@@ -224,6 +232,7 @@ export function ExpensesTab() {
         // Keep an open contribution editor mounted on transient failures only.
         const status = getExpenseErrorStatus(err);
         if (status === 401 || status === 403 || status === 404) setSelectedExpenseDetail(null);
+        if (status === 404) setUnavailableExpenseId(expenseId);
         setDetailError(getExpenseErrorMessage(err, "Could not load contribution details."));
       } finally {
         if (isActiveRequest(controller, requestId, activeDetailRequestRef, detailRequestIdRef)) {

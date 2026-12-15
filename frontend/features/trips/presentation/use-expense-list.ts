@@ -74,8 +74,10 @@ export function useExpenseList({
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const loadedRef = useRef<Loaded | null>(null);
+  const dashboardRef = useRef(dashboard);
   const moreRef = useRef<AbortController | null>(null);
   loadedRef.current = loaded;
+  dashboardRef.current = dashboard;
 
   useEffect(() => {
     if (trimmed === search) return;
@@ -137,7 +139,10 @@ export function useExpenseList({
 
   const loadMore = useCallback(() => {
     const current = loadedRef.current;
-    if (!current?.nextCursor || current.key !== key || moreRef.current) return;
+    // A page read against an older dashboard would be dropped by the pending reload anyway.
+    if (!current?.nextCursor || current.key !== key || current.source !== dashboardRef.current || moreRef.current) {
+      return;
+    }
     const controller = new AbortController();
     moreRef.current = controller;
     setLoadingMore(true);
@@ -166,11 +171,14 @@ export function useExpenseList({
   }, [dashboard, key, loadMore]);
 
   const current = !paused && loaded?.key === key ? loaded : null;
+  // Rows read for an older dashboard stay visible, but count as updating until they are reloaded,
+  // so callers never pick a fallback selection from them.
+  const fresh = current !== null && current.source === dashboard;
   return {
     rows: (paused ? null : current ?? loaded)?.rows ?? dashboard?.expenses ?? [],
-    hasMore: !!current?.nextCursor,
+    hasMore: fresh && !updating && !!current.nextCursor,
     // A search still waiting for the typing pause counts as updating, so "no matches" never flashes.
-    updating: updating || current === null || trimmed !== search,
+    updating: updating || !fresh || trimmed !== search,
     loadingMore,
     error,
     loadMore,

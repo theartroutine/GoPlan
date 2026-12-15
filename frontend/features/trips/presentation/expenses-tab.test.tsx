@@ -669,7 +669,7 @@ describe("ExpensesTab", () => {
     ).mockResolvedValueOnce(
       buildExpenseDashboardResponse({
         permissions: { can_manage_expenses: true },
-        expenses: [buildExpenseListItem({ id: "expense-created", title: "Hotel deposit" })],
+        expenses: [buildExpenseListItem({ id: "expense-created", title: "Hotel deposit" }), buildExpenseListItem()],
       }),
     );
     expensesApiMock.createExpense.mockResolvedValueOnce({
@@ -711,6 +711,51 @@ describe("ExpensesTab", () => {
     });
     await waitFor(() => {
       expect(expensesApiMock.getExpensesDashboard).toHaveBeenCalledTimes(2);
+    });
+    // The refreshed rows must not be judged by the previous page: the new expense stays selected.
+    await screen.findByRole("button", { name: /Open Hotel deposit/ });
+    expect(navigationMock.currentSearchParams).toBe("expense=expense-created");
+  });
+
+  it("keeps an expense beyond the first page selected after a reload until Django says it is gone", async () => {
+    mockExpenseSearchParams("expense=expense-older");
+    expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      expenses: [buildExpenseListItem({ id: "expense-newest", title: "Newest" })],
+      expense_count: 51,
+      next_cursor: "c2",
+    }));
+    expensesApiMock.getExpenseDetail.mockResolvedValueOnce(
+      buildExpenseDetailResponse({ id: "expense-older", title: "Older hotel" }),
+    );
+
+    render(<ExpensesTab />);
+
+    await screen.findByRole("button", { name: /Open Newest/ });
+    await waitFor(() => {
+      expect(expensesApiMock.getExpenseDetail).toHaveBeenCalledWith("trip-1", "expense-older", expect.anything());
+    });
+    expect(navigationMock.replace).not.toHaveBeenCalled();
+    expect(navigationMock.currentSearchParams).toBe("expense=expense-older");
+  });
+
+  it("selects another expense when the requested one beyond the first page was deleted", async () => {
+    mockExpenseSearchParams("expense=expense-gone");
+    expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      expenses: [buildExpenseListItem({ id: "expense-newest", title: "Newest" })],
+      expense_count: 51,
+      next_cursor: "c2",
+    }));
+    expensesApiMock.getExpenseDetail.mockReset();
+    expensesApiMock.getExpenseDetail
+      .mockRejectedValueOnce({ response: { status: 404, data: { error_code: "EXPENSE_NOT_FOUND" } } })
+      .mockResolvedValue(buildExpenseDetailResponse({ id: "expense-newest" }));
+
+    render(<ExpensesTab />);
+
+    await waitFor(() => {
+      expect(navigationMock.replace).toHaveBeenLastCalledWith(
+        "/trips/trip-1/expenses?expense=expense-newest", { scroll: false },
+      );
     });
   });
 

@@ -10,7 +10,14 @@ from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
 
 from accounts.tokens import AccessToken
-from expenses.models import Expense, ExpenseContribution, ExpenseParticipant, SplitMode
+from expenses.models import (
+    Expense,
+    ExpenseContribution,
+    ExpenseLedgerEntry,
+    ExpenseLedgerEventType,
+    ExpenseParticipant,
+    SplitMode,
+)
 from test_helpers import create_completed_user
 from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
 
@@ -58,6 +65,16 @@ def build_large_ledger(*, members=20, expenses=500, prefix="perf"):
             contributions.append(ExpenseContribution(expense=expense, user=user, amount=paid, updated_by=captain))
     ExpenseParticipant.objects.bulk_create(participants, batch_size=2000)
     ExpenseContribution.objects.bulk_create(contributions, batch_size=2000)
+    # The history the service writes alongside: one create and one payment entry per row.
+    ExpenseLedgerEntry.objects.bulk_create([
+        ExpenseLedgerEntry(trip=trip, expense=expense, actor=captain, event_type=ExpenseLedgerEventType.EXPENSE_CREATED)
+        for expense in rows
+    ] + [
+        ExpenseLedgerEntry(
+            trip=trip, expense_id=row.expense_id, actor=captain, event_type=ExpenseLedgerEventType.CONTRIBUTION_SET,
+        )
+        for row in contributions
+    ], batch_size=2000)
     return trip, captain, users
 
 
