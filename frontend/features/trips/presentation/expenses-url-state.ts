@@ -1,6 +1,6 @@
-import type { ExpenseListItem } from "@/features/trips/domain/expenses-types";
+import type { ExpenseListFilter, ExpenseListItem } from "@/features/trips/domain/expenses-types";
 
-export type ExpenseFilter = "all" | "attention" | "missing" | "overfunded";
+export type ExpenseFilter = ExpenseListFilter;
 
 type SearchSource = string | URLSearchParams | { toString(): string };
 
@@ -29,6 +29,16 @@ export function filterExpenses(
   });
 }
 
+/** The list filter and search in the URL, before any rows are loaded. */
+export function readExpenseListParams(search: SearchSource): { filter: ExpenseFilter; query: string } {
+  const params = toParams(search);
+  const rawFilter = params.get("filter");
+  return {
+    filter: isExpenseFilter(rawFilter) ? rawFilter : "all",
+    query: params.get("q")?.trim() ?? "",
+  };
+}
+
 export function resolveExpensesUrlState({
   pathname,
   search,
@@ -39,9 +49,7 @@ export function resolveExpensesUrlState({
   expenses: ExpenseListItem[];
 }): ExpensesUrlState {
   const params = toParams(search);
-  const rawFilter = params.get("filter");
-  const filter = isExpenseFilter(rawFilter) ? rawFilter : "all";
-  const query = params.get("q")?.trim() ?? "";
+  const { filter, query } = readExpenseListParams(params);
   const visibleExpenses = filterExpenses(expenses, filter, query);
   const requestedExpenseId = params.get("expense");
   const selectedExpenseId =

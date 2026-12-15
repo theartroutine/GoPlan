@@ -216,7 +216,9 @@ test("a private proposal becomes one paid expense only after captain approval", 
   expect(await list()).toEqual([]);
   await login("captain");
   expect(await list()).toEqual([pending]);
-  expect(await getExpensesDashboard(id)).toMatchObject({ budget_estimate: null, expenses: [], summary: { total_amount: "0.00" } });
+  expect(await getExpensesDashboard(id)).toMatchObject({
+    budget_estimate: null, expenses: [], expense_count: 0, next_cursor: null, summary: { total_amount: "0.00" },
+  });
   expect(await getExpenseReport(id)).toMatchObject({ expenses: [], people: [], summary: { total_amount: "0.00" } });
   await bffUpdateTrip(id, { budget_estimate: "5.00" });
   const approved = await decideProposal(id, pending.id, "APPROVED");
@@ -233,6 +235,18 @@ test("a private proposal becomes one paid expense only after captain approval", 
   expect(dashboard.expenses).toMatchObject([{
     id: approved.expense_id, collector: { id: payer }, paid_amount: "5.01", status: "FUNDED",
   }]);
+  expect(dashboard).toMatchObject({
+    expense_count: 1, expense_counts: { all: 1, attention: 0, missing: 0, overfunded: 0 }, next_cursor: null,
+  });
+  // An unchanged read revalidates through the BFF with the ETag and reuses the same copy.
+  expect(await getExpensesDashboard(id)).toBe(dashboard);
+  // Filters run in Django over the whole trip; totals still cover every expense.
+  expect(await getExpensesDashboard(id, { filter: "missing" })).toMatchObject({
+    expenses: [], expense_count: 1, summary: dashboard.summary,
+  });
+  expect((await getExpensesDashboard(id, { q: "member#API001", limit: 1 })).expenses).toMatchObject([
+    { id: approved.expense_id },
+  ]);
   const report = await getExpenseReport(id);
   expect(report.summary).toEqual(dashboard.summary);
   expect(report.people).toMatchObject([

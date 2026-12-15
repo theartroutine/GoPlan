@@ -1,0 +1,179 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import type {
+  ExpenseDashboardResponse,
+  ExpenseListFilter,
+  ExpenseListItem,
+} from "@/features/trips/domain/expenses-types";
+import { getExpensesDashboard } from "@/features/trips/infrastructure/expenses-api";
+import { useTripListAccessCheck } from "@/features/trips/presentation/trip-previews";
+
+/** Matches Django's page size. */
+export const EXPENSE_PAGE_SIZE = 50;
+/** Django caps `limit` here. Larger windows are refetched in several pages. */
+const EXPENSE_MAX_PAGE = 100;
+const SEARCH_DELAY_MS = 300;
+
+type Loaded = {
+  key: string;
+  source: ExpenseDashboardResponse;
+  rows: ExpenseListItem[];
+  nextCursor: string | null;
+};
+
+export type ExpenseListState = {
+  /** Rows for the requested filter and search, or the last ones while those load. */
+  rows: ExpenseListItem[];
+  hasMore: boolean;
+  /** A filter, search or refresh is replacing the rows. */
+  updating: boolean;
+  loadingMore: boolean;
+  error: string | null;
+  loadMore: () => void;
+  retry: () => void;
+};
+
+function listKey(filter: ExpenseListFilter, query: string) {
+  return `${filter}\n${query}`;
+}
+
+function mergeRows(rows: ExpenseListItem[], next: ExpenseListItem[]) {
+  const seen = new Set(rows.map(({ id }) => id));
+  return [...rows, ...next.filter(({ id }) => !seen.has(id))];
+}
+
+/**
+ * The dashboard read carries the newest page. Filters, searches and "show more"
+ * read further pages from the same endpoint, and a dashboard refresh reloads
+ * as many rows as the person had open so their place in the list holds.
+ */
+export function useExpenseList({
+  tripId,
+  dashboard,
+  filter,
+  query,
+  paused = false,
+}: {
+  tripId: string;
+  dashboard: ExpenseDashboardResponse | null;
+  filter: ExpenseListFilter;
+  query: string;
+  /** Hold reads while the dashboard is a preview from an earlier visit. */
+  paused?: boolean;
+}): ExpenseListState {
+  const checkAccess = useTripListAccessCheck();
+  const checkRef = useRef(checkAccess);
+  checkRef.current = checkAccess;
+  const trimmed = query.trim();
+  const [search, setSearch] = useState(trimmed);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const loadedRef = useRef<Loaded | null>(null);
+  const moreRef = useRef<AbortController | null>(null);
+  loadedRef.current = loaded;
+
+  useEffect(() => {
+    if (trimmed === search) return;
+    // Clearing a search should feel instant; typing waits for a pause.
+    const timer = setTimeout(() => setSearch(trimmed), trimmed ? SEARCH_DELAY_MS : 0);
+    return () => clearTimeout(timer);
+  }, [search, trimmed]);
+
+  const key = listKey(filter, search);
+
+  useEffect(() => {
+    if (!dashboard || paused) return;
+    moreRef.current?.abort();
+    moreRef.current = null;
+    setLoadingMore(false);
+    const previous = loadedRef.current;
+    // Rows the person already had open for this filter and search.
+    const opened = previous?.key === key ? previous.rows.length : 0;
+    if (filter === "all" && !search && (opened <= dashboard.expenses.length || !dashboard.next_cursor)) {
+      setLoaded({ key, source: dashboard, rows: dashboard.expenses, nextCursor: dashboard.next_cursor });
+      setUpdating(false);
+      setError(null);
+      return;
+    }
+
+    const wanted = Math.max(opened, EXPENSE_PAGE_SIZE);
+    const controller = new AbortController();
+    setUpdating(true);
+    setError(null);
+    void (async () => {
+      try {
+        let rows: ExpenseListItem[] = [];
+        let cursor: string | null = null;
+        do {
+          const page = await getExpensesDashboard(tripId, {
+            signal: controller.signal,
+            filter,
+            q: search,
+            cursor,
+            limit: Math.min(EXPENSE_MAX_PAGE, Math.max(EXPENSE_PAGE_SIZE, wanted - rows.length)),
+          });
+          rows = mergeRows(rows, page.expenses);
+          cursor = page.next_cursor;
+        } while (cursor && rows.length < wanted);
+        if (controller.signal.aborted) return;
+        setLoaded({ key, source: dashboard, rows, nextCursor: cursor });
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        checkRef.current(err);
+        setError("Could not load these expenses.");
+      } finally {
+        if (!controller.signal.aborted) setUpdating(false);
+      }
+    })();
+    return () => controller.abort();
+  }, [attempt, dashboard, filter, key, paused, search, tripId]);
+
+  useEffect(() => () => moreRef.current?.abort(), []);
+
+  const loadMore = useCallback(() => {
+    const current = loadedRef.current;
+    if (!current?.nextCursor || current.key !== key || moreRef.current) return;
+    const controller = new AbortController();
+    moreRef.current = controller;
+    setLoadingMore(true);
+    setError(null);
+    void getExpensesDashboard(tripId, {
+      signal: controller.signal, filter, q: search, cursor: current.nextCursor,
+    }).then((page) => {
+      if (controller.signal.aborted) return;
+      setLoaded((latest) => latest && latest.key === current.key && latest.source === current.source
+        ? { ...latest, rows: mergeRows(latest.rows, page.expenses), nextCursor: page.next_cursor }
+        : latest);
+    }, (err: unknown) => {
+      if (controller.signal.aborted) return;
+      checkRef.current(err);
+      setError("Could not load more expenses.");
+    }).finally(() => {
+      if (moreRef.current === controller) moreRef.current = null;
+      if (!controller.signal.aborted) setLoadingMore(false);
+    });
+  }, [filter, key, search, tripId]);
+
+  const retry = useCallback(() => {
+    setError(null);
+    if (loadedRef.current?.key === key && loadedRef.current.source === dashboard) loadMore();
+    else setAttempt((value) => value + 1);
+  }, [dashboard, key, loadMore]);
+
+  const current = !paused && loaded?.key === key ? loaded : null;
+  return {
+    rows: (paused ? null : current ?? loaded)?.rows ?? dashboard?.expenses ?? [],
+    hasMore: !!current?.nextCursor,
+    // A search still waiting for the typing pause counts as updating, so "no matches" never flashes.
+    updating: updating || current === null || trimmed !== search,
+    loadingMore,
+    error,
+    loadMore,
+    retry,
+  };
+}

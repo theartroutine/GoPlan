@@ -295,6 +295,67 @@ describe("ExpensesTab", () => {
     });
   });
 
+  it("shows trip-wide counts and loads older expenses with the next cursor", async () => {
+    const newest = buildExpenseListItem({ id: "expense-new", title: "Newest dinner" });
+    expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      expenses: [newest, ...FILLER_EXPENSES],
+      expense_count: 5,
+      expense_counts: { all: 5, attention: 0, missing: 0, overfunded: 0 },
+      next_cursor: "cursor-2",
+    }));
+    const older = createDeferred<ReturnType<typeof buildExpenseDashboardResponse>>();
+    expensesApiMock.getExpensesDashboard.mockReturnValueOnce(older.promise);
+
+    render(<ExpensesTab />);
+
+    expect(await screen.findByText("Newest dinner")).toBeVisible();
+    expect(screen.getByText("5 expenses")).toBeVisible();
+    expect(screen.getByText("Showing 4 of 5")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show more expenses" }));
+
+    expect(expensesApiMock.getExpensesDashboard).toHaveBeenLastCalledWith(
+      "trip-1", expect.objectContaining({ cursor: "cursor-2", filter: "all", q: "" }),
+    );
+    expect(screen.getByRole("button", { name: "Show more expenses" })).toBeDisabled();
+    act(() => older.resolve(buildExpenseDashboardResponse({
+      expenses: [buildExpenseListItem({ id: "expense-old", title: "First taxi" })],
+      expense_count: 5,
+    })));
+
+    expect(await screen.findByText("First taxi")).toBeVisible();
+    expect(screen.getByText("Newest dinner")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Show more expenses" })).toBeNull();
+  });
+
+  it("filters on the server so older matching expenses appear", async () => {
+    expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      expenses: FILLER_EXPENSES.concat(buildExpenseListItem({ id: "expense-paid", title: "Paid lunch", status: "FUNDED" })),
+      expense_count: 120,
+      expense_counts: { all: 120, attention: 40, missing: 30, overfunded: 10 },
+      next_cursor: "cursor-2",
+    }));
+    expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
+      expenses: [buildExpenseListItem({ id: "expense-old-missing", title: "Old deposit", status: "UNDERFUNDED" })],
+      expense_count: 120,
+    }));
+
+    render(<ExpensesTab />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Missing 30" }));
+
+    expect(await screen.findByText("Old deposit")).toBeVisible();
+    expect(expensesApiMock.getExpensesDashboard).toHaveBeenLastCalledWith(
+      "trip-1", expect.objectContaining({ filter: "missing", q: "", cursor: null }),
+    );
+    expect(screen.queryByText("Paid lunch")).toBeNull();
+    await waitFor(() => {
+      expect(navigationMock.replace).toHaveBeenLastCalledWith(
+        "/trips/trip-1/expenses?filter=missing&expense=expense-old-missing",
+        { scroll: false },
+      );
+    });
+  });
+
   it("uses URL query state for selected expense and canonicalizes invalid query values", async () => {
     mockExpenseSearchParams("expense=expense-over&filter=attention&q=bia");
     expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(

@@ -95,8 +95,18 @@ export function buildExpenseDashboardResponse(
     my_balance: { balance: "-300000.00", ...overrides.my_balance },
     member_balances: overrides.member_balances ?? {},
     expenses,
+    expense_count: overrides.expense_count ?? expenses.length,
+    expense_counts: overrides.expense_counts ?? countExpenseStatuses(expenses),
+    next_cursor: overrides.next_cursor ?? null,
     settlement: overrides.settlement ?? null,
   };
+}
+
+/** The filter counts Django would return when these rows are the whole trip. */
+export function countExpenseStatuses(expenses: ExpenseListItem[]): ExpenseDashboardResponse["expense_counts"] {
+  const missing = expenses.filter(({ status }) => status === "UNDERFUNDED").length;
+  const overfunded = expenses.filter(({ status }) => status === "OVERFUNDED").length;
+  return { all: expenses.length, attention: missing + overfunded, missing, overfunded };
 }
 
 export function buildSettlementTransfer(

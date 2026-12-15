@@ -78,14 +78,24 @@ export type TripSettlement = {
   transfers: SettlementTransfer[];
 };
 
+/** Server-side list filters. "attention" is every expense with money missing or left over. */
+export type ExpenseListFilter = "all" | "attention" | "missing" | "overfunded";
+
 export type ExpenseDashboardResponse = {
   currency_code: string;
   budget_estimate: string | null;
+  /** Totals cover every expense in the trip, not just the rows below. */
   summary: ExpenseMoneySummary;
   permissions: { can_manage_expenses: boolean };
   my_balance: { balance: string; surplus_held?: string };
   member_balances: Record<string, { balance: string }>;
+  /** One page, newest first, matching the requested filter and search. */
   expenses: ExpenseListItem[];
+  /** Every expense in the trip, regardless of filter. */
+  expense_count: number;
+  expense_counts: Record<ExpenseListFilter, number>;
+  /** Pass back as `cursor` to read the next page; null on the last page. */
+  next_cursor: string | null;
   settlement: TripSettlement | null;
 };
 

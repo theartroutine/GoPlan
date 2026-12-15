@@ -11,6 +11,9 @@ vi.mock("@/shared/http/bff-client", () => ({
   bff: bffMock,
 }));
 
+const session = vi.hoisted(() => ({ owner: "account-1" }));
+vi.mock("@/shared/offline/session", () => ({ offlineOwner: () => session.owner }));
+
 import {
   confirmSettlementTransferReceived,
   createExpense,
@@ -44,13 +47,55 @@ describe("expenses-api", () => {
       expenses: [],
       settlement: null,
     };
-    bffMock.get.mockResolvedValue({ data: dashboard });
+    bffMock.get.mockResolvedValue({ status: 200, data: dashboard, headers: {} });
 
     await expect(getExpensesDashboard("trip_1", { signal: new AbortController().signal })).resolves.toBe(dashboard);
 
     expect(bffMock.get).toHaveBeenCalledWith("/api/trips/trip_1/expenses", {
       signal: expect.any(AbortSignal), suppressThrottleToast: true,
     });
+  });
+
+  it("sends only set page parameters", async () => {
+    bffMock.get.mockResolvedValue({ status: 200, data: {}, headers: {} });
+
+    await getExpensesDashboard("trip_page", { cursor: "c1", limit: 100, filter: "missing", q: "  Huế " });
+    await getExpensesDashboard("trip_page", { cursor: null, filter: "all", q: " " });
+
+    expect(bffMock.get).toHaveBeenNthCalledWith(1, "/api/trips/trip_page/expenses", {
+      params: { cursor: "c1", limit: "100", filter: "missing", q: "Huế" },
+      signal: undefined, suppressThrottleToast: true,
+    });
+    expect(bffMock.get).toHaveBeenNthCalledWith(2, "/api/trips/trip_page/expenses", {
+      signal: undefined, suppressThrottleToast: true,
+    });
+  });
+
+  it("revalidates an unchanged dashboard and returns the same object", async () => {
+    const first = { expenses: [{ id: "e1" }] };
+    bffMock.get.mockResolvedValueOnce({ status: 200, data: first, headers: { etag: '"v1"' } });
+    await expect(getExpensesDashboard("trip_etag")).resolves.toBe(first);
+
+    bffMock.get.mockResolvedValueOnce({ status: 304, data: "", headers: { etag: '"v1"' } });
+    await expect(getExpensesDashboard("trip_etag")).resolves.toBe(first);
+    const [, config] = bffMock.get.mock.calls[1];
+    expect(config.headers).toEqual({ "If-None-Match": '"v1"' });
+    expect(config.validateStatus(304)).toBe(true);
+    expect(config.validateStatus(404)).toBe(false);
+
+    const changed = { expenses: [] };
+    bffMock.get.mockResolvedValueOnce({ status: 200, data: changed, headers: { etag: '"v2"' } });
+    await expect(getExpensesDashboard("trip_etag")).resolves.toBe(changed);
+
+    // Another filter or account has its own validator.
+    bffMock.get.mockResolvedValueOnce({ status: 200, data: first, headers: {} });
+    await getExpensesDashboard("trip_etag", { filter: "missing" });
+    expect(bffMock.get.mock.calls[3][1].headers).toBeUndefined();
+    session.owner = "account-2";
+    bffMock.get.mockResolvedValueOnce({ status: 200, data: first, headers: {} });
+    await getExpensesDashboard("trip_etag");
+    expect(bffMock.get.mock.calls[4][1].headers).toBeUndefined();
+    session.owner = "account-1";
   });
 
   it("creates an expense and returns the upstream response object", async () => {

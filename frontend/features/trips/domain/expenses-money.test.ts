@@ -182,6 +182,9 @@ describe("viewer expense balance", () => {
       [recipient.id]: { balance: "10.00" },
     },
     expenses: [],
+    expense_count: 0,
+    expense_counts: { all: 0, attention: 0, missing: 0, overfunded: 0 },
+    next_cursor: null,
     settlement: null,
   };
 
@@ -263,7 +266,7 @@ describe("viewer expense balance", () => {
 });
 
 describe("Phase 4 expense overview helpers", () => {
-  const dashboard = (overrides: Partial<ExpenseDashboardResponse> = {}): ExpenseDashboardResponse => ({
+  const dashboard = (overrides: Partial<ExpenseDashboardResponse> = {}): ExpenseDashboardResponse => withCounts({
     currency_code: "VND",
     budget_estimate: "12000000",
     summary: { total_amount: "4230000", paid_amount: "4230000", missing_amount: "0", surplus_amount: "0" },
@@ -277,6 +280,20 @@ describe("Phase 4 expense overview helpers", () => {
     }],
     settlement: null,
     ...overrides,
+  }, overrides);
+  const withCounts = (
+    base: Omit<ExpenseDashboardResponse, "expense_count" | "expense_counts" | "next_cursor">,
+    overrides: Partial<ExpenseDashboardResponse>,
+  ): ExpenseDashboardResponse => ({
+    ...base,
+    expense_count: overrides.expense_count ?? base.expenses.length,
+    expense_counts: overrides.expense_counts ?? {
+      all: base.expenses.length,
+      attention: base.expenses.filter(({ status }) => status !== "FUNDED").length,
+      missing: base.expenses.filter(({ status }) => status === "UNDERFUNDED").length,
+      overfunded: base.expenses.filter(({ status }) => status === "OVERFUNDED").length,
+    },
+    next_cursor: overrides.next_cursor ?? null,
   });
 
   it("shows the remaining budget from 12.000.000 after 4.230.000 is spent", () => {
