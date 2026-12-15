@@ -184,10 +184,14 @@ def _overdue_render_ids(now: datetime):
     )
 
 
+def _queued_stale_cutoff(now: datetime) -> datetime:
+    return now - timedelta(seconds=_setting("TRIP_MEMORY_RENDER_QUEUED_STALE_SECONDS", 60 * 60))
+
+
 def _lost_queued_render_ids(now: datetime):
     # updated_at moves when a task ID is stored after publishing, so it is the
     # time since the job was last handed to the broker.
-    cutoff = now - timedelta(seconds=_setting("TRIP_MEMORY_RENDER_QUEUED_STALE_SECONDS", 60 * 60))
+    cutoff = _queued_stale_cutoff(now)
     return (
         TripMemoryVideo.objects.filter(status=TripMemoryVideoStatus.QUEUED, updated_at__lt=cutoff)
         .order_by("updated_at", "created_at")
@@ -281,7 +285,7 @@ def recover_stale_memory_renders(*, limit: int = 25) -> dict[str, int]:
             enqueue_render_on_commit(memory)
             requeued += 1
 
-    cutoff = now - timedelta(seconds=_setting("TRIP_MEMORY_RENDER_QUEUED_STALE_SECONDS", 60 * 60))
+    cutoff = _queued_stale_cutoff(now)
     for memory_id in queued_ids:
         with transaction.atomic():
             memory = TripMemoryVideo.objects.select_for_update().filter(pk=memory_id).first()
