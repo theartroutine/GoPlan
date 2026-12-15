@@ -14,7 +14,7 @@ from django.db import transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from memories.memory_video_jobs import _enqueue_trip_memory_render
+from memories.memory_video_jobs import _enqueue_trip_memory_render, memory_render_summary
 from memories.memory_video_services import (
     MemoryVideoRenderActiveError,
     _claim_memory_for_render,
@@ -517,6 +517,7 @@ class TripMemoryVideoTaskTests(TestCase):
         TripMemoryVideo.objects.filter(pk=capped.pk).update(render_recovery_count=2)
         hour_ago = timezone.now() - timezone.timedelta(minutes=61)
         TripMemoryVideo.objects.filter(pk__in=[lost.pk, capped.pk]).update(updated_at=hour_ago)
+        self.assertEqual(memory_render_summary()["overdue"], 2)
 
         with self.captureOnCommitCallbacks(execute=True):
             result = recover_stale_memory_renders(limit=25)

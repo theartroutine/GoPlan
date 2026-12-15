@@ -181,6 +181,8 @@ def finish_interaction_failure(*, interaction, error_code: str) -> ChatMessage:
         )
         if interaction.response_message_id is not None:
             return interaction.response_message
+        # No reply will attach drafts a failed attempt left behind.
+        AIActionDraft.objects.filter(interaction=interaction, response_message__isnull=True).delete()
         change_sequence = allocate_chat_change_sequence(locked_trip=locked_trip)
         message = ChatMessage.objects.create(
             trip=locked_trip,

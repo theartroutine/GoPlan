@@ -361,6 +361,21 @@ class GoPlanAITaskTests(TestCase):
         self.assertFalse(AIActionDraft.objects.filter(pk=orphan.pk).exists())
         self.assertTrue(AIActionDraft.objects.filter(pk=kept.pk).exists())
 
+    def test_a_final_failure_drops_detached_drafts(self):
+        interaction = _make_interaction()
+        orphan = create_action_draft(
+            trip=interaction.trip, interaction=interaction, action_type="expense.create",
+            payload={"title": "Dinner", "total_amount": "100000", "collector_id": str(interaction.requested_by_id)},
+        )
+        AIInteraction.objects.filter(pk=interaction.pk).update(
+            status=AIInteractionStatus.RUNNING, attempt_count=3,
+            lock_expires_at=timezone.now() - timedelta(seconds=1),
+        )
+
+        self.assertEqual(recover_stale_ai_interactions()["failed"], 1)
+
+        self.assertFalse(AIActionDraft.objects.filter(pk=orphan.pk).exists())
+
 
 class TaskDispatchTests(TestCase):
     def setUp(self):
