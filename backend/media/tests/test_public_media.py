@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from django.test import override_settings
+from django.urls import clear_url_caches
 from rest_framework.test import APITestCase
 
 
@@ -67,3 +69,62 @@ class PublicMediaFileTests(APITestCase):
         response = self.client.get("/api/media/files/avatars/missing.webp")
 
         self.assertEqual(response.status_code, 404)
+
+
+class DebugMediaRouteTests(APITestCase):
+    """DEBUG serves public media under MEDIA_URL and never the rest of MEDIA_ROOT."""
+
+    def setUp(self):
+        self.tempdir = TemporaryDirectory()
+        self.override = override_settings(MEDIA_ROOT=self.tempdir.name, DEBUG=True)
+        self.override.enable()
+        self.reload_urls()
+
+    def tearDown(self):
+        self.override.disable()
+        self.reload_urls()
+        self.tempdir.cleanup()
+
+    @staticmethod
+    def reload_urls():
+        import configs.urls
+
+        importlib.reload(configs.urls)
+        clear_url_caches()
+
+    def write_media_file(self, relative_path: str, content: bytes) -> None:
+        path = Path(self.tempdir.name) / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    def test_serves_public_avatar_and_cover(self):
+        self.write_media_file("avatars/2026/05/avatar.webp", b"avatar-webp")
+        self.write_media_file("trip-covers/cover.jpg", b"cover-jpg")
+
+        for url, body in (
+            ("/media/avatars/2026/05/avatar.webp", b"avatar-webp"),
+            ("/media/trip-covers/cover.jpg", b"cover-jpg"),
+        ):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(b"".join(response.streaming_content), body)
+
+    def test_does_not_serve_private_trip_media_anonymously(self):
+        for relative_path in (
+            "trip-photos/photo.webp",
+            "trip-photos/trip-id/abc_medium.webp",
+            "trip-memory-videos/memory-id/r/attempt/video.mp4",
+            "trip-memory-videos/memory-id/r/attempt/poster.jpg",
+            "private/secret.webp",
+        ):
+            self.write_media_file(relative_path, b"private")
+            with self.subTest(path=relative_path):
+                self.assertEqual(self.client.get(f"/media/{relative_path}").status_code, 404)
+
+    def test_rejects_traversal_from_public_prefix(self):
+        self.write_media_file("trip-photos/photo.webp", b"private")
+
+        for url in ("/media/avatars/../trip-photos/photo.webp", "/media/avatars/%2e%2e/trip-photos/photo.webp"):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 404)

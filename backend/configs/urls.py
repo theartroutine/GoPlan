@@ -1,9 +1,9 @@
 from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
-from django.conf.urls.static import static
 
 from configs import health
+from media.views import PublicMediaFileAPIView
 
 # -------- Root URL Patterns --------
 urlpatterns = [
@@ -14,4 +14,9 @@ urlpatterns = [
 ]
 
 if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    # Serve only public avatars and covers. Private trip media keeps its access-checked routes.
+    urlpatterns.append(path(
+        f"{settings.MEDIA_URL.strip('/')}/<path:file_path>",
+        PublicMediaFileAPIView.as_view(),
+        name='debug-public-media',
+    ))
