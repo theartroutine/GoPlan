@@ -80,7 +80,6 @@
         "./**/*.mobileprovision",
         "/run/docker.sock",
         "/run/podman/podman.sock",
-        "/run/containerd/containerd.sock",
         "~/.docker/run/docker.sock"
       ],
       "denyWrite": [
@@ -124,7 +123,6 @@
         "./.claude/settings.json",
         "/run/docker.sock",
         "/run/podman/podman.sock",
-        "/run/containerd/containerd.sock",
         "~/.docker/run/docker.sock"
       ],
       "allowWrite": [
