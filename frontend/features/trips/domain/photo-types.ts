@@ -18,6 +18,7 @@ export type TripPhoto = {
   can_delete: boolean;
 };
 
+/** BFF list shape: `next` and `previous` are bare cursors, never URLs. */
 export type TripPhotoListResponse = {
   next: string | null;
   previous: string | null;

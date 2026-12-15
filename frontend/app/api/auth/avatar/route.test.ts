@@ -64,7 +64,10 @@ describe("PATCH /api/auth/avatar", () => {
     formData.append("avatar", new File(["avatar"], "avatar.webp", { type: "image/webp" }));
 
     const response = await PATCH({
-      headers: new Headers({ Authorization: "Bearer access-token" }),
+      headers: new Headers({
+        Authorization: "Bearer access-token",
+        "Content-Length": "2048",
+      }),
       formData: vi.fn().mockResolvedValue(formData),
     } as never);
 
@@ -104,7 +107,10 @@ describe("PATCH /api/auth/avatar", () => {
     formData.append("avatar", new File(["avatar"], "avatar.webp", { type: "image/webp" }));
 
     const response = await PATCH({
-      headers: new Headers({ Authorization: "Bearer stale-access-token" }),
+      headers: new Headers({
+        Authorization: "Bearer stale-access-token",
+        "Content-Length": "2048",
+      }),
       formData: vi.fn().mockResolvedValue(formData),
     } as never);
 
@@ -175,7 +181,10 @@ describe("PATCH /api/auth/avatar", () => {
     formData.append("avatar", new File(["avatar"], "avatar.webp", { type: "image/webp" }));
 
     const response = await PATCH({
-      headers: new Headers({ Authorization: "Bearer access-token" }),
+      headers: new Headers({
+        Authorization: "Bearer access-token",
+        "Content-Length": "2048",
+      }),
       formData: vi.fn().mockResolvedValue(formData),
     } as never);
 
@@ -183,6 +192,44 @@ describe("PATCH /api/auth/avatar", () => {
     expect(response.headers.get("Retry-After")).toBe("30");
     await expect(response.json()).resolves.toEqual({
       detail: "Request was throttled.",
+    });
+  });
+
+  it("rejects an upload without a Content-Length before reading the body", async () => {
+    const request = {
+      headers: new Headers({ Authorization: "Bearer access-token" }),
+      formData: vi.fn(),
+    };
+
+    const response = await PATCH(request as never);
+
+    expect(request.formData).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      detail: "Expected a multipart upload with a content length.",
+      error_code: "CONTENT_LENGTH_REQUIRED",
+    });
+  });
+
+  it("rejects an oversized upload by Content-Length before reading the body", async () => {
+    const request = {
+      headers: new Headers({
+        Authorization: "Bearer access-token",
+        "Content-Length": String(10 * 1024 * 1024),
+      }),
+      formData: vi.fn(),
+    };
+
+    const response = await PATCH(request as never);
+
+    expect(request.formData).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(refreshMock.refreshWithSingleFlight).not.toHaveBeenCalled();
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      detail: "Avatar file exceeds 500KB limit.",
+      error_code: "AVATAR_TOO_LARGE",
     });
   });
 
@@ -197,13 +244,42 @@ describe("PATCH /api/auth/avatar", () => {
     formData.append("avatar", new File(["avatar"], "avatar.webp", { type: "image/webp" }));
 
     const response = await PATCH({
-      headers: new Headers({ Authorization: "Bearer access-token" }),
+      headers: new Headers({
+        Authorization: "Bearer access-token",
+        "Content-Length": "2048",
+      }),
       formData: vi.fn().mockResolvedValue(formData),
     } as never);
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toEqual({
-      detail: "Avatar request failed.",
+      detail: "Request failed.",
     });
   });
+
+  it.each(["PATCH", "DELETE"] as const)(
+    "treats a non-JSON 2xx from %s upstream as a failure",
+    async (method) => {
+      vi.mocked(fetch).mockResolvedValue(
+        new Response("<!doctype html><title>portal</title>", {
+          status: 200,
+          headers: { "Content-Type": "text/html", "Retry-After": "30" },
+        }),
+      );
+      const formData = new FormData();
+      formData.append("avatar", new File(["avatar"], "avatar.webp", { type: "image/webp" }));
+      const request = {
+        headers: new Headers({ Authorization: "Bearer access-token", "Content-Length": "2048" }),
+        formData: vi.fn().mockResolvedValue(formData),
+      };
+
+      const response = await (method === "PATCH" ? PATCH : DELETE)(request as never);
+
+      expect(response.status).toBe(502);
+      expect(response.headers.get("Retry-After")).toBe("30");
+      const body = await response.json();
+      expect(body).not.toHaveProperty("user");
+      expect(JSON.stringify(body)).not.toContain("portal");
+    },
+  );
 });

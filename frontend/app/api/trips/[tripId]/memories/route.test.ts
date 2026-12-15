@@ -64,6 +64,32 @@ describe("BFF /api/trips/[tripId]/memories", () => {
     expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 
+  it("returns bare cursors instead of Django's internal next and previous URLs", async () => {
+    const { GET } = await import("@/app/api/trips/[tripId]/memories/route");
+    protectedUpstreamMock.protectedUpstreamCall.mockResolvedValue({
+      ok: true,
+      data: {
+        next: "http://backend:8000/api/trips/t/memories?cursor=next-page",
+        previous: null,
+        results: [{ id: "memory_1" }],
+      },
+      status: 200,
+    });
+
+    const response = await GET(
+      buildGetRequest("http://localhost/api/trips/t/memories") as never,
+      { params: Promise.resolve({ tripId: "t" }) },
+    );
+
+    const body = await response.json();
+    expect(body).toEqual({
+      next: "next-page",
+      previous: null,
+      results: [{ id: "memory_1" }],
+    });
+    expect(JSON.stringify(body)).not.toContain("backend");
+  });
+
   it("forwards POST create JSON to the encoded upstream path", async () => {
     const { POST } = await import("@/app/api/trips/[tripId]/memories/route");
     const payload = {

@@ -45,7 +45,11 @@ function buildGetRequest(query = "") {
 
 function buildPostRequest(formData: FormData, signal = new AbortController().signal) {
   return {
-    headers: new Headers({ Authorization: "Bearer access-token" }),
+    // Browsers always declare the multipart length; the route requires it.
+    headers: new Headers({
+      Authorization: "Bearer access-token",
+      "Content-Length": "2048",
+    }),
     formData: vi.fn().mockResolvedValue(formData),
     signal,
   };
@@ -97,6 +101,31 @@ describe("BFF /api/trips/[tripId]/photos", () => {
     expect(response.status).toBe(200);
   });
 
+  it("returns bare cursors instead of Django's internal next and previous URLs", async () => {
+    const { GET } = await import("@/app/api/trips/[tripId]/photos/route");
+    protectedUpstreamMock.protectedUpstreamCall.mockResolvedValue({
+      ok: true,
+      data: {
+        next: "http://backend:8000/api/trips/t/photos?cursor=next-page&page_size=28",
+        previous: "http://backend:8000/api/trips/t/photos?cursor=prev-page",
+        results: [{ id: "photo-1" }],
+      },
+      status: 200,
+    });
+
+    const response = await GET(buildGetRequest() as never, {
+      params: Promise.resolve({ tripId: TRIP_ID }),
+    });
+
+    const body = await response.json();
+    expect(body).toEqual({
+      next: "next-page",
+      previous: "prev-page",
+      results: [{ id: "photo-1" }],
+    });
+    expect(JSON.stringify(body)).not.toContain("backend");
+  });
+
   it("forwards repeated files as multipart to Django", async () => {
     const { POST } = await import("@/app/api/trips/[tripId]/photos/route");
     protectedUpstreamMock.protectedUpstreamCall.mockResolvedValue({
@@ -135,6 +164,18 @@ describe("BFF /api/trips/[tripId]/photos", () => {
     expect(body.has("other")).toBe(false);
     expect(response.status).toBe(201);
     await expect(response.json()).resolves.toEqual({ photos: [{ id: "photo-1" }] });
+  });
+
+  it("rejects an unauthenticated upload before reading the body", async () => {
+    jar.get.mockReturnValue(undefined);
+    const request = buildPostRequestWithHeaders(new Headers({ "Content-Length": "2048" }));
+    const { POST } = await import("@/app/api/trips/[tripId]/photos/route");
+
+    const response = await POST(request as never, { params: Promise.resolve({ tripId: TRIP_ID }) });
+
+    expect(response.status).toBe(401);
+    expect(request.formData).not.toHaveBeenCalled();
+    expect(protectedUpstreamMock.protectedUpstreamCall).not.toHaveBeenCalled();
   });
 
   it("rejects oversized multipart bodies from Content-Length before parsing form data", async () => {
@@ -181,6 +222,42 @@ describe("BFF /api/trips/[tripId]/photos", () => {
       error_code: "UPLOAD_TOO_LARGE",
     });
   });
+
+  it("requires a Content-Length and does not buffer a body without one", async () => {
+    const { POST } = await import("@/app/api/trips/[tripId]/photos/route");
+    const request = buildPostRequestWithHeaders(
+      new Headers({ Authorization: "Bearer access-token" }),
+    );
+
+    const response = await POST(request as never, {
+      params: Promise.resolve({ tripId: TRIP_ID }),
+    });
+
+    expect(request.formData).not.toHaveBeenCalled();
+    expect(protectedUpstreamMock.protectedUpstreamCall).not.toHaveBeenCalled();
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      detail: "Expected a multipart upload with a content length.",
+      error_code: "CONTENT_LENGTH_REQUIRED",
+    });
+  });
+
+  it.each(["abc", "-5", "0", "1e9"])(
+    "rejects an unusable Content-Length %s before parsing",
+    async (value) => {
+      const { POST } = await import("@/app/api/trips/[tripId]/photos/route");
+      const request = buildPostRequestWithHeaders(
+        new Headers({ Authorization: "Bearer access-token", "Content-Length": value }),
+      );
+
+      const response = await POST(request as never, {
+        params: Promise.resolve({ tripId: TRIP_ID }),
+      });
+
+      expect(request.formData).not.toHaveBeenCalled();
+      expect(response.status).toBe(400);
+    },
+  );
 
   it("rejects no-file uploads before forwarding", async () => {
     const { POST } = await import("@/app/api/trips/[tripId]/photos/route");

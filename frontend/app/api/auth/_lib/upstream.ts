@@ -1,8 +1,11 @@
+import {
+  type UpstreamErrorScope,
+  genericUpstreamDetail,
+  unavailableUpstreamDetail,
+} from "@/app/api/_lib/upstream-error";
 import { mergeHeadersWithTrustedClient } from "@/app/api/_lib/upstream-headers";
 import { API_BASE_URL } from "@/shared/http/config";
 
-const DEFAULT_UPSTREAM_ERROR_DETAIL =
-  "Authentication service is temporarily unavailable.";
 const UPSTREAM_TIMEOUT_DETAIL =
   "The server took too long to respond. Your request may still have gone through, so check before trying again.";
 
@@ -39,16 +42,38 @@ type UpstreamCallOptions = {
   timeoutMs?: number;
 };
 
-async function parseResponseBody(response: Response): Promise<unknown> {
+/** Django's `/api/auth/*` endpoints keep the authentication wording. */
+function scopeForPath(path: string): UpstreamErrorScope {
+  return path.startsWith("/api/auth/") ? "auth" : "generic";
+}
+
+/**
+ * Parse Django's JSON body. A non-JSON body (a proxy's HTML error page, a
+ * plain-text 413) is never reflected: a failure keeps its status with neutral
+ * wording, and a 2xx with an unusable body is reported as a 502.
+ */
+async function readUpstreamResponse(
+  response: Response,
+  scope: UpstreamErrorScope,
+): Promise<{ ok: boolean; status: number; data: unknown }> {
   const raw = await response.text();
   if (!raw) {
-    return null;
+    return { ok: response.ok, status: response.status, data: null };
   }
 
   try {
-    return JSON.parse(raw) as unknown;
+    return {
+      ok: response.ok,
+      status: response.status,
+      data: JSON.parse(raw) as unknown,
+    };
   } catch {
-    return { detail: DEFAULT_UPSTREAM_ERROR_DETAIL };
+    const status = response.ok ? 502 : response.status;
+    return {
+      ok: false,
+      status,
+      data: { detail: genericUpstreamDetail(status, scope) },
+    };
   }
 }
 
@@ -62,6 +87,7 @@ export async function callAuthUpstream(
   sourceHeaders?: Headers | null,
   { timeoutMs = DEFAULT_UPSTREAM_TIMEOUT_MS }: UpstreamCallOptions = {},
 ): Promise<UpstreamCallResult> {
+  const scope = scopeForPath(path);
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), timeoutMs);
   const signal = init.signal
@@ -74,12 +100,12 @@ export async function callAuthUpstream(
       headers: mergeHeadersWithTrustedClient(init.headers, sourceHeaders),
       signal,
     });
-    const data = await parseResponseBody(response);
+    const { ok, status, data } = await readUpstreamResponse(response, scope);
 
     return {
       kind: "response",
-      ok: response.ok,
-      status: response.status,
+      ok,
+      status,
       data,
       headers: response.headers,
     };
@@ -89,7 +115,7 @@ export async function callAuthUpstream(
     }
     return {
       kind: "network_error",
-      detail: DEFAULT_UPSTREAM_ERROR_DETAIL,
+      detail: unavailableUpstreamDetail(scope),
     };
   } finally {
     clearTimeout(timer);

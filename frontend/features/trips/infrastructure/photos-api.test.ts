@@ -44,11 +44,11 @@ describe("photos-api", () => {
     vi.resetAllMocks();
   });
 
-  it("lists trip photos through the BFF and extracts the next cursor", async () => {
+  it("lists trip photos through the BFF and reads the bare cursors it returns", async () => {
     const signal = new AbortController().signal;
     bffMock.get.mockResolvedValue({
       data: {
-        next: "https://api.example.com/api/trips/trip_1/photos?cursor=next-page",
+        next: "next-page",
         previous: null,
         results: [PHOTO],
       },

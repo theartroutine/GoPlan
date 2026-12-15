@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { withRetryAfter } from "@/app/api/_lib/upstream-error";
+
 export const REFRESH_COOKIE_NAME = "refresh_token";
 const REFRESH_AUTH_ERROR_MARKER_COOKIE_NAME = "refresh_auth_error";
 const REFRESH_AUTH_ERROR_MARKER_MAX_AGE_SECONDS = 45;
@@ -70,7 +72,12 @@ export function setNoStoreHeaders(response: NextResponse): NextResponse {
 type RefreshResult =
   | { kind: "success"; accessToken: string; refreshToken: string }
   | { kind: "auth_error"; detail: string }
-  | { kind: "transient_error"; detail: string; status: number };
+  | {
+      kind: "transient_error";
+      detail: string;
+      status: number;
+      retryAfter?: string | null;
+    };
 
 export function handleRefreshFailure(
   jar: CookieStore,
@@ -94,9 +101,12 @@ export function handleRefreshFailure(
 
   if (refreshResult.kind === "transient_error") {
     clearRefreshAuthErrorMarker(jar);
-    return NextResponse.json(
-      { detail: refreshResult.detail },
-      { status: refreshResult.status },
+    return withRetryAfter(
+      NextResponse.json(
+        { detail: refreshResult.detail },
+        { status: refreshResult.status },
+      ),
+      refreshResult.retryAfter,
     );
   }
 

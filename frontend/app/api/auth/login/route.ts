@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { buildUpstreamErrorResponse } from "@/app/api/_lib/upstream-error";
 import {
   clearRefreshAuthErrorMarker,
   setNoStoreHeaders,
@@ -38,12 +39,13 @@ export async function POST(request: NextRequest) {
   }
 
   if (!upstream.ok) {
-    return NextResponse.json(
+    return buildUpstreamErrorResponse(
       normalizeErrorPayload(
         upstream.data,
         extractDetail(upstream.data, "Login failed. Please try again."),
       ),
-      { status: upstream.status },
+      upstream.status,
+      upstream.headers,
     );
   }
 

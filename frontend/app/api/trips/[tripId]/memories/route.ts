@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
+import { normalizeCursorPaginatedResponse } from "@/app/api/_lib/pagination";
 import {
   buildProtectedResponse,
   protectedUpstreamCall,
@@ -36,8 +37,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
     signal: request.signal,
   });
   if (!result.ok) return result.response;
+  // Django's DRF `next`/`previous` are internal URLs: return bare cursors.
   return buildProtectedResponse(
-    result.data,
+    normalizeCursorPaginatedResponse(result.data),
     result.refreshedAccessToken,
     result.status,
   );

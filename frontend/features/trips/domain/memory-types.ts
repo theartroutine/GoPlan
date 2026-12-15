@@ -45,6 +45,7 @@ export type TripMemoryVideo = {
   updated_at: string;
 };
 
+/** BFF list shape: `next` and `previous` are bare cursors, never URLs. */
 export type TripMemoryListResponse = {
   next: string | null;
   previous: string | null;

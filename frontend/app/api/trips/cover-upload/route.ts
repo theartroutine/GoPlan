@@ -8,11 +8,18 @@ import {
   setNoStoreHeaders,
   setRefreshToken,
 } from "@/app/api/auth/_lib/session-state";
+import { rejectUploadByContentLength } from "@/app/api/_lib/upload-limits";
+import {
+  genericUpstreamDetail,
+  withRetryAfter,
+} from "@/app/api/_lib/upstream-error";
 import { mergeHeadersWithTrustedClient } from "@/app/api/_lib/upstream-headers";
 import { API_BASE_URL } from "@/shared/http/config";
 
 // Must match TRIP_COVER_MAX_BYTES on the Django side.
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+// The declared body may carry multipart framing on top of the file itself.
+const MAX_BODY_BYTES = MAX_UPLOAD_BYTES + 64 * 1024;
 const ALLOWED_COVER_MIME_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -39,7 +46,7 @@ async function uploadTripCover(
   file: Blob,
   bearerToken: string,
   sourceHeaders: Headers,
-): Promise<{ data: unknown; status: number }> {
+): Promise<{ data: unknown; status: number; headers: Headers }> {
   const djangoForm = new FormData();
   djangoForm.append("file", file);
 
@@ -54,16 +61,28 @@ async function uploadTripCover(
 
   const text = await res.text();
   let data: unknown;
+  let status = res.status;
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
-    data = { detail: text || "Upload failed." };
+    // Never reflect a non-JSON upstream body. A 2xx with an unusable body is a
+    // failed upload, not a success.
+    status = res.ok ? 502 : res.status;
+    data = { detail: genericUpstreamDetail(status) };
   }
 
-  return { data, status: res.status };
+  return { data, status, headers: res.headers };
 }
 
 export async function POST(request: NextRequest) {
+  // Check the declared size first: formData() buffers the whole body.
+  const rejected = rejectUploadByContentLength(
+    request.headers,
+    MAX_BODY_BYTES,
+    fileTooLargeResponse,
+  );
+  if (rejected) return rejected;
+
   const jar = await cookies();
   let bearerToken = request.headers.get("Authorization");
   let refreshedAccessToken: string | null = null;
@@ -137,7 +156,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const response = NextResponse.json(result.data, { status: result.status });
+    const response = withRetryAfter(
+      NextResponse.json(result.data, { status: result.status }),
+      result.headers,
+    );
     if (refreshedAccessToken) {
       response.headers.set("X-Access-Token", refreshedAccessToken);
       setNoStoreHeaders(response);
