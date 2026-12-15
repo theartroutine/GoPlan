@@ -328,7 +328,13 @@ def _append_invalid_explicit_contribution_payloads(
             )
             for contribution in contributions
         )
-        if has_invalid_item:
+        targets = [
+            next((str(contribution[field]) for field in EXPENSE_CONTRIBUTION_USER_FIELDS
+                  if not is_missing_value(contribution.get(field))), None)
+            for contribution in contributions
+            if isinstance(contribution, dict)
+        ]
+        if has_invalid_item or len(set(targets)) != len(targets):
             _append_once(names, "contributions")
 
     member_contributions = payload.get("member_contributions")

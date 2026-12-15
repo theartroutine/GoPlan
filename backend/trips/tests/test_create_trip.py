@@ -101,6 +101,19 @@ class CreateTripTests(APITestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("budget_estimate", response.data)
 
+    def test_create_trip_budget_follows_the_currency_minor_unit(self):
+        payload = {"name": "Budget", "destination": "Nha Trang", "start_date": "2026-07-01", "end_date": "2026-07-03"}
+        for currency, budget, status_code in [
+            ("VND", "1000.50", 400), (None, "1000.50", 400), ("JPY", "1000.5", 400),
+            ("VND", "1000.00", 201), ("USD", "1000.50", 201),
+        ]:
+            with self.subTest(currency=currency, budget=budget):
+                body = {**payload, "budget_estimate": budget, **({"currency_code": currency} if currency else {})}
+                response = self.client.post(CREATE_URL, body, format="json", **_auth(self.user))
+                self.assertEqual(response.status_code, status_code)
+                if status_code == 400:
+                    self.assertIn("budget_estimate", response.data)
+
     def test_create_trip_rejects_description_overview_limit(self):
         payload = {
             "name": "Long Description",

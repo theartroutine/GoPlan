@@ -520,6 +520,14 @@ def _execute(draft: AIActionDraft, *, actor) -> dict:
             )
 
         if contribution_payloads:
+            # A member ID and a user ID can name the same person. Resolve both
+            # first so a later row cannot silently overwrite an earlier one.
+            targets = [
+                str(_resolve_contribution_user_id(trip_id=draft.trip_id, payload=row))
+                for row in contribution_payloads
+            ]
+            if len(set(targets)) != len(targets):
+                raise AIActionDraftNotReadyError("Each person can appear only once in a contribution update.")
             updated = []
             for contribution_payload in contribution_payloads:
                 contribution = _set_single_contribution(

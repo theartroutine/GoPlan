@@ -104,6 +104,17 @@ def _validate_non_negative_budget_estimate(value):
     return value
 
 
+def _validate_budget_for_currency(budget, currency_code):
+    """Budgets follow the currency's minor unit, like expense amounts."""
+    # Expenses consume the trip services, so import only at call time.
+    from expenses.services import currency_amount_quantum
+
+    if budget is not None and budget != budget.quantize(currency_amount_quantum(currency_code)):
+        raise serializers.ValidationError(
+            {"budget_estimate": f"{currency_code} budgets must be whole amounts."}
+        )
+
+
 def _validate_trip_currency_code(value: str) -> str:
     normalized = value.strip().upper()
     if normalized not in SUPPORTED_TRIP_CURRENCY_CODES:
@@ -180,6 +191,7 @@ class CreateTripSerializer(serializers.Serializer):
     def validate(self, data):
         if data["end_date"] < data["start_date"]:
             raise serializers.ValidationError({"end_date": "end_date must be on or after start_date."})
+        _validate_budget_for_currency(data.get("budget_estimate"), data["currency_code"])
         return data
 
 
@@ -310,6 +322,12 @@ class UpdateTripSerializer(serializers.Serializer):
         end   = data.get("end_date",   trip.end_date   if trip else None)
         if start is not None and end is not None and end < start:
             raise serializers.ValidationError({"end_date": "end_date must be on or after start_date."})
+        if "budget_estimate" in data or "currency_code" in data:
+            # A new currency also applies to the saved budget.
+            _validate_budget_for_currency(
+                data.get("budget_estimate", trip.budget_estimate if trip else None),
+                data.get("currency_code", trip.currency_code if trip else "VND"),
+            )
         return data
 
 
