@@ -176,25 +176,24 @@ test("omitted participants split across all members, explicit ids select only th
   await expectError(bff.delete(`/api/trips/${id}/expenses/${all.id}`), 403, "NOT_CAPTAIN");
 });
 
-test("create retries replay one expense and stale payment writes conflict", async () => {
-  // This trip has its own captain so the main captain stays under the per-user rate limit.
-  const lead = await login("member");
-  const id = await tripId("Expense retries");
-  const retry = { title: "Taxi", total_amount: "40.00", request_id: randomUUID() };
-  const saved = await createExpense(id, retry);
-  expect(await createExpense(id, retry)).toEqual(saved);
-  const stale = "2030-01-01T00:00:00Z";
-  await expectError(
-    setExpenseContribution(id, saved.id, lead, { amount: "40.00", expected_updated_at: stale }),
-    409, "PARTICIPANT_CONFLICT",
-  );
-  await expectError(deleteExpense(id, saved.id, stale), 409, "PARTICIPANT_CONFLICT");
-  expect(await getExpenseDetail(id, saved.id)).toMatchObject({ paid_amount: "0.00", total_amount: "40.00" });
-});
-
 test("a private proposal becomes one paid expense only after captain approval", async () => {
   const captain = await login("captain");
   const payer = await login("member");
+
+  // The member also leads "Expense retries", so these checks reuse this login and stay
+  // under the shared login and per-user rate limits.
+  const retries = await tripId("Expense retries");
+  const retry = { title: "Taxi", total_amount: "40.00", request_id: randomUUID() };
+  const saved = await createExpense(retries, retry);
+  expect(await createExpense(retries, retry)).toEqual(saved);
+  const stale = "2030-01-01T00:00:00Z";
+  await expectError(
+    setExpenseContribution(retries, saved.id, payer, { amount: "40.00", expected_updated_at: stale }),
+    409, "PARTICIPANT_CONFLICT",
+  );
+  await expectError(deleteExpense(retries, saved.id, stale), 409, "PARTICIPANT_CONFLICT");
+  expect(await getExpenseDetail(retries, saved.id)).toMatchObject({ paid_amount: "0.00", total_amount: "40.00" });
+
   const id = await tripId("Member proposal");
   const fare = { title: "Bus", description: "Airport", currency_code: "USD", total_amount: "5.01" };
   const payload = { ...fare, participant_ids: [payer, captain], request_id: randomUUID() };
