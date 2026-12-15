@@ -1,6 +1,6 @@
 import unittest
 
-from checks import APPLICATION, JOBS, select, validate
+from checks import APPLICATION, JOBS, plan, select, validate
 
 
 class CheckSelectionTests(unittest.TestCase):
@@ -24,6 +24,13 @@ class CheckSelectionTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(select([f"frontend/{name}"]), {"web", "browser", "prototype"})
         self.assertEqual(select([".nvmrc"]), APPLICATION | {"prototype"})
+
+    def test_pushes_to_main_run_every_job(self):
+        for paths in ([], ["README.md"], ["frontend/app/page.tsx"]):
+            with self.subTest(paths=paths):
+                self.assertEqual(plan("push", paths), JOBS)
+                self.assertEqual(plan("pull_request", paths), select(paths))
+        self.assertEqual(plan("workflow_dispatch", ["README.md"]), JOBS)
 
     def test_gate_accepts_only_planned_results(self):
         for selected in (set(), {"web", "browser"}, JOBS):

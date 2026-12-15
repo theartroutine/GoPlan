@@ -255,7 +255,7 @@ Visit `http://localhost:3000`. Register a local account and open Mailpit at `htt
 
 ### Verification
 
-[Web and Django](.github/workflows/web-backend.yml) [selects checks](tools/ci/checks.py) for each pull request to `main`. Web and Django changes run their respective checks plus both browser jobs. CI changes run every job. Unknown paths or an empty comparison run the full application checks. Known documentation changes alone only need selection and the final **CI Gate**. The gate verifies that every selected job succeeded and every unselected job was skipped. If branch protection is enabled, require the stable **CI Gate** check so path-specific jobs can be skipped. Merging to `main` does not deploy it.
+[Web and Django](.github/workflows/web-backend.yml) [selects checks](tools/ci/checks.py) for each pull request to `main`. Web and Django changes run their respective checks plus both browser jobs. CI changes run every job. Unknown paths or an empty comparison run the full application checks. Known documentation changes alone only need selection and the final **CI Gate**. Every push to `main` runs every job, so PRs that pass alone but break together are caught after merging. A newer push to a pull request cancels its older run, but runs on `main` are never cancelled. The gate verifies that every selected job succeeded and every unselected job was skipped. If branch protection is enabled, require the stable **CI Gate** check so path-specific jobs can be skipped. Merging to `main` does not deploy it.
 
 | Job | Local verification |
 |---|---|
@@ -265,7 +265,7 @@ Visit `http://localhost:3000`. Register a local account and open Mailpit at `htt
 | Design prototypes | For changes to the [design lab](tools/design-system/README.md) or [navigation pilot](tools/navigation/README.md) and their shared Node or Playwright setup, serve the shared reference sites and run both verification scripts as documented. |
 | Benchmark tests | For benchmark or shared runner changes, use the [benchmark setup](tools/benchmarks/README.md) and run `python -m unittest discover -s tools/benchmarks`. |
 
-Run `python3 -m unittest discover -s tools/ci` from the repository root to check job selection and the gate. To inspect the plan for a committed branch, run `BASE_SHA=$(git merge-base HEAD origin/main) python3 tools/ci/checks.py`. CI compares the PR merge commit with its base and includes both paths of a rename.
+Run `python3 -m unittest discover -s tools/ci` from the repository root to check job selection and the gate. To inspect the pull request plan for a committed branch, run `BASE_SHA=$(git merge-base HEAD origin/main) python3 tools/ci/checks.py`. CI compares the PR merge commit with its base and includes both paths of a rename. Set `GITHUB_EVENT_NAME=push` to see the full plan used on `main`.
 
 For a focused test on a disposable local Compose stack, use the backend container's configured environment. Run this command from the repository root.
 

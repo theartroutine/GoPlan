@@ -3,13 +3,17 @@ name: Web and Django
 on:
   pull_request:
     branches: [main]
+  # Merged PRs are tested together on main to catch combined breaks.
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  # A newer PR push replaces its older run. Every main commit keeps its own run.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:
@@ -31,6 +35,7 @@ jobs:
       - id: changes
         env:
           # The first parent of the checked-out PR merge commit is its tested base.
+          # Pushes to main ignore it and select every job.
           BASE_SHA: HEAD^1
         run: python3 tools/ci/checks.py >> "$GITHUB_OUTPUT"
 
