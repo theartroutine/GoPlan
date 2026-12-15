@@ -133,9 +133,9 @@ describe("friends BFF routes", () => {
   describe("POST /api/friends/requests", () => {
     it("forwards the body as JSON and answers 201 with Django's payload", async () => {
       vi.mocked(fetch).mockResolvedValueOnce(
-        Response.json({ id: "request-1", status: "pending" }, { status: 201 }),
+        Response.json({ friend_request: { id: "request-1", status: "PENDING" } }, { status: 201 }),
       );
-      const payload = JSON.stringify({ identify_code: "AB12" });
+      const payload = JSON.stringify({ identify_tag: "crew#API011" });
 
       const response = await sendRequest(
         authed("/api/friends/requests", { method: "POST", body: payload }),
@@ -147,7 +147,7 @@ describe("friends BFF routes", () => {
       expect(init?.body).toBe(payload);
       expect(new Headers(init?.headers).get("Content-Type")).toBe("application/json");
       expect(response.status).toBe(201);
-      await expect(response.json()).resolves.toEqual({ id: "request-1", status: "pending" });
+      await expect(response.json()).resolves.toEqual({ friend_request: { id: "request-1", status: "PENDING" } });
     });
 
     it("keeps Django's 404 and its error_code when the target does not exist", async () => {
@@ -156,7 +156,7 @@ describe("friends BFF routes", () => {
       );
 
       const response = await sendRequest(
-        authed("/api/friends/requests", { method: "POST", body: "{}" }),
+        authed("/api/friends/requests", { method: "POST", body: JSON.stringify({ identify_tag: "nobody#ZZZ999" }) }),
       );
 
       expect(response.status).toBe(404);
@@ -172,7 +172,7 @@ describe("friends BFF routes", () => {
       );
 
       const response = await sendRequest(
-        authed("/api/friends/requests", { method: "POST", body: "{}" }),
+        authed("/api/friends/requests", { method: "POST", body: JSON.stringify({ identify_tag: "crew#API011" }) }),
       );
 
       expect(response.status).toBe(429);

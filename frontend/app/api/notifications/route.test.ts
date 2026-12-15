@@ -88,16 +88,13 @@ describe("notifications BFF routes", () => {
 
     it("keeps Django's 404 for an unknown cursor page", async () => {
       vi.mocked(fetch).mockResolvedValueOnce(
-        upstreamError(404, { detail: "Invalid cursor.", error_code: "INVALID_CURSOR" }),
+        upstreamError(404, { detail: "Invalid cursor." }),
       );
 
       const response = await listNotifications(authed("/api/notifications?cursor=stale"));
 
       expect(response.status).toBe(404);
-      await expect(response.json()).resolves.toEqual({
-        detail: "Invalid cursor.",
-        error_code: "INVALID_CURSOR",
-      });
+      await expect(response.json()).resolves.toEqual({ detail: "Invalid cursor." });
     });
 
     it("forwards Retry-After on a 429", async () => {

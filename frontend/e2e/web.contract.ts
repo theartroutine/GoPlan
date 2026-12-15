@@ -477,8 +477,14 @@ test("photo and memory lists give the browser bare cursors and stay hidden from 
   expect(second.nextCursor).toBeNull();
   expectBareCursor(second.previousCursor);
 
-  const memories = await bff.get<TripMemoryListResponse>(`/api/trips/${id}/memories`);
-  expect(memories.data).toEqual({ next: null, previous: null, results: [] });
+  const memories = await bff.get<TripMemoryListResponse>(`/api/trips/${id}/memories`, { params: { page_size: 1 } });
+  expect(Object.keys(memories.data).sort()).toEqual(["next", "previous", "results"]);
+  expect(memories.data.results).toHaveLength(1);
+  expectBareCursor(memories.data.next);
+  const olderMemories = await bffListTripMemories(id, { cursor: memories.data.next ?? undefined, pageSize: 1 });
+  expect(olderMemories.results).toHaveLength(1);
+  expect(olderMemories.results[0].id).not.toBe(memories.data.results[0].id);
+  expectBareCursor(olderMemories.previousCursor);
 
   await login("captain");
   await expectError(bffListTripPhotos(id), 404, "TRIP_NOT_FOUND");
