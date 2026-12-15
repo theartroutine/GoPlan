@@ -120,3 +120,106 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["ws_reconnect"]["errors"], 1)
         self.assertEqual(result["bff_chat_to_two"]["errors"], 1)
         self.assertEqual(result["bff_chat_to_two"]["samples"], 3)
+
+
+class FanoutTest(unittest.IsolatedAsyncioTestCase):
+    async def test_every_socket_must_receive_its_own_message(self):
+        import json
+        import httpx
+        from unittest.mock import AsyncMock
+        from scenarios import fanout
+
+        sockets = []
+        posts = 0
+
+        async def connect(*args, subprotocols, **kwargs):
+            ws = AsyncMock()
+            ws.inbox = asyncio.Queue()
+            ws.inbox.put_nowait(json.dumps({"type": "chat.subscribed", "trip_id": "trip"}))
+
+            async def receive():
+                return await asyncio.wait_for(ws.inbox.get(), 0.2)
+
+            ws.recv.side_effect = receive
+            sockets.append(ws)
+            return ws
+
+        def handle(request):
+            nonlocal posts
+            if request.url.path.endswith("ws-ticket"):
+                return httpx.Response(200, json={"ticket": "t"})
+            posts += 1
+            sent = json.loads(request.content)
+            stale = {"type": "chat.message", "trip_id": "trip", "message": {"client_message_id": "old"}}
+            event = {"type": "chat.message", "trip_id": "trip", "message": sent}
+            for index, ws in enumerate(sockets):
+                ws.inbox.put_nowait(json.dumps(stale))
+                if posts != 4 or index != 2:
+                    ws.inbox.put_nowait(json.dumps(event))
+            return httpx.Response(201, json={"message": sent})
+
+        class Probe:
+            calls = []
+
+            async def start(self):
+                self.calls.append(("start", posts))
+
+            async def stop(self, operations):
+                self.calls.append(("stop", posts, operations))
+                return {"pg_peak_connections": 1}
+
+        members = [{"user": str(n)} for n in range(3)]
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            with patch("scenarios.connect", connect):
+                row = await fanout(client, "http://127.0.0.1", "http://127.0.0.1", members, "trip", 2, 4, Probe())
+        self.assertEqual((row["samples"], row["errors"]), (3, 1))
+        self.assertEqual(Probe.calls, [("start", 2), ("stop", 6, 4)])
+        self.assertEqual(row["pg_peak_connections"], 1)
+        self.assertLessEqual(row["first_body_p50_ms"], row["p50_ms"])
+        self.assertTrue(all(ws.close.await_count == 1 for ws in sockets))
+
+    def test_report_flags_extra_transactions_and_describes_fanout(self):
+        row = dict(summary([0.05], 0.05, 0, 2, 1), first_delivery_p50_ms=12.5,
+                   pg_peak_connections=2, pg_sessions_per_op=41.0, pg_xacts_per_op=101.0)
+        self.assertEqual(signals(dict(row, pg_xacts_per_op=101.9), row), "")
+        self.assertEqual(signals(dict(row, pg_xacts_per_op=121.0), row), "SQL increased")
+        current = {"environment": {"revision": "test"}, "profile": "periodic", "schema": 2,
+                   "scenarios": {"bff_chat_to_20": row}}
+        with redirect_stdout(io.StringIO()) as output:
+            render(current)
+        self.assertIn("about 41.0 new sessions and 101.0 transactions", output.getvalue())
+
+    async def test_delivery_time_ends_at_last_socket_not_post_response(self):
+        import json
+        import httpx
+        from unittest.mock import AsyncMock
+        from scenarios import fanout
+
+        sockets = []
+
+        async def connect(*args, **kwargs):
+            ws = AsyncMock()
+            ws.inbox = asyncio.Queue()
+            ws.inbox.put_nowait(json.dumps({"type": "chat.subscribed", "trip_id": "trip"}))
+
+            async def receive():
+                return await ws.inbox.get()
+
+            ws.recv.side_effect = receive
+            sockets.append(ws)
+            return ws
+
+        async def handle(request):
+            if request.url.path.endswith("ws-ticket"):
+                return httpx.Response(200, json={"ticket": "t"})
+            sent = json.loads(request.content)
+            for ws in sockets:
+                ws.inbox.put_nowait(json.dumps({"type": "chat.message", "trip_id": "trip", "message": sent}))
+            await asyncio.sleep(0.3)  # A slow 201 after every socket has the message.
+            return httpx.Response(201, json={"message": sent})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            with patch("scenarios.connect", connect):
+                row = await fanout(client, "http://x", "http://x", [{}, {}], "trip", 0, 2)
+        self.assertEqual(row["errors"], 0)
+        self.assertLess(row["p95_ms"], 200)

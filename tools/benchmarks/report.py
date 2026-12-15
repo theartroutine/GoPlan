@@ -12,6 +12,9 @@ def signals(row, previous):
         return "no baseline"
     if row.get("sql_count", 0) > previous.get("sql_count", 0):
         return "SQL increased"
+    # Live counters are approximate, so only a whole extra transaction counts.
+    if row.get("pg_xacts_per_op", 0) > previous.get("pg_xacts_per_op", 0) + 1:
+        return "SQL increased"
     change = row["p50_ms"] - previous["p50_ms"]
     if change > max(1, previous["p50_ms"] * 0.30):
         return "repeat to confirm"
@@ -38,6 +41,12 @@ def render(current, previous=None):
     video = current["scenarios"].get("bff_video_range", {})
     if "first_body_p50_ms" in video:
         print(f"\nVideo time to first body (p50) was {video['first_body_p50_ms']} ms.")
+    for name, row in current["scenarios"].items():
+        if "pg_xacts_per_op" in row:
+            print(f"\n{name}: the first socket received the message after {row['first_delivery_p50_ms']} ms"
+                  f" (p50). Per message, PostgreSQL saw about {row['pg_sessions_per_op']} new sessions"
+                  f" and {row['pg_xacts_per_op']} transactions, with an observed peak of"
+                  f" {row['pg_peak_connections']} client connections open at once.")
     print("\nTiming flags are advisory. Repeat before investigating. SQL is a separate in-process probe.")
 
 
