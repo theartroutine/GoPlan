@@ -173,6 +173,7 @@ describe("WebSocketManager", () => {
 
       const internals = manager as unknown as { reconnectAttempt: number };
       expect(internals.reconnectAttempt).toBe(0);
+      manager.disconnect();
     });
 
     it("falls back to a default delay when 429 carries no Retry-After", async () => {
@@ -188,6 +189,133 @@ describe("WebSocketManager", () => {
 
       await vi.advanceTimersByTimeAsync(1_000);
       expect(bffWsTicket).toHaveBeenCalledTimes(2);
+      manager.disconnect();
+    });
+  });
+
+  describe("long outages", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, "random").mockReturnValue(0);
+      vi.mocked(bffWsTicket).mockReset();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it("keeps retrying at the backoff cap and retries at once when the browser comes online", async () => {
+      const manager = new WebSocketManager();
+      vi.mocked(bffWsTicket).mockRejectedValue(new Error("Network Error"));
+
+      manager.connect();
+      await vi.advanceTimersByTimeAsync(0);
+      // 1 + 2 + 4 + 8 + 16 s, then the 30 s cap: well past the old 10-attempt limit.
+      await vi.advanceTimersByTimeAsync(31_000 + 30_000 * 6);
+      expect(bffWsTicket).toHaveBeenCalledTimes(12);
+      expect(manager.getStatus()).toBe("reconnecting");
+
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(bffWsTicket).toHaveBeenCalledTimes(12);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(bffWsTicket).toHaveBeenCalledTimes(13);
+
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bffWsTicket).toHaveBeenCalledTimes(14);
+      expect(manager.getStatus()).toBe("reconnecting");
+      // The resume reset the backoff, so the next retry is 1 s away again.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(bffWsTicket).toHaveBeenCalledTimes(15);
+      manager.disconnect();
+    });
+
+    it("reports the immediate retry after a dropped socket as a recovery", async () => {
+      const sockets: { onopen: (() => void) | null; onclose: ((event: { code: number }) => void) | null }[] = [];
+      class FakeSocket {
+        static CONNECTING = 0;
+        static OPEN = 1;
+        readyState = 0;
+        onopen: (() => void) | null = null;
+        onclose: ((event: { code: number }) => void) | null = null;
+        close = vi.fn();
+        send = vi.fn();
+        constructor() { sockets.push(this); }
+      }
+      vi.stubGlobal("WebSocket", FakeSocket);
+      vi.mocked(bffWsTicket).mockResolvedValue({ ticket: "ticket" });
+      const manager = new WebSocketManager();
+      const statuses: string[] = [];
+      manager.onStatusChange((status) => statuses.push(status));
+
+      manager.connect();
+      await vi.advanceTimersByTimeAsync(0);
+      sockets[0].onopen?.();
+      sockets[0].onclose?.({ code: 1006 });
+      await vi.advanceTimersByTimeAsync(0);
+      sockets[1].onopen?.();
+      expect(statuses).toEqual(["connecting", "connected", "reconnecting", "connected"]);
+      manager.disconnect();
+    });
+
+    it("retries when the tab becomes visible but not while hidden", async () => {
+      const manager = new WebSocketManager();
+      vi.mocked(bffWsTicket).mockRejectedValue(new Error("Network Error"));
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+
+      manager.connect();
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(bffWsTicket).toHaveBeenCalledTimes(6);
+
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bffWsTicket).toHaveBeenCalledTimes(6);
+
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(bffWsTicket).toHaveBeenCalledTimes(7);
+      manager.disconnect();
+    });
+
+    it("stays disconnected after a hard auth failure or an explicit disconnect", async () => {
+      const manager = new WebSocketManager();
+      vi.mocked(bffWsTicket).mockRejectedValue({ isAxiosError: true, response: { status: 403 } });
+
+      manager.connect();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(manager.getStatus()).toBe("disconnected");
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(bffWsTicket).toHaveBeenCalledOnce();
+
+      vi.mocked(bffWsTicket).mockRejectedValue(new Error("Network Error"));
+      manager.connect();
+      await vi.advanceTimersByTimeAsync(0);
+      manager.disconnect();
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(bffWsTicket).toHaveBeenCalledTimes(2);
+      expect(manager.getStatus()).toBe("disconnected");
+    });
+
+    it("does not let a resume signal cut a Retry-After wait short", async () => {
+      const manager = new WebSocketManager();
+      vi.mocked(bffWsTicket).mockRejectedValue({
+        isAxiosError: true,
+        response: { status: 429, headers: { "retry-after": "60" } },
+      });
+
+      manager.connect();
+      await vi.advanceTimersByTimeAsync(0);
+      window.dispatchEvent(new Event("online"));
+      await vi.advanceTimersByTimeAsync(59_000);
+      expect(bffWsTicket).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(bffWsTicket).toHaveBeenCalledTimes(2);
+      manager.disconnect();
     });
   });
 

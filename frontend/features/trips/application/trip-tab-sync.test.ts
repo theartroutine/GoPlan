@@ -71,6 +71,39 @@ describe("trip tab synchronization", () => {
     expect(send).toHaveBeenCalledTimes(3);
   });
 
+  it("does not refetch every tab when a renewal on a healthy socket is acknowledged", async () => {
+    const send = vi.spyOn(wsManager, "send").mockReturnValue(true);
+    const status = vi.spyOn(wsManager, "onStatusChange");
+    const on = vi.spyOn(wsManager, "on");
+    const refresh = vi.fn();
+    const joined = vi.fn();
+    const stop = subscribeTripTabs("one", refresh, vi.fn(), joined);
+    const ack = () => on.mock.calls.find(([event]) => event === "trip.subscribed")?.[1]({
+      type: "trip.subscribed", trip_id: "one",
+    });
+
+    await vi.advanceTimersByTimeAsync(0);
+    ack();
+    expect(joined).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(send).toHaveBeenCalledTimes(2);
+    ack();
+    expect(refresh).not.toHaveBeenCalled();
+
+    // A renewal answered on a new socket is a real rejoin and must reconcile.
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    status.mock.calls[0][0]("reconnecting");
+    status.mock.calls[0][0]("connected");
+    ack();
+    expect(refresh.mock.calls).toEqual([["all"]]);
+
+    // A renewal that cannot be sent still reconciles.
+    send.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(refresh.mock.calls).toEqual([["all"], ["all"]]);
+    stop();
+  });
+
   it("preserves first-load errors during the handshake and keeps forms active on the initial check", async () => {
     const first = Promise.withResolvers<string>();
     const fetch = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue("new");
