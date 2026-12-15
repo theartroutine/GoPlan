@@ -125,6 +125,26 @@ class SettlementAPITests(APITestCase):
             ).exists()
         )
 
+    def test_finalize_refuses_a_single_payment_above_the_transfer_limit(self):
+        # The captain pays three maximum expenses shared with Member A, so Member A
+        # owes about 1.5 trillion in one payment, above the 999,999,999,999.99 limit.
+        for title in ["Villa", "Yacht", "Jet"]:
+            expense = create_expense(
+                trip_id=self.trip.id, actor=self.captain, title=title, total_amount=Decimal("999999999999"),
+                participant_ids=[self.captain.id, self.member_a.id],
+            )
+            set_contribution(
+                trip_id=self.trip.id, expense_id=expense.id, target_user_id=self.captain.id,
+                actor=self.captain, amount=Decimal("999999999999"),
+            )
+
+        response = self._finalize()
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["error_code"], "SETTLEMENT_TRANSFER_TOO_LARGE")
+        self.assertFalse(self.trip.settlements.exists())
+        self.assertFalse(Expense.objects.filter(trip=self.trip, locked_at__isnull=False).exists())
+
     def test_payer_marks_sent_and_recipient_confirms_received(self):
         self._finalize()
         transfer = SettlementTransfer.objects.get(payer=self.member_a)

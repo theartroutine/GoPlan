@@ -31,6 +31,7 @@ const failures: Record<string, string> = {
   CONTRIBUTION_USER_NOT_PARTICIPANT: "Choose someone included in this expense.",
   COLLECTOR_NOT_PARTICIPANT: "Choose a collector included in this expense.",
   SETTLEMENT_UNDERFUNDED: "Complete the missing contributions in Expenses first.",
+  SETTLEMENT_TRANSFER_TOO_LARGE: "One payment would be too large. Split the largest expenses between more people in Expenses.",
   SETTLEMENT_TRANSFER_ACTIVITY: "Recorded transfers prevent reopening this settlement.",
 };
 

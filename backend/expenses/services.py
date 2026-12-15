@@ -5,7 +5,7 @@ import json
 from collections import defaultdict, deque
 from collections.abc import Sequence, Sized
 from datetime import timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
@@ -99,6 +99,10 @@ class SettlementUnderfundedError(ExpenseServiceError):
 
 class SettlementEmptyError(ExpenseServiceError):
     error_code = "SETTLEMENT_EMPTY"
+
+
+class SettlementTransferTooLargeError(ExpenseServiceError):
+    error_code = "SETTLEMENT_TRANSFER_TOO_LARGE"
 
 
 class TransferNotFoundError(ExpenseServiceError):
@@ -1297,6 +1301,15 @@ def finalize_settlement(*, trip_id, actor, request_id: UUID | None = None) -> Tr
         for user_id, row in dashboard["member_balances"].items()
     }
     transfer_rows = build_settlement_transfers(balances)
+    # Balances add up across expenses, so one payment can exceed the amount a
+    # transfer can store. Refuse before writing instead of failing the insert.
+    if any(row["amount"] > EXPENSE_AMOUNT_MAX_VALUE for row in transfer_rows):
+        raise SettlementTransferTooLargeError(
+            "A single payment in this settlement would be larger than "
+            f"{EXPENSE_AMOUNT_MAX_VALUE.quantize(currency_amount_quantum(trip.currency_code), ROUND_DOWN):,f} "
+            f"{trip.currency_code}. "
+            "Split the largest expenses between more people before finalizing."
+        )
     now = timezone.now()
 
     try:

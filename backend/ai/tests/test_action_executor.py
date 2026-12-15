@@ -326,6 +326,61 @@ class ActionExecutorTests(TestCase):
         self.assertEqual(draft.status, AIActionDraftStatus.READY)
         self.assertFalse(ExpenseContribution.objects.exists())
 
+    def _contribution_draft(self, expense, payload):
+        return AIActionDraft.objects.create(
+            trip=self.trip, interaction=self.interaction, response_message=self.response,
+            requested_by=self.captain, action_type="expense.contribution.set",
+            status=AIActionDraftStatus.READY, required_confirmation=AI_CONFIRMATION_CAPTAIN,
+            payload={"expense_id": str(expense.id), **payload}, preview={"summary": "Paid"},
+            missing_fields=[], preconditions=self._expense_preconditions(expense),
+            expires_at=timezone.now() + timedelta(hours=24),
+        )
+
+    def test_contribution_batch_rejects_the_same_person_twice(self):
+        captain_membership = TripMember.objects.get(trip=self.trip, user=self.captain)
+        cases = {
+            "same user ID": {"contributions": [
+                {"user_id": str(self.captain.id), "amount": "100000"},
+                {"user_id": str(self.captain.id), "amount": "200000"},
+            ]},
+            "member and user ID": {"member_contributions": {
+                str(captain_membership.id): {"paid_amount": "100000"},
+                str(self.captain.id): {"paid_amount": "200000"},
+            }},
+            "member ID and uppercase user ID": {"contributions": [
+                {"member_id": str(captain_membership.id), "amount": "100000"},
+                {"user_id": str(self.captain.id).upper(), "amount": "200000"},
+            ]},
+        }
+        for name, payload in cases.items():
+            with self.subTest(name):
+                expense = create_expense(
+                    trip_id=self.trip.id, actor=self.captain, title=name,
+                    total_amount=Decimal("1200000"), collector=self.captain,
+                )
+                draft = self._contribution_draft(expense, payload)
+                with self.assertRaises(AIActionDraftNotReadyError):
+                    confirm_action_draft(draft_id=draft.id, trip_id=self.trip.id, actor=self.captain)
+                draft.refresh_from_db()
+                self.assertEqual(draft.status, AIActionDraftStatus.READY)
+                self.assertFalse(ExpenseContribution.objects.filter(expense=expense).exclude(amount=0).exists())
+
+    def test_contribution_batch_draft_flags_a_repeated_person_when_created(self):
+        expense = create_expense(
+            trip_id=self.trip.id, actor=self.captain, title="Dinner",
+            total_amount=Decimal("1200000"), collector=self.captain,
+        )
+        draft = create_action_draft(
+            trip=self.trip, interaction=self.interaction, response_message=self.response,
+            action_type="expense.contribution.set", status=AIActionDraftStatus.READY,
+            required_confirmation=AI_CONFIRMATION_CAPTAIN,
+            payload={"expense_id": str(expense.id), "contributions": [
+                {"user_id": str(self.captain.id), "amount": "100000"},
+                {"user_id": str(self.captain.id), "amount": "200000"},
+            ]},
+        )
+        self.assertIn("contributions", [field["name"] for field in draft.missing_fields])
+
     def test_confirm_expense_contribution_set_accepts_member_contributions_map(self):
         member = create_completed_user(
             "exec-map-member@example.com",
@@ -1425,6 +1480,33 @@ class ActionDraftConfirmAPITests(APITestCase):
 
     def _confirm_url(self, draft_id):
         return f"/api/trips/{self.trip.id}/ai/action-drafts/{draft_id}/confirm"
+
+    def test_finalize_draft_with_an_oversized_payment_returns_a_conflict(self):
+        member = create_completed_user("confirm-api-member@example.com", "confirmmember", "CAP002")
+        TripMember.objects.create(trip=self.trip, user=member, role=TripRole.MEMBER, status=MemberStatus.ACTIVE)
+        for title in ["Villa", "Yacht", "Jet"]:
+            expense = create_expense(
+                trip_id=self.trip.id, actor=self.captain, title=title, total_amount=Decimal("999999999999"),
+                participant_ids=[self.captain.id, member.id],
+            )
+            set_contribution(
+                trip_id=self.trip.id, expense_id=expense.id, target_user_id=self.captain.id,
+                actor=self.captain, amount=Decimal("999999999999"),
+            )
+        draft = AIActionDraft.objects.create(
+            trip=self.trip, interaction=self.interaction, response_message=self.response,
+            requested_by=self.captain, action_type="settlement.finalize", status=AIActionDraftStatus.READY,
+            required_confirmation=AI_CONFIRMATION_CAPTAIN, payload={}, preview={"title": "Finalize"},
+            missing_fields=[], preconditions={}, expires_at=timezone.now() + timedelta(hours=24),
+        )
+        self.client.force_authenticate(self.captain)
+
+        response = self.client.post(self._confirm_url(draft.id))
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["error_code"], "SETTLEMENT_TRANSFER_TOO_LARGE")
+        self.assertIn("999,999,999,999 VND", response.data["detail"])
+        self.assertFalse(self.trip.settlements.exists())
 
     @patch("ai.chat_changes.push_chat_message")
     def test_terminal_trip_rejects_confirm_without_mutating_draft(

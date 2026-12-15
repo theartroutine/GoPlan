@@ -297,8 +297,10 @@ def _resolve_contribution_user_id(*, trip_id, payload: dict):
     if not target_id:
         raise AIActionDraftNotReadyError("Contribution target user is required.")
 
-    if TripMember.objects.filter(trip_id=trip_id, user_id=target_id).exists():
-        return target_id
+    # Return the stored ID so different spellings of one UUID compare equal.
+    user_id = TripMember.objects.filter(trip_id=trip_id, user_id=target_id).values_list("user_id", flat=True).first()
+    if user_id is not None:
+        return user_id
 
     membership = TripMember.objects.filter(pk=target_id, trip_id=trip_id).first()
     if membership is not None:
@@ -393,11 +395,11 @@ def _build_all_participant_share_payloads(*, draft: AIActionDraft, payload: dict
     ]
 
 
-def _set_single_contribution(*, draft: AIActionDraft, actor, payload: dict):
+def _set_single_contribution(*, draft: AIActionDraft, actor, payload: dict, target_user_id=None):
     return set_contribution(
         trip_id=draft.trip_id,
         expense_id=payload["expense_id"],
-        target_user_id=_resolve_contribution_user_id(
+        target_user_id=target_user_id or _resolve_contribution_user_id(
             trip_id=draft.trip_id,
             payload=payload,
         ),
@@ -520,12 +522,21 @@ def _execute(draft: AIActionDraft, *, actor) -> dict:
             )
 
         if contribution_payloads:
+            # A member ID and a user ID can name the same person. Resolve both
+            # first so a later row cannot silently overwrite an earlier one.
+            targets = [
+                _resolve_contribution_user_id(trip_id=draft.trip_id, payload=row)
+                for row in contribution_payloads
+            ]
+            if len({str(target) for target in targets}) != len(targets):
+                raise AIActionDraftNotReadyError("Each person can appear only once in a contribution update.")
             updated = []
-            for contribution_payload in contribution_payloads:
+            for contribution_payload, target in zip(contribution_payloads, targets, strict=True):
                 contribution = _set_single_contribution(
                     draft=draft,
                     actor=actor,
                     payload=contribution_payload,
+                    target_user_id=target,
                 )
                 updated.append(str(contribution.id))
             return {

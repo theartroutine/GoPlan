@@ -1,3 +1,4 @@
+from decimal import Decimal
 from unittest.mock import patch
 
 from rest_framework.test import APITestCase
@@ -61,6 +62,22 @@ class UpdateTripTests(APITestCase):
         res = self.client.patch(self._url(), {"budget_estimate": "5000000.00"}, format="json", **_auth(self.captain))
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.data["trip"]["budget_estimate"], "5000000.00")
+
+    def test_budget_follows_the_currency_minor_unit(self):
+        send = lambda body: self.client.patch(self._url(), body, format="json", **_auth(self.captain))
+        Trip.objects.filter(pk=self.trip.pk).update(currency_code="VND", budget_estimate=None)
+        rejected = send({"budget_estimate": "10.50"})
+        self.assertEqual(rejected.status_code, 400)
+        self.assertIn("budget_estimate", rejected.data)
+        self.assertEqual(send({"currency_code": "USD", "budget_estimate": "12.50"}).status_code, 200)
+        # Switching back to a whole-unit currency must not keep a fractional budget.
+        self.assertEqual(send({"currency_code": "VND"}).status_code, 400)
+        self.assertEqual(send({"currency_code": "VND", "budget_estimate": "13"}).status_code, 200)
+        # Legacy rows with a fractional budget can still change other fields.
+        Trip.objects.filter(pk=self.trip.pk).update(budget_estimate=Decimal("7.25"))
+        self.assertEqual(send({"name": "Renamed"}).status_code, 200)
+        # Clients that echo the unchanged currency are not blocked either.
+        self.assertEqual(send({"name": "Again", "currency_code": "VND"}).status_code, 200)
 
     def test_captain_cannot_update_negative_budget(self):
         res = self.client.patch(self._url(), {"budget_estimate": "-1.00"}, format="json", **_auth(self.captain))

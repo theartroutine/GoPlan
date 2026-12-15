@@ -30,7 +30,10 @@ QUOTED_TITLE_RE = re.compile(r"['\"“”](.+?)['\"“”]")
 EXPENSE_TITLE_RE = re.compile(r"""(?:“[^”]*”|"[^"]*"|(?<!\w)'(?:[^']|(?<=\w)')*'(?!\w)|‘[^‘]*’(?!\w))""")
 MONEY_AMOUNT_RE = re.compile(
     r"(?:\bsố\s*tiền\b|\bamount\b|\bcost\b|\bgiá\b)?\s*"
-    r"(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d{1,2})?)"
+    # Grouped amounts with decimals first (1,234.56 and 1.234,56), so the plain
+    # grouped form cannot stop early and drop the decimal part.
+    r"(\d{1,3}(?:,\d{3})+\.\d{1,2}|\d{1,3}(?:\.\d{3})+,\d{1,2}"
+    r"|\d{1,3}(?:[.,]\d{3})+(?![.,]\d)|\d+(?:[.,]\d{1,2})?)"
     r"\s*(VND|USD|EUR)?\b",
     re.IGNORECASE,
 )
@@ -136,6 +139,10 @@ def timeline_activity_repair_arguments(*, prompt: str, context: dict) -> dict | 
 
 def _normalize_money_amount(text: str) -> str:
     value = text.strip()
+    if re.fullmatch(r"\d{1,3}(?:,\d{3})+\.\d{1,2}", value):
+        return value.replace(",", "")
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+,\d{1,2}", value):
+        return value.replace(".", "").replace(",", ".")
     if re.fullmatch(r"\d{1,3}(?:[.,]\d{3})+", value):
         return re.sub(r"[.,]", "", value)
     return value.replace(",", ".")
