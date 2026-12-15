@@ -26,6 +26,7 @@ from accounts.services import (
     AvatarStorageError,
     AvatarValidationError,
     EmailVerificationError,
+    EmailVerificationPasswordError,
     IdentifyCodeGenerationError,
     IdentityProfileConflictError,
     PasswordChangeError,
@@ -35,10 +36,9 @@ from accounts.services import (
     build_auth_response,
     build_user_payload,
     change_password_with_current,
-    confirm_email,
     delete_avatar,
     update_avatar,
-    verify_email_token,
+    verify_email,
 )
 
 IDENTITY_VALIDATION_CODE_BY_FIELD = {
@@ -187,24 +187,33 @@ class VerifyEmailAPIView(APIView):
 
     def post(self, request, *args, **kwargs):
         token = request.data.get("token")
-        if not token:
+        password = request.data.get("password")
+        if not isinstance(token, str) or not token:
             return Response(
                 {"detail": "Verification token is required.", "error_code": "INVALID_OR_EXPIRED_TOKEN"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if not isinstance(password, str) or not password:
+            return Response(
+                {"detail": "Enter your password to finish verifying.", "error_code": "PASSWORD_REQUIRED"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         try:
-            user = verify_email_token(token)
+            user = verify_email(token, password)
         except EmailVerificationError:
             return Response(
                 {"detail": "Verification link is invalid or expired.", "error_code": "INVALID_OR_EXPIRED_TOKEN"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if not user.is_active:
+        except EmailVerificationPasswordError:
             return Response(
-                {"detail": "Verification link is invalid or expired.", "error_code": "INVALID_OR_EXPIRED_TOKEN"},
+                {
+                    "detail": "That password does not match this sign-up. "
+                    "If you signed up more than once, use the password from your latest sign-up.",
+                    "error_code": "VERIFICATION_PASSWORD_MISMATCH",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        user = confirm_email(user)
         payload = build_auth_response(user)
         return Response(payload, status=status.HTTP_200_OK)
 
