@@ -158,4 +158,45 @@ describe("NotificationItem", () => {
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
   });
+
+  it.each([
+    ["Accept", "onAcceptInvitation"],
+    ["Decline", "onDeclineInvitation"],
+  ] as const)("shows a cancelled invitation when %s finds it was cancelled", async (button, handler) => {
+    const cancelled = {
+      isAxiosError: true,
+      response: { status: 409, data: { error_code: "INVITATION_CANCELLED" } },
+    };
+    const action = vi.fn().mockRejectedValue(cancelled);
+    render(
+      <NotificationItem
+        notification={buildTripInvitationNotification("PENDING")}
+        onMarkRead={vi.fn()}
+        {...{ [handler]: action }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: button }));
+
+    expect(await screen.findByText("Invitation cancelled")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
+  });
+
+  it("keeps the invitation actionable after an unrelated failure", async () => {
+    const onAcceptInvitation = vi.fn().mockRejectedValue(new Error("offline"));
+    render(
+      <NotificationItem
+        notification={buildTripInvitationNotification("PENDING")}
+        onMarkRead={vi.fn()}
+        onAcceptInvitation={onAcceptInvitation}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to accept invitation");
+    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
+  });
 });

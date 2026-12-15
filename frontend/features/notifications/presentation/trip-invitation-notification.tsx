@@ -7,6 +7,7 @@ import type {
   TripInvitationStatus,
 } from "@/features/notifications/domain/types";
 import { parseTripInvitationPayload } from "@/features/notifications/domain/payload-parsers";
+import { getApiErrorCode } from "@/shared/http/api-errors";
 import { Button } from "@/shared/ui/button";
 import { formatRelativeTime } from "@/shared/utils/relative-time";
 
@@ -27,7 +28,7 @@ const RESOLVED_STATUS_LABELS: Record<
 
 export function TripInvitationNotification({ notification, onAccept, onDecline }: Props) {
   const [loading, setLoading] = useState<"accept" | "decline" | null>(null);
-  const [localStatus, setLocalStatus] = useState<"ACCEPTED" | "DECLINED" | null>(null);
+  const [localStatus, setLocalStatus] = useState<Exclude<TripInvitationStatus, "PENDING"> | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const payload = parseTripInvitationPayload(notification.payload);
@@ -53,8 +54,9 @@ export function TripInvitationNotification({ notification, onAccept, onDecline }
     try {
       await onAccept(invitationId, notification.id);
       setLocalStatus("ACCEPTED");
-    } catch {
-      setActionError("Failed to accept invitation. Please try again.");
+    } catch (error) {
+      if (getApiErrorCode(error) === "INVITATION_CANCELLED") setLocalStatus("CANCELLED");
+      else setActionError("Failed to accept invitation. Please try again.");
     } finally {
       setLoading(null);
     }
@@ -66,8 +68,9 @@ export function TripInvitationNotification({ notification, onAccept, onDecline }
     try {
       await onDecline(invitationId, notification.id);
       setLocalStatus("DECLINED");
-    } catch {
-      setActionError("Failed to decline invitation. Please try again.");
+    } catch (error) {
+      if (getApiErrorCode(error) === "INVITATION_CANCELLED") setLocalStatus("CANCELLED");
+      else setActionError("Failed to decline invitation. Please try again.");
     } finally {
       setLoading(null);
     }

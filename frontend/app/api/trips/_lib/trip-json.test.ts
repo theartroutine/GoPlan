@@ -8,6 +8,7 @@ import * as scans from "../[tripId]/receipt-scans/route";
 import * as contribution from "../[tripId]/expenses/[expenseId]/contributions/[userId]/route";
 import * as expense from "../[tripId]/expenses/[expenseId]/route";
 import * as expenses from "../[tripId]/expenses/route";
+import * as cancelInvitation from "../[tripId]/invitations/[invitationId]/cancel/route";
 import * as friends from "../[tripId]/invitations/invitable-friends/route";
 import * as invitations from "../[tripId]/invitations/route";
 import * as leave from "../[tripId]/leave/route";
@@ -33,7 +34,7 @@ vi.mock("@/shared/http/config", () => ({ API_BASE_URL: "https://django.test" }))
 
 const ids = {
   tripId: "t %", userId: "u?", expenseId: "e+", proposalId: "p#",
-  activityId: "a=", sectionId: "s&", typeId: "y ", transferId: "r%",
+  activityId: "a=", sectionId: "s&", typeId: "y ", transferId: "r%", invitationId: "i;",
 };
 const context = { params: Promise.resolve(ids) };
 const base = "https://django.test/api/trips/t%20%25";
@@ -61,6 +62,7 @@ it.each([
   ["GET", "/invitations", invitations.GET, 200, false],
   ["POST", "/invitations", invitations.POST, 201, true],
   ["GET", "/invitations/invitable-friends", friends.GET, 200, false],
+  ["POST", "/invitations/i%3B/cancel", cancelInvitation.POST, 200, false],
   ["GET", "/expense-proposals", proposals.GET, 200, false],
   ["POST", "/expense-proposals", proposals.POST, 201, true],
   ["POST", "/receipt-scans", scans.POST, 200, true],
@@ -134,4 +136,18 @@ it.each(["../other", "..", "u\\other"])("rejects unsafe IDs before forwarding %s
   const response = await member.DELETE(request("DELETE"), { params: Promise.resolve({ ...ids, userId }) });
   expect(response.status).toBe(400);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each(["../../leave", ".."])("rejects an unsafe invitation ID before cancelling %s", async (invitationId) => {
+  const response = await cancelInvitation.POST(request("POST"), { params: Promise.resolve({ ...ids, invitationId }) });
+  expect(response.status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("passes a conflict from Django through unchanged", async () => {
+  const error = { detail: "This invitation is no longer pending.", error_code: "INVITATION_ERROR" };
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(error, { status: 409 }));
+  const response = await cancelInvitation.POST(request("POST"), context);
+  expect(response.status).toBe(409);
+  expect(await response.json()).toEqual(error);
 });

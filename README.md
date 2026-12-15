@@ -145,6 +145,8 @@ flowchart LR
 
 The active `TripMember` row determines who can manage a trip. `Trip.created_by` records who created it. A [captaincy transfer](backend/trips/services/captaincy.py) checks the current and target membership IDs and trip timestamp, then swaps the roles in one transaction. The successor must be an active member with an active account, verified email and completed profile. The former captain becomes a member. Completed and cancelled trips cannot transfer captaincy.
 
+The current captain of an open trip can [cancel a pending invitation](backend/trips/services/invitations.py), including one a former captain sent. Cancellation takes the trip lock, so it serializes with acceptance. The invitee is not notified. Their invitation notification shows the cancelled status on the next read, and accepting or declining returns 409 `INVITATION_CANCELLED`.
+
 The captain chooses participants for each expense. Omitting `participant_ids` on creation selects all active members. An explicit selection uses distinct active user IDs and must include the collector. The [expense service](backend/expenses/services.py) saves each participant's identity and share, so later changes to the roster leave the original allocation intact.
 
 ### Splits and contributions

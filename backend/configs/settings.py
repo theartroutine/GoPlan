@@ -378,6 +378,7 @@ REST_FRAMEWORK = {
         'trips_invitable_friends': '60/hour',
         'trips_accept_invitation': '30/hour',
         'trips_decline_invitation': '30/hour',
+        'trips_cancel_invitation': '30/hour',
         'trips_start': '20/hour',
         'trips_complete': '20/hour',
         'trips_attention': '600/hour',

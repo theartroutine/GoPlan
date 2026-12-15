@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TripDetailResponse } from "@/features/trips/domain/types";
 
 const tripsApiMock = vi.hoisted(() => ({
+  bffCancelInvitation: vi.fn(),
   bffGetInvitations: vi.fn(),
   bffGetInvitableFriends: vi.fn(),
   bffSendInvitations: vi.fn(),
@@ -157,6 +158,120 @@ describe("MembersTab", () => {
     expect(await screen.findByText("New guest")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(tripsApiMock.bffRemoveMember).not.toHaveBeenCalled();
+  });
+});
+
+describe("Cancelling a pending invitation", () => {
+  const refresh = vi.fn();
+  const invitation = {
+    id: "inv-1",
+    invitee: { id: "guest", display_name: "Sam", identify_tag: "sam#1234" },
+    status: "PENDING",
+    created_at: "2026-05-02T00:00:00Z",
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    tripContextMock.useTripContext.mockReturnValue({
+      tripId: "trip-1", data: makeTripDetailResponse(), refresh,
+    });
+    tripsApiMock.bffGetInvitations.mockResolvedValue({ invitations: [invitation] });
+  });
+
+  async function openConfirmation() {
+    render(<MembersTab />);
+    const trigger = await screen.findByRole("button", { name: "Cancel invite for Sam" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    return { trigger, dialog: screen.getByRole("alertdialog", { name: "Cancel invitation for Sam?" }) };
+  }
+
+  it("confirms before cancelling and keeps the invitation on Escape", async () => {
+    const { trigger, dialog } = await openConfirmation();
+    expect(screen.getByRole("button", { name: "Keep invitation" })).toHaveFocus();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.getByText("Sam")).toBeVisible();
+    expect(tripsApiMock.bffCancelInvitation).not.toHaveBeenCalled();
+  });
+
+  it("removes the cancelled invitation and returns focus to Invite", async () => {
+    tripsApiMock.bffCancelInvitation.mockResolvedValueOnce({ ...invitation, status: "CANCELLED" });
+    await openConfirmation();
+    tripsApiMock.bffGetInvitations.mockResolvedValue({ invitations: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel invitation" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(tripsApiMock.bffCancelInvitation).toHaveBeenCalledExactlyOnceWith("trip-1", "inv-1");
+    expect(screen.queryByText("Sam")).toBeNull();
+    expect(screen.queryByText(/Pending invitations/)).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Invite" })).toHaveFocus());
+  });
+
+  it("keeps the confirmation open after a failure and allows a retry", async () => {
+    tripsApiMock.bffCancelInvitation.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(invitation);
+    await openConfirmation();
+    const confirm = screen.getByRole("button", { name: "Cancel invitation" });
+    fireEvent.click(confirm);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not cancel the invitation for Sam.");
+    expect(screen.getByText("Sam")).toBeInTheDocument();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(tripsApiMock.bffCancelInvitation).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads in the background when the invitee answered first", async () => {
+    tripsApiMock.bffCancelInvitation.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 409, data: { error_code: "INVITATION_ERROR" } },
+    });
+    await openConfirmation();
+    tripsApiMock.bffGetInvitations.mockResolvedValue({ invitations: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel invitation" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The invitation for Sam is no longer pending.");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(refresh).toHaveBeenCalledExactlyOnceWith({ background: true });
+    expect(screen.queryByText("Sam")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Invite" })).toHaveFocus());
+    await waitFor(() => expect(tripsApiMock.bffGetInvitations).toHaveBeenCalledTimes(2));
+  });
+
+  it("does not let a list read that started earlier restore a cancelled invitation", async () => {
+    let finishStaleRead: (value: { invitations: typeof invitation[] }) => void = () => {};
+    tripsApiMock.bffCancelInvitation.mockResolvedValueOnce({ ...invitation, status: "CANCELLED" });
+    const { trigger } = await openConfirmation();
+    expect(trigger).toBeVisible();
+    // A roster change starts another read while the confirmation is open.
+    tripsApiMock.bffGetInvitations
+      .mockReturnValueOnce(new Promise((resolve) => { finishStaleRead = resolve; }))
+      .mockResolvedValue({ invitations: [] });
+    const data = makeTripDetailResponse();
+    data.members[0] = { ...data.members[0], membership_id: "member-1b" };
+    tripContextMock.useTripContext.mockReturnValue({ tripId: "trip-1", data, refresh });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel invitation" }));
+    await waitFor(() => expect(screen.queryByText("Sam")).toBeNull());
+    await waitFor(() => expect(tripsApiMock.bffGetInvitations).toHaveBeenCalledTimes(3));
+    await act(async () => finishStaleRead({ invitations: [invitation] }));
+    expect(screen.queryByText("Sam")).toBeNull();
+  });
+
+  it("refreshes the trip when the viewer is no longer captain", async () => {
+    tripsApiMock.bffCancelInvitation.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 403, data: { error_code: "NOT_CAPTAIN" } },
+    });
+    await openConfirmation();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel invitation" }));
+    await waitFor(() => expect(refresh).toHaveBeenCalledExactlyOnceWith({ background: true }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("hides the action from members", () => {
+    const data = makeTripDetailResponse();
+    data.my_membership.role = "MEMBER";
+    tripContextMock.useTripContext.mockReturnValue({ tripId: "trip-1", data, refresh });
+    render(<MembersTab />);
+    expect(screen.queryByRole("button", { name: /Cancel invite/ })).toBeNull();
+    expect(tripsApiMock.bffGetInvitations).not.toHaveBeenCalled();
   });
 });
 
