@@ -8,6 +8,10 @@ import {
   handleRefreshFailure,
   setRefreshToken,
 } from "@/app/api/auth/_lib/session-state";
+import {
+  buildUpstreamErrorResponse,
+  genericUpstreamDetail,
+} from "@/app/api/_lib/upstream-error";
 import { mergeHeadersWithTrustedClient } from "@/app/api/_lib/upstream-headers";
 import { API_BASE_URL } from "@/shared/http/config";
 
@@ -122,13 +126,11 @@ export async function jsonErrorResponse(
   try {
     data = text ? JSON.parse(text) : { detail: fallbackDetail };
   } catch {
-    data = { detail: text || fallbackDetail };
+    // Never reflect a non-JSON upstream body (for example a proxy's HTML page).
+    data = { detail: genericUpstreamDetail(upstream.status) };
   }
 
-  const response = NextResponse.json(data, { status: upstream.status });
-  const retryAfter = upstream.headers.get("Retry-After");
-  if (retryAfter) response.headers.set("Retry-After", retryAfter);
-  return response;
+  return buildUpstreamErrorResponse(data, upstream.status, upstream.headers);
 }
 
 export async function proxyProtectedAsset({

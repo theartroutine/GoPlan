@@ -1,6 +1,7 @@
 import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 
+import { buildUpstreamErrorResponse } from "@/app/api/_lib/upstream-error";
 import { refreshWithSingleFlight } from "@/app/api/auth/_lib/refresh";
 import {
   HARD_AUTH_ERROR_CODE,
@@ -62,19 +63,6 @@ function hasUnsafePathSegment(path: string): boolean {
     UNSAFE_PATH_ENCODING_PATTERN.test(path) ||
     DOT_SEGMENT_PATTERN.test(path)
   );
-}
-
-function buildProtectedErrorResponse(
-  data: unknown,
-  status: number,
-  upstreamHeaders?: Headers,
-): NextResponse {
-  const response = NextResponse.json(data, { status });
-  const retryAfter = upstreamHeaders?.get("Retry-After");
-  if (retryAfter) {
-    response.headers.set("Retry-After", retryAfter);
-  }
-  return response;
 }
 
 function upstreamFailureResponse(
@@ -144,7 +132,7 @@ export async function protectedUpstreamCall(
       clearRefreshAuthErrorMarker(jar);
       return {
         ok: false,
-        response: buildProtectedErrorResponse(
+        response: buildUpstreamErrorResponse(
           normalizeErrorPayload(
             upstream.data,
             extractDetail(upstream.data, "Request failed."),
@@ -212,7 +200,7 @@ export async function protectedUpstreamCall(
     clearRefreshAuthErrorMarker(jar);
     return {
       ok: false,
-      response: buildProtectedErrorResponse(
+      response: buildUpstreamErrorResponse(
         normalizeErrorPayload(
           retryUpstream.data,
           extractDetail(retryUpstream.data, "Request failed."),

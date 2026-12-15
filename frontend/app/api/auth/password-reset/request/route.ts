@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { buildUpstreamErrorResponse } from "@/app/api/_lib/upstream-error";
 import {
   callAuthUpstream,
   extractDetail,
@@ -29,12 +30,13 @@ export async function POST(request: NextRequest) {
   }
 
   if (!upstream.ok) {
-    return NextResponse.json(
+    return buildUpstreamErrorResponse(
       normalizeErrorPayload(
         upstream.data,
         extractDetail(upstream.data, "Failed to request password reset."),
       ),
-      { status: upstream.status },
+      upstream.status,
+      upstream.headers,
     );
   }
 

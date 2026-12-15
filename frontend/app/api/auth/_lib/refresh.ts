@@ -22,6 +22,8 @@ type RefreshTransientError = {
   kind: "transient_error";
   status: number;
   detail: string;
+  /** Django's `Retry-After`, forwarded so the browser can back off. */
+  retryAfter?: string | null;
 };
 
 export type RefreshResult =
@@ -66,6 +68,7 @@ async function performRefresh(
         upstream.data,
         "Authentication service is temporarily unavailable.",
       ),
+      retryAfter: upstream.headers?.get("Retry-After") ?? null,
     };
   }
 

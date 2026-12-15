@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { buildUpstreamErrorResponse } from "@/app/api/_lib/upstream-error";
 import { clearRefreshSession } from "@/app/api/auth/_lib/session-state";
 import {
   callAuthUpstream,
@@ -31,12 +32,13 @@ export async function POST(request: NextRequest) {
   }
 
   if (!upstream.ok) {
-    return NextResponse.json(
+    return buildUpstreamErrorResponse(
       normalizeErrorPayload(
         upstream.data,
         extractDetail(upstream.data, "Failed to reset password."),
       ),
-      { status: upstream.status },
+      upstream.status,
+      upstream.headers,
     );
   }
 

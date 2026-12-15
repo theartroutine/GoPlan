@@ -1,6 +1,7 @@
 import { cookies, headers } from "next/headers";
 import { NextResponse } from "next/server";
 
+import { buildUpstreamErrorResponse } from "@/app/api/_lib/upstream-error";
 import { refreshWithSingleFlight } from "@/app/api/auth/_lib/refresh";
 import {
   HARD_AUTH_ERROR_CODE,
@@ -71,12 +72,13 @@ export async function GET() {
     }
 
     clearRefreshAuthErrorMarker(jar);
-    return NextResponse.json(
+    return buildUpstreamErrorResponse(
       normalizeErrorPayload(
         meUpstream.data,
         extractDetail(meUpstream.data, "Unable to load authenticated user."),
       ),
-      { status: meUpstream.status },
+      meUpstream.status,
+      meUpstream.headers,
     );
   }
 
