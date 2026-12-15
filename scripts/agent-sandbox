@@ -11,6 +11,40 @@ esac
 # Load just the repository policy without changing the user's Codex trust settings.
 policy=$(mktemp -d "$root/.codex/sandbox.XXXXXXXX")
 trap 'rm -rf -- "$policy"' EXIT
-cp "$root/.codex/config.toml" "$policy/config.toml"
+python3 -I - "$root" "$policy/config.toml" <<'PYTHON'
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+root = Path(sys.argv[1])
+rules = {}
+
+# Git stores a linked worktree's index and shared refs in separate locations.
+# Verify the backlink and grant both paths, never the other working tree.
+if (root / ".git").is_file():
+    git_dir = Path(subprocess.check_output(
+        ["git", "-C", root, "rev-parse", "--absolute-git-dir"], text=True,
+    ).strip()).resolve()
+    common = git_dir.parent.parent
+    if (common.name != ".git" or git_dir.parent.name != "worktrees"
+            or Path((git_dir / "gitdir").read_text().strip()).resolve() != root / ".git"):
+        sys.exit("Cannot verify linked Git worktree metadata.")
+    rules[common] = rules[git_dir] = "write"
+
+# Include rootless engines without scanning unrelated user runtime directories.
+runtime = Path("/run/user") / str(os.getuid())
+for path in (runtime / "docker.sock", runtime / "podman/podman.sock",
+             Path.home() / ".docker/run/docker.sock"):
+    if path.is_socket():
+        rules[path] = "deny"
+
+config = (root / ".codex/config.toml").read_text()
+section = "[permissions.goplan.filesystem]"
+entries = [f'{json.dumps(str(path), ensure_ascii=False)} = "{mode}"'
+           for path, mode in rules.items()]
+Path(sys.argv[2]).write_text(config.replace(section, "\n".join([section, *entries])))
+PYTHON
 CODEX_HOME="$policy" codex sandbox -C "$root" -P goplan -- \
     sh -c 'unset CODEX_HOME; cd "$1"; shift; exec "$@"' sh "$cwd" "$@"

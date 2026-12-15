@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from tempfile import TemporaryDirectory
 
 from django.test import override_settings
 from rest_framework.test import APITestCase
@@ -33,10 +34,11 @@ def _fake_image(
     return buf
 
 
-@override_settings(MEDIA_ROOT="/tmp/goplan_test_media")
 class TripCoverUploadTests(APITestCase):
 
     def setUp(self):
+        media_root = self.enterContext(TemporaryDirectory())
+        self.enterContext(override_settings(MEDIA_ROOT=media_root))
         self.user = create_completed_user("uploader@example.com", "uploader", "UPL001")
 
     def test_upload_jpeg_201(self):
