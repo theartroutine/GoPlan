@@ -143,7 +143,7 @@ it.each([false, true])("targets the original free date when adding a stop (day m
     expect(dialog.getByText(/This day changed/)).toBeVisible();
     expect(dialog.getByLabelText("Title *")).toHaveValue("Picnic");
   } else {
-    expect(bffCreateTimelineActivity).toHaveBeenCalledWith("dalat", "sun", expect.objectContaining({ title: "Picnic" }));
+    expect(bffCreateTimelineActivity).toHaveBeenCalledWith("dalat", "sun", expect.objectContaining({ title: "Picnic" }), expect.any(String));
     await waitFor(() => expect(ready.reload).toHaveBeenCalledOnce());
   }
 });

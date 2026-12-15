@@ -18,6 +18,7 @@ from trips.serializers import (
     PatchCustomTypeSerializer,
     PatchSectionSerializer,
     PatchTimelineActivitySerializer,
+    RetryKeySerializer,
     SendInvitationsSerializer,
     TransferCaptaincySerializer,
     TripDetailSerializer,
@@ -44,6 +45,7 @@ from trips.services import (
     LinkChanged,
     LinkUnavailable,
     NotTripMemberError,
+    RequestAlreadyProcessedError,
     StatusTransitionError,
     TimelineActivityNotFoundError,
     TimelineCustomTypeDuplicateError,
@@ -157,23 +159,27 @@ class TripListCreateAPIView(ReadWriteThrottleScopeMixin, APIView):
         if invalid_response is not None:
             return invalid_response
         d = serializer.validated_data
-        trip = create_trip(
-            captain=request.user,
-            name=d["name"],
-            destination=d["destination"],
-            destination_provider=d.get("destination_provider", ""),
-            destination_provider_id=d.get("destination_provider_id", ""),
-            destination_lat=d.get("destination_lat"),
-            destination_lng=d.get("destination_lng"),
-            destination_country_code=d.get("destination_country_code", ""),
-            cover_image_url=d.get("cover_image_url", ""),
-            start_date=d["start_date"],
-            end_date=d["end_date"],
-            description=d.get("description", ""),
-            currency_code=d.get("currency_code", "VND"),
-            timezone=d.get("timezone", "Asia/Ho_Chi_Minh"),
-            budget_estimate=d.get("budget_estimate"),
-        )
+        try:
+            trip = create_trip(
+                captain=request.user,
+                name=d["name"],
+                destination=d["destination"],
+                destination_provider=d.get("destination_provider", ""),
+                destination_provider_id=d.get("destination_provider_id", ""),
+                destination_lat=d.get("destination_lat"),
+                destination_lng=d.get("destination_lng"),
+                destination_country_code=d.get("destination_country_code", ""),
+                cover_image_url=d.get("cover_image_url", ""),
+                start_date=d["start_date"],
+                end_date=d["end_date"],
+                description=d.get("description", ""),
+                currency_code=d.get("currency_code", "VND"),
+                timezone=d.get("timezone", "Asia/Ho_Chi_Minh"),
+                budget_estimate=d.get("budget_estimate"),
+                request_id=d.get("request_id"),
+            )
+        except RequestAlreadyProcessedError as exc:
+            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
         return Response(
             {"trip": TripResponseSerializer(trip).data},
             status=status.HTTP_201_CREATED,
@@ -305,9 +311,12 @@ class TripInvitationsAPIView(APIView):
                 trip=trip,
                 captain=request.user,
                 invitee_ids=serializer.validated_data["invitee_ids"],
+                request_id=serializer.validated_data.get("request_id"),
             )
         except TripNotFoundError:
             return _trip_not_found_response()
+        except RequestAlreadyProcessedError as exc:
+            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
         except TripPermissionError as exc:
             return Response({"detail": str(exc), "error_code": "NOT_CAPTAIN"}, status=status.HTTP_403_FORBIDDEN)
         except InviteError as exc:
@@ -397,8 +406,10 @@ class StartTripAPIView(APIView):
     throttle_scope = "trips_start"
 
     def post(self, request, trip_id):
+        serializer = RetryKeySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         try:
-            trip = start_trip(trip_id=trip_id, actor=request.user)
+            trip = start_trip(trip_id=trip_id, actor=request.user, **serializer.validated_data)
         except TripNotFoundError as exc:
             return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
         except TripPermissionError as exc:
@@ -589,6 +600,8 @@ def _handle_common(exc):
         return _err(str(exc), exc.error_code, status.HTTP_400_BAD_REQUEST)
     if isinstance(exc, StatusTransitionError):
         return _err(str(exc), exc.error_code, status.HTTP_409_CONFLICT)
+    if isinstance(exc, RequestAlreadyProcessedError):
+        return _err(str(exc), exc.error_code, status.HTTP_409_CONFLICT)
     return None
 
 
@@ -655,12 +668,15 @@ class TimelineActivityListCreateAPIView(APIView):
     def post(self, request, trip_id, section_id):
         serializer = CreateTimelineActivitySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        request_id = data.pop("request_id", None)
         try:
             activity = create_timeline_activity(
                 trip_id=trip_id,
                 section_id=section_id,
                 actor=request.user,
-                data=serializer.validated_data,
+                data=data,
+                request_id=request_id,
             )
         except Exception as exc:
             mapped = _handle_common(exc)

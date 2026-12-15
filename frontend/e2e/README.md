@@ -35,8 +35,8 @@ cookie handling and the user interface separately.
 
 [Web contracts](web.contract.ts) use [deterministic trips](../../backend/e2e/web_contracts.py)
 for pagination, splits, proposals, settlement, invitations and chat. The
-independent chat trip has a separate captain so the tests fit the normal
-per-user rate limit. Timeline deletion must return 200 with an empty object.
+independent chat trip and the retry key replays have separate captains so the
+tests fit the normal per-user rate limit. Timeline deletion must return 200 with an empty object.
 Expense deletion must return 204 with no body. Assertions also cover rounding,
 stale edits, report totals, departed payers and the revision checked at completion.
 

@@ -163,6 +163,7 @@ class CreateTripSerializer(serializers.Serializer):
     currency_code   = serializers.CharField(max_length=3, required=False, default="VND")
     timezone        = serializers.CharField(max_length=64, required=False, default="Asia/Ho_Chi_Minh")
     budget_estimate = serializers.DecimalField(max_digits=14, decimal_places=2, required=False, allow_null=True)
+    request_id      = serializers.UUIDField(required=False)
 
     def validate_timezone(self, value):
         return _validate_iana_timezone(value)
@@ -312,10 +313,16 @@ class UpdateTripSerializer(serializers.Serializer):
         return data
 
 
+class RetryKeySerializer(serializers.Serializer):
+    """Optional retry key for state changes that take no other input."""
+    request_id = serializers.UUIDField(required=False)
+
+
 class SendInvitationsSerializer(serializers.Serializer):
     invitee_ids = serializers.ListField(
         child=serializers.UUIDField(), min_length=1, max_length=20
     )
+    request_id = serializers.UUIDField(required=False)
 
     def validate_invitee_ids(self, value):
         if len(value) != len(set(str(v) for v in value)):
@@ -752,6 +759,7 @@ class CreateTimelineActivitySerializer(serializers.Serializer):
     reminder_offsets_minutes = serializers.ListField(
         child=serializers.IntegerField(), required=False, default=list
     )
+    request_id               = serializers.UUIDField(required=False)
 
     def validate_reminder_offsets_minutes(self, value):
         return _validate_reminder_offsets(value)

@@ -106,6 +106,16 @@ class Trip(models.Model):
         related_name="created_trips",
     )
     cancelled_at    = models.DateTimeField(null=True, blank=True)
+    # Retry keys: a repeated create or start with the same key returns the first result.
+    request_id       = models.UUIDField(null=True, blank=True)
+    request_digest   = models.CharField(max_length=64, null=True, blank=True)
+    start_request_id = models.UUIDField(null=True, blank=True)
+    started_by       = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
     chat_change_sequence = models.BigIntegerField(
         default=0,
         validators=[
@@ -133,6 +143,11 @@ class Trip(models.Model):
                     & Q(chat_change_sequence__lte=CHAT_CHANGE_SEQUENCE_MAX)
                 ),
                 name="trip_chat_change_sequence_safe",
+            ),
+            models.UniqueConstraint(
+                fields=["created_by", "request_id"],
+                condition=Q(request_id__isnull=False),
+                name="trip_unique_creator_request",
             ),
         ]
 
@@ -209,6 +224,8 @@ class TripInvitation(models.Model):
         choices=InvitationStatus.choices,
         default=InvitationStatus.PENDING,
     )
+    # Shared by every invitation sent in one batch.
+    request_id   = models.UUIDField(null=True, blank=True)
     created_at   = models.DateTimeField(auto_now_add=True)
     responded_at = models.DateTimeField(null=True, blank=True)
 
@@ -219,7 +236,12 @@ class TripInvitation(models.Model):
                 fields=["trip", "invitee"],
                 condition=Q(status="PENDING"),
                 name="tripinvitation_unique_pending_per_trip",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["trip", "inviter", "request_id", "invitee"],
+                condition=Q(request_id__isnull=False),
+                name="tripinvitation_unique_request_invitee",
+            ),
         ]
         indexes = [
             models.Index(fields=["trip", "status"]),
@@ -354,6 +376,9 @@ class TimelineActivity(models.Model):
     contact_phone        = models.CharField(max_length=32, blank=True, default="")
     booking_reference    = models.CharField(max_length=120, blank=True, default="")
     external_link        = models.URLField(max_length=500, blank=True, default="")
+    request_id           = models.UUIDField(null=True, blank=True)
+    # Binds the key to the original create payload, which later edits do not change.
+    request_digest       = models.CharField(max_length=64, null=True, blank=True)
     created_by           = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True, blank=True,
@@ -375,6 +400,13 @@ class TimelineActivity(models.Model):
             models.Index(fields=["section", "position"]),
             models.Index(fields=["trip", "status"]),
             models.Index(fields=["trip", "assignee_user"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "created_by", "request_id"],
+                condition=Q(request_id__isnull=False),
+                name="timeline_activity_unique_creator_request",
+            ),
         ]
 
     def __str__(self) -> str:

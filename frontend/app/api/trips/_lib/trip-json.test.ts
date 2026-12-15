@@ -55,7 +55,7 @@ afterEach(() => { vi.restoreAllMocks(); });
 it.each([
   ["GET", "", trip.GET, 200, false],
   ["PATCH", "", trip.PATCH, 200, true],
-  ["POST", "/start", start.POST, 200, false],
+  ["POST", "/start", start.POST, 200, true],
   ["POST", "/leave", leave.POST, 200, false],
   ["POST", "/cancel", cancel.POST, 200, false],
   ["DELETE", "/members/u%3F", member.DELETE, 200, false],
@@ -73,7 +73,7 @@ it.each([
   ["PATCH", "/expenses/e%2B", expense.PATCH, 200, true],
   ["DELETE", "/expenses/e%2B", expense.DELETE, 204, false],
   ["PATCH", "/expenses/e%2B/contributions/u%3F", contribution.PATCH, 200, true],
-  ["POST", "/settlement/finalize", finalize.POST, 200, false],
+  ["POST", "/settlement/finalize", finalize.POST, 200, true],
   ["POST", "/settlement/reopen", reopen.POST, 200, false],
   ["POST", "/settlement/transfers/r%25/received", received.POST, 200, false],
   ["POST", "/settlement/transfers/r%25/sent", sent.POST, 200, false],
@@ -103,6 +103,21 @@ it.each([
   expect(response.headers.has("X-Access-Token")).toBe(false);
   if (status === 204) expect(response.body).toBeNull();
   else expect(await response.json()).toEqual({ ok: true });
+});
+
+it.each([
+  ["/start", start.POST],
+  ["/settlement/finalize", finalize.POST],
+] as const)("forwards POST /trips/:tripId%s without a body for older callers", async (suffix, handler) => {
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ok: true }));
+  const input = new NextRequest("https://web.test/api/trips/ignored", {
+    method: "POST", headers: { Authorization: "Bearer fixture" },
+  });
+  const response = await handler(input, context);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(base + suffix, {
+    method: "POST", headers: { Authorization: "Bearer fixture" }, body: undefined, signal: expect.any(AbortSignal),
+  });
+  expect(response.status).toBe(200);
 });
 
 it("forwards only the expense version on delete", async () => {

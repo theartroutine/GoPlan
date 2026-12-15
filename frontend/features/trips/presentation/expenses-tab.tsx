@@ -20,6 +20,7 @@ import type {
   ExpenseResponse,
 } from "@/features/trips/domain/expenses-types";
 import { useAuth } from "@/features/auth/application/auth-context";
+import { useRetryKey } from "@/features/trips/application/retry-key";
 import {
   getExpenseErrorCode,
   getExpenseErrorMessage,
@@ -104,6 +105,8 @@ export function ExpensesTab() {
   const [settlementAction, setSettlementAction] = useState<SettlementAction | null>(null);
   const [settlementActionPending, setSettlementActionPending] = useState(false);
   const [settlementActionError, setSettlementActionError] = useState<string | null>(null);
+  // A finalize retry after a lost response returns the settlement it created.
+  const finalizeKey = useRetryKey();
   const [detailDrawerOpen, setDetailDrawerOpen] = useState(false);
   const [optimisticSearch, setOptimisticSearch] = useState<string | null>(null);
   const activeDetailRequestRef = useRef<AbortController | null>(null);
@@ -455,10 +458,15 @@ export function ExpensesTab() {
     setSettlementActionError(null);
     try {
       if (settlementAction === "finalize") {
-        await finalizeSettlement(tripId);
+        await finalizeSettlement(tripId, finalizeKey.take("finalize")).catch((err: unknown) => {
+          finalizeKey.settle(err);
+          throw err;
+        });
       } else {
         await reopenSettlement(tripId);
       }
+      // A reopened settlement needs a new key for the next finalize.
+      finalizeKey.settle();
 
       setSettlementAction(null);
       const selectedExpenseId = selectedExpenseIdRef.current;

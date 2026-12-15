@@ -50,8 +50,9 @@ export async function bffListTrips(
   return res.data;
 }
 
-export async function bffCreateTrip(payload: CreateTripPayload): Promise<CreateTripResponse> {
-  const res = await bff.post<CreateTripResponse>("/api/trips", payload);
+// Write helpers take an optional retry key; reuse it when retrying the same action.
+export async function bffCreateTrip(payload: CreateTripPayload, requestId?: string): Promise<CreateTripResponse> {
+  const res = await bff.post<CreateTripResponse>("/api/trips", { ...payload, ...(requestId && { request_id: requestId }) });
   return res.data;
 }
 
@@ -74,8 +75,15 @@ export async function bffGetInvitations(tripId: string, signal?: AbortSignal): P
   return res.data;
 }
 
-export async function bffSendInvitations(tripId: string, inviteeIds: string[]): Promise<{ invitations: TripInvitation[] }> {
-  const res = await bff.post<{ invitations: TripInvitation[] }>(`/api/trips/${tripId}/invitations`, { invitee_ids: inviteeIds });
+export async function bffSendInvitations(
+  tripId: string,
+  inviteeIds: string[],
+  requestId?: string,
+): Promise<{ invitations: TripInvitation[] }> {
+  const res = await bff.post<{ invitations: TripInvitation[] }>(`/api/trips/${tripId}/invitations`, {
+    invitee_ids: inviteeIds,
+    ...(requestId && { request_id: requestId }),
+  });
   return res.data;
 }
 
@@ -97,8 +105,8 @@ export async function bffDeclineInvitation(invitationId: string): Promise<void> 
   await bff.post(`/api/invitations/${invitationId}/decline`);
 }
 
-export async function bffStartTrip(tripId: string): Promise<void> {
-  await bff.post(`/api/trips/${tripId}/start`);
+export async function bffStartTrip(tripId: string, requestId?: string): Promise<void> {
+  await bff.post(`/api/trips/${tripId}/start`, requestId ? { request_id: requestId } : undefined);
 }
 
 export async function bffGetTripCloseOut(tripId: string, signal: AbortSignal): Promise<TripCloseOut> {
@@ -166,10 +174,11 @@ export async function bffCreateTimelineActivity(
   tripId: string,
   sectionId: string,
   payload: CreateActivityPayload,
+  requestId?: string,
 ): Promise<{ activity: TimelineActivity }> {
   const res = await bff.post<{ activity: TimelineActivity }>(
     `/api/trips/${tripId}/timeline/sections/${sectionId}/activities`,
-    payload,
+    { ...payload, ...(requestId && { request_id: requestId }) },
   );
   return res.data;
 }

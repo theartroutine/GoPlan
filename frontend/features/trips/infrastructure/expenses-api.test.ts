@@ -158,12 +158,12 @@ describe("expenses-api", () => {
       .mockResolvedValueOnce({ data: transfer })
       .mockResolvedValueOnce({ data: transfer });
 
-    await expect(finalizeSettlement("trip_1")).resolves.toBe(settlement);
+    await expect(finalizeSettlement("trip_1", "retry-1")).resolves.toBe(settlement);
     await expect(reopenSettlement("trip_1")).resolves.toMatchObject({ status: "REOPENED" });
     await expect(markSettlementTransferSent("trip_1", "transfer_1")).resolves.toBe(transfer);
     await expect(confirmSettlementTransferReceived("trip_1", "transfer_1")).resolves.toBe(transfer);
 
-    expect(bffMock.post).toHaveBeenNthCalledWith(1, "/api/trips/trip_1/settlement/finalize");
+    expect(bffMock.post).toHaveBeenNthCalledWith(1, "/api/trips/trip_1/settlement/finalize", { request_id: "retry-1" });
     expect(bffMock.post).toHaveBeenNthCalledWith(2, "/api/trips/trip_1/settlement/reopen");
     expect(bffMock.post).toHaveBeenNthCalledWith(
       3,

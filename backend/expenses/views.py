@@ -11,6 +11,7 @@ from expenses.serializers import (
     ContributionResponseSerializer,
     CreateExpenseSerializer,
     DeleteExpenseSerializer,
+    FinalizeSettlementSerializer,
     ExpenseResponseSerializer,
     MyPaymentSerializer,
     SetContributionSerializer,
@@ -245,8 +246,10 @@ class SettlementFinalizeAPIView(APIView):
     throttle_scope = "settlement_finalize"
 
     def post(self, request, trip_id):
+        serializer = FinalizeSettlementSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
         try:
-            settlement = finalize_settlement(trip_id=trip_id, actor=request.user)
+            settlement = finalize_settlement(trip_id=trip_id, actor=request.user, **serializer.validated_data)
         except TripNotFoundError as exc:
             return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
         except NotTripMemberError:

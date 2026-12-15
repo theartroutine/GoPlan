@@ -4,5 +4,10 @@ import { proxyTripJson, type TripRouteContext } from "@/app/api/trips/_lib/trip-
 
 export async function POST(request: NextRequest, { params }: TripRouteContext) {
   const { tripId } = await params;
-  return proxyTripJson(request, [tripId, "start"], { method: "POST", status: 200 });
+  // The optional body carries the retry key; older callers send none.
+  return proxyTripJson(request, [tripId, "start"], {
+    method: "POST",
+    status: 200,
+    body: (await request.text()) || undefined,
+  });
 }

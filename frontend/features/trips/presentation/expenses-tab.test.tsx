@@ -687,7 +687,7 @@ describe("ExpensesTab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Finalize" }));
 
     await waitFor(() => {
-      expect(expensesApiMock.finalizeSettlement).toHaveBeenCalledWith("trip-1");
+      expect(expensesApiMock.finalizeSettlement).toHaveBeenCalledWith("trip-1", expect.any(String));
     });
     await waitFor(() => {
       expect(expensesApiMock.getExpensesDashboard).toHaveBeenCalledTimes(2);

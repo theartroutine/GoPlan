@@ -113,3 +113,8 @@ class TimelineInvalidAssigneeError(TripServiceError):
 
 class TimelineInvalidCustomTypeError(TripServiceError):
     error_code = "INVALID_CUSTOM_TYPE"
+
+
+class RequestAlreadyProcessedError(TripServiceError):
+    """A retry key was reused for a different request by the same actor."""
+    error_code = "REQUEST_ALREADY_PROCESSED"
