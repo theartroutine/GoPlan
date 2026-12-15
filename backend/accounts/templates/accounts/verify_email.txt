@@ -1,6 +1,6 @@
 Hi,
 
-Please verify your email address by clicking the link below:
+Open the link below and enter your GoPlan password to verify your email address:
 
 {{ verification_url }}
 

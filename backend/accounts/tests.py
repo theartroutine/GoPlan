@@ -141,7 +141,8 @@ class AuthAPITestCase(APITestCase):
         response = self.client.post(self.register_url, payload, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
-        mock_send.assert_called_once_with(existing_user)
+        mock_send.assert_called_once()
+        self.assertEqual(mock_send.call_args.args[0].pk, existing_user.pk)
 
     @patch("accounts.serializers.send_account_exists_email")
     @patch("accounts.serializers.send_verification_email")
@@ -294,7 +295,9 @@ class AuthAPITestCase(APITestCase):
         user = User.objects.create_user(email="owner@example.com", password="StrongPass#2026")
         token = generate_email_verification_token(user)
 
-        response = self.client.post(self.verify_email_url, {"token": token}, format="json")
+        response = self.client.post(
+            self.verify_email_url, {"token": token, "password": "StrongPass#2026"}, format="json"
+        )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertIn("tokens", response.data)
@@ -310,13 +313,17 @@ class AuthAPITestCase(APITestCase):
         token = generate_email_verification_token(user)
 
         with patch("accounts.services.settings.EMAIL_VERIFICATION_MAX_AGE_SECONDS", 0):
-            response = self.client.post(self.verify_email_url, {"token": token}, format="json")
+            response = self.client.post(
+                self.verify_email_url, {"token": token, "password": "StrongPass#2026"}, format="json"
+            )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data["error_code"], "INVALID_OR_EXPIRED_TOKEN")
 
     def test_verify_email_invalid_token(self):
-        response = self.client.post(self.verify_email_url, {"token": "garbage-token"}, format="json")
+        response = self.client.post(
+            self.verify_email_url, {"token": "garbage-token", "password": "StrongPass#2026"}, format="json"
+        )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data["error_code"], "INVALID_OR_EXPIRED_TOKEN")
@@ -325,8 +332,9 @@ class AuthAPITestCase(APITestCase):
         user = User.objects.create_user(email="owner@example.com", password="StrongPass#2026")
         token = generate_email_verification_token(user)
 
-        response1 = self.client.post(self.verify_email_url, {"token": token}, format="json")
-        response2 = self.client.post(self.verify_email_url, {"token": token}, format="json")
+        payload = {"token": token, "password": "StrongPass#2026"}
+        response1 = self.client.post(self.verify_email_url, payload, format="json")
+        response2 = self.client.post(self.verify_email_url, payload, format="json")
 
         self.assertEqual(response1.status_code, status.HTTP_200_OK)
         self.assertEqual(response2.status_code, status.HTTP_400_BAD_REQUEST)
@@ -340,6 +348,97 @@ class AuthAPITestCase(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data["error_code"], "INVALID_OR_EXPIRED_TOKEN")
+
+    def test_verify_email_requires_password(self):
+        user = User.objects.create_user(email="owner@example.com", password="StrongPass#2026")
+        token = generate_email_verification_token(user)
+
+        response = self.client.post(self.verify_email_url, {"token": token}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["error_code"], "PASSWORD_REQUIRED")
+        user.refresh_from_db()
+        self.assertFalse(user.email_verified)
+        self.assertFalse(EmailVerificationToken.objects.filter(user=user, used_at__isnull=False).exists())
+
+    def test_verify_email_wrong_password_keeps_link_usable(self):
+        user = User.objects.create_user(email="owner@example.com", password="StrongPass#2026")
+        token = generate_email_verification_token(user)
+
+        wrong = self.client.post(
+            self.verify_email_url, {"token": token, "password": "WrongPass#2026"}, format="json"
+        )
+        right = self.client.post(
+            self.verify_email_url, {"token": token, "password": "StrongPass#2026"}, format="json"
+        )
+
+        self.assertEqual(wrong.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(wrong.data["error_code"], "VERIFICATION_PASSWORD_MISMATCH")
+        self.assertNotIn("tokens", wrong.data)
+        self.assertEqual(right.status_code, status.HTTP_200_OK)
+
+    @patch("accounts.serializers.send_verification_email")
+    def test_earlier_unverified_sign_up_cannot_keep_the_account(self, mock_send):
+        # Someone who never controlled the inbox registers the address first.
+        self.client.post(
+            self.register_url, {"email": "owner@example.com", "password": "Squatter#2026"}, format="json"
+        )
+        squatter_token = generate_email_verification_token(User.objects.get(email="owner@example.com"))
+        # The inbox owner signs up later with their own password.
+        response = self.client.post(
+            self.register_url, {"email": "owner@example.com", "password": "OwnerPass#2026"}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
+        owner = User.objects.get(email="owner@example.com")
+        owner_token = generate_email_verification_token(owner)
+
+        # Either link verifies only with the owner's password.
+        rejected = self.client.post(
+            self.verify_email_url, {"token": owner_token, "password": "Squatter#2026"}, format="json"
+        )
+        self.assertEqual(rejected.data["error_code"], "VERIFICATION_PASSWORD_MISMATCH")
+        verified = self.client.post(
+            self.verify_email_url, {"token": squatter_token, "password": "OwnerPass#2026"}, format="json"
+        )
+        self.assertEqual(verified.status_code, status.HTTP_200_OK)
+
+        squatter_login = self.client.post(
+            self.login_url, {"email": "owner@example.com", "password": "Squatter#2026"}, format="json"
+        )
+        owner_login = self.client.post(
+            self.login_url, {"email": "owner@example.com", "password": "OwnerPass#2026"}, format="json"
+        )
+        self.assertEqual(squatter_login.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(owner_login.status_code, status.HTTP_200_OK)
+
+    @patch("accounts.serializers.send_verification_email")
+    def test_later_sign_up_cannot_verify_with_someone_elses_link(self, mock_send):
+        self.client.post(
+            self.register_url, {"email": "owner@example.com", "password": "OwnerPass#2026"}, format="json"
+        )
+        owner_token = generate_email_verification_token(User.objects.get(email="owner@example.com"))
+        # A later sign-up replaces the password, so the owner's link stops working
+        # with the owner's password instead of handing the account to the newcomer.
+        self.client.post(
+            self.register_url, {"email": "owner@example.com", "password": "Squatter#2026"}, format="json"
+        )
+
+        response = self.client.post(
+            self.verify_email_url, {"token": owner_token, "password": "OwnerPass#2026"}, format="json"
+        )
+
+        self.assertEqual(response.data["error_code"], "VERIFICATION_PASSWORD_MISMATCH")
+        self.assertFalse(User.objects.get(email="owner@example.com").email_verified)
+
+    @patch("accounts.serializers.send_account_exists_email")
+    def test_duplicate_sign_up_never_changes_a_verified_password(self, mock_send):
+        self.create_verified_user("owner@example.com", "OwnerPass#2026")
+
+        self.client.post(
+            self.register_url, {"email": "owner@example.com", "password": "Squatter#2026"}, format="json"
+        )
+
+        self.assertTrue(User.objects.get(email="owner@example.com").check_password("OwnerPass#2026"))
 
     # -------- Resend Verification --------
 

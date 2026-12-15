@@ -21,6 +21,11 @@ export async function bffRegister(email: string, password: string): Promise<BffR
   return res.data;
 }
 
+export async function bffVerifyEmail(token: string, password: string): Promise<BffAuthResponse> {
+  const res = await bff.post<BffAuthResponse>("/api/auth/verify-email", { token, password });
+  return res.data;
+}
+
 export async function bffResendVerification(email: string): Promise<{ detail: string }> {
   const res = await bff.post<{ detail: string }>("/api/auth/resend-verification", { email });
   return res.data;

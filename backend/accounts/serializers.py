@@ -22,6 +22,7 @@ from accounts.tokens import RefreshToken
 
 from accounts.services import (
     complete_profile_identity,
+    replace_unverified_password,
     reset_user_password,
     send_account_exists_email,
     send_password_reset_email,
@@ -156,6 +157,9 @@ class RegisterSerializer(serializers.Serializer):
             if user.email_verified:
                 send_account_exists_email_safely(user)
                 return user
+
+            # Verification requires the password, so the newest sign-up must own it.
+            replace_unverified_password(user, validated_data["password"])
 
         send_verification_email_safely(user)
         return user

@@ -38,6 +38,10 @@ class EmailVerificationError(Exception):
     """Invalid or expired verification token."""
 
 
+class EmailVerificationPasswordError(Exception):
+    """The verification link is valid but the password does not match."""
+
+
 class IdentityProfileConflictError(Exception):
     """Raised when identity profile operations cannot proceed due to state conflicts."""
 
@@ -139,7 +143,13 @@ def generate_email_verification_token(user: User) -> str:
     return token
 
 
-def verify_email_token(token: str) -> User:
+def verify_email(token: str, password: str) -> User:
+    """Confirm the address only for someone who holds both the link and the password.
+
+    A link proves inbox access but not who chose the password. Anyone can start a
+    sign-up for an address they do not own, so the token is consumed only when the
+    password matches the account's current one.
+    """
     signer = signing.TimestampSigner(salt=EMAIL_VERIFICATION_SALT)
     try:
         user_pk = signer.unsign(token, max_age=settings.EMAIL_VERIFICATION_MAX_AGE_SECONDS)
@@ -155,32 +165,48 @@ def verify_email_token(token: str) -> User:
         except EmailVerificationToken.DoesNotExist as exc:
             raise EmailVerificationError("Invalid or expired verification token.") from exc
 
-        if token_record.is_used():
+        if token_record.is_used() or str(token_record.user_id) != str(user_pk):
             raise EmailVerificationError("Invalid or expired verification token.")
 
         try:
-            user = User.objects.get(pk=user_pk)
+            user = User.objects.select_for_update().get(pk=user_pk)
         except User.DoesNotExist as exc:
             raise EmailVerificationError("Invalid or expired verification token.") from exc
 
+        if not user.is_active:
+            raise EmailVerificationError("Invalid or expired verification token.")
+
+        # Keep the link usable after a typo so the owner can try again.
+        if not user.check_password(password):
+            raise EmailVerificationPasswordError("The password does not match this sign-up.")
+
         token_record.used_at = timezone.now()
         token_record.save(update_fields=["used_at"])
+        if not user.email_verified:
+            user.email_verified = True
+            user.email_verified_at = timezone.now()
+            user.save(update_fields=["email_verified", "email_verified_at", "updated_at"])
         return user
 
 
-def confirm_email(user: User) -> User:
+def replace_unverified_password(user: User, password: str) -> None:
+    """Let the newest sign-up for an unverified address choose its password.
+
+    The previous password may belong to someone who never controlled the inbox.
+    Unverified accounts cannot sign in, so nothing else depends on it.
+    """
     with transaction.atomic():
         locked_user = User.objects.select_for_update().get(pk=user.pk)
-        if not locked_user.email_verified:
-            locked_user.email_verified = True
-            locked_user.email_verified_at = timezone.now()
-            locked_user.save(update_fields=["email_verified", "email_verified_at", "updated_at"])
-        return locked_user
+        if locked_user.email_verified:
+            return
+        locked_user.set_password(password)
+        locked_user.auth_version = (locked_user.auth_version or 0) + 1
+        locked_user.save(update_fields=["password", "auth_version", "updated_at"])
 
 
 def send_verification_email(user: User) -> None:
     token = generate_email_verification_token(user)
-    verification_url = f"{settings.FRONTEND_BASE_URL}/api/auth/verify-email?token={token}"
+    verification_url = f"{settings.FRONTEND_BASE_URL}/verify-email?token={token}"
     body = render_to_string("accounts/verify_email.txt", {"verification_url": verification_url})
     send_mail(
         subject="Verify your GoPlan email address",

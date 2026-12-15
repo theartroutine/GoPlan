@@ -1,38 +1,63 @@
 import { cookies } from "next/headers";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { clearRefreshAuthErrorMarker, setRefreshToken } from "@/app/api/auth/_lib/session-state";
+import {
+  clearRefreshAuthErrorMarker,
+  setNoStoreHeaders,
+  setRefreshToken,
+} from "@/app/api/auth/_lib/session-state";
 import {
   asObject,
   callAuthUpstream,
+  extractDetail,
   extractUserPayload,
-  getBoolean,
   getString,
+  normalizeErrorPayload,
 } from "@/app/api/auth/_lib/upstream";
 import { resolvePublicAppBaseUrl } from "@/shared/http/public-origin";
 
+// Links sent before verification required a password still point here. Opening
+// one must not consume it, since mail scanners follow links too, so send the
+// reader to the page that asks for the password.
 export async function GET(request: NextRequest) {
   // Behind a tunnel/reverse proxy the Host header may carry the internal
   // service address, so request.url is not a safe base for browser redirects.
   const appBaseUrl = await resolvePublicAppBaseUrl();
-
   const token = request.nextUrl.searchParams.get("token");
-  if (!token) {
-    return NextResponse.redirect(new URL("/login?verify_error=invalid", appBaseUrl));
+  const target = new URL(token ? "/verify-email" : "/login?verify_error=invalid", appBaseUrl);
+  if (token) target.searchParams.set("token", token);
+  return setNoStoreHeaders(NextResponse.redirect(target));
+}
+
+export async function POST(request: NextRequest) {
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ detail: "Invalid request payload." }, { status: 400 });
   }
+  const input = asObject(body);
+  const token = getString(input, "token");
+  const password = getString(input, "password");
 
   const upstream = await callAuthUpstream("/api/auth/verify-email", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token }),
+    body: JSON.stringify({ token, password }),
   }, request.headers);
 
   if (upstream.kind === "network_error") {
-    return NextResponse.redirect(new URL("/login?verify_error=invalid", appBaseUrl));
+    return NextResponse.json({ detail: upstream.detail }, { status: 503 });
   }
 
   if (!upstream.ok) {
-    return NextResponse.redirect(new URL("/login?verify_error=invalid", appBaseUrl));
+    return NextResponse.json(
+      normalizeErrorPayload(
+        upstream.data,
+        extractDetail(upstream.data, "Could not verify your email. Please try again."),
+      ),
+      { status: upstream.status },
+    );
   }
 
   const payload = asObject(upstream.data);
@@ -43,17 +68,18 @@ export async function GET(request: NextRequest) {
   const refreshTokenValue = getString(tokens, "refresh");
 
   if (!userPayload || !accessToken || !refreshTokenValue) {
-    return NextResponse.redirect(new URL("/login?verify_error=invalid", appBaseUrl));
+    return NextResponse.json(
+      { detail: "Invalid verification response from auth service." },
+      { status: 502 },
+    );
   }
 
   const jar = await cookies();
   clearRefreshAuthErrorMarker(jar);
   setRefreshToken(jar, refreshTokenValue);
 
-  const requiresProfileSetup = getBoolean(userObj, "requires_profile_setup");
-  if (requiresProfileSetup) {
-    return NextResponse.redirect(new URL("/setup-profile?verified=true", appBaseUrl));
-  }
-
-  return NextResponse.redirect(new URL("/?verified=true", appBaseUrl));
+  return setNoStoreHeaders(NextResponse.json({
+    user: userPayload,
+    access_token: accessToken,
+  }));
 }
