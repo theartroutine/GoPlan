@@ -108,6 +108,7 @@ class Trip(models.Model):
     cancelled_at    = models.DateTimeField(null=True, blank=True)
     # Retry keys: a repeated create or start with the same key returns the first result.
     request_id       = models.UUIDField(null=True, blank=True)
+    request_digest   = models.CharField(max_length=64, null=True, blank=True)
     start_request_id = models.UUIDField(null=True, blank=True)
     started_by       = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -376,6 +377,8 @@ class TimelineActivity(models.Model):
     booking_reference    = models.CharField(max_length=120, blank=True, default="")
     external_link        = models.URLField(max_length=500, blank=True, default="")
     request_id           = models.UUIDField(null=True, blank=True)
+    # Binds the key to the original create payload, which later edits do not change.
+    request_digest       = models.CharField(max_length=64, null=True, blank=True)
     created_by           = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True, blank=True,

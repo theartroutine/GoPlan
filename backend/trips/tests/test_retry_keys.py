@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import threading
-import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
@@ -84,6 +83,19 @@ class CreateTripRetryTests(APITestCase):
         self.assertEqual(res.status_code, 409)
         self.assertEqual(res.data["error_code"], "REQUEST_ALREADY_PROCESSED")
         self.assertEqual(Trip.objects.filter(created_by=self.captain).count(), 1)
+
+    def test_replay_checks_the_original_request_not_later_edits(self):
+        key = str(uuid.uuid4())
+        first = self._post(self.captain, _trip_payload(request_id=key))
+        Trip.objects.filter(pk=first.data["trip"]["id"]).update(name="Renamed")
+
+        original = self._post(self.captain, _trip_payload(request_id=key))
+        renamed = self._post(self.captain, _trip_payload(request_id=key, name="Renamed"))
+
+        self.assertEqual(original.status_code, 201)
+        self.assertEqual(original.data["trip"]["id"], first.data["trip"]["id"])
+        self.assertEqual(original.data["trip"]["name"], "Renamed")
+        self.assertEqual(renamed.status_code, 409)
 
     def test_key_is_scoped_to_the_creator(self):
         payload = _trip_payload(request_id=str(uuid.uuid4()))
@@ -180,10 +192,13 @@ class CreateTripRaceTests(TransactionTestCase):
 
         real_replay = lifecycle._replay_created_trip
         lookups = []
+        second_missed = threading.Event()
 
         def counted_replay(*args):
             result = real_replay(*args)
             lookups.append(result is not None)
+            if lookups == [False, False]:
+                second_missed.set()
             return result
 
         with (
@@ -194,7 +209,9 @@ class CreateTripRaceTests(TransactionTestCase):
             first = pool.submit(create, 0)
             self.assertTrue(seeded.wait(timeout=10))
             second = pool.submit(create, 1)
-            time.sleep(0.5)
+            # Once the second lookup misses, its insert hits the unique index either
+            # while the first row is uncommitted or right after it commits.
+            self.assertTrue(second_missed.wait(timeout=10))
             release.set()
             ids = {first.result(timeout=10), second.result(timeout=10)}
 
@@ -376,6 +393,26 @@ class CreateActivityRetryTests(APITestCase):
         self.assertEqual(changed_title.data["error_code"], "REQUEST_ALREADY_PROCESSED")
         self.assertEqual(changed_day.status_code, 409)
         self.assertEqual(TimelineActivity.objects.filter(trip=self.trip).count(), 1)
+
+    def test_same_key_with_any_changed_field_is_a_conflict(self):
+        key = str(uuid.uuid4())
+        self._create(self.section, request_id=key, note="Bring cash")
+
+        res = self._create(self.section, request_id=key, note="Bring a card")
+
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(TimelineActivity.objects.filter(trip=self.trip).count(), 1)
+
+    def test_replay_checks_the_original_request_not_later_edits(self):
+        key = str(uuid.uuid4())
+        first = self._create(self.section, request_id=key)
+        TimelineActivity.objects.filter(pk=first.data["activity"]["id"]).update(title="Brunch")
+
+        res = self._create(self.section, request_id=key)
+
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(res.data["activity"]["id"], first.data["activity"]["id"])
+        self.assertEqual(res.data["activity"]["title"], "Brunch")
 
     def test_without_a_key_each_call_creates_an_activity(self):
         self._create(self.section)

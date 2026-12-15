@@ -28,6 +28,7 @@ from .errors import (
     TripTerminalError,
 )
 from .reminder_schedule import regenerate_unsent_trip_reminders
+from .request_keys import request_digest
 from .sections import seed_starter_timeline_days
 
 
@@ -71,8 +72,9 @@ def create_trip(
         "timezone": timezone,
         "budget_estimate": budget_estimate,
     }
+    digest = request_digest(fields) if request_id is not None else None
     if request_id is not None:
-        previous = _replay_created_trip(captain, request_id, fields)
+        previous = _replay_created_trip(captain, request_id, digest)
         if previous is not None:
             return previous
     try:
@@ -80,6 +82,7 @@ def create_trip(
             trip = Trip.objects.create(
                 **fields,
                 request_id=request_id,
+                request_digest=digest,
                 status=TripStatus.PLANNING,
                 created_by=captain,
             )
@@ -94,7 +97,7 @@ def create_trip(
         # No trip row exists to lock yet: a concurrent retry with the same key
         # loses on the unique constraint and replays the winner's trip.
         previous = (
-            _replay_created_trip(captain, request_id, fields)
+            _replay_created_trip(captain, request_id, digest)
             if request_id is not None else None
         )
         if previous is None:
@@ -103,12 +106,13 @@ def create_trip(
     return trip
 
 
-def _replay_created_trip(captain, request_id, fields) -> Trip | None:
+def _replay_created_trip(captain, request_id, digest) -> Trip | None:
     trip = Trip.objects.filter(created_by=captain, request_id=request_id).first()
     if trip is None:
         return None
+    # Compare with the original request, not the trip's current (possibly edited) fields.
     if (
-        any(getattr(trip, field) != value for field, value in fields.items())
+        trip.request_digest != digest
         or not TripMember.objects.filter(trip=trip, user=captain, status=MemberStatus.ACTIVE).exists()
     ):
         raise RequestAlreadyProcessedError("This request was already processed. Check your trips.")

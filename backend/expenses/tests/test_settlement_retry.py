@@ -7,7 +7,7 @@ from rest_framework.test import APITestCase
 
 from expenses.models import ExpenseLedgerEntry, ExpenseLedgerEventType, TripSettlement
 from expenses.tests import test_settlement_api as base
-from trips.models import MemberStatus, TripMember, TripRole
+from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
 
 
 class SettlementFinalizeRetryTests(APITestCase):
@@ -69,6 +69,18 @@ class SettlementFinalizeRetryTests(APITestCase):
 
         self.assertEqual(res.status_code, 409)
         self.assertEqual(res.data["error_code"], "SETTLEMENT_ALREADY_FINALIZED")
+
+    def test_replay_still_returns_the_settlement_after_the_trip_completes(self):
+        body = {"request_id": str(uuid4())}
+        first = self._post(self._finalize_url(), body)
+        Trip.objects.filter(pk=self.trip.pk).update(status=TripStatus.COMPLETED)
+
+        replay = self._post(self._finalize_url(), body)
+        no_key = self._post(self._finalize_url())
+
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.data, first.data)
+        self.assertEqual(no_key.status_code, 409)
 
     def test_rejects_an_invalid_key(self):
         res = self._post(self._finalize_url(), {"request_id": "nope"})

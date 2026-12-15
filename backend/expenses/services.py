@@ -1096,9 +1096,9 @@ def finalize_settlement(*, trip_id, actor, request_id: UUID | None = None) -> Tr
     trip, membership = _get_member_trip(trip_id, actor, for_update=True)
     if membership.role != TripRole.CAPTAIN:
         raise TripPermissionError("Only the trip captain can perform this action.")
-    _assert_trip_open_for_expenses(trip)
 
     # Like expense creation, the finalized event carries the retry key under the trip lock.
+    # A replay still returns the settlement after the trip completes.
     if request_id is not None:
         previous = ExpenseLedgerEntry.objects.filter(
             trip=trip, actor=actor, event_type=ExpenseLedgerEventType.SETTLEMENT_FINALIZED,
@@ -1109,6 +1109,7 @@ def finalize_settlement(*, trip_id, actor, request_id: UUID | None = None) -> Tr
             if active is not None and str(active.pk) == previous.payload.get("settlement_id"):
                 return active
             raise SettlementNotFinalizedError("This settlement changed. Refresh expenses before finalizing again.")
+    _assert_trip_open_for_expenses(trip)
 
     if _active_settlement(trip) is not None:
         raise SettlementAlreadyFinalizedError("This trip already has a finalized settlement.")
