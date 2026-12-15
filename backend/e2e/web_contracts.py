@@ -39,6 +39,8 @@ def seed_web_contracts():
     direct = trip("Direct invitation", owner=host)
     TripMember.objects.create(trip=direct, user=crew, role=TripRole.MEMBER)
     TripInvitation.objects.create(trip=direct, inviter=host, invitee=guest)
+    # Photo uploads need an active trip that no other contract changes.
+    trip("Photo contracts", owner=guest)
     # Retry key replays add writes, so they use another captain as well.
     trip("Retry keys", owner=crew)
     # Use a separate captain so the contracts fit the normal per-user rate limit.

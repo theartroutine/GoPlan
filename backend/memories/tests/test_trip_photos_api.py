@@ -5,13 +5,16 @@ import uuid
 import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 from PIL import Image as PILImage
 from rest_framework.test import APITestCase
+from rest_framework.throttling import ScopedRateThrottle
 
 from accounts.tokens import AccessToken
 from memories.models import TripPhoto
@@ -148,6 +151,30 @@ class TripPhotosAPITests(APITestCase):
         self.assertEqual(list_response.status_code, 200)
         self.assertIn("results", list_response.data)
         self.assertEqual(len(list_response.data["results"]), 2)
+
+    def test_throttled_upload_returns_429_with_retry_after(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        rates = {**ScopedRateThrottle.THROTTLE_RATES, "trip_photos_upload": "1/hour"}
+
+        with patch.object(ScopedRateThrottle, "THROTTLE_RATES", rates):
+            first = self.client.post(
+                _photos_url(self.trip.id),
+                {"files": [_make_upload(filename="first.jpg", color="red")]},
+                format="multipart",
+                **_auth(self.member),
+            )
+            second = self.client.post(
+                _photos_url(self.trip.id),
+                {"files": [_make_upload(filename="second.jpg", color="blue")]},
+                format="multipart",
+                **_auth(self.member),
+            )
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 429)
+        self.assertGreater(int(second["Retry-After"]), 0)
+        self.assertEqual(TripPhoto.objects.count(), 1)
 
     def test_review_retry_reuses_only_the_same_members_matching_photos(self):
         review = uuid.uuid4()
