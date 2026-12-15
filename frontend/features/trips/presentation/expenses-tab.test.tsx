@@ -718,28 +718,28 @@ describe("ExpensesTab", () => {
   });
 
   it("keeps an expense beyond the first page selected after a reload until Django says it is gone", async () => {
-    mockExpenseSearchParams("expense=expense-older");
+    mockExpenseSearchParams("expense=0b6e6a51-8c3e-4f61-9d0e-6f7a1c2b3d41");
     expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
       expenses: [buildExpenseListItem({ id: "expense-newest", title: "Newest" })],
       expense_count: 51,
       next_cursor: "c2",
     }));
     expensesApiMock.getExpenseDetail.mockResolvedValueOnce(
-      buildExpenseDetailResponse({ id: "expense-older", title: "Older hotel" }),
+      buildExpenseDetailResponse({ id: "0b6e6a51-8c3e-4f61-9d0e-6f7a1c2b3d41", title: "Older hotel" }),
     );
 
     render(<ExpensesTab />);
 
     await screen.findByRole("button", { name: /Open Newest/ });
     await waitFor(() => {
-      expect(expensesApiMock.getExpenseDetail).toHaveBeenCalledWith("trip-1", "expense-older", expect.anything());
+      expect(expensesApiMock.getExpenseDetail).toHaveBeenCalledWith("trip-1", "0b6e6a51-8c3e-4f61-9d0e-6f7a1c2b3d41", expect.anything());
     });
     expect(navigationMock.replace).not.toHaveBeenCalled();
-    expect(navigationMock.currentSearchParams).toBe("expense=expense-older");
+    expect(navigationMock.currentSearchParams).toBe("expense=0b6e6a51-8c3e-4f61-9d0e-6f7a1c2b3d41");
   });
 
   it("selects another expense when the requested one beyond the first page was deleted", async () => {
-    mockExpenseSearchParams("expense=expense-gone");
+    mockExpenseSearchParams("expense=7d1f2e30-5a4b-4c6d-8e9f-0a1b2c3d4e5f");
     expensesApiMock.getExpensesDashboard.mockResolvedValueOnce(buildExpenseDashboardResponse({
       expenses: [buildExpenseListItem({ id: "expense-newest", title: "Newest" })],
       expense_count: 51,
@@ -755,6 +755,31 @@ describe("ExpensesTab", () => {
     await waitFor(() => {
       expect(navigationMock.replace).toHaveBeenLastCalledWith(
         "/trips/trip-1/expenses?expense=expense-newest", { scroll: false },
+      );
+    });
+  });
+
+  it("leaves a kept selection once its detail no longer matches the filter", async () => {
+    mockExpenseSearchParams("filter=missing&expense=3c2b1a09-8d7e-4f6a-9b5c-4d3e2f1a0b9c");
+    const missing = buildExpenseListItem({ id: "expense-missing", title: "Still missing", status: "UNDERFUNDED" });
+    expensesApiMock.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({
+      expenses: [missing],
+      expense_count: 120,
+      expense_counts: { all: 120, attention: 60, missing: 60, overfunded: 0 },
+      next_cursor: "c2",
+    }));
+    expensesApiMock.getExpenseDetail.mockReset();
+    expensesApiMock.getExpenseDetail
+      .mockResolvedValueOnce(buildExpenseDetailResponse({
+        id: "3c2b1a09-8d7e-4f6a-9b5c-4d3e2f1a0b9c", status: "FUNDED", missing_amount: "0", surplus_amount: "0",
+      }))
+      .mockResolvedValue(buildExpenseDetailResponse({ id: "expense-missing", status: "UNDERFUNDED" }));
+
+    render(<ExpensesTab />);
+
+    await waitFor(() => {
+      expect(navigationMock.replace).toHaveBeenLastCalledWith(
+        "/trips/trip-1/expenses?filter=missing&expense=expense-missing", { scroll: false },
       );
     });
   });

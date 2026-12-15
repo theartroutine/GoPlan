@@ -111,6 +111,7 @@ export function useExpenseList({
       try {
         let rows: ExpenseListItem[] = [];
         let cursor: string | null = null;
+        let added = 0;
         do {
           const page = await getExpensesDashboard(tripId, {
             signal: controller.signal,
@@ -119,9 +120,12 @@ export function useExpenseList({
             cursor,
             limit: Math.min(EXPENSE_MAX_PAGE, Math.max(EXPENSE_PAGE_SIZE, wanted - rows.length)),
           });
+          const before = rows.length;
           rows = mergeRows(rows, page.expenses);
+          added = rows.length - before;
           cursor = page.next_cursor;
-        } while (cursor && rows.length < wanted);
+          // A page with no new rows cannot fill the window; stop rather than read the same page again.
+        } while (cursor && added > 0 && rows.length < wanted);
         if (controller.signal.aborted) return;
         setLoaded({ key, source: dashboard, rows, nextCursor: cursor });
       } catch (err) {

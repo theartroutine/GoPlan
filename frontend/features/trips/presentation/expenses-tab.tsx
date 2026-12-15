@@ -111,8 +111,9 @@ export function ExpensesTab() {
   const finalizeKey = useRetryKey();
   const [detailDrawerOpen, setDetailDrawerOpen] = useState(false);
   const [optimisticSearch, setOptimisticSearch] = useState<string | null>(null);
-  // An expense from the URL that Django no longer has, so the list may pick another.
-  const [unavailableExpenseId, setUnavailableExpenseId] = useState<string | null>(null);
+  // An expense from the URL known to be outside the list: deleted (any list) or, from its
+  // detail, no longer matching that filter and search. The list may then pick another.
+  const [excludedExpense, setExcludedExpense] = useState<{ id: string; list: string | null } | null>(null);
   const activeDetailRequestRef = useRef<AbortController | null>(null);
   const detailRequestIdRef = useRef(0);
   const mounted = useRef(false);
@@ -133,7 +134,10 @@ export function ExpensesTab() {
   const requestedExpenseId = new URLSearchParams(effectiveSearch).get("expense");
   // Keep a selection beyond the loaded rows (after a reload, or when newer rows push it out)
   // until its detail read says it is gone.
-  const keepUnlisted = (expenseList.hasMore || expenseList.updating) && requestedExpenseId !== unavailableExpenseId;
+  const listScope = `${listParams.filter}\n${listParams.query}`;
+  const requestedExcluded = excludedExpense?.id === requestedExpenseId &&
+    (excludedExpense.list === null || excludedExpense.list === listScope);
+  const keepUnlisted = (expenseList.hasMore || expenseList.updating) && !requestedExcluded;
   const expenseUrlState = useMemo(
     () =>
       resolveExpensesUrlState({
@@ -232,7 +236,7 @@ export function ExpensesTab() {
         // Keep an open contribution editor mounted on transient failures only.
         const status = getExpenseErrorStatus(err);
         if (status === 401 || status === 403 || status === 404) setSelectedExpenseDetail(null);
-        if (status === 404) setUnavailableExpenseId(expenseId);
+        if (status === 404) setExcludedExpense({ id: expenseId, list: null });
         setDetailError(getExpenseErrorMessage(err, "Could not load contribution details."));
       } finally {
         if (isActiveRequest(controller, requestId, activeDetailRequestRef, detailRequestIdRef)) {
@@ -267,6 +271,14 @@ export function ExpensesTab() {
   useEffect(() => {
     if (!selectedExpenseId) setDetailDrawerOpen(false);
   }, [selectedExpenseId]);
+
+  useEffect(() => {
+    // For example, an expense in "Missing" that is now fully paid.
+    if (selectedExpenseDetail &&
+      filterExpenses([selectedExpenseDetail], listParams.filter, listParams.query).length === 0) {
+      setExcludedExpense({ id: selectedExpenseDetail.id, list: `${listParams.filter}\n${listParams.query}` });
+    }
+  }, [listParams, selectedExpenseDetail]);
 
   const tripMembers = tripData?.members ?? [];
   const docked = useMediaQuery(DOCKED_DETAIL_QUERY);

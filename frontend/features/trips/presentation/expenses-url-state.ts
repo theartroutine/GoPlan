@@ -13,6 +13,8 @@ export type ExpensesUrlState = {
 };
 
 const FILTERS = new Set<ExpenseFilter>(["all", "attention", "missing", "overfunded"]);
+// Only a real expense ID can be checked against Django; anything else falls back at once.
+const EXPENSE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function filterExpenses(
   expenses: ExpenseListItem[],
@@ -57,7 +59,7 @@ export function resolveExpensesUrlState({
   const requestedExpenseId = params.get("expense");
   const selectedExpenseId =
     visibleExpenses.find((expense) => expense.id === requestedExpenseId)?.id ??
-    (keepUnlisted ? requestedExpenseId : null) ??
+    (keepUnlisted && requestedExpenseId && EXPENSE_ID.test(requestedExpenseId) ? requestedExpenseId : null) ??
     visibleExpenses[0]?.id ??
     null;
 
