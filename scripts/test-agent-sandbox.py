@@ -62,12 +62,14 @@ class AgentSandboxTests(unittest.TestCase):
                         self.assertEqual(output, "")
 
             for sample in ("cat .env", "head '../backend/db.env'", "cat < .env.local", "cat .env*",
+                           "cat frontend/.env*local", "cat backend/db.env?bak", "cat .env[.]local",
                            "cat process.env", "rg 'process.env' .env", "rg pattern import.meta.env",
                            "rg -g '*.ts' 'process.env' backend/db.env",
                            "rg -g '.env' 'process.env'", "rg --glob='*.env' 'import.meta.env' backend",
                            "cat nested/.env.example.bak", "source ./test.env.staging"):
                 check("Bash", sample, True)
             for sample in ("git status", "cat .env.example ../backend/db.env.example",
+                           "cat backend/*.env.example", "rg -g '!**/.env*local' pattern src",
                            "rg 'process.env' frontend", "git grep -F 'process.env' -- '*.ts'",
                            "grep -n import.meta.env src/config.ts",
                            "rg -g '!**/.env.*' 'process.env' src", "rg -g '*.ts' 'process.env'",

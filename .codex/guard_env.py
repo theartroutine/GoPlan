@@ -31,7 +31,8 @@ def targets_env(tool, command):
         name = token.replace("\\", "/").rsplit("/", 1)[-1]
         if name.endswith(".env.example"):
             continue
-        if name.endswith((".env", ".env*")) or ".env." in name:
+        # A shell glob can match the separator before a dotenv suffix.
+        if re.search(r"\.env(?:$|[.*?\[])", name):
             return True
     return False
 
