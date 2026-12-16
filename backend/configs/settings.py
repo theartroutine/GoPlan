@@ -504,6 +504,24 @@ DEEPSEEK_BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.co
 DEEPSEEK_MODEL = os.environ.get("DEEPSEEK_MODEL", "deepseek-v4-flash")
 DEEPSEEK_TIMEOUT_SECONDS = int(os.environ.get("DEEPSEEK_TIMEOUT_SECONDS", "60"))
 DEEPSEEK_MAX_OUTPUT_TOKENS = int(os.environ.get("DEEPSEEK_MAX_OUTPUT_TOKENS", "4000"))
+
+# Leave unset options to the provider. A typo must not silently switch modes.
+_thinking = os.environ.get("GOPLAN_AI_THINKING_ENABLED")
+if _thinking is None:
+    GOPLAN_AI_THINKING_ENABLED = None
+elif _thinking.strip().lower() in {"1", "true", "yes", "on"}:
+    GOPLAN_AI_THINKING_ENABLED = True
+elif _thinking.strip().lower() in {"0", "false", "no", "off"}:
+    GOPLAN_AI_THINKING_ENABLED = False
+else:
+    raise ImproperlyConfigured("GOPLAN_AI_THINKING_ENABLED must be a boolean (1 or 0).")
+
+GOPLAN_AI_REASONING_EFFORT = os.environ.get("GOPLAN_AI_REASONING_EFFORT")
+if GOPLAN_AI_REASONING_EFFORT is not None:
+    GOPLAN_AI_REASONING_EFFORT = GOPLAN_AI_REASONING_EFFORT.strip().lower()
+    if GOPLAN_AI_REASONING_EFFORT not in {"low", "high", "max"}:
+        raise ImproperlyConfigured("GOPLAN_AI_REASONING_EFFORT must be low, high or max.")
+
 GOPLAN_AI_LOCK_TTL_SECONDS = int(os.environ.get("GOPLAN_AI_LOCK_TTL_SECONDS", "120"))
 GOPLAN_AI_MAX_ATTEMPTS = int(os.environ.get("GOPLAN_AI_MAX_ATTEMPTS", "3"))
 # Fail a prompt no worker has claimed in this long instead of republishing it
