@@ -71,6 +71,8 @@ class AIInteraction(models.Model):
     total_tokens = models.PositiveIntegerField(null=True, blank=True)
     latency_ms = models.PositiveIntegerField(null=True, blank=True)
     tool_calls_count = models.PositiveIntegerField(default=0)
+    # Only a direct read can anchor the next detail request. Older rows have no marker.
+    used_recent_chat = models.BooleanField(null=True, editable=False)
     celery_task_id = models.CharField(max_length=255, blank=True, default="")
     attempt_count = models.PositiveSmallIntegerField(default=0)
     lock_expires_at = models.DateTimeField(db_index=True)

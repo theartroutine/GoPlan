@@ -100,7 +100,7 @@ class ProviderPrivacy(ScenarioCase):
         )
         context = self.request_context("How much did the trip cost?")
         self.assert_summary(context, "12345")
-        self.assertEqual(context["recent_chat"], [])
+        self.assertNotIn("recent_chat", context)
         expenses = context["expenses"]
         self.assertEqual(expenses["expenses"][0]["id"], str(self.bill.pk))
         self.assertNotIn("updated_at", expenses["expenses"][0])
@@ -165,7 +165,7 @@ class ProviderPrivacy(ScenarioCase):
             with self.subTest(prompt=prompt):
                 self.send.reset_mock()
                 context = self.request_context(prompt)
-                self.assertEqual(context["recent_chat"], [])
+                self.assertNotIn("recent_chat", context)
 
     def test_hidden_draft_response_and_unknown_ui_fields_are_not_forwarded(self):
         response = self.message(self.captain, "PrivateReply", sender_kind="AI")
@@ -281,7 +281,7 @@ class ProviderPrivacy(ScenarioCase):
                 context = self.request_context(choice)
                 self.assertEqual(context["follow_up"]["topic"], topic)
                 self.assertEqual(context["follow_up"]["day"], "" if topic == "expenses" else "2026-12-16")
-                self.assertEqual(context["recent_chat"], [])
+                self.assertNotIn("recent_chat", context)
                 self.assertEqual(context["active_drafts"], [])
                 self.assertEqual(self.tool_names(), ["respond_to_user"])
             instant += timedelta(minutes=1)
@@ -312,7 +312,7 @@ class ProviderPrivacy(ScenarioCase):
                 self.previous(prompt, reply)
                 context = self.request_context(follow_up)
                 self.assertEqual(context["follow_up"], {"topic": topic, "day": day, "request": request})
-                self.assertEqual(context["recent_chat"], [])
+                self.assertNotIn("recent_chat", context)
                 self.assertEqual(self.tool_names(), ["respond_to_user"])
 
     def test_detail_after_discussion_rechecks_visibility_and_is_read_only(self):

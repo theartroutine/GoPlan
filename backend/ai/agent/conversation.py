@@ -37,9 +37,12 @@ _CHAT_REQUEST = re.compile(
 )
 
 
-def requests_chat(prompt: str) -> bool:
-    first = re.split(r"\s*[.!?]+ ", _normalize(prompt), maxsplit=1)[0]
-    return bool(_CHAT_REQUEST.fullmatch(first))
+def requests_chat(prompt: str, *, standalone: bool = False) -> bool:
+    # A direct recap saves a round trip. Other wording can use read_recent_chat.
+    text = _normalize(prompt)
+    if not standalone:
+        text = re.split(r"\s*[.!?]+ ", text, maxsplit=1)[0]
+    return bool(_CHAT_REQUEST.fullmatch(text))
 
 
 _ACK = re.compile(r"yes|yeah|sure|ok(?:ay)?|please do|có|ừ|ừm|vâng|được|đồng ý|đúng rồi|có chứ")
@@ -89,7 +92,9 @@ def _previous_advice(interaction):
         )
         .exclude(prompt_message__hidden_for_users__user=actor)
         .exclude(response_message__hidden_for_users__user=actor)
-        .values_list("prompt", "response_message__content", "prompt_message__created_at", "completed_at")
+        .values_list(
+            "prompt", "response_message__content", "prompt_message__created_at", "completed_at", "used_recent_chat",
+        )
         .first()
     )
 
@@ -113,12 +118,14 @@ def advice_follow_up(interaction: AIInteraction) -> FollowUp | None:
     if not previous:
         return None if selected and choice == text else unclear
 
-    prompt, reply, sent_at, completed_at = previous
+    prompt, reply, sent_at, completed_at, used_chat = previous
     # Only the last question can offer a recap. Never derive permission to
     # share group messages from assistant text.
     question = re.split(r"[.!?]+ ", _normalize(reply))[-1] if reply.rstrip().endswith(("?", "？")) else ""
     generic_offer = bool(_DETAIL_OFFER.fullmatch(question))
-    if detail and (not question or generic_offer) and _CHAT_REQUEST.fullmatch(_normalize(prompt)):
+    if used_chat is None:  # Older turns predate the read marker.
+        used_chat = requests_chat(prompt, standalone=True)
+    if detail and (not question or generic_offer) and used_chat:
         return FollowUp(topic="recent_chat", detail=True, chat_before=sent_at)
 
     detail = detail or generic_offer

@@ -430,7 +430,7 @@ class RunnerTests(TestCase):
         )
         original_updated_at = expense.updated_at.isoformat()
 
-        def complete_after_external_update(*, messages, tools):
+        def complete_after_external_update(*, messages, tools, timeout):
             Expense.objects.filter(pk=expense.pk).update(
                 title="Changed after context",
                 updated_at=timezone.now() + timedelta(seconds=30),

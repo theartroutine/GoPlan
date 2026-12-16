@@ -3,7 +3,7 @@
 import re
 
 from ai.action_types import SUPPORTED_AI_ACTIONS
-from ai.agent.conversation import FollowUp, requests_chat
+from ai.agent.conversation import FollowUp
 from ai.agent.draft_fields import MISSING_FIELD_DEFINITIONS
 from ai.models import AIActionDraftStatus
 
@@ -110,11 +110,19 @@ def _chat_row(message):
     return row
 
 
-def provider_context(context: dict, *, prompt: str, follow_up: FollowUp | None = None) -> dict:
+def provider_chat(rows: list[dict], has_older: bool) -> dict:
+    return {
+        "recent_chat": [_chat_row(row) for row in rows],
+        "coverage": {"recent_chat": {"included": len(rows), "has_older": has_older, "requested": True}},
+    }
+
+
+def provider_context(context: dict, *, include_chat: bool, follow_up: FollowUp | None = None) -> dict:
     coverage = context["coverage"]
     timeline = coverage["timeline"]
-    include_chat = requests_chat(prompt) or (follow_up is not None and follow_up.topic == "recent_chat")
-    chat = [_chat_row(row) for row in context["recent_chat"]] if include_chat else []
+    chat = provider_chat(context["recent_chat"], coverage["recent_chat"]["has_older"]) if include_chat else {
+        "coverage": {"recent_chat": {"requested": False}},
+    }
     return {
         "coverage": {
             "timeline": {
@@ -125,10 +133,7 @@ def provider_context(context: dict, *, prompt: str, follow_up: FollowUp | None =
                 },
             },
             "expenses": _fields(coverage["expenses"], "included", "total", "summary_scope"),
-            "recent_chat": {
-                "included": len(chat), "has_older": include_chat and coverage["recent_chat"]["has_older"],
-                "requested": include_chat,
-            },
+            **chat["coverage"],
         },
         "trip": _fields(context["trip"], "name", "destination", "start_date", "end_date",
                         "currency_code", "timezone", "status"),
@@ -147,5 +152,5 @@ def provider_context(context: dict, *, prompt: str, follow_up: FollowUp | None =
             "day": follow_up.day,
         }} if follow_up else {}),
         "now": context["now"],
-        "recent_chat": chat,
+        **({"recent_chat": chat["recent_chat"]} if include_chat else {}),
     }
