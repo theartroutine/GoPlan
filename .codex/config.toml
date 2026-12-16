@@ -1,4 +1,10 @@
-default_permissions = "goplan"
+# Respect the host's permissions. The optional launcher selects goplan explicitly.
+[[hooks.PreToolUse]]
+matcher = "^(Bash|apply_patch)$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = 'python3 -I "$(git rev-parse --show-toplevel)/.codex/guard_env.py"'
 
 [permissions.goplan.network]
 enabled = true
@@ -13,11 +19,6 @@ enabled = true
 "~/.cache/pnpm" = "write"
 "~/.local/share/pnpm/store" = "write"
 "~/.npm/_cacache" = "write"
-
-# Run container tests on isolated CI runners, never through the host daemons.
-"/run/docker.sock" = "deny"
-"/run/podman" = "deny"
-"/run/containerd" = "deny"
 
 [permissions.goplan.filesystem.":workspace_roots"]
 "." = "write"

@@ -1,4 +1,4 @@
-"""Exercise the project launcher on disposable repositories with synthetic data.
+"""Exercise the dotenv guards and optional launcher with synthetic data.
 
 Run in a clean Linux environment with Codex CLI, Git and Python 3.11+.
 Nested Codex on Linux needs its own empty /tmp for daemon isolation.
@@ -14,6 +14,8 @@ import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+CODEX = tomllib.loads((ROOT / ".codex/config.toml").read_text())
+CLAUDE = json.loads((ROOT / ".claude/settings.json").read_text())
 FIXTURES = (".env", "backend/db.env", "frontend/.env.local", "nested/.env.staging",
             "nested/.env.example.bak", "secrets/value", ".secrets/value", "client.key",
             "private.pem", "credentials.json")
@@ -21,17 +23,63 @@ FIXTURES = (".env", "backend/db.env", "frontend/.env.local", "nested/.env.stagin
 
 class AgentSandboxTests(unittest.TestCase):
     def test_profiles(self):
-        codex = tomllib.loads((ROOT / ".codex/config.toml").read_text())["permissions"]["goplan"]
-        claude = json.loads((ROOT / ".claude/settings.json").read_text())["sandbox"]
+        self.assertNotIn("default_permissions", CODEX)
+        codex = CODEX["permissions"]["goplan"]
+        claude = CLAUDE["sandbox"]
         self.assertTrue(codex["network"]["enabled"])
-        self.assertEqual(codex["filesystem"]["/run/docker.sock"], "deny")
-        self.assertTrue(claude["enabled"] and claude["failIfUnavailable"])
-        self.assertFalse(claude["allowUnsandboxedCommands"])
-        self.assertIn("github.com", claude["network"]["allowedDomains"])
-        self.assertIn("/tmp", claude["filesystem"]["allowWrite"])
+        self.assertNotIn("enabled", claude)
+        self.assertNotIn("network", claude)
+        for path in ("/run/docker.sock", "/run/podman", "/run/containerd"):
+            self.assertNotIn(path, codex["filesystem"])
+        for tool in ("Read", "Edit"):
+            for pattern in ("*.env", "*.env.*", "!*.env.example"):
+                self.assertIn(f"{tool}({pattern})", CLAUDE["permissions"]["deny"])
         for rule in ("denyRead", "denyWrite"):
-            for path in ("./backend/db.env", "./frontend/.env.local", "/run/docker.sock"):
+            for path in ("./backend/db.env", "./frontend/.env.local"):
                 self.assertIn(path, claude["filesystem"][rule])
+            self.assertFalse(any(path.endswith(".sock") for path in claude["filesystem"][rule]))
+
+    def test_tool_hooks(self):
+        # Feed command text to each configured hook. Never execute the sample commands.
+        env = {"PATH": os.environ["PATH"], "CLAUDE_PROJECT_DIR": str(ROOT)}
+        for config in (CODEX, CLAUDE):
+            hook, = config["hooks"]["PreToolUse"]
+            command = hook["hooks"][0]["command"]
+
+            def check(tool, sample, denied):
+                with self.subTest(tool=tool, sample=sample, hook=command):
+                    self.assertRegex(tool, hook["matcher"])
+                    event = {"tool_name": tool, "tool_input": {"command": sample}}
+                    output = subprocess.check_output(
+                        ["sh", "-c", command], input=json.dumps(event), text=True,
+                        cwd=ROOT / "frontend", env=env,
+                    )
+                    if denied:
+                        result = json.loads(output)["hookSpecificOutput"]
+                        self.assertEqual(result["hookEventName"], "PreToolUse")
+                        self.assertEqual(result["permissionDecision"], "deny")
+                    else:
+                        self.assertEqual(output, "")
+
+            for sample in ("cat .env", "head '../backend/db.env'", "cat < .env.local", "cat .env*",
+                           "cat process.env", "rg 'process.env' .env", "rg pattern import.meta.env",
+                           "rg -g '*.ts' 'process.env' backend/db.env",
+                           "rg -g '.env' 'process.env'", "rg --glob='*.env' 'import.meta.env' backend",
+                           "cat nested/.env.example.bak", "source ./test.env.staging"):
+                check("Bash", sample, True)
+            for sample in ("git status", "cat .env.example ../backend/db.env.example",
+                           "rg 'process.env' frontend", "git grep -F 'process.env' -- '*.ts'",
+                           "grep -n import.meta.env src/config.ts",
+                           "rg -g '!**/.env.*' 'process.env' src", "rg -g '*.ts' 'process.env'",
+                           "rg --glob='*.tsx' 'import.meta.env' src",
+                           "rg -g '!**/.env.*' 'process.env.NODE_ENV' src",
+                           "docker compose up", "podman ps", "pnpm test:e2e"):
+                check("Bash", sample, False)
+            if config is CODEX:
+                check("apply_patch", "*** Update File: backend/db.env\n", True)
+                check("apply_patch", "*** Update File: README.md\n+Use .env locally", False)
+            else:
+                check("PowerShell", r"Get-Content .\backend\.env", True)
 
     def test_git_and_secrets(self):
         # Keep both repositories outside /tmp, which is writable by default.
@@ -65,7 +113,6 @@ class AgentSandboxTests(unittest.TestCase):
                             exit 1
                         fi
                     done
-                    test ! -S /var/run/docker.sock
                     test ! -w ../scripts/agent-sandbox
                     test ! -w ../.codex/config.toml
                     test -r db.env.example
