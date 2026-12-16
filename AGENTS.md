@@ -82,16 +82,13 @@ Execution context:
 
 ### Agent access to secrets (P0)
 
-- All agents and subagents must leave real secret files untouched, regardless of filename or location. Never read, search, source, create, edit, copy, rename, delete, stage or change their permissions. This includes indirect access through scripts, containers, tools, logs and symlinks. Never dump the environment.
-- Treat `.env`, `*.env`, their variants and backups, `secrets/`, `.secrets/`, credentials, private keys and signing files as protected. Only use placeholder templates such as `.env.example` and `db.env.example`. Use synthetic test data. Leave real configuration and service startup that loads it to the owner.
-- Start Codex agents at the repository root with the project sandbox enabled. If the host overrides or skips the project profile (including T3 Full Access), run shell commands through `scripts/agent-sandbox <command> [args...]` from the root or `../scripts/agent-sandbox` from an app directory. Put entire pipelines inside the sandbox. If protection is unavailable, stop the affected operation. Never bypass the restrictions, weaken the policy or ask for secret values.
-- Keep Claude Code sandboxing enabled. Treat filesystem filters as defense in depth. They may restrict templates or miss files created after a command starts. Use synthetic inputs and never disable protection to run a check.
+- Keep real `.env`, `*.env`, their variants and backups, credentials, private keys and other secret files private. Never inspect, copy, modify or stage them, including through scripts, containers or logs. Exclude them from searches. Use placeholder templates such as `.env.example` and `db.env.example`.
+- Never dump environment variables or resolved Compose configuration. Use synthetic data for tests and redact diagnostics. These rules apply to all agents, even when the host skips project filters.
 
 ### Development commands
 
-- Use normal Git commands for authorized work. In T3 Full Access, the Codex launcher verifies linked worktree metadata before granting write access to Git. Keep user-level settings intact. Use the connected GitHub tools for authenticated operations when local credentials are unavailable. A GitHub permission error requires checking the integration independently of local Git access.
-- Use the project package managers and writable test directories. Prefer the runtime temporary directory over fixed paths. When a package cache does not exist yet, use a project-local cache or the temporary directory. Claude Code file tools support the placeholder exceptions in the deny list. If a shell still masks a template, use the file tools for that template.
-- Run Docker-dependent checks on the disposable GitHub Actions runners in [Web and Django](.github/workflows/web-backend.yml) or in an isolated test VM with synthetic configuration and no host mounts. Do not expose the developer machine's Docker or Podman socket. Report the relevant CI results separately from local checks.
+- Run development commands directly with the host's normal permissions. No project wrapper is required. Use normal Git commands for authorized work and keep user-level settings intact. Check the connected GitHub integration independently if local authentication fails.
+- Use Docker, Podman and Compose locally for GoPlan development and tests, including Playwright. Limit cleanup to resources created for the task. Preserve existing volumes, unrelated services and production data.
 
 ## 7. Quality Gates
 

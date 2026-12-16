@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run from any GoPlan subdirectory, even when the host overrides project profiles.
+# Optional Codex filesystem filtering for hosts that override project profiles.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 cwd=$(pwd -P)
@@ -13,7 +13,6 @@ policy=$(mktemp -d "$root/.codex/sandbox.XXXXXXXX")
 trap 'rm -rf -- "$policy"' EXIT
 python3 -I - "$root" "$policy/config.toml" <<'PYTHON'
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -32,13 +31,6 @@ if (root / ".git").is_file():
             or Path((git_dir / "gitdir").read_text().strip()).resolve() != root / ".git"):
         sys.exit("Cannot verify linked Git worktree metadata.")
     rules[common] = rules[git_dir] = "write"
-
-# Include rootless engines without scanning unrelated user runtime directories.
-runtime = Path("/run/user") / str(os.getuid())
-for path in (runtime / "docker.sock", runtime / "podman/podman.sock",
-             Path.home() / ".docker/run/docker.sock"):
-    if path.is_socket():
-        rules[path] = "deny"
 
 config = (root / ".codex/config.toml").read_text()
 section = "[permissions.goplan.filesystem]"

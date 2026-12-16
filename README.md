@@ -255,6 +255,12 @@ pnpm dev
 
 Visit `http://localhost:3000`. Register a local account and open Mailpit at `http://localhost:8025` for the verification email. Django listens on port 8000. See [service checks](backend/OPERATIONS.md) for readiness, queues and recovery.
 
+### Agent access to local configuration
+
+Agents can run development commands directly, including Docker and Podman. Keep real credentials out of development containers. The [dotenv hook](.codex/guard_env.py) checks explicit file references in shell commands for Codex and Claude Code. In Codex, review and trust the project hook via `/hooks` before relying on it. Templates ending in `.env.example` remain available.
+
+The hook cannot detect files loaded implicitly by a program. Codex uses the host's normal permissions by default. For extra filesystem filtering, run `scripts/agent-sandbox <command> [args...]` from the repository root. It selects the `goplan` profile and grants Git access to verified metadata outside a linked worktree. Access to the container engine still extends beyond the filesystem filter.
+
 ### Verification
 
 [Web and Django](.github/workflows/web-backend.yml) [selects checks](tools/ci/checks.py) for each pull request to `main`. Web and Django changes run their respective checks plus both browser jobs. CI changes run every job. Unknown paths or an empty comparison run the full application checks. Known documentation changes alone only need selection and the final **CI Gate**. Every push to `main` runs every job, so PRs that pass alone but break together are caught after merging. A newer push to a pull request cancels its older run, but runs on `main` are never cancelled. The gate verifies that every selected job succeeded and every unselected job was skipped. If branch protection is enabled, require the stable **CI Gate** check so path-specific jobs can be skipped. Merging to `main` does not deploy it.
