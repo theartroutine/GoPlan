@@ -65,6 +65,14 @@ def complete_with_tools(
         base_url=settings.DEEPSEEK_BASE_URL,
         timeout=settings.DEEPSEEK_TIMEOUT_SECONDS,
     )
+    # The pinned SDK's reasoning_effort type does not include DeepSeek's "max".
+    extra_body: dict[str, object] = {}
+    thinking = settings.GOPLAN_AI_THINKING_ENABLED
+    if thinking is not None:
+        extra_body["thinking"] = {"type": "enabled" if thinking else "disabled"}
+    if thinking is not False and settings.GOPLAN_AI_REASONING_EFFORT is not None:
+        extra_body["reasoning_effort"] = settings.GOPLAN_AI_REASONING_EFFORT
+
     try:
         response = client.chat.completions.create(
             model=settings.DEEPSEEK_MODEL,
@@ -73,6 +81,7 @@ def complete_with_tools(
             tool_choice=tool_choice,
             stream=False,
             max_tokens=settings.DEEPSEEK_MAX_OUTPUT_TOKENS,
+            extra_body=extra_body,
         )
     except APITimeoutError as exc:
         raise DeepSeekProviderError(AIInteractionErrorCode.TIMEOUT) from exc

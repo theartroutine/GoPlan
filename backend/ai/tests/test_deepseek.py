@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 
+import httpx
 from django.test import SimpleTestCase, override_settings
+from openai import OpenAI
 
 from ai.deepseek import DeepSeekProviderError, complete_with_tools
 from ai.models import AIInteractionErrorCode
@@ -16,6 +19,37 @@ from ai.models import AIInteractionErrorCode
     DEEPSEEK_MAX_OUTPUT_TOKENS=800,
 )
 class ToolCallingTests(SimpleTestCase):
+    def test_thinking_options_in_chat_completion_body(self):
+        bodies = []
+
+        def respond(request):
+            bodies.append(json.loads(request.content))
+            return httpx.Response(200, json={
+                "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}],
+            })
+
+        with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+            client = OpenAI(api_key="test-key", base_url="https://example.invalid", http_client=http)
+            for enabled, effort, expected in (
+                (None, None, {}),
+                (None, "low", {"reasoning_effort": "low"}),
+                (True, None, {"thinking": {"type": "enabled"}}),
+                (True, "low", {"thinking": {"type": "enabled"}, "reasoning_effort": "low"}),
+                (True, "high", {"thinking": {"type": "enabled"}, "reasoning_effort": "high"}),
+                (True, "max", {"thinking": {"type": "enabled"}, "reasoning_effort": "max"}),
+                (False, "high", {"thinking": {"type": "disabled"}}),
+            ):
+                with self.subTest(enabled=enabled, effort=effort), self.settings(
+                    GOPLAN_AI_THINKING_ENABLED=enabled,
+                    GOPLAN_AI_REASONING_EFFORT=effort,
+                ), patch("ai.deepseek.OpenAI", return_value=client):
+                    complete_with_tools(messages=[{"role": "user", "content": "hi"}], tools=[])
+                    body = bodies.pop()
+                    self.assertEqual(
+                        {k: body[k] for k in ("thinking", "reasoning_effort") if k in body},
+                        expected,
+                    )
+
     @patch("ai.deepseek.OpenAI")
     def test_complete_with_tools_returns_parsed_tool_calls(self, openai_cls):
         mock_client = openai_cls.return_value
