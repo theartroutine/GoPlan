@@ -224,7 +224,7 @@ class DocumentsTests(APITestCase):
         for path in (f"/api/media/files/{pk}", f"/media/{pk}", f"{self.root}/photos/{pk}/download"):
             self.assertEqual(self.client.get(path).status_code, 404)
         context = build_agent_context(trip=self.trip, actor=self.owner)
-        for result in (context, provider_context(context, prompt="show tickets"),
+        for result in (context, provider_context(context, include_chat=False),
                        self.client.get(self.root + "/memories/create-options").data):
             self.assertNotIn("secretgpj", str(result))
             self.assertNotIn(str(pk), str(result))

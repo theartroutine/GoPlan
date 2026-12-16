@@ -31,6 +31,21 @@ def _h(name: str) -> Callable:
     return getattr(handlers, name)
 
 
+# A context read interrupts planning. It must never reach the action dispatcher.
+READ_RECENT_CHAT = {
+    "type": "function",
+    "function": {
+        "name": "read_recent_chat",
+        "description": (
+            "Read recent visible group messages before this question. Call alone, once, "
+            "when any part of the user request depends on what people said, discussed, "
+            "decided or left unresolved in chat. Never for unrelated requests or actions."
+        ),
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+}
+
+
 TOOLS: list[ToolSpec] = [
     ToolSpec(
         "create_timeline_activity",
@@ -94,7 +109,9 @@ TOOLS: list[ToolSpec] = [
 _BY_NAME = {t.name: t for t in TOOLS}
 
 
-def openai_tool_params() -> list[dict]:
+def openai_tool_params(*, read_only: bool = False) -> list[dict]:
+    if read_only:
+        return [_BY_NAME["respond_to_user"].openai_param()]
     return [t.openai_param() for t in TOOLS]
 
 

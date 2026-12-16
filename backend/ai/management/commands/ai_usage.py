@@ -14,7 +14,7 @@ from ai.models import AIInteraction, AIInteractionErrorCode, AIInteractionStatus
 
 NOTES = (
     "Worker claims include pre-provider failures. Retries are claims after the first.",
-    "At most one provider snapshot per interaction. Earlier calls and SDK attempts are unknown.",
+    "One snapshot per interaction combines calls within the measured attempt. Earlier attempts are unknown.",
     "End-to-end includes queueing and retries. Older provider timings may include local repairs.",
     "Estimates cover paired observed usage only, at flat input rates without cache adjustments.",
     "Missing usage and retry history prevent billing reconciliation.",

@@ -64,12 +64,15 @@ python manage.py ai_usage --start 2026-03-01 --end 2026-04-01 --format json \
   and errors reflect the current row, so pending work can change a later report.
 - Worker claims include recovery runs and failures before AI was called.
   Retries count claims after the first per interaction. Provider latency covers
-  one wrapper call including any SDK retries. Earlier records may include local
-  repairs or omit failed calls. End-to-end spans creation to completion including
-  queue time and retry delays. Both use nearest-rank percentiles in milliseconds.
-- Each interaction keeps at most one provider snapshot. A later call replaces
-  earlier counts, even if it fails with no usage. Tool counts include local
-  repairs and rejected calls. Each token field has its own sample count.
+  one attempt including an optional chat read and second completion. The worker
+  owns retries. Earlier records may include SDK retries, local repairs or omit
+  failed calls. End-to-end spans creation to completion including queue time
+  and retry delays. Both use nearest-rank percentiles in milliseconds.
+- Each interaction keeps at most one provider snapshot. A later measured attempt
+  replaces earlier counts. Within an attempt, token counts sum both responses
+  when available. Missing fields stay unknown. If a second request times out,
+  only the first response is measured. Tool counts include successful reads
+  and local repairs. Each token field has its own sample count.
   Unknown values appear as `null` in JSON. A measured zero counts as a sample.
 - Supply the exact provider and model labels, uppercase currency code and
   non-negative decimal rates per million tokens (up to 12 digits on each side

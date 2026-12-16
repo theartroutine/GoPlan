@@ -85,12 +85,21 @@ itinerary planner still checks booking and other constraints without a
 completion. Authorization, target validation and confirmation stay on the
 server. The authorized Timeline response retains the original fields.
 
-The current visible prompt is sent once, verbatim in the user role. Only
-recognized history requests in English or Vietnamese include recent ordinary
-group messages and sender names. Hidden messages, earlier AI prompts and AI
-replies are excluded. Deleted and withheld messages have empty placeholders
-within the window. The cutoff is the question's send time, even if the worker
-runs later. Unrecognized phrasing can leave history unavailable.
+Each completion includes the current visible prompt once in the user role.
+Recognized recaps can include chat immediately. Other ordinary requests start
+with unread coverage and no history. The model can call read_recent_chat once
+with no arguments for any clause requiring discussion. A second completion
+receives the tool result alongside the trip facts, without pending drafts or
+preliminary assistant prose. The SDK returns any required thinking field to
+the provider within this turn only. Never persist it or include it in logs.
+
+The server checks the active member, prompt visibility and worker claim again
+before sending the result. It reads up to 20 ordinary group messages and
+sender names strictly before the question, even for a delayed worker. Hidden
+messages, earlier AI prompts and AI replies are excluded. Deleted and withheld
+messages have empty placeholders within the window. An empty result is distinct
+from an unread window. A model may still miss a request, ask for unnecessary
+history or misstate coverage. Offline fixtures select the tool explicitly.
 
 Short replies can refer to the immediately preceding successful, visible
 advice exchange in the trip for up to ten minutes. Both messages must still
@@ -101,11 +110,12 @@ date, never the previous prompt or answer. An ambiguous yes asks which
 recap to show. A named choice or an explicit request for both can then
 continue. This is not general-purpose conversational memory.
 
-Only a direct request for more detail after a standalone chat recap can
-reuse the original chat window, checked again for visibility. A bare yes or
-an assistant suggestion cannot grant access to chat. These continuations
-and discussion requests are read-only. They omit pending drafts, offer only
-the reply tool and reject batches containing other tools before dispatch.
+A direct request for more detail after a discussion read can reuse the original
+cutoff once, checked again for visibility. A nullable flag on the interaction
+records a direct read. Older turns use the existing recap recognizer. A bare
+yes or an assistant suggestion cannot grant chat access. Continuations and
+turns supplied with history are read-only. Only the reply tool is offered,
+and batches containing other tools are rejected before dispatch.
 Ask for actions separately and confirm drafts in the existing UI.
 
 This is field minimization. Checks for obvious links, phone-like numbers,

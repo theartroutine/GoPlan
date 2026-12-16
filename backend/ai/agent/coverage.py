@@ -3,6 +3,7 @@
 import re
 from datetime import date, datetime
 
+from ai.agent.conversation import requests_chat
 from ai.agent.intent import (
     EXPENSE_TITLE_RE,
     prompt_requests_expense_creation,
@@ -19,7 +20,10 @@ COVERAGE_GUIDANCE = (
     "IDs to activity counts: zero included means omitted, not empty. Other "
     "sections are complete, so an empty list there means no activities. "
     "Use expenses.summary and balances for authoritative trip totals, never "
-    "sum partial rows. recent_chat is only visible history; has_older means "
+    "sum partial rows. recent_chat.requested=false means unread, never empty. "
+    "Never claim there are no messages or describe discussion without reading it. "
+    "Use the tool result when present. "
+    "Only summarize visible text. Empty content is withheld, has_older means "
     "earlier messages are missing. Never infer deleted content. "
     "For questions depending on missing rows, briefly explain what you can see "
     "and ask for a narrower day, name or message. Never claim an omitted item "
@@ -122,7 +126,9 @@ def coverage_reply(*, prompt: str, context: dict, has_action: bool) -> str | Non
             return f"Mình xem được {counts} khoản chi. Bạn mở Chi phí để xem đầy đủ hoặc cho mình tên khoản cần kiểm tra nhé."
         return None
     chat = coverage["recent_chat"]
-    if chat["has_older"] and chat.get("requested"):
+    # "First" and "all" can refer to another subject in a mixed question.
+    # Leave those to the model with the actual per-source coverage.
+    if chat.get("requested") and chat["has_older"] and requests_chat(prompt, standalone=True):
         if exhaustive or re.search(r"\b(first|oldest|earlier|đầu tiên|cũ nhất|trước đó)\b", prompt, re.I):
             if english:
                 return f'I can only see the latest {chat["included"]} messages. Could you quote the earlier message?'
