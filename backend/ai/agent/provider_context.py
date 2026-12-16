@@ -3,21 +3,9 @@
 import re
 
 from ai.action_types import SUPPORTED_AI_ACTIONS
+from ai.agent.conversation import FollowUp, requests_chat
 from ai.agent.draft_fields import MISSING_FIELD_DEFINITIONS
 from ai.models import AIActionDraftStatus
-
-
-# A chat keyword in an expense or activity title is not a request for history.
-_CHAT_REQUEST = re.compile(
-    r"^(?:please |can you |could you |hãy )?(?:"
-    r"(?:summari[sz]e|show|list|read|recap|what (?:was|is|were|are)) "
-    r"(?:(?:me|the|our|all|group|trip|recent|latest|last|earlier|previous|first|oldest|\d+) )*"
-    r"(?:messages?|chat(?: messages?)?|conversation)|"
-    r"(?:tóm tắt|liệt kê|xem|đọc|cho (?:tôi|mình) xem) (?:các |những |toàn bộ )?"
-    r"(?:tin nhắn|đoạn chat|cuộc trò chuyện)(?: gần đây| mới nhất)?|có tin gì mới)"
-    r"(?=$|[.!?](?:\s|$))",
-    re.I,
-)
 
 
 # Defense in depth for obvious pasted links and contact details in permitted text.
@@ -122,10 +110,10 @@ def _chat_row(message):
     return row
 
 
-def provider_context(context: dict, *, prompt: str) -> dict:
+def provider_context(context: dict, *, prompt: str, follow_up: FollowUp | None = None) -> dict:
     coverage = context["coverage"]
     timeline = coverage["timeline"]
-    include_chat = bool(_CHAT_REQUEST.match(prompt.strip()))
+    include_chat = requests_chat(prompt) or (follow_up is not None and follow_up.topic == "recent_chat")
     chat = [_chat_row(row) for row in context["recent_chat"]] if include_chat else []
     return {
         "coverage": {
@@ -149,10 +137,15 @@ def provider_context(context: dict, *, prompt: str) -> dict:
         "timeline": _timeline(context["timeline"]),
         "expenses": _expenses(context["expenses"]),
         "sections": [_fields(day, "section_id", "section_date") for day in context["sections"]],
-        "active_drafts": [
+        "active_drafts": [] if include_chat or follow_up else [
             _draft(row) for row in context["active_drafts"]
             if row["status"] == AIActionDraftStatus.NEEDS_INFO and row["action_type"] in SUPPORTED_AI_ACTIONS
         ],
+        **({"follow_up": {
+            "topic": follow_up.topic,
+            "request": "elaborate" if follow_up.detail else "recap",
+            "day": follow_up.day,
+        }} if follow_up else {}),
         "now": context["now"],
         "recent_chat": chat,
     }

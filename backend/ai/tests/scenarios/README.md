@@ -89,7 +89,24 @@ The current visible prompt is sent once, verbatim in the user role. Only
 recognized history requests in English or Vietnamese include recent ordinary
 group messages and sender names. Hidden messages, earlier AI prompts and AI
 replies are excluded. Deleted and withheld messages have empty placeholders
-within the window. Unrecognized phrasing can leave history unavailable.
+within the window. The cutoff is the question's send time, even if the worker
+runs later. Unrecognized phrasing can leave history unavailable.
+
+Short replies can refer to the immediately preceding successful, visible
+advice exchange in the trip for up to ten minutes. Both messages must still
+be visible to the same requester. Intervening speakers, failed turns and
+drafts break continuity. The server recognizes schedule and expense recaps
+and requests for detail. It passes a topic, request kind and optional trip
+date, never the previous prompt or answer. An ambiguous yes asks which
+recap to show. A named choice or an explicit request for both can then
+continue. This is not general-purpose conversational memory.
+
+Only a direct request for more detail after a standalone chat recap can
+reuse the original chat window, checked again for visibility. A bare yes or
+an assistant suggestion cannot grant access to chat. These continuations
+and discussion requests are read-only. They omit pending drafts, offer only
+the reply tool and reject batches containing other tools before dispatch.
+Ask for actions separately and confirm drafts in the existing UI.
 
 This is field minimization. Checks for obvious links, phone-like numbers,
 mentions and some contact or booking language can miss sensitive text or

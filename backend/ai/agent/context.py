@@ -115,13 +115,15 @@ def _now_in_trip_tz(trip) -> datetime:
     return datetime.now(tz=tz)
 
 
-def _recent_chat_payload(*, trip, actor, limit: int) -> tuple[list[dict], bool]:
-    messages = list(
+def _recent_chat_payload(*, trip, actor, limit: int, before: datetime | None) -> tuple[list[dict], bool]:
+    visible = (
         ChatMessage.objects
         .filter(trip=trip, sender_kind=ChatMessageSenderKind.USER, ai_prompt_interaction__isnull=True)
         .exclude(hidden_for_users__user=actor)
-        .order_by("-created_at", "-id")[:limit + 1]
     )
+    if before is not None:
+        visible = visible.filter(created_at__lt=before)
+    messages = list(visible.order_by("-created_at", "-id")[:limit + 1])
     return [
         {
             "id": str(message.id),
@@ -136,7 +138,9 @@ def _recent_chat_payload(*, trip, actor, limit: int) -> tuple[list[dict], bool]:
     ], len(messages) > limit
 
 
-def build_agent_context_bundle(*, trip, actor, prompt: str = "") -> AgentContextBundle:
+def build_agent_context_bundle(
+    *, trip, actor, prompt: str = "", chat_before: datetime | None = None,
+) -> AgentContextBundle:
     memberships = list(active_expense_members(trip).select_related("user"))
     now = _now_in_trip_tz(trip)
     sections, custom_types = read_context_timeline(
@@ -162,7 +166,7 @@ def build_agent_context_bundle(*, trip, actor, prompt: str = "") -> AgentContext
     expenses = serialize_dashboard_response(dashboard, request_user=actor)
     expenses.pop("budget_estimate")
     recent_chat, has_older = _recent_chat_payload(
-        trip=trip, actor=actor, limit=settings.GOPLAN_AI_CONTEXT_RECENT_CHAT_LIMIT,
+        trip=trip, actor=actor, limit=settings.GOPLAN_AI_CONTEXT_RECENT_CHAT_LIMIT, before=chat_before,
     )
 
     context = {
