@@ -56,7 +56,7 @@ def _english(prompt: str, *, expense_title: bool = False) -> bool:
     ):
         return True
     return bool(re.search(
-        r"\b(day|what|when|is|are|show|list|any|all|schedule|itinerary|activities|"
+        r"\b(day|what|when|is|are|recap|summari[sz]e|show|list|any|all|schedule|itinerary|activities|"
         r"activity|expenses?|messages?|remove|delete|edit|update|change|move|add)\b",
         prompt, re.I,
     ))
@@ -122,7 +122,7 @@ def coverage_reply(*, prompt: str, context: dict, has_action: bool) -> str | Non
             return f"Mình xem được {counts} khoản chi. Bạn mở Chi phí để xem đầy đủ hoặc cho mình tên khoản cần kiểm tra nhé."
         return None
     chat = coverage["recent_chat"]
-    if chat["has_older"] and re.search(r"\b(messages?|chat|tin nhắn)\b", prompt, re.I):
+    if chat["has_older"] and chat.get("requested"):
         if exhaustive or re.search(r"\b(first|oldest|earlier|đầu tiên|cũ nhất|trước đó)\b", prompt, re.I):
             if english:
                 return f'I can only see the latest {chat["included"]} messages. Could you quote the earlier message?'
