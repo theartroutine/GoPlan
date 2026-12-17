@@ -214,7 +214,7 @@ def accept_invitation(invitation_id, actor) -> TripMember:
             invitation = (
                 TripInvitation.objects
                 .select_related("inviter")
-                .select_for_update()
+                .select_for_update(of=("self",))
                 .get(pk=invitation_id, invitee=actor, trip=trip)
             )
         except TripInvitation.DoesNotExist:
