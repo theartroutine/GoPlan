@@ -75,18 +75,24 @@ def close_if_withdrawn(interaction, *, now) -> bool:
     return True
 
 
-def _closed_or_withdrawn(locked, *, claimed_attempt, now) -> bool:
-    """Whether a worker must stop without changing the row. The caller holds both locks.
+def _closed_or_withdrawn(locked, *, claim, now) -> bool:
+    """Whether a worker must stop. The caller holds both locks.
 
-    A withdrawn request is closed quietly first, whoever owns it, since every
-    owner rechecks here before it publishes. A newer claim owns the row after
-    this worker's attempt, so the older worker leaves it alone.
+    claim is the worker's copy from claim time. The worker may only change the
+    row while that claim is current: the same attempt and the same unexpired
+    lease. A newer claim or the stale recovery renews the lease and owns the row.
+    With a current claim, a withdrawn request closes quietly. Stale recovery
+    passes claim=None because it already owns the expired row.
     """
     if locked.response_message_id is not None or locked.status not in ACTIVE_AI_STATUSES:
         return True
-    if close_if_withdrawn(locked, now=now):
+    if claim is not None and (
+        locked.attempt_count != claim.attempt_count
+        or locked.lock_expires_at != claim.lock_expires_at
+        or locked.lock_expires_at <= now
+    ):
         return True
-    return locked.attempt_count != claimed_attempt
+    return close_if_withdrawn(locked, now=now)
 
 
 def abandoned_run_is_failure(interaction) -> bool:
@@ -99,9 +105,7 @@ def abandoned_run_is_failure(interaction) -> bool:
     with transaction.atomic():
         locked_trip = lock_trip_for_ai_chat_change(trip_id=interaction.trip_id)
         locked = AIInteraction.objects.select_for_update().get(pk=interaction.pk, trip=locked_trip)
-        if _closed_or_withdrawn(locked, claimed_attempt=interaction.attempt_count, now=now):
-            return False
-        return locked.status == AIInteractionStatus.RUNNING and locked.lock_expires_at > now
+        return not _closed_or_withdrawn(locked, claim=interaction, now=now)
 
 
 def claim_interaction_for_run(interaction_id):
@@ -182,14 +186,14 @@ def finish_interaction_success(*, interaction, message_text: str) -> ChatMessage
     now = timezone.now()
     with transaction.atomic():
         locked_trip = lock_trip_for_ai_chat_change(trip_id=interaction.trip_id)
-        claimed_attempt = interaction.attempt_count
+        claim = interaction
         interaction = AIInteraction.objects.select_for_update().get(
             pk=interaction.pk,
             trip=locked_trip,
         )
         if interaction.response_message_id is not None:
             return interaction.response_message
-        if _closed_or_withdrawn(interaction, claimed_attempt=claimed_attempt, now=now):
+        if _closed_or_withdrawn(interaction, claim=claim, now=now):
             return None
 
         content = (message_text or "").strip() or "GoPlanAI"
@@ -236,9 +240,9 @@ def release_interaction_for_retry(
     now = timezone.now()
     with transaction.atomic():
         locked_trip = lock_trip_for_ai_chat_change(trip_id=interaction.trip_id)
-        claimed_attempt = interaction.attempt_count
+        claim = interaction
         interaction = AIInteraction.objects.select_for_update().get(pk=interaction.pk, trip=locked_trip)
-        if _closed_or_withdrawn(interaction, claimed_attempt=claimed_attempt, now=now):
+        if _closed_or_withdrawn(interaction, claim=claim, now=now):
             return False
         interaction.status = AIInteractionStatus.PENDING
         interaction.error_code = error_code
@@ -254,19 +258,22 @@ def release_interaction_for_retry(
     return True
 
 
-def finish_interaction_failure(*, interaction, error_code: str) -> ChatMessage | None:
-    """Post the public error reply, or return None when the request was withdrawn or closed."""
+def finish_interaction_failure(*, interaction, error_code: str, recovering: bool = False) -> ChatMessage | None:
+    """Post the public error reply, or return None when the request was withdrawn or closed.
+
+    Stale recovery sets recovering=True while it holds both locks on an expired row.
+    """
     now = timezone.now()
     with transaction.atomic():
         locked_trip = lock_trip_for_ai_chat_change(trip_id=interaction.trip_id)
-        claimed_attempt = interaction.attempt_count
+        claim = None if recovering else interaction
         interaction = AIInteraction.objects.select_for_update().get(
             pk=interaction.pk,
             trip=locked_trip,
         )
         if interaction.response_message_id is not None:
             return interaction.response_message
-        if _closed_or_withdrawn(interaction, claimed_attempt=claimed_attempt, now=now):
+        if _closed_or_withdrawn(interaction, claim=claim, now=now):
             return None
         # No reply will attach drafts a failed attempt left behind.
         AIActionDraft.objects.filter(interaction=interaction, response_message__isnull=True).delete()

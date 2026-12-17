@@ -166,27 +166,49 @@ class WithdrawnPromptTaskTests(WithdrawalMixin, TestCase):
         self.assert_quiet(interaction)
         self.provider.assert_not_called()
 
-    def test_stale_claim_leaves_the_newer_attempt_alone(self, started, stopped):
-        for outcome in ("reply", "retryable", "final"):
-            with self.subTest(outcome=outcome):
-                self.make_trip()
-                interaction = self.ask()
+    def test_stale_claim_leaves_the_new_owner_alone(self, started, stopped):
+        # A newer claim or the stale recovery owns the row once this worker loses it,
+        # even when the prompt is withdrawn meanwhile.
+        for loss in ("reclaimed", "recovered", "reclaimed_then_withdrawn"):
+            for outcome in ("reply", "retryable", "final"):
+                with self.subTest(loss=loss, outcome=outcome):
+                    self.make_trip()
+                    interaction = self.ask()
+                    seen = {}
 
-                def lose_claim(*args, interaction=interaction, outcome=outcome, **kwargs):
-                    AIInteraction.objects.filter(pk=interaction.pk).update(attempt_count=2)
-                    if outcome == "retryable":
-                        raise DeepSeekProviderError(AIInteractionErrorCode.PROVIDER_UNAVAILABLE)
-                    if outcome == "final":
-                        raise DeepSeekProviderError(AIInteractionErrorCode.INSUFFICIENT_BALANCE)
-                    return _result(EXPENSE)
+                    def lose_claim(*args, interaction=interaction, loss=loss, outcome=outcome, seen=seen, **kwargs):
+                        if loss == "recovered":
+                            # Stale recovery renews the lease when it requeues the row.
+                            AIInteraction.objects.filter(pk=interaction.pk).update(
+                                status=AIInteractionStatus.PENDING, lock_expires_at=timezone.now() + timedelta(minutes=5),
+                            )
+                        else:
+                            AIInteraction.objects.filter(pk=interaction.pk).update(attempt_count=2)
+                            AIActionDraft.objects.create(
+                                trip=self.trip, interaction=interaction, requested_by=self.member,
+                                required_confirmation="CAPTAIN", action_type="CREATE_EXPENSE",
+                                expires_at=timezone.now() + timedelta(hours=1),
+                            )
+                        if loss == "reclaimed_then_withdrawn":
+                            self.withdraw(interaction, "hidden")
+                        seen["lock"] = AIInteraction.objects.get(pk=interaction.pk).lock_expires_at
+                        if outcome == "retryable":
+                            raise DeepSeekProviderError(AIInteractionErrorCode.PROVIDER_UNAVAILABLE)
+                        if outcome == "final":
+                            raise DeepSeekProviderError(AIInteractionErrorCode.INSUFFICIENT_BALANCE)
+                        return _result(EXPENSE)
 
-                self.provider.side_effect = lose_claim
-                run_goplan_ai_interaction(str(interaction.pk))  # A retry would raise here.
-                interaction.refresh_from_db()
-                self.assertEqual((interaction.status, interaction.attempt_count), (AIInteractionStatus.RUNNING, 2))
-                self.assertIsNone(interaction.response_message_id)
-                self.assertIsNone(interaction.error_code)
-                self.assertFalse(AIActionDraft.objects.filter(interaction=interaction).exists())
+                    self.provider.side_effect = lose_claim
+                    run_goplan_ai_interaction(str(interaction.pk))  # A retry would raise here.
+                    after = AIInteraction.objects.get(pk=interaction.pk)
+                    expected = (AIInteractionStatus.PENDING, 1) if loss == "recovered" else (
+                        AIInteractionStatus.RUNNING, 2)
+                    self.assertEqual((after.status, after.attempt_count), expected)
+                    self.assertEqual(after.lock_expires_at, seen["lock"])
+                    self.assertIsNone(after.response_message_id)
+                    self.assertIsNone(after.error_code)
+                    drafts = AIActionDraft.objects.filter(interaction=interaction).count()
+                    self.assertEqual(drafts, 0 if loss == "recovered" else 1)
 
     def test_unexplained_abandon_with_visible_prompt_is_a_real_failure(self, started, stopped):
         interaction = self.ask()
