@@ -80,6 +80,27 @@ def unavailable_target_reply(prompt: str) -> str:
     return "Mình chưa xác định được mục này trong dữ liệu hiện có. Bạn cho mình biết ngày và tên mục nhé."
 
 
+def draft_update_reply(prompt: str, labels: list[str] | None = None, *, read_only: bool = False) -> str:
+    """Name only server-defined field labels. Never echo values or reveal other drafts."""
+    if read_only:
+        if _english(prompt):
+            return "This trip is now read-only, so its drafts can no longer be updated."
+        return "Chuyến đi này đã chuyển sang chế độ chỉ đọc nên không thể cập nhật bản nháp nữa."
+    if labels is None:
+        if _english(prompt):
+            return (
+                "That draft can no longer be updated. It may have expired, been handled, or be "
+                "outside what you can edit. Send the full request again and I'll prepare a new draft."
+            )
+        return (
+            "Bản nháp này không còn cập nhật được nữa (có thể đã hết hạn, đã được xử lý hoặc bạn "
+            "không có quyền sửa). Bạn gửi lại yêu cầu đầy đủ để mình chuẩn bị bản nháp mới nhé."
+        )
+    if _english(prompt):
+        return f"I couldn't update that draft. Please send a valid {', '.join(labels) or 'value'}."
+    return f"Mình chưa cập nhật được bản nháp. Bạn gửi lại {', '.join(labels) or 'thông tin'} hợp lệ giúp mình nhé."
+
+
 def requested_sections(prompt: str, context: dict) -> list[dict] | None:
     """None for an unscoped question, an empty list for a day without a section."""
     sections = context["timeline"]["sections"]

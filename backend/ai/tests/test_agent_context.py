@@ -240,7 +240,7 @@ class AgentContextTests(TestCase):
             trip=trip,
             interaction=interaction,
             requested_by=captain,
-            action_type="timeline.create_activity",
+            action_type="timeline.activity.create",
             status=AIActionDraftStatus.NEEDS_INFO,
             summary="Activity X awaiting time",
             missing_fields=[
@@ -267,7 +267,7 @@ class AgentContextTests(TestCase):
         self.assertEqual(draft["missing_field_names"], ["start_time", "end_time"])
         self.assertIn("missing_field_labels", draft)
         self.assertEqual(draft["missing_field_labels"], ["Start time", "End time"])
-        self.assertEqual(draft["action_type"], "timeline.create_activity")
+        self.assertEqual(draft["action_type"], "timeline.activity.create")
         self.assertEqual(draft["status"], AIActionDraftStatus.NEEDS_INFO)
 
     def test_context_includes_now_in_trip_timezone(self):

@@ -75,7 +75,7 @@ The same bounded core supports questions and combined actions in a single turn.
 | Section dates and IDs, activity IDs, titles, times, type, assignment, capabilities, status and custom type choices | Select days and draft changes against visible items |
 | Expense IDs, titles, split mode, amounts, collector, status, locks and permissions | Target bills and preserve split and funding semantics |
 | Trip totals, balances by member, settlement and transfer IDs, parties, amounts and payment states | Answer from exact trip totals and identify settlement actions |
-| Unexpired, visible drafts needing input, with ID, action, status and known missing fields | Fill an existing draft using server-defined field labels. Clarify ambiguous matches |
+| Unexpired, visible drafts needing input that the actor may edit, with ID, action, status and known missing fields | Fill an existing draft using server-defined field labels. Clarify ambiguous matches |
 | Counts, incomplete days and history availability | Distinguish omitted details from empty results |
 
 Keep version snapshots, profile tags, trip/message IDs, locations, meeting

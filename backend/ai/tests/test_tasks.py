@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
@@ -11,9 +12,19 @@ from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
 from ai import services as ai_services
+from ai.agent.draft_mutations import (
+    AIActionDraftPatchFieldNotAllowedError,
+    AIActionDraftTargetNotFoundError,
+)
+from ai.agent.draft_validation import AIActionDraftFieldValidationError
 from ai.agent.drafts import create_action_draft
+from ai.agent.executor import (
+    AIActionDraftExpiredError,
+    AIActionDraftForbiddenError,
+    AIActionDraftNotReadyError,
+)
 from ai.agent.runner import AgentRunResult
-from ai.deepseek import DeepSeekProviderError
+from ai.deepseek import DeepSeekProviderError, DeepSeekToolResult, DeepSeekUsage, ToolCallParsed
 from ai.lifecycle import InteractionAlreadyRunningError, claim_interaction_for_run
 from ai.models import (
     AIActionDraft,
@@ -31,6 +42,7 @@ from ai.tasks import _handle_failure, run_goplan_ai_interaction
 from chat.models import ChatMessage
 from test_helpers import create_completed_user
 from trips.models import MemberStatus, Trip, TripMember, TripRole
+from trips.services.errors import TripTerminalError
 
 
 def _make_trip(user):
@@ -394,6 +406,69 @@ class TaskDispatchTests(TestCase):
         run_goplan_ai_interaction(str(self.interaction.id))
 
         mock_agent.assert_called_once()
+
+
+class DraftUpdateFailureTests(TestCase):
+    """Expected update_action_draft errors finish once, unexpected ones keep retrying."""
+
+    def setUp(self):
+        self.interaction = _make_interaction()
+        self.draft = AIActionDraft.objects.create(
+            trip=self.interaction.trip, interaction=self.interaction,
+            requested_by=self.interaction.requested_by, action_type="expense.create",
+            status=AIActionDraftStatus.NEEDS_INFO, required_confirmation="CAPTAIN",
+            payload={"title": "Lunch"}, missing_fields=[{"name": "total_amount", "label": "Amount"}],
+            expires_at=timezone.now() + timedelta(hours=1),
+        )
+
+    def run_turn(self, **handler_patch):
+        completion = DeepSeekToolResult(
+            text=None,
+            tool_calls=[ToolCallParsed("1", "update_action_draft", json.dumps(
+                {"draft_id": str(self.draft.pk), "fields": {"total_amount": "5000"}},
+            ))],
+            usage=DeepSeekUsage(1, 1, 2),
+            finish_reason="tool_calls",
+        )
+        with (
+            patch("ai.tasks.push_ai_typing_started"),
+            patch("ai.tasks.push_ai_typing_stopped"),
+            patch("ai.agent.runner.complete_with_tools", return_value=completion) as provider,
+            patch("ai.tasks._handle_failure", wraps=_handle_failure) as failure,
+            patch("ai.agent.handlers.patch_action_draft", **handler_patch),
+        ):
+            try:
+                run_goplan_ai_interaction(str(self.interaction.id))
+            finally:
+                self.interaction.refresh_from_db()
+        return provider, failure
+
+    def test_expected_draft_errors_finish_without_retry(self):
+        errors = (
+            AIActionDraft.DoesNotExist, AIActionDraftForbiddenError("x"),
+            AIActionDraftExpiredError("x"), AIActionDraftNotReadyError("x"),
+            AIActionDraftPatchFieldNotAllowedError(["collector_id"]),
+            AIActionDraftFieldValidationError({"total_amount": "PrivateDetail"}),
+            AIActionDraftTargetNotFoundError("x"), TripTerminalError("x"),
+        )
+        for error in errors:
+            with self.subTest(error=type(error).__name__ if not isinstance(error, type) else error.__name__):
+                AIInteraction.objects.filter(pk=self.interaction.pk).update(
+                    status=AIInteractionStatus.PENDING, response_message=None, error_code=None,
+                    attempt_count=0, lock_expires_at=timezone.now() + timedelta(minutes=2),
+                )
+                provider, failure = self.run_turn(side_effect=error)
+                self.assertEqual(provider.call_count, 1)
+                failure.assert_not_called()
+                self.assertEqual(self.interaction.status, AIInteractionStatus.SUCCEEDED)
+                self.assertIsNone(self.interaction.error_code)
+                self.assertNotIn("PrivateDetail", self.interaction.response_message.content)
+
+    def test_unexpected_handler_failure_keeps_internal_error_retry(self):
+        with self.assertRaises(DeepSeekProviderError):
+            self.run_turn(side_effect=RuntimeError("boom"))
+        self.assertEqual(self.interaction.status, AIInteractionStatus.PENDING)
+        self.assertEqual(self.interaction.error_code, AIInteractionErrorCode.INTERNAL_ERROR)
 
 
 class RetryPolicyTests(TestCase):

@@ -5,10 +5,13 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 
+from ai.action_types import AI_CONFIRMATION_CAPTAIN, CAPTAIN_MANAGED_ACTIONS, SUPPORTED_AI_ACTIONS
 from ai.agent.context_reads import read_context_dashboard, read_context_timeline
 from ai.agent.coverage import timeline_coverage
+from ai.agent.drafts import can_edit_action_draft, required_confirmation_for_action_type
 from ai.agent.expense_split import active_expense_members, expense_participants
 from ai.models import AIActionDraft, AIActionDraftStatus
 from chat.models import ChatMessage, ChatMessageSenderKind
@@ -78,20 +81,39 @@ def _sections_payload(*, trip_sections) -> list[dict]:
     ]
 
 
-def _active_drafts_payload(*, trip, actor) -> list[dict]:
+def _active_drafts_payload(*, trip, actor, is_captain: bool) -> list[dict]:
+    """Visible open drafts this actor may fill under the current edit rules."""
     drafts = (
         AIActionDraft.objects
         .filter(
             trip=trip,
-            status__in=[AIActionDraftStatus.NEEDS_INFO, AIActionDraftStatus.READY],
+            status=AIActionDraftStatus.NEEDS_INFO,
+            action_type__in=SUPPORTED_AI_ACTIONS,
             expires_at__gt=timezone.now(),
             interaction__prompt_message__deleted_for_everyone_at__isnull=True,
             response_message__deleted_for_everyone_at__isnull=True,
         )
         .exclude(interaction__prompt_message__hidden_for_users__user=actor)
         .exclude(response_message__hidden_for_users__user=actor)
-        .order_by("-created_at")[:20]
     )
+    captain_managed = Q(required_confirmation=AI_CONFIRMATION_CAPTAIN) | Q(
+        required_confirmation="", action_type__in=CAPTAIN_MANAGED_ACTIONS,
+    )
+    if not is_captain:
+        # Other travelers' captain-managed drafts cannot be edited by members.
+        drafts = drafts.exclude(captain_managed & ~Q(requested_by=actor))
+
+    def editable(draft) -> bool:
+        # Answer owner and captain checks from loaded rows. Only status and
+        # transfer drafts requested by someone else need the shared rule lookup.
+        if draft.requested_by_id == actor.id:
+            return True
+        if (draft.required_confirmation or required_confirmation_for_action_type(
+            draft.action_type,
+        )) == AI_CONFIRMATION_CAPTAIN:
+            return is_captain
+        return can_edit_action_draft(draft, viewer=actor)
+
     return [
         {
             "draft_id": str(d.id),
@@ -102,7 +124,8 @@ def _active_drafts_payload(*, trip, actor) -> list[dict]:
             "missing_field_labels": [f.get("label") for f in (d.missing_fields or []) if isinstance(f, dict) and f.get("label")],
             "created_at": d.created_at.isoformat(),
         }
-        for d in drafts
+        for d in drafts.order_by("-created_at")[:20]
+        if editable(d)
     ]
 
 
@@ -198,7 +221,7 @@ def build_agent_context_bundle(
         "timeline": timeline,
         "expenses": expenses,
         "sections": _sections_payload(trip_sections=sections),
-        "active_drafts": _active_drafts_payload(trip=trip, actor=actor),
+        "active_drafts": _active_drafts_payload(trip=trip, actor=actor, is_captain=is_captain),
         "now": now.isoformat(),
         "recent_chat": recent_chat,
     }
