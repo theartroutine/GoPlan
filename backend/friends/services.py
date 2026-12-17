@@ -116,6 +116,7 @@ def _resolve_user_by_identify_tag(query):
         identify_code=identify_code,
         is_profile_completed=True,
         email_verified=True,
+        is_active=True,
     ).first()
 
 
@@ -145,7 +146,11 @@ def send_friend_request(sender, identify_tag):
         raise SelfRequestError("You cannot send a friend request to yourself.")
 
     with transaction.atomic():
-        _lock_user_pair(sender, receiver)
+        locked_users = _lock_user_pair(sender, receiver)
+        # Recheck under the row lock so a concurrent deactivation cannot
+        # receive a new pending request. Same neutral error as an unknown tag.
+        if not next(u for u in locked_users if u.pk == receiver.pk).is_active:
+            raise UserNotFoundError("User not found.")
 
         if _are_friends(sender, receiver):
             raise AlreadyFriendsError("You are already friends with this user.")

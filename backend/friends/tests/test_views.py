@@ -308,3 +308,55 @@ class AuthPermissionTests(APITestCase):
         response = self.client.get(FRIEND_LIST_URL, **_auth_header(user))
         self.assertEqual(response.status_code, 403)
         self.assertIn("Complete verification", response.data["detail"])
+
+
+class InactiveTargetViewTests(APITestCase):
+    """Deactivated accounts look exactly like unknown identify tags."""
+
+    def setUp(self):
+        self.alice = create_completed_user("alice@example.com", "alice", "ABC123")
+        self.bob = create_completed_user("bob@example.com", "bob", "DEF456")
+        self.carol = create_completed_user("carol@example.com", "carol", "GHI789")
+        User.objects.filter(pk=self.carol.pk).update(is_active=False)
+
+    def test_search_inactive_user_returns_null_like_unknown_tag(self):
+        inactive = self.client.get(
+            f"{SEARCH_URL}?q=carol%23GHI789", **_auth_header(self.alice)
+        )
+        unknown = self.client.get(
+            f"{SEARCH_URL}?q=nobody%23ZZZ999", **_auth_header(self.alice)
+        )
+        self.assertEqual(inactive.status_code, 200)
+        self.assertEqual(inactive.data, unknown.data)
+        self.assertIsNone(inactive.data["user"])
+
+    def test_send_request_to_inactive_user_matches_unknown_tag_404(self):
+        inactive = self.client.post(
+            SEND_REQUEST_URL,
+            {"identify_tag": "carol#GHI789"},
+            format="json",
+            **_auth_header(self.alice),
+        )
+        unknown = self.client.post(
+            SEND_REQUEST_URL,
+            {"identify_tag": "nobody#ZZZ999"},
+            format="json",
+            **_auth_header(self.alice),
+        )
+        self.assertEqual(inactive.status_code, 404)
+        self.assertEqual(inactive.data, unknown.data)
+        self.assertEqual(inactive.data["error_code"], "USER_NOT_FOUND")
+        self.assertFalse(FriendRequest.objects.filter(receiver=self.carol).exists())
+
+    def test_active_user_still_found_and_requestable(self):
+        search = self.client.get(
+            f"{SEARCH_URL}?q=bob%23DEF456", **_auth_header(self.alice)
+        )
+        self.assertEqual(search.data["user"]["identify_tag"], "bob#DEF456")
+        send = self.client.post(
+            SEND_REQUEST_URL,
+            {"identify_tag": "bob#DEF456"},
+            format="json",
+            **_auth_header(self.alice),
+        )
+        self.assertEqual(send.status_code, 201)

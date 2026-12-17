@@ -65,7 +65,7 @@ def get_invitable_friends(trip, captain):
         if fid not in excluded_ids:
             eligible.append(fid)
 
-    return User.objects.filter(pk__in=eligible, is_profile_completed=True)
+    return User.objects.filter(pk__in=eligible, is_profile_completed=True, is_active=True)
 
 
 def _assert_invitation_pending(invitation):
@@ -116,6 +116,17 @@ def send_trip_invitations(trip, captain, invitee_ids: list, *, request_id=None) 
                 return batch
         if locked_trip.status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
             raise InviteError("Cannot invite members to a trip that is completed or cancelled.")
+
+        # Checked after the replay so a retry still returns its batch. The row
+        # lock keeps a concurrent deactivation from receiving a new invitation.
+        active_ids = list(
+            User.objects.select_for_update(no_key=True)
+            .filter(pk__in=[invitee.pk for invitee in invitees], is_active=True)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        if len(active_ids) != len(invitees):
+            raise InviteError("One or more users not found.")
 
         for invitee in invitees:
             if invitee == captain:

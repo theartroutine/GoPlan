@@ -8,6 +8,7 @@ from datetime import date
 from threading import Barrier
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.db import connections
 from django.test import TransactionTestCase
 from rest_framework.test import APIClient, APITestCase
@@ -28,6 +29,8 @@ from trips.models import (
 from trips.services import create_trip, transfer_captaincy
 from trips.services import lifecycle
 from trips.tests.timeline_helpers import make_trip_with_timeline
+
+User = get_user_model()
 
 
 def _auth(user):
@@ -348,6 +351,29 @@ class SendInvitationsRetryTests(APITestCase):
         self.assertEqual(res.status_code, 409)
         self.assertEqual(res.data["error_code"], "REQUEST_ALREADY_PROCESSED")
         self.assertEqual(TripInvitation.objects.filter(trip=self.trip).count(), 1)
+
+    def test_replay_survives_invitee_deactivation(self):
+        key = str(uuid.uuid4())
+        first = self._send([self.friend1, self.friend2], key)
+        User.objects.filter(pk=self.friend2.pk).update(is_active=False)
+
+        res = self._send([self.friend1, self.friend2], key)
+
+        self.assertEqual(res.status_code, 201)
+        self.assertCountEqual(
+            [row["id"] for row in res.data["invitations"]],
+            [row["id"] for row in first.data["invitations"]],
+        )
+        self.assertEqual(TripInvitation.objects.filter(trip=self.trip).count(), 2)
+
+    def test_new_key_for_an_inactive_invitee_is_not_found(self):
+        User.objects.filter(pk=self.friend2.pk).update(is_active=False)
+
+        res = self._send([self.friend2], str(uuid.uuid4()))
+
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error_code"], "INVITE_ERROR")
+        self.assertFalse(TripInvitation.objects.filter(trip=self.trip).exists())
 
     def test_new_key_for_a_pending_invitee_still_fails(self):
         self._send([self.friend1], str(uuid.uuid4()))
