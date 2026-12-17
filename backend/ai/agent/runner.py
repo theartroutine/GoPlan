@@ -326,6 +326,7 @@ def _record_provider_sample(
     # and stale recovery renew the lease, so match it as well as the attempt.
     AIInteraction.objects.filter(
         pk=interaction.pk, attempt_count=interaction.attempt_count, lock_expires_at=interaction.lock_expires_at,
+        lock_expires_at__gt=timezone.now(),
     ).update(
         latency_ms=latency_ms,
         input_tokens=usage.input_tokens if usage else None,

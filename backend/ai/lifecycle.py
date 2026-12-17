@@ -94,6 +94,8 @@ def _closed_or_withdrawn(locked, *, claim, now) -> bool:
     passes claim=None because it already owns the expired row.
     """
     if locked.response_message_id is not None or locked.status not in ACTIVE_AI_STATUSES:
+        # Nothing will attach drafts a late worker created after the row closed.
+        AIActionDraft.objects.filter(interaction=locked, response_message__isnull=True).delete()
         return True
     if claim is not None and (
         locked.attempt_count != claim.attempt_count

@@ -174,7 +174,7 @@ class WithdrawnPromptTaskTests(WithdrawalMixin, TestCase):
     def test_stale_claim_leaves_the_new_owner_alone(self, started, stopped):
         # A newer claim or the stale recovery owns the row once this worker loses it,
         # even when the prompt is withdrawn meanwhile.
-        for loss in ("reclaimed", "recovered", "reclaimed_then_withdrawn"):
+        for loss in ("reclaimed", "recovered", "reclaimed_then_withdrawn", "expired"):
             for outcome in ("reply", "retryable", "final"):
                 with self.subTest(loss=loss, outcome=outcome):
                     self.make_trip()
@@ -182,7 +182,12 @@ class WithdrawnPromptTaskTests(WithdrawalMixin, TestCase):
                     seen = {}
 
                     def lose_claim(*args, interaction=interaction, loss=loss, outcome=outcome, seen=seen, **kwargs):
-                        if loss == "recovered":
+                        if loss == "expired":
+                            # The lease runs out during the provider wait, before any recovery.
+                            seen["clock"] = patch("django.utils.timezone.now",
+                                                  return_value=timezone.now() + timedelta(hours=1))
+                            seen["clock"].start()
+                        elif loss == "recovered":
                             # Stale recovery renews the lease when it requeues the row.
                             AIInteraction.objects.filter(pk=interaction.pk).update(
                                 status=AIInteractionStatus.PENDING, lock_expires_at=timezone.now() + timedelta(minutes=5),
@@ -204,17 +209,21 @@ class WithdrawnPromptTaskTests(WithdrawalMixin, TestCase):
                         return _result(EXPENSE)
 
                     self.provider.side_effect = lose_claim
-                    run_goplan_ai_interaction(str(interaction.pk))  # A retry would raise here.
+                    try:
+                        run_goplan_ai_interaction(str(interaction.pk))  # A retry would raise here.
+                    finally:
+                        if "clock" in seen:
+                            seen["clock"].stop()
                     after = AIInteraction.objects.get(pk=interaction.pk)
-                    expected = (AIInteractionStatus.PENDING, 1) if loss == "recovered" else (
-                        AIInteractionStatus.RUNNING, 2)
+                    expected = {"recovered": (AIInteractionStatus.PENDING, 1), "expired": (
+                        AIInteractionStatus.RUNNING, 1)}.get(loss, (AIInteractionStatus.RUNNING, 2))
                     self.assertEqual((after.status, after.attempt_count), expected)
                     self.assertEqual(after.lock_expires_at, seen["lock"])
                     self.assertIsNone(after.response_message_id)
                     self.assertIsNone(after.error_code)
                     self.assertEqual((after.latency_ms, after.total_tokens), (None, None))  # No stale telemetry.
                     drafts = AIActionDraft.objects.filter(interaction=interaction).count()
-                    self.assertEqual(drafts, 0 if loss == "recovered" else 1)
+                    self.assertEqual(drafts, 0 if loss in ("recovered", "expired") else 1)
 
     def test_unexplained_abandon_with_visible_prompt_is_a_real_failure(self, started, stopped):
         interaction = self.ask()
@@ -278,6 +287,26 @@ class WithdrawnPublicationTests(WithdrawalMixin, TestCase):
                 self.assertIsNone(finish_interaction_failure(interaction=interaction, error_code="TIMEOUT"))
                 self.assertIsNone(claim_interaction_for_run(interaction.pk))
                 self.assert_quiet(interaction)
+
+    def test_late_worker_drafts_on_a_closed_row_are_removed(self):
+        # Another delivery closed the row while this worker still produced a draft.
+        for publish in ("success", "failure", "retry"):
+            with self.subTest(publish=publish):
+                self.make_trip()
+                interaction = self.claimed_with_draft()
+                AIInteraction.objects.filter(pk=interaction.pk).update(
+                    status=AIInteractionStatus.FAILED, completed_at=timezone.now(), lock_expires_at=timezone.now(),
+                )
+                if publish == "success":
+                    self.assertIsNone(finish_interaction_success(interaction=interaction, message_text="Late"))
+                elif publish == "failure":
+                    self.assertIsNone(finish_interaction_failure(interaction=interaction, error_code="TIMEOUT"))
+                else:
+                    self.assertFalse(release_interaction_for_retry(
+                        interaction=interaction, error_code="TIMEOUT", retry_after_seconds=5,
+                    ))
+                self.assertFalse(AIActionDraft.objects.filter(interaction=interaction).exists())
+                self.assertFalse(ChatMessage.objects.filter(trip=self.trip, sender_kind=ChatMessageSenderKind.AI).exists())
 
     @patch("ai.tasks.run_goplan_ai_interaction.delay")
     def test_stale_recovery_closes_withdrawn_prompt_without_retry_or_error(self, delay):
