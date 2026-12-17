@@ -48,6 +48,7 @@ from ai.deepseek import (
     ToolCallParsed,
     complete_with_tools,
 )
+from ai.lifecycle import requester_left_since_prompt
 from ai.models import AIActionDraft, AIInteraction, AIInteractionErrorCode, AIInteractionStatus
 from trips.models import MemberStatus
 from trips.services.errors import TripTerminalError
@@ -321,8 +322,11 @@ def _record_provider_sample(
     interaction, latency_ms: int, usage: DeepSeekUsage | None, tool_calls: int = 0, *, used_recent_chat=False,
 ) -> None:
     # Replace the whole snapshot, including missing counters on a failed retry.
-    # An expired worker must not overwrite a newer claim's measurements.
-    AIInteraction.objects.filter(pk=interaction.pk, attempt_count=interaction.attempt_count).update(
+    # An expired worker must not overwrite a newer claim's measurements. Claims
+    # and stale recovery renew the lease, so match it as well as the attempt.
+    AIInteraction.objects.filter(
+        pk=interaction.pk, attempt_count=interaction.attempt_count, lock_expires_at=interaction.lock_expires_at,
+    ).update(
         latency_ms=latency_ms,
         input_tokens=usage.input_tokens if usage else None,
         output_tokens=usage.output_tokens if usage else None,
@@ -336,6 +340,8 @@ def _record_provider_sample(
 def _prompt_visible(interaction) -> bool:
     actor = interaction.requested_by
     if actor is None or interaction.status not in (AIInteractionStatus.PENDING, AIInteractionStatus.RUNNING):
+        return False
+    if requester_left_since_prompt(interaction):
         return False
     return interaction.trip.chat_messages.filter(
         pk=interaction.prompt_message_id, sender=actor, deleted_for_everyone_at__isnull=True,

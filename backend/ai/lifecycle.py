@@ -18,7 +18,7 @@ from ai.services import (
 )
 from chat.models import ChatMessage, ChatMessageAIStatus, ChatMessageSenderKind
 from chat.services import allocate_chat_change_sequence
-from trips.models import MemberStatus, Trip
+from trips.models import MemberStatus, Trip, TripMember
 
 
 def summarize_draft(*, action_type: str, payload: dict, status: str) -> str:
@@ -30,6 +30,15 @@ class InteractionAlreadyRunningError(Exception):
     """Raised when another worker still owns this interaction's active lock."""
 
 
+def requester_left_since_prompt(interaction) -> bool:
+    """Leaving or removal withdraws the prompt for good, even if the requester rejoins."""
+    return TripMember.objects.filter(
+        trip_id=interaction.trip_id,
+        user_id=interaction.requested_by_id,
+        left_at__gte=interaction.created_at,
+    ).exists()
+
+
 def _prompt_withdrawn(interaction) -> bool:
     """Whether the requester withdrew the prompt. The caller holds the Trip lock.
 
@@ -37,7 +46,7 @@ def _prompt_withdrawn(interaction) -> bool:
     first, so this answer stays true until the caller commits.
     """
     actor_id = interaction.requested_by_id
-    if actor_id is None:
+    if actor_id is None or requester_left_since_prompt(interaction):
         return True
     return not (
         ChatMessage.objects.filter(

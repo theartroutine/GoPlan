@@ -28,7 +28,7 @@ from trips.models import TripRole
 from trips.services import create_trip
 from trips.services.membership import leave_trip, remove_member
 
-WITHDRAWALS = ("deleted", "hidden", "left", "removed")
+WITHDRAWALS = ("deleted", "hidden", "left", "removed", "left_and_rejoined")
 
 
 def _result(*calls, text=None):
@@ -70,6 +70,10 @@ class WithdrawalMixin:
             hide_messages_for_user(user=self.member, trip_id=self.trip.pk, message_ids=[interaction.prompt_message_id])
         elif how == "left":
             leave_trip(self.trip.pk, self.member)
+        elif how == "left_and_rejoined":
+            # Accepting a new invitation creates a fresh membership row.
+            leave_trip(self.trip.pk, self.member)
+            self.trip.memberships.create(user=self.member, role=TripRole.MEMBER)
         else:
             remove_member(self.trip.pk, self.member.pk, self.captain)
 
@@ -208,6 +212,7 @@ class WithdrawnPromptTaskTests(WithdrawalMixin, TestCase):
                     self.assertEqual(after.lock_expires_at, seen["lock"])
                     self.assertIsNone(after.response_message_id)
                     self.assertIsNone(after.error_code)
+                    self.assertEqual((after.latency_ms, after.total_tokens), (None, None))  # No stale telemetry.
                     drafts = AIActionDraft.objects.filter(interaction=interaction).count()
                     self.assertEqual(drafts, 0 if loss == "recovered" else 1)
 
