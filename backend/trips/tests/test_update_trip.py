@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -205,3 +206,59 @@ class UpdateTripTests(APITestCase):
         self.assertAlmostEqual(float(self.trip.destination_lat), 35.689487, places=5)
         self.assertAlmostEqual(float(self.trip.destination_lng), 139.691706, places=5)
         self.assertEqual(self.trip.cover_image_url, "/media/trip-covers/tokyo.jpg")
+
+
+class UpdateTripDateInterleavingTests(APITestCase):
+    """Partial date edits are checked against the locked row, not the view's earlier read."""
+
+    def setUp(self):
+        self.captain = create_completed_user("captain@example.com", "captain", "CAP001")
+        self.trip = Trip.objects.create(
+            created_by=self.captain, name="Trip", destination="Dest",
+            start_date="2026-12-01", end_date="2026-12-10", status=TripStatus.PLANNING,
+        )
+        TripMember.objects.create(trip=self.trip, user=self.captain, role=TripRole.CAPTAIN, status=MemberStatus.ACTIVE)
+
+    def _patch_after_other_edit(self, payload, **other_edit):
+        # The view has already validated ``payload`` against Dec 1 to 10. Another
+        # request commits ``other_edit`` before this one takes the trip lock.
+        def interleaved(trip, **kwargs):
+            update_trip(trip, actor=self.captain, **other_edit)
+            return update_trip(trip, **kwargs)
+
+        with patch("trips.views.update_trip", side_effect=interleaved):
+            return self.client.patch(
+                f"/api/trips/{self.trip.id}", payload, format="json", **_auth(self.captain),
+            )
+
+    def _assert_dates(self, start, end):
+        self.trip.refresh_from_db()
+        self.assertEqual((str(self.trip.start_date), str(self.trip.end_date)), (start, end))
+
+    def test_end_date_rejected_after_concurrent_start_change(self):
+        res = self._patch_after_other_edit({"end_date": "2026-12-05"}, start_date=date(2026, 12, 8))
+
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data, {"end_date": ["end_date must be on or after start_date."]})
+        self._assert_dates("2026-12-08", "2026-12-10")
+
+    def test_start_date_rejected_after_concurrent_end_change(self):
+        res = self._patch_after_other_edit({"start_date": "2026-12-08"}, end_date=date(2026, 12, 5))
+
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data, {"end_date": ["end_date must be on or after start_date."]})
+        self._assert_dates("2026-12-01", "2026-12-05")
+
+    def test_single_date_still_saves_when_combined_range_is_valid(self):
+        res = self._patch_after_other_edit({"end_date": "2026-12-09"}, start_date=date(2026, 12, 8))
+
+        self.assertEqual(res.status_code, 200)
+        self._assert_dates("2026-12-08", "2026-12-09")
+
+    def test_full_pair_replaces_concurrent_date_change(self):
+        res = self._patch_after_other_edit(
+            {"start_date": "2026-12-02", "end_date": "2026-12-04"}, start_date=date(2026, 12, 8),
+        )
+
+        self.assertEqual(res.status_code, 200)
+        self._assert_dates("2026-12-02", "2026-12-04")

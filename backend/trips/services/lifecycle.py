@@ -24,6 +24,7 @@ from .errors import (
     SettlementRequiredError,
     StatusTransitionError,
     TripCurrencyLockedError,
+    TripDateRangeError,
     TripNotFoundError,
     TripTerminalError,
 )
@@ -147,6 +148,10 @@ def update_trip(trip, *, actor, name=_UNSET, destination=_UNSET,
         if cover_image_url is not _UNSET:            trip.cover_image_url = cover_image_url
         if start_date is not _UNSET:                 trip.start_date = start_date
         if end_date is not _UNSET:                   trip.end_date = end_date
+        if trip.end_date < trip.start_date:
+            # Callers validate against an earlier read; a concurrent edit to the
+            # other date can commit before this lock is taken.
+            raise TripDateRangeError("end_date must be on or after start_date.")
         if description is not _UNSET:                trip.description = description
         if currency_code is not _UNSET:
             if currency_code != trip.currency_code:
