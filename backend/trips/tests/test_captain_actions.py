@@ -4,6 +4,7 @@ from decimal import Decimal
 from rest_framework.test import APITestCase
 from accounts.tokens import AccessToken
 from expenses.services import create_expense, finalize_settlement, reopen_settlement, set_contribution
+from notifications.models import Notification, NotificationType
 from test_helpers import create_completed_user
 from trips.models import (
     InvitationStatus, MemberStatus, TimelineActivityAssigneeScope,
@@ -282,6 +283,66 @@ class RemoveMemberTests(APITestCase):
         stranger = create_completed_user("stranger@example.com", "stranger", "STR001")
         res = self.client.delete(self._url(stranger.id), **_auth(self.captain))
         self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.data["error_code"], "MEMBER_NOT_FOUND")
+
+    def test_remove_member_who_just_left_keeps_captain_access(self):
+        left = self.client.post(f"/api/trips/{self.trip.id}/leave", **_auth(self.member))
+        self.assertEqual(left.status_code, 200)
+
+        res = self.client.delete(self._url(), **_auth(self.captain))
+
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.data["error_code"], "MEMBER_NOT_FOUND")
+        membership = TripMember.objects.get(trip=self.trip, user=self.member)
+        self.assertEqual(membership.status, MemberStatus.LEFT)
+        self.assertFalse(
+            Notification.objects.filter(
+                recipient=self.member, type=NotificationType.TRIP_MEMBER_REMOVED,
+            ).exists()
+        )
+        trip = self.client.get(f"/api/trips/{self.trip.id}", **_auth(self.captain))
+        self.assertEqual(trip.status_code, 200)
+
+    def test_remove_already_removed_member_404_member_not_found(self):
+        self.assertEqual(self.client.delete(self._url(), **_auth(self.captain)).status_code, 200)
+        res = self.client.delete(self._url(), **_auth(self.captain))
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.data["error_code"], "MEMBER_NOT_FOUND")
+
+    def test_departed_target_does_not_mask_actor_access_checks(self):
+        TripMember.objects.filter(trip=self.trip, user=self.member).update(status=MemberStatus.LEFT)
+        outsider = create_completed_user("outsider@example.com", "outsider", "OUT001")
+        res = self.client.delete(self._url(), **_auth(outsider))
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.data["error_code"], "TRIP_NOT_FOUND")
+
+        crew = create_completed_user("crew@example.com", "crew", "CRW001")
+        _add_member(self.trip, crew)
+        res = self.client.delete(self._url(), **_auth(crew))
+        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.data["error_code"], "PERMISSION_DENIED")
+
+        former_captain = create_completed_user("former@example.com", "former", "FOR001")
+        TripMember.objects.create(
+            trip=self.trip, user=former_captain, role=TripRole.CAPTAIN, status=MemberStatus.LEFT,
+        )
+        res = self.client.delete(self._url(), **_auth(former_captain))
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.data["error_code"], "TRIP_NOT_FOUND")
+
+        self.trip.status = TripStatus.COMPLETED
+        self.trip.save()
+        res = self.client.delete(self._url(), **_auth(self.captain))
+        self.assertEqual(res.status_code, 409)
+        self.assertEqual(res.data["error_code"], "TRIP_TERMINAL")
+
+    def test_remove_from_missing_trip_404_trip_not_found(self):
+        res = self.client.delete(
+            f"/api/trips/00000000-0000-0000-0000-000000000000/members/{self.member.id}",
+            **_auth(self.captain),
+        )
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.data["error_code"], "TRIP_NOT_FOUND")
 
     def test_remove_in_terminal_trip_409(self):
         self.trip.status = TripStatus.CANCELLED

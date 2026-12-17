@@ -44,6 +44,7 @@ from trips.services import (
     InviteError,
     LinkChanged,
     LinkUnavailable,
+    MemberNotFoundError,
     NotTripMemberError,
     RequestAlreadyProcessedError,
     StatusTransitionError,
@@ -492,7 +493,7 @@ class RemoveMemberAPIView(APIView):
     def delete(self, request, trip_id, user_id):
         try:
             remove_member(trip_id=trip_id, target_user_id=user_id, actor=request.user)
-        except TripNotFoundError as exc:
+        except (TripNotFoundError, MemberNotFoundError) as exc:
             return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
         except TripPermissionError as exc:
             return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_403_FORBIDDEN)

@@ -94,6 +94,7 @@ def seed(projects):
     from e2e.expense_report import seed_expense_report
     from e2e.expense_split import seed_expense_group
     from e2e.itinerary import seed_itinerary
+    from e2e.member_removal import seed_member_removal
     from e2e.poll_fixtures import seed_poll_trip
     from e2e.proposal_fixtures import seed_proposal_trip
     from e2e.receipt_fixtures import seed_receipt_trip
@@ -134,6 +135,7 @@ def seed(projects):
         seed_expense_report(index, device)
         seed_expense_ledger(index, device)
         seed_itinerary(index, device)
+        seed_member_removal(index, device)
         seed_poll_trip(index, device)
         seed_proposal_trip(index, device)
         seed_receipt_trip(index, device)

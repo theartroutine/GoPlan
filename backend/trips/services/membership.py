@@ -26,6 +26,7 @@ from .access import (
 from .errors import (
     CannotRemoveSelfError,
     CaptainCannotLeaveError,
+    MemberNotFoundError,
     TripNotFoundError,
     TripTerminalError,
 )
@@ -53,7 +54,9 @@ def remove_member(trip_id, target_user_id, actor) -> TripMember:
                 trip=trip, user_id=target_user_id, status=MemberStatus.ACTIVE
             )
         except TripMember.DoesNotExist:
-            raise TripNotFoundError("Active member not found.")
+            # The captain still has the trip. A distinct code stops clients from
+            # treating a stale roster row as lost access to the whole trip.
+            raise MemberNotFoundError("This person is no longer a member of the trip.")
 
         membership.status = MemberStatus.REMOVED
         membership.left_at = timezone.now()

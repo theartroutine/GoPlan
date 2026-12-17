@@ -85,7 +85,10 @@ WebSocket ticket flow to Django ASGI.
   pending proposal with no recorded expenses and a trip with outstanding
   transfers. The parties can finish confirming a payment after completion.
 - [Captaincy](captaincy.journey.ts) verifies that management controls follow
-  the confirmed successor and the former captain can leave. [Checklist](checklist.journey.ts)
+  the confirmed successor and the former captain can leave. In [member removal](member-removal.journey.ts)
+  a captain saves an offline itinerary and document, then removes a member who
+  already left from a list without realtime updates. Both copies must remain. They are
+  cleared only after the captain really loses access. [Checklist](checklist.journey.ts)
   covers preparation without itinerary days, resuming an unsent task after a
   Schedule lookup, assignment changes and retry after a lost response.
 - [Today](trip-today.journey.ts) uses the trip time zone. Other journeys cover
