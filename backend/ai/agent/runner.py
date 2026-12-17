@@ -16,11 +16,17 @@ from ai.agent.conversation import advice_follow_up, requests_chat
 from ai.agent.coverage import (
     COVERAGE_GUIDANCE,
     coverage_reply,
+    draft_update_reply,
     expense_title_reply,
     requested_sections,
     unavailable_target_reply,
 )
-from ai.agent.draft_validation import InvalidExpenseTitleError
+from ai.agent.draft_mutations import (
+    AIActionDraftPatchFieldNotAllowedError,
+    AIActionDraftTargetNotFoundError,
+)
+from ai.agent.draft_validation import AIActionDraftFieldValidationError, InvalidExpenseTitleError
+from ai.agent.executor import AIActionDraftError
 from ai.agent.intent import (
     EXPENSE_TITLE_RE,
     expense_create_repair_arguments,
@@ -41,8 +47,9 @@ from ai.deepseek import (
     ToolCallParsed,
     complete_with_tools,
 )
-from ai.models import AIInteraction, AIInteractionErrorCode, AIInteractionStatus
+from ai.models import AIActionDraft, AIInteraction, AIInteractionErrorCode, AIInteractionStatus
 from trips.models import MemberStatus
+from trips.services.errors import TripTerminalError
 
 
 @dataclass
@@ -60,6 +67,35 @@ class _AgentToolRunError(Exception):
 
 class _UnavailableTarget(Exception):
     """Roll back the whole turn when a tool names an unseen row."""
+
+
+class _DraftUpdateRejected(Exception):
+    """Roll back the whole turn for an expected draft error. None means unavailable."""
+
+    def __init__(self, labels: list[str] | None = None):
+        super().__init__()
+        self.labels = labels
+
+
+# Expected outcomes of filling a draft. Each ends the turn with a reply and no retry.
+_DRAFT_UNAVAILABLE_ERRORS = (
+    AIActionDraft.DoesNotExist,
+    AIActionDraftError,
+    AIActionDraftTargetNotFoundError,
+    TripTerminalError,
+)
+_DRAFT_FIELD_ERRORS = (AIActionDraftFieldValidationError, AIActionDraftPatchFieldNotAllowedError)
+
+
+def _draft_field_labels(exc: Exception, draft_row: dict) -> list[str]:
+    requested = dict(zip(draft_row["missing_field_names"], draft_row["missing_field_labels"]))
+    invalid = [
+        requested[name] for name in dict.fromkeys(
+            str(key).split(".", 1)[0] for key in getattr(exc, "field_errors", {})
+        )
+        if name in requested
+    ]
+    return invalid or list(dict.fromkeys(requested.values()))
 
 
 ACTION_TOOL_NAMES = {
@@ -454,6 +490,7 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
     drafts_created = 0
     message_text: str | None = provider_result.text
     needs_expense_title = False
+    editable_drafts = {row["draft_id"]: row for row in context["active_drafts"]}
 
     try:
         with transaction.atomic():
@@ -494,6 +531,14 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                     ):
                         raise _UnavailableTarget
 
+                draft_row = None
+                if tool.name == "update_action_draft":
+                    # Only drafts offered to this actor in this turn can be filled.
+                    draft_row = editable_drafts.get(str(args.draft_id))
+                    if draft_row is None:
+                        _v2_log("ai.tool_call.rejected", tool_name=tool.name, reason="draft_unavailable")
+                        raise _DraftUpdateRejected
+
                 try:
                     handler_result = tool.handler(
                         trip=interaction.trip,
@@ -504,6 +549,18 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                     )
                 except InvalidExpenseTitleError:
                     raise
+                except _DRAFT_UNAVAILABLE_ERRORS + _DRAFT_FIELD_ERRORS as exc:
+                    if draft_row is None:
+                        _v2_log("ai.tool_call.failed", tool_name=tool.name)
+                        raise _AgentToolRunError(AIInteractionErrorCode.INTERNAL_ERROR) from None
+                    fields = isinstance(exc, _DRAFT_FIELD_ERRORS)
+                    _v2_log(
+                        "ai.tool_call.rejected", tool_name=tool.name,
+                        reason="draft_fields" if fields else "draft_unavailable",
+                    )
+                    raise _DraftUpdateRejected(
+                        _draft_field_labels(exc, draft_row) if fields else None,
+                    ) from None
                 except Exception:
                     _v2_log(
                         "ai.tool_call.failed",
@@ -527,6 +584,10 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
     except _UnavailableTarget:
         drafts_created = 0
         message_text = unavailable_target_reply(interaction.prompt)
+        needs_expense_title = False
+    except _DraftUpdateRejected as exc:
+        drafts_created = 0
+        message_text = draft_update_reply(interaction.prompt, exc.labels)
         needs_expense_title = False
     except _AgentToolRunError as exc:
         return AgentRunResult(error_code=exc.error_code)
