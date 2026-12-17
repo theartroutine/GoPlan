@@ -94,7 +94,13 @@ export function DocumentsPanel({ tripId, terminal = false }: { tripId: string; t
   function upload(shared: boolean) {
     if (!file) return;
     void write(async (signal) => {
-      await uploadDocument(tripId, file, activity, shared, signal);
+      try {
+        await uploadDocument(tripId, file, activity, shared, signal);
+      } catch (err) {
+        // A retry is a new attempt, so remount the dialog at its private default.
+        setPick((count) => count + 1);
+        throw err;
+      }
       if (signal.aborted) return;
       setFile(null);
       setActivity("");
@@ -154,7 +160,7 @@ export function DocumentsPanel({ tripId, terminal = false }: { tripId: string; t
             {query || filtered ? (
               <button type="button" className="min-h-11 font-medium underline underline-offset-4"
                 onClick={() => { setQuery(""); setFilter(""); }}>Show all documents</button>
-            ) : !closed && <p className="text-muted-foreground">Add a ticket or reservation. New files are private.</p>}
+            ) : !closed && <p className="text-muted-foreground">Add a ticket or reservation. New files are private by default.</p>}
           </div>
         )}
         <div className="min-w-0 divide-y divide-border/70 empty:hidden">

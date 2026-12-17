@@ -199,3 +199,21 @@ it("never carries a share choice across cancel, a changed file or a failed attem
   expect(screen.getByRole("button", { name: "Upload other.png" })).toBeEnabled();
   expect(uploadDocument).toHaveBeenCalledOnce();
 });
+
+it("retries privately after a failure even when the follow-up read is batched", async () => {
+  vi.mocked(listDocuments).mockResolvedValue(vault);
+  vi.mocked(uploadDocument).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+  render(<DocumentsPanel tripId="trip" />);
+  fireEvent.change(await screen.findByLabelText("Add a private file"), {
+    target: { files: [new File(["a"], "pass.png", { type: "image/png" })] },
+  });
+  fireEvent.click(screen.getByRole("radio", { name: /Share with trip/ }));
+  // One act scope batches the failed write and its refresh into a single render.
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Upload and share pass.png" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not confirm the change");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Upload pass.png" })));
+  expect(vi.mocked(uploadDocument).mock.calls.map((call) => call[3])).toEqual([true, false]);
+});
