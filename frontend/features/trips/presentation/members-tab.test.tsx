@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TripDetailResponse } from "@/features/trips/domain/types";
@@ -24,6 +24,7 @@ vi.mock("@/features/trips/infrastructure/trips-api", () => tripsApiMock);
 vi.mock("@/features/trips/presentation/trip-context", () => tripContextMock);
 
 import { MembersTab } from "@/features/trips/presentation/members-tab";
+import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 
 function makeTripDetailResponse(): TripDetailResponse {
   return {
@@ -165,6 +166,47 @@ describe("MembersTab", () => {
     expect(await screen.findByText("New guest")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(tripsApiMock.bffRemoveMember).not.toHaveBeenCalled();
+  });
+});
+
+describe("Removing a member", () => {
+  const refresh = vi.fn();
+
+  function renderWithMember() {
+    const data = makeTripDetailResponse();
+    const user = { ...data.members[0].user, id: "user-2", display_name: "Sam", identify_tag: "sam#1234" };
+    data.members.push({ ...data.members[0], membership_id: "member-2", user, role: "MEMBER", can_receive_captaincy: true });
+    tripContextMock.useTripContext.mockReturnValue({ tripId: data.trip.id, data, refresh });
+    render(<TripPreviewProvider><MembersTab /></TripPreviewProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Sam" }));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "Remove Sam?" })).getByRole("button", { name: "Remove" }));
+  }
+
+  const apiError = (status: number, code: string) =>
+    Object.assign(new Error(code), { isAxiosError: true, response: { status, data: { error_code: code } } });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    tripsApiMock.bffGetInvitations.mockResolvedValue({ invitations: [] });
+  });
+
+  it("refreshes the roster and explains when the member already left", async () => {
+    tripsApiMock.bffRemoveMember.mockRejectedValueOnce(apiError(404, "MEMBER_NOT_FOUND"));
+    renderWithMember();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Sam is no longer a member of this trip.");
+    expect(tripsApiMock.bffRemoveMember).toHaveBeenCalledExactlyOnceWith("trip-1", "user-2");
+    expect(refresh).toHaveBeenCalledExactlyOnceWith({ background: true });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByText("Trip access lost. Reload to try again.")).toBeNull();
+  });
+
+  it("reports lost trip access instead of offering a retry", async () => {
+    tripsApiMock.bffRemoveMember.mockRejectedValueOnce(apiError(404, "TRIP_NOT_FOUND"));
+    renderWithMember();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Trip access lost. Reload to try again.");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByText(/Please try again/)).toBeNull();
+    expect(refresh).not.toHaveBeenCalled();
   });
 });
 

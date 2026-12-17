@@ -26,6 +26,11 @@ class CannotRemoveSelfError(TripServiceError):
     error_code = "CANNOT_REMOVE_SELF"
 
 
+class MemberNotFoundError(TripServiceError):
+    """The target has no ACTIVE membership. Raise only after the actor's access is confirmed."""
+    error_code = "MEMBER_NOT_FOUND"
+
+
 class CaptainCannotLeaveError(TripServiceError):
     error_code = "CAPTAIN_CANNOT_LEAVE"
 

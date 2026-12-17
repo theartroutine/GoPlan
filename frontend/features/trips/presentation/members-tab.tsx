@@ -224,8 +224,21 @@ export function MembersTab() {
       await refresh();
       setMemberToRemove(null);
     } catch (error) {
-      if (getApiErrorCode(error) === "PERMISSION_DENIED") {
+      const code = getApiErrorCode(error);
+      if (code === "PERMISSION_DENIED") {
         await refresh();
+        return;
+      }
+      if (code === "MEMBER_NOT_FOUND") {
+        // They left or were removed elsewhere. Keep this tab mounted while the roster reloads.
+        setActionError(`${memberToRemove.user.display_name} is no longer a member of this trip.`);
+        setMemberToRemove(null);
+        void refresh({ background: true });
+        return;
+      }
+      if (code === "TRIP_NOT_FOUND") {
+        setMemberToRemove(null);
+        checkAccess(error);
         return;
       }
       setActionError(

@@ -32,6 +32,20 @@ it("invalidates terminal trips in a paginated dashboard and on confirmed write f
   expect(storage.forgetOffline).toHaveBeenCalledWith("ab");
 });
 
+it("keeps both offline copies when a captain removes someone who already left", async () => {
+  const remove = (code: string) => checkOfflineDenial(
+    { response: { status: 404, data: { error_code: code } } }, "delete", "/api/trips/ab/members/cd",
+  );
+  await remove("MEMBER_NOT_FOUND");
+  expect(storage.forgetOffline).not.toHaveBeenCalled();
+  expect(files.removeDocuments).not.toHaveBeenCalled();
+  expect(storage.resetOffline).not.toHaveBeenCalled();
+  // Real access loss on the same request still clears the itinerary and documents.
+  await remove("TRIP_NOT_FOUND");
+  expect(storage.forgetOffline).toHaveBeenCalledExactlyOnceWith("ab");
+  expect(files.removeDocuments).toHaveBeenCalledExactlyOnceWith("ab", undefined, undefined);
+});
+
 it("checks JSON blob errors without confusing a missing photo or soft refresh with revocation", async () => {
   const photo = (status: number, payload: object) => checkOfflineDenial({
     response: { status, data: new Blob([JSON.stringify(payload)], { type: "application/json" }) },
