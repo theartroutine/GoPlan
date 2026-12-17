@@ -17,7 +17,7 @@ from memories.models import (
     TripPhoto,
 )
 from memories.services import trip_accepts_photo_mutation
-from trips.models import TripRole
+from trips.models import TripRole, TripStatus
 
 
 class TripPhotoUploadSerializer(serializers.Serializer):
@@ -124,6 +124,10 @@ class TripMemoryVideoSerializer(serializers.ModelSerializer):
     music = serializers.SerializerMethodField()
     created_by = serializers.SerializerMethodField()
     can_manage = serializers.SerializerMethodField()
+    can_rename = serializers.SerializerMethodField()
+    can_retry = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
+    can_enable_share = serializers.SerializerMethodField()
     can_download = serializers.SerializerMethodField()
     share = serializers.SerializerMethodField()
     render_error = serializers.SerializerMethodField()
@@ -141,6 +145,10 @@ class TripMemoryVideoSerializer(serializers.ModelSerializer):
             "duration_seconds",
             "created_by",
             "can_manage",
+            "can_rename",
+            "can_retry",
+            "can_delete",
+            "can_enable_share",
             "can_download",
             "share",
             "render_error",
@@ -185,6 +193,31 @@ class TripMemoryVideoSerializer(serializers.ModelSerializer):
         if actor is None or membership is None:
             return False
         return obj.created_by_id == actor.id or membership.role == TripRole.CAPTAIN
+
+    def _can_change(self, obj: TripMemoryVideo) -> bool:
+        # can_manage stays a role flag: it alone gates disabling a public link,
+        # which stays allowed on cancelled trips. Every other change follows
+        # the trip status, matching _assert_trip_accepts_memory_mutation.
+        membership = self.context.get("membership")
+        return (
+            self.get_can_manage(obj)
+            and membership.trip.status != TripStatus.CANCELLED
+        )
+
+    def get_can_rename(self, obj: TripMemoryVideo) -> bool:
+        return self._can_change(obj)
+
+    def get_can_retry(self, obj: TripMemoryVideo) -> bool:
+        return obj.status == TripMemoryVideoStatus.FAILED and self._can_change(obj)
+
+    def get_can_delete(self, obj: TripMemoryVideo) -> bool:
+        return (
+            obj.status in {TripMemoryVideoStatus.READY, TripMemoryVideoStatus.FAILED}
+            and self._can_change(obj)
+        )
+
+    def get_can_enable_share(self, obj: TripMemoryVideo) -> bool:
+        return obj.status == TripMemoryVideoStatus.READY and self._can_change(obj)
 
     def get_can_download(self, obj: TripMemoryVideo) -> bool:
         return (

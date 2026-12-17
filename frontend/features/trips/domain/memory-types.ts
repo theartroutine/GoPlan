@@ -37,7 +37,16 @@ export type TripMemoryVideo = {
   music: MemoryMusicSummary;
   duration_seconds: number | null;
   created_by: TripMemoryUser;
+  /** Creator or captain. Stays true on cancelled trips so a public link can be disabled. */
   can_manage: boolean;
+  /** `can_manage` on a trip that is not cancelled. */
+  can_rename: boolean;
+  /** `can_rename` and the render failed. */
+  can_retry: boolean;
+  /** `can_rename` and the render finished (ready or failed). */
+  can_delete: boolean;
+  /** `can_rename` and the video is ready. */
+  can_enable_share: boolean;
   can_download: boolean;
   share: TripMemoryShare;
   render_error: TripMemoryRenderError | null;

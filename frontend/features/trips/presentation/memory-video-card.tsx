@@ -19,7 +19,9 @@ import {
 } from "lucide-react";
 
 import { getTripMemoryErrorMessage } from "@/features/trips/domain/memory-errors";
+import { getMemoryActions } from "@/features/trips/domain/memory-permissions";
 import type { TripMemoryVideo } from "@/features/trips/domain/memory-types";
+import type { TripStatus } from "@/features/trips/domain/types";
 import { triggerBrowserDownload } from "@/features/trips/infrastructure/download-file";
 import {
   bffDownloadTripMemoryVideo,
@@ -39,6 +41,7 @@ import {
 
 type MemoryVideoCardProps = {
   memory: TripMemoryVideo;
+  tripStatus: TripStatus | null;
   onRetry: () => void;
   onDelete: (memory: TripMemoryVideo) => void;
   onPlay: (memory: TripMemoryVideo) => void;
@@ -86,6 +89,7 @@ function buildDownloadFileName(title: string): string {
 
 export function MemoryVideoCard({
   memory,
+  tripStatus,
   onRetry,
   onDelete,
   onPlay,
@@ -100,9 +104,12 @@ export function MemoryVideoCard({
   const isReady = memory.status === "ready";
   const isInProgress = isInProgressStatus(memory.status);
   const isFailed = memory.status === "failed";
-  const canShare = isReady && memory.can_manage;
+  const actions = getMemoryActions(memory, tripStatus);
+  // Opening the share dialog is useful to turn a link on, or to turn an
+  // enabled link off, which stays allowed on cancelled trips.
+  const canShare = isReady && (actions.enableShare || actions.disableShare);
   const canDownload = isReady && memory.can_download;
-  const canDelete = memory.can_manage && (isReady || isFailed);
+  const canDelete = actions.delete && (isReady || isFailed);
   const hasMenu = canShare || canDownload || canDelete;
   const { ref, near } = useNearViewport();
   const posterAssetKey = isReady && near
@@ -290,7 +297,7 @@ export function MemoryVideoCard({
               {memory.render_error.message}
             </p>
           ) : null}
-          {isFailed && memory.can_manage && (
+          {isFailed && actions.retry && (
             <Button type="button" variant="outline" className="h-11 self-start" onClick={onRetry}>
               Choose photos again
             </Button>

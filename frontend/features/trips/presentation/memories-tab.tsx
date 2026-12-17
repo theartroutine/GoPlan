@@ -9,6 +9,10 @@ import type {
 } from "@/features/trips/domain/memory-types";
 import { getTripMemoryErrorMessage } from "@/features/trips/domain/memory-errors";
 import {
+  getMemoryActions,
+  tripAcceptsMemoryChanges,
+} from "@/features/trips/domain/memory-permissions";
+import {
   bffDeleteTripMemory,
   bffListTripMemories,
   bffListTripMemoryStatuses,
@@ -92,7 +96,9 @@ function MemoryLoadingSkeleton() {
 }
 
 export function MemoriesTab() {
-  const { tripId } = useTripContext();
+  const { tripId, data: tripData } = useTripContext();
+  const tripStatus = tripData?.trip.status ?? null;
+  const canCreate = tripAcceptsMemoryChanges(tripStatus);
   const previews = useTripPreviews();
   const {
     items: memories, setItems: setMemories, loading, loadingMore, hasMore, failure, loadPage, empty,
@@ -112,6 +118,11 @@ export function MemoriesTab() {
   const activeMemoryPollStateRef = useRef<Map<string, MemoryPollState>>(new Map());
   const pollInFlightRef = useRef(false);
   const hasActiveMemory = hasInProgressMemory(memories);
+  // Follow the live trip status: a cancel closes dialogs opened before it.
+  const createDialogOpen = createOpen && canCreate;
+  const deleteDialogOpen = memoryPendingDelete !== null && (
+    deleting || getMemoryActions(memoryPendingDelete, tripStatus).delete
+  );
 
   useEffect(() => {
     const now = Date.now();
@@ -215,6 +226,7 @@ export function MemoriesTab() {
 
   async function handleConfirmDelete() {
     if (!memoryPendingDelete || deleting) return;
+    if (!getMemoryActions(memoryPendingDelete, tripStatus).delete) return;
     const memory = memoryPendingDelete;
     setDeleting(true);
     setDeleteError(null);
@@ -245,9 +257,11 @@ export function MemoriesTab() {
           <p className="text-sm text-muted-foreground">
             {memories.length}{hasMore && "+"} {memories.length === 1 && !hasMore ? "video" : "videos"}
           </p>
-          <Button type="button" className="h-11" onClick={() => setCreateOpen(true)}>
-            <Plus /> Create memory
-          </Button>
+          {canCreate && (
+            <Button type="button" className="h-11" onClick={() => setCreateOpen(true)}>
+              <Plus /> Create memory
+            </Button>
+          )}
         </div>
       )}
 
@@ -261,13 +275,21 @@ export function MemoriesTab() {
             <Film className="size-10" />
           </div>
           <h2 className="text-base font-semibold"><span role="status">No memories yet.</span></h2>
-          <p className="mt-1 max-w-sm text-sm text-muted-foreground">
-            Choose trip photos to make a video. Only trip members can watch until you enable a public link.
-          </p>
-          <Button type="button" className="mt-4 h-11" onClick={() => setCreateOpen(true)}>
-            <Plus />
-            Create memory
-          </Button>
+          {canCreate ? (
+            <>
+              <p className="mt-1 max-w-sm text-sm text-muted-foreground">
+                Choose trip photos to make a video. Only trip members can watch until you enable a public link.
+              </p>
+              <Button type="button" className="mt-4 h-11" onClick={() => setCreateOpen(true)}>
+                <Plus />
+                Create memory
+              </Button>
+            </>
+          ) : tripStatus === "CANCELLED" ? (
+            <p className="mt-1 max-w-sm text-sm text-muted-foreground">
+              This trip was cancelled, so new memory videos cannot be made.
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -277,6 +299,7 @@ export function MemoriesTab() {
             <MemoryVideoCard
               key={memory.id}
               memory={memory}
+              tripStatus={tripStatus}
               onRetry={() => setCreateOpen(true)}
               onDelete={setMemoryPendingDelete}
               onPlay={setViewerMemory}
@@ -298,7 +321,7 @@ export function MemoriesTab() {
 
       <CreateMemoryDialog
         tripId={tripId}
-        open={createOpen}
+        open={createDialogOpen}
         onOpenChange={setCreateOpen}
         onCreated={handleCreated}
       />
@@ -328,13 +351,14 @@ export function MemoriesTab() {
         <ShareMemoryDialog
           tripId={tripId}
           memory={shareMemory}
+          tripStatus={tripStatus}
           onClose={() => setShareMemory(null)}
           onShareChanged={(share) => handleShareChanged(shareMemory.id, share)}
         />
       ) : null}
 
       <AlertDialog
-        open={memoryPendingDelete !== null}
+        open={deleteDialogOpen}
         onOpenChange={(open) => {
           if (!open && !deleting) setMemoryPendingDelete(null);
         }}

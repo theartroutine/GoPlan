@@ -19,11 +19,13 @@ const photosApiMock = vi.hoisted(() => ({
 
 vi.mock("@/features/trips/infrastructure/memories-api", () => memoriesApiMock);
 vi.mock("@/features/trips/infrastructure/photos-api", () => photosApiMock);
+const tripContextMock = vi.hoisted(() => ({ status: "PLANNING" as string | null }));
+
 vi.mock("@/features/trips/presentation/trip-context", () => ({
   useTripContext: () => ({
     tripId: "trip_1",
-    data: {
-      trip: { status: "PLANNING" },
+    data: tripContextMock.status === null ? null : {
+      trip: { status: tripContextMock.status },
       my_membership: { role: "CAPTAIN" },
     },
   }),
@@ -43,6 +45,10 @@ function memory(overrides: Partial<TripMemoryVideo> = {}): TripMemoryVideo {
     duration_seconds: 32,
     created_by: { id: "user_1", display_name: "Minh" },
     can_manage: true,
+    can_rename: true,
+    can_retry: false,
+    can_delete: true,
+    can_enable_share: true,
     can_download: true,
     render_error: null,
     share: { enabled: false, url: null },
@@ -56,6 +62,7 @@ describe("MemoriesTab", () => {
   beforeEach(() => {
     vi.stubGlobal("IntersectionObserver", undefined);
     vi.resetAllMocks();
+    tripContextMock.status = "PLANNING";
     let objectUrlIndex = 0;
     Object.defineProperty(URL, "createObjectURL", {
       configurable: true,
@@ -416,5 +423,91 @@ describe("MemoriesTab", () => {
       .not.toBeInTheDocument();
     expect(within(renderingCard).queryByRole("button", { name: "Memory actions" }))
       .not.toBeInTheDocument();
+  });
+  it("keeps create memory on completed trips", async () => {
+    tripContextMock.status = "COMPLETED";
+    memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({ results: [], nextCursor: null });
+
+    render(<MemoriesTab />);
+
+    expect(await screen.findByText("No memories yet.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create memory" })).toBeVisible();
+  });
+
+  it("hides create in the empty state of a cancelled trip and while the trip is loading", async () => {
+    tripContextMock.status = "CANCELLED";
+    memoriesApiMock.bffListTripMemories.mockResolvedValue({ results: [], nextCursor: null });
+
+    const { unmount } = render(<MemoriesTab />);
+
+    expect(await screen.findByText("No memories yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create memory" })).not.toBeInTheDocument();
+    expect(screen.getByText("This trip was cancelled, so new memory videos cannot be made."))
+      .toBeVisible();
+    unmount();
+
+    tripContextMock.status = null;
+    render(<MemoriesTab />);
+    expect(await screen.findByText("No memories yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create memory" })).not.toBeInTheDocument();
+  });
+
+  it("follows a cancel with stale list flags: no create, retry or delete, but disable link stays", async () => {
+    memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({
+      results: [
+        memory({ id: "shared_1", title: "Shared", share: { enabled: true, url: "https://goplan.test/s/1" } }),
+        memory({
+          id: "failed_1",
+          title: "Broken",
+          status: "failed",
+          can_download: false,
+          can_retry: true,
+          can_enable_share: false,
+          render_error: { code: "MEMORY_RENDER_FAILED", message: "Render failed again." },
+        }),
+      ],
+      nextCursor: null,
+    });
+
+    const { rerender } = render(<MemoriesTab />);
+    const failedCard = await screen.findByTestId("memory-card-failed_1");
+    expect(within(failedCard).getByRole("button", { name: "Choose photos again" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Create memory" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+
+    tripContextMock.status = "CANCELLED";
+    rerender(<MemoriesTab />);
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create memory" })).not.toBeInTheDocument();
+    expect(within(failedCard).queryByRole("button", { name: "Choose photos again" }))
+      .not.toBeInTheDocument();
+    expect(within(failedCard).queryByRole("button", { name: "Memory actions" }))
+      .not.toBeInTheDocument();
+
+    const sharedCard = screen.getByTestId("memory-card-shared_1");
+    fireEvent.click(within(sharedCard).getByRole("button", { name: "Manage link" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Disable link" })).toBeEnabled();
+  });
+
+  it("closes an open delete confirmation when the trip is cancelled", async () => {
+    memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({ results: [memory()], nextCursor: null });
+    vi.stubGlobal("PointerEvent", MouseEvent);
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.releasePointerCapture ??= () => {};
+
+    const { rerender } = render(<MemoriesTab />);
+    const trigger = await screen.findByRole("button", { name: "Memory actions" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.pointerUp(trigger, { button: 0, pointerType: "mouse" });
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Delete memory" }));
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+
+    tripContextMock.status = "CANCELLED";
+    rerender(<MemoriesTab />);
+
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(memoriesApiMock.bffDeleteTripMemory).not.toHaveBeenCalled();
   });
 });

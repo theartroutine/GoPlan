@@ -23,6 +23,10 @@ const MEMORY: TripMemoryVideo = {
   duration_seconds: 32,
   created_by: { id: "user_1", display_name: "Minh" },
   can_manage: true,
+  can_rename: true,
+  can_retry: false,
+  can_delete: true,
+  can_enable_share: true,
   can_download: true,
   render_error: null,
   share: { enabled: false, url: null },
@@ -47,6 +51,7 @@ describe("ShareMemoryDialog", () => {
 
     render(
       <ShareMemoryDialog
+        tripStatus="PLANNING"
         tripId="trip_1"
         memory={MEMORY}
         onClose={() => {}}
@@ -70,7 +75,7 @@ describe("ShareMemoryDialog", () => {
   it("keeps an enable failure in the confirmation so the user can retry", async () => {
     memoriesApiMock.bffEnableTripMemoryShareLink.mockRejectedValueOnce(new Error("offline"));
     render(
-      <ShareMemoryDialog tripId="trip_1" memory={MEMORY} onClose={vi.fn()} onShareChanged={vi.fn()} />,
+      <ShareMemoryDialog tripStatus="PLANNING" tripId="trip_1" memory={MEMORY} onClose={vi.fn()} onShareChanged={vi.fn()} />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Enable public link" }));
     fireEvent.click(screen.getByRole("button", { name: "Make link public" }));
@@ -82,6 +87,7 @@ describe("ShareMemoryDialog", () => {
     Object.assign(navigator, { clipboard: undefined });
     render(
       <ShareMemoryDialog
+        tripStatus="PLANNING"
         tripId="trip_1"
         memory={{ ...MEMORY, share: { enabled: true, url: "https://goplan.test/m/share-1" } }}
         onClose={vi.fn()}
@@ -101,6 +107,7 @@ describe("ShareMemoryDialog", () => {
 
     render(
       <ShareMemoryDialog
+        tripStatus="PLANNING"
         tripId="trip_1"
         memory={{
           ...MEMORY,
@@ -137,6 +144,7 @@ describe("ShareMemoryDialog", () => {
 
     render(
       <ShareMemoryDialog
+        tripStatus="PLANNING"
         tripId="trip_1"
         memory={{
           ...MEMORY,
@@ -159,6 +167,7 @@ describe("ShareMemoryDialog", () => {
 
     render(
       <ShareMemoryDialog
+        tripStatus="PLANNING"
         tripId="trip_1"
         memory={{
           ...MEMORY,
@@ -184,6 +193,7 @@ describe("ShareMemoryDialog", () => {
 
     render(
       <ShareMemoryDialog
+        tripStatus="PLANNING"
         tripId="trip_1"
         memory={{
           ...MEMORY,
@@ -197,5 +207,49 @@ describe("ShareMemoryDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Share" }));
 
     expect(await screen.findByText("Could not share link.")).toBeInTheDocument();
+  });
+  it("lets a manager disable an enabled link on a cancelled trip but not turn it back on", async () => {
+    memoriesApiMock.bffDisableTripMemoryShareLink.mockResolvedValue({ enabled: false, url: null });
+    const onShareChanged = vi.fn();
+    render(
+      <ShareMemoryDialog
+        tripStatus="CANCELLED"
+        tripId="trip_1"
+        memory={{
+          ...MEMORY,
+          can_rename: false,
+          can_delete: false,
+          can_enable_share: false,
+          share: { enabled: true, url: "https://goplan.test/m/share-1" },
+        }}
+        onClose={vi.fn()}
+        onShareChanged={onShareChanged}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Disable link" }));
+
+    await waitFor(() => {
+      expect(onShareChanged).toHaveBeenCalledWith({ enabled: false, url: null });
+    });
+    expect(screen.queryByRole("button", { name: "Enable public link" })).not.toBeInTheDocument();
+    expect(screen.getByText("This trip was cancelled, so the public link cannot be turned back on."))
+      .toBeVisible();
+  });
+
+  it("drops an open enable confirmation when stale flags meet a cancelled trip", () => {
+    const { rerender } = render(
+      <ShareMemoryDialog tripStatus="ONGOING" tripId="trip_1" memory={MEMORY} onClose={vi.fn()} onShareChanged={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Enable public link" }));
+    expect(screen.getByRole("button", { name: "Make link public" })).toBeVisible();
+
+    rerender(
+      <ShareMemoryDialog tripStatus="CANCELLED" tripId="trip_1" memory={MEMORY} onClose={vi.fn()} onShareChanged={vi.fn()} />,
+    );
+
+    expect(screen.queryByRole("button", { name: "Make link public" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Enable public link" })).not.toBeInTheDocument();
+    expect(memoriesApiMock.bffEnableTripMemoryShareLink).not.toHaveBeenCalled();
   });
 });
