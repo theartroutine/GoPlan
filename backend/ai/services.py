@@ -107,7 +107,7 @@ def enqueue_ai_interaction_after_commit(interaction) -> None:
 
 
 def recover_stale_ai_interactions(*, limit: int = 50) -> dict[str, int]:
-    from ai.lifecycle import finish_interaction_failure
+    from ai.lifecycle import close_if_withdrawn, finish_interaction_failure
     from ai.models import AIInteractionErrorCode
 
     now = timezone.now()
@@ -165,6 +165,10 @@ def recover_stale_ai_interactions(*, limit: int = 50) -> dict[str, int]:
             if interaction.lock_expires_at > now:
                 skipped += 1
                 continue
+            if close_if_withdrawn(interaction, now=now):
+                # Withdrawn work is never retried, even below the attempt cap.
+                failed += 1
+                continue
             if has_active_ai_interaction(
                 trip_id=interaction.trip_id,
                 now=now,
@@ -197,6 +201,7 @@ def recover_stale_ai_interactions(*, limit: int = 50) -> dict[str, int]:
                 finish_interaction_failure(
                     interaction=interaction,
                     error_code=interaction.error_code or AIInteractionErrorCode.TASK_ERROR,
+                    recovering=True,
                 )
                 failed += 1
                 continue

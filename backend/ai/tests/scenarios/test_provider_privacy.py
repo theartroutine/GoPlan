@@ -201,7 +201,8 @@ class ProviderPrivacy(ScenarioCase):
                 else:
                     self.trip.memberships.filter(user=self.member).update(status="REMOVED")
                 result = runner.run_goplan_ai_agent(interaction=interaction)
-                self.assertIsNotNone(result.error_code)
+                self.assertTrue(result.abandoned or result.error_code)
+                self.assertIsNone(result.message_text)
                 self.send.assert_not_called()
 
     def test_local_optimization_protects_booking_without_disclosing_details(self):

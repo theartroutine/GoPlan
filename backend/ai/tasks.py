@@ -9,6 +9,7 @@ from ai.agent.runner import run_goplan_ai_agent
 from ai.deepseek import DeepSeekProviderError
 from ai.lifecycle import (
     InteractionAlreadyRunningError,
+    abandoned_run_is_failure,
     claim_interaction_for_run,
     finish_interaction_failure,
     finish_interaction_success,
@@ -51,11 +52,13 @@ def _handle_failure(task, *, interaction: AIInteraction, error_code: str) -> Non
             return
 
         countdown = _retry_countdown(schedule, task.request.retries)
-        release_interaction_for_retry(
+        if not release_interaction_for_retry(
             interaction=interaction,
             error_code=error_code,
             retry_after_seconds=countdown,
-        )
+        ):
+            # Withdrawn, closed or claimed again: never call the provider from here.
+            return
         # task.retry() always raises; it never returns.
         task.retry(
             exc=DeepSeekProviderError(error_code),
@@ -90,7 +93,12 @@ def run_goplan_ai_interaction(self, interaction_id: str) -> None:
         typing_started = True
 
         result = run_goplan_ai_agent(interaction=interaction)
-        if result.error_code:
+        if result.abandoned:
+            # A withdrawn request closes quietly and a stale claim leaves the
+            # row to its new owner. Only a current, visible claim is a failure.
+            if abandoned_run_is_failure(interaction):
+                resolved_error_code = AIInteractionErrorCode.INTERNAL_ERROR
+        elif result.error_code:
             resolved_error_code = result.error_code
         else:
             finish_interaction_success(
