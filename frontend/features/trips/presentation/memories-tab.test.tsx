@@ -445,7 +445,7 @@ describe("MemoriesTab", () => {
     }
   });
 
-  it("renames a memory and updates the card and an open share dialog", async () => {
+  it("renames a memory, returns focus and shows the new title in the card and share dialog", async () => {
     const original = memory({ share: { enabled: true, url: "https://example.test/m/abc" } });
     const renamed = { ...original, title: "Hoi An nights", updated_at: "2026-05-24T02:00:00Z" };
     memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({

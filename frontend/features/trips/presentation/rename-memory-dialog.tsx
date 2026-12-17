@@ -11,7 +11,7 @@ import {
 } from "@/features/trips/domain/memory-title";
 import type { TripMemoryVideo } from "@/features/trips/domain/memory-types";
 import { bffUpdateTripMemory } from "@/features/trips/infrastructure/memories-api";
-import { useTripPreviews } from "@/features/trips/presentation/trip-previews";
+import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import {
@@ -44,7 +44,8 @@ export function RenameMemoryDialog({
   onClose,
   onRenamed,
 }: RenameMemoryDialogProps) {
-  const previews = useTripPreviews();
+  // A 403 here can mean only "not your memory"; do not treat it as lost trip access.
+  const checkWriteAccess = useTripWriteAccessCheck();
   const fieldId = useId();
   const [draft, setDraft] = useState(memory.title);
   const [saving, setSaving] = useState(false);
@@ -66,7 +67,7 @@ export function RenameMemoryDialog({
       });
       onRenamed(updated);
     } catch (err) {
-      previews?.checkAccess(err);
+      checkWriteAccess(err);
       setServerError(getTripMemoryErrorMessage(err, RENAME_ERROR));
     } finally {
       setSaving(false);

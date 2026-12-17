@@ -242,14 +242,12 @@ export function MemoriesTab() {
     );
   }
 
+  // The viewer and share dialogs are modal, so neither is open during a rename;
+  // they read the updated row from this list when opened next.
   function handleRenamed(updated: TripMemoryVideo) {
-    const replace = (current: TripMemoryVideo | null) =>
-      current?.id === updated.id ? updated : current;
     setMemories((current) =>
       current.map((memory) => (memory.id === updated.id ? updated : memory)),
     );
-    setViewerMemory(replace);
-    setShareMemory(replace);
     setRenameMemory(null);
   }
 

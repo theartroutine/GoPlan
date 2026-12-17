@@ -11,6 +11,7 @@ const memoriesApiMock = vi.hoisted(() => ({
 vi.mock("@/features/trips/infrastructure/memories-api", () => memoriesApiMock);
 
 import { RenameMemoryDialog } from "@/features/trips/presentation/rename-memory-dialog";
+import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 
 function memory(overrides: Partial<TripMemoryVideo> = {}): TripMemoryVideo {
   return {
@@ -126,6 +127,27 @@ describe("RenameMemoryDialog", () => {
     expect(onRenamed).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("keeps the trip and the draft on a role 403 inside the trip preview provider", async () => {
+    memoriesApiMock.bffUpdateTripMemory.mockRejectedValueOnce(
+      apiError(403, { error_code: "MEMORY_FORBIDDEN", detail: "No." }),
+    );
+    render(
+      <TripPreviewProvider>
+        <RenameMemoryDialog tripId="trip_1" memory={memory()} onClose={vi.fn()} onRenamed={vi.fn()} />
+      </TripPreviewProvider>,
+    );
+    const field = screen.getByRole("textbox", { name: "Title" });
+
+    fireEvent.change(field, { target: { value: "Hoi An nights" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "You do not have permission to manage this memory video.",
+    );
+    expect(screen.queryByText("Trip access lost. Reload to try again.")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Hoi An nights");
   });
 
   it("locks Save but keeps the draft when live state blocks renaming", () => {
