@@ -78,6 +78,10 @@ class TripCurrencyLockedError(TripServiceError):
     error_code = "TRIP_CURRENCY_LOCKED"
 
 
+class TripDateRangeError(TripServiceError):
+    error_code = "INVALID_DATE_RANGE"
+
+
 # Timeline-specific errors
 class TimelineSectionNotFoundError(TripServiceError):
     error_code = "SECTION_NOT_FOUND"

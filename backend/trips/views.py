@@ -57,6 +57,7 @@ from trips.services import (
     TimelineSectionNotEmptyError,
     TimelineSectionNotFoundError,
     TripCurrencyLockedError,
+    TripDateRangeError,
     TripNotFoundError,
     TripPermissionError,
     TripTerminalError,
@@ -258,6 +259,9 @@ class TripDetailUpdateAPIView(ReadWriteThrottleScopeMixin, APIView):
                 {"detail": str(exc), "error_code": exc.error_code},
                 status=status.HTTP_409_CONFLICT,
             )
+        except TripDateRangeError as exc:
+            # Same field error the serializer returns before the lock.
+            return Response({"end_date": [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
         except TripTerminalError as exc:
             return Response(
                 {"detail": str(exc), "error_code": exc.error_code},
