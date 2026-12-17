@@ -89,7 +89,8 @@ def _closed_or_withdrawn(locked, *, claim, now) -> bool:
     if claim is not None and (
         locked.attempt_count != claim.attempt_count
         or locked.lock_expires_at != claim.lock_expires_at
-        or locked.lock_expires_at <= now
+        # Read the clock after both locks are held, since waiting can outlive the lease.
+        or locked.lock_expires_at <= timezone.now()
     ):
         return True
     return close_if_withdrawn(locked, now=now)
