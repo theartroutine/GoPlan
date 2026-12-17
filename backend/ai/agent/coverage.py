@@ -80,8 +80,12 @@ def unavailable_target_reply(prompt: str) -> str:
     return "Mình chưa xác định được mục này trong dữ liệu hiện có. Bạn cho mình biết ngày và tên mục nhé."
 
 
-def draft_update_reply(prompt: str, labels: list[str] | None = None) -> str:
+def draft_update_reply(prompt: str, labels: list[str] | None = None, *, read_only: bool = False) -> str:
     """Name only server-defined field labels. Never echo values or reveal other drafts."""
+    if read_only:
+        if _english(prompt):
+            return "This trip is now read-only, so its drafts can no longer be updated."
+        return "Chuyến đi này đã chuyển sang chế độ chỉ đọc nên không thể cập nhật bản nháp nữa."
     if labels is None:
         if _english(prompt):
             return (

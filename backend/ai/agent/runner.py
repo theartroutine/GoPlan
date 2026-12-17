@@ -72,9 +72,10 @@ class _UnavailableTarget(Exception):
 class _DraftUpdateRejected(Exception):
     """Roll back the whole turn for an expected draft error. None means unavailable."""
 
-    def __init__(self, labels: list[str] | None = None):
+    def __init__(self, labels: list[str] | None = None, *, read_only: bool = False):
         super().__init__()
         self.labels = labels
+        self.read_only = read_only
 
 
 # Expected outcomes of filling a draft. Each ends the turn with a reply and no retry.
@@ -85,6 +86,8 @@ _DRAFT_UNAVAILABLE_ERRORS = (
     TripTerminalError,
 )
 _DRAFT_FIELD_ERRORS = (AIActionDraftFieldValidationError, AIActionDraftPatchFieldNotAllowedError)
+# A field error on the draft's target means the row is gone, not that input was wrong.
+_DRAFT_TARGET_FIELDS = {"activity_id", "expense_id"}
 
 
 def _draft_field_labels(exc: Exception, draft_row: dict) -> list[str]:
@@ -553,13 +556,16 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
                     if draft_row is None:
                         _v2_log("ai.tool_call.failed", tool_name=tool.name)
                         raise _AgentToolRunError(AIInteractionErrorCode.INTERNAL_ERROR) from None
-                    fields = isinstance(exc, _DRAFT_FIELD_ERRORS)
+                    fields = isinstance(exc, _DRAFT_FIELD_ERRORS) and not (
+                        _DRAFT_TARGET_FIELDS & set(getattr(exc, "field_errors", {}))
+                    )
+                    read_only = isinstance(exc, TripTerminalError)
                     _v2_log(
                         "ai.tool_call.rejected", tool_name=tool.name,
-                        reason="draft_fields" if fields else "draft_unavailable",
+                        reason="draft_fields" if fields else "trip_read_only" if read_only else "draft_unavailable",
                     )
                     raise _DraftUpdateRejected(
-                        _draft_field_labels(exc, draft_row) if fields else None,
+                        _draft_field_labels(exc, draft_row) if fields else None, read_only=read_only,
                     ) from None
                 except Exception:
                     _v2_log(
@@ -587,7 +593,7 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
         needs_expense_title = False
     except _DraftUpdateRejected as exc:
         drafts_created = 0
-        message_text = draft_update_reply(interaction.prompt, exc.labels)
+        message_text = draft_update_reply(interaction.prompt, exc.labels, read_only=exc.read_only)
         needs_expense_title = False
     except _AgentToolRunError as exc:
         return AgentRunResult(error_code=exc.error_code)

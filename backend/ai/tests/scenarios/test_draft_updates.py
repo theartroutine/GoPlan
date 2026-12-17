@@ -11,6 +11,7 @@ from django.utils import timezone
 from ai.agent import runner
 from ai.agent.context import build_agent_context_bundle
 from ai.models import AIActionDraft, AIInteraction
+from chat.models import ChatMessageHiddenForUser
 from trips.models import TimelineActivity, TripStatus
 
 from .fixtures import ScenarioCase
@@ -91,8 +92,12 @@ class DraftUpdates(ScenarioCase):
             self.pending(self.captain, title + "2")
         self.assertEqual(count(), baseline)
 
-    def test_draft_the_actor_cannot_edit_rolls_back_the_turn(self):
-        draft = self.pending(self.captain)
+    def test_draft_outside_context_rolls_back_the_turn(self):
+        # The actor's own draft would pass the handler. Hiding its prompt keeps it
+        # out of context, so only the context check can refuse the update.
+        draft = self.pending(self.member)
+        ChatMessageHiddenForUser.objects.create(message=draft.interaction.prompt_message, user=self.member)
+        self.assertNotIn(str(draft.pk), self.listed(self.member))
         reply = self.assert_rejected(
             "Add taxi and set that draft to 5000.",
             [
@@ -131,11 +136,13 @@ class DraftUpdates(ScenarioCase):
                     return bundle
 
                 with patch.object(runner, "build_agent_context_bundle", side_effect=stale_build):
-                    self.assert_rejected(
+                    reply = self.assert_rejected(
                         "75.000 đồng.",
                         [("update_action_draft", {"draft_id": str(draft.pk), "fields": {"total_amount": "75000"}})],
                         actor=self.captain,
                     )
+                # Chat is closed on a read-only trip, so do not ask for a new request.
+                self.assertIn("chỉ đọc" if change == "completed trip" else "gửi lại", reply)
                 type(self.trip).objects.filter(pk=self.trip.pk).update(status=TripStatus.PLANNING)
                 AIActionDraft.objects.filter(pk=draft.pk).update(status="CANCELLED")
 
