@@ -21,7 +21,7 @@ from trips.models import MemberStatus, Trip, TripInvitation, TripMember, TripRol
 from trips.tests.timeline_helpers import make_timeline_activity
 from trips.services import (
     CaptainCannotLeaveError, TripPermissionError, accept_invitation, cancel_trip, create_trip,
-    get_captaincies_blocking_user_deletion,
+    decline_invitation, get_captaincies_blocking_user_deletion,
     leave_trip, manage_invite_link, remove_member, send_trip_invitations, transfer_captaincy,
     update_trip, use_invite_link,
 )
@@ -32,6 +32,66 @@ def make_trip(captain):
         captain=captain, name="Lake", destination="Da Nang",
         start_date=date.today(), end_date=date.today(),
     )
+
+
+RESPONSES = {
+    "accept": (accept_invitation, NotificationType.TRIP_INVITATION_ACCEPTED),
+    "decline": (decline_invitation, NotificationType.TRIP_INVITATION_DECLINED),
+}
+
+
+def make_handed_off_invitation(key):
+    """An inviter who handed captaincy to a successor while a direct invitation is pending."""
+    inviter, successor, invitee = (
+        create_completed_user(f"{role}-{key}@example.test", f"{role}{key}", f"{code}{key:05d}")
+        for role, code in (("inviter", "R"), ("successor", "S"), ("invitee", "E"))
+    )
+    trip = make_trip(inviter)
+    captain = trip.memberships.get()
+    target = trip.memberships.create(user=successor, role=TripRole.MEMBER)
+    invitation = TripInvitation.objects.create(trip=trip, inviter=inviter, invitee=invitee)
+    trip.refresh_from_db()
+    transfer_captaincy(trip.id, inviter, captain_membership_id=captain.pk,
+                       target_membership_id=target.pk, trip_updated_at=trip.updated_at)
+    return trip, invitation, inviter, successor, invitee
+
+
+def response_recipients(notification_type, invitee):
+    return list(Notification.objects.filter(type=notification_type, actor=invitee).values_list("recipient_id", flat=True))
+
+
+class InvitationResponseRecipientTests(TestCase):
+    def test_responses_reach_an_active_inviter_or_else_the_current_captain(self):
+        departures = {
+            "active former captain": (None, "inviter"),
+            "inviter left": (lambda trip, inviter, successor: leave_trip(trip.id, inviter), "successor"),
+            "inviter removed": (lambda trip, inviter, successor: remove_member(trip.id, inviter.id, successor), "successor"),
+        }
+        key = 0
+        for response, (respond, notification_type) in RESPONSES.items():
+            for case, (depart, expected) in departures.items():
+                key += 1
+                with self.subTest(response=response, case=case):
+                    trip, invitation, inviter, successor, invitee = make_handed_off_invitation(key)
+                    if depart:
+                        depart(trip, inviter, successor)
+                    respond(invitation.id, invitee)
+                    invitation.refresh_from_db()
+                    self.assertEqual(invitation.inviter, inviter)
+                    recipient = {"inviter": inviter, "successor": successor}[expected]
+                    self.assertEqual(response_recipients(notification_type, invitee), [recipient.pk])
+
+    def test_responses_reach_the_inviter_who_is_still_the_current_captain(self):
+        for key, (response, (respond, notification_type)) in enumerate(RESPONSES.items(), start=100):
+            with self.subTest(response=response):
+                captain, invitee = (
+                    create_completed_user(f"{role}-{key}@example.test", f"{role}{key}", f"{code}{key:05d}")
+                    for role, code in (("captain", "C"), ("invitee", "E"))
+                )
+                trip = make_trip(captain)
+                invitation = TripInvitation.objects.create(trip=trip, inviter=captain, invitee=invitee)
+                respond(invitation.id, invitee)
+                self.assertEqual(response_recipients(notification_type, invitee), [captain.pk])
 
 
 class CaptaincyTests(APITestCase):
@@ -287,3 +347,34 @@ class CaptaincyConcurrencyTests(TransactionTestCase):
         self.assertEqual((trip.status, trip.name), ("PLANNING", "Lake"))
         self.assertEqual(trip.memberships.get(status=MemberStatus.ACTIVE, role="CAPTAIN"), target)
         self.assertFalse(trip.invitations.exists())
+
+    def test_a_response_waiting_on_the_inviter_departure_notifies_the_current_captain(self):
+        for key, (response, (respond, notification_type)) in enumerate(RESPONSES.items(), start=200):
+            with self.subTest(response=response):
+                trip, invitation, inviter, successor, invitee = make_handed_off_invitation(key)
+                pids = Queue()
+
+                def run():
+                    try:
+                        with connection.cursor() as cursor:
+                            cursor.execute("SELECT pg_backend_pid()")
+                            pids.put(cursor.fetchone()[0])
+                        respond(invitation.id, invitee)
+                    finally:
+                        connections.close_all()
+
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    with transaction.atomic():
+                        leave_trip(trip.id, inviter)
+                        future = pool.submit(run)
+                        pid = pids.get(timeout=5)
+                        blocked = False
+                        deadline = monotonic() + 5
+                        with connection.cursor() as cursor:
+                            while not blocked and monotonic() < deadline:
+                                cursor.execute("SELECT cardinality(pg_blocking_pids(%s))", [pid])
+                                blocked = bool(cursor.fetchone()[0])
+                                sleep(0.01)
+                        self.assertTrue(blocked)
+                    future.result(timeout=5)
+                self.assertEqual(response_recipients(notification_type, invitee), [successor.pk])
