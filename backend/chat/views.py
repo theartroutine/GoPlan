@@ -25,6 +25,7 @@ from chat.services import (
     ChatInvalidContentError,
     ChatInvalidCursorError,
     ChatMessageDeletedError,
+    ChatMessageNotFoundError,
     ChatReactionDuplicateError,
     ChatReactionInvalidEmojiError,
     ChatReactionNotFoundError,
@@ -60,7 +61,7 @@ def _map_service_error(exc: Exception) -> tuple[str, int] | None:
         return exc.error_code, status.HTTP_409_CONFLICT
     if isinstance(exc, ChatReactionDuplicateError):
         return exc.error_code, status.HTTP_409_CONFLICT
-    if isinstance(exc, ChatReactionNotFoundError):
+    if isinstance(exc, (ChatReactionNotFoundError, ChatMessageNotFoundError)):
         return exc.error_code, status.HTTP_404_NOT_FOUND
     if isinstance(exc, ChatDeleteForbiddenError):
         return exc.error_code, status.HTTP_403_FORBIDDEN

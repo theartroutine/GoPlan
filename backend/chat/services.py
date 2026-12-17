@@ -82,6 +82,10 @@ class ChatMessageDeletedError(ChatServiceError):
     error_code = "MESSAGE_DELETED"
 
 
+class ChatMessageNotFoundError(ChatServiceError):
+    error_code = "MESSAGE_NOT_FOUND"
+
+
 class ChatDeleteError(ChatServiceError):
     error_code = "MESSAGE_DELETE_ERROR"
 
@@ -139,8 +143,10 @@ def _ensure_message_accepts_reactions(message: ChatMessage) -> None:
 
 
 def _ensure_message_visible_to_user(message: ChatMessage, user) -> None:
+    # The caller is an active member, so a hidden message is only gone for
+    # this viewer. Report it like a missing message, not as lost trip access.
     if ChatMessageHiddenForUser.objects.filter(message=message, user=user).exists():
-        raise TripNotFoundError("Trip not found.")
+        raise ChatMessageNotFoundError("Message not found.")
 
 
 def _chat_trip_id_for_user(trip_id, user) -> UUID:
@@ -946,7 +952,8 @@ def add_reaction(*, user, trip_id, message_id, emoji: str) -> dict:
                 pk=message_id, trip=trip
             )
         except ChatMessage.DoesNotExist as exc:
-            raise TripNotFoundError("Trip not found.") from exc
+            # Same answer for unknown IDs and IDs from other trips.
+            raise ChatMessageNotFoundError("Message not found.") from exc
         _ensure_message_visible_to_user(message, user)
         _ensure_message_accepts_reactions(message)
 
@@ -987,7 +994,8 @@ def remove_reaction(*, user, trip_id, message_id, emoji: str) -> dict:
                 pk=message_id, trip=trip
             )
         except ChatMessage.DoesNotExist as exc:
-            raise TripNotFoundError("Trip not found.") from exc
+            # Same answer for unknown IDs and IDs from other trips.
+            raise ChatMessageNotFoundError("Message not found.") from exc
         _ensure_message_visible_to_user(message, user)
         _ensure_message_accepts_reactions(message)
 

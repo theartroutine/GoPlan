@@ -2642,6 +2642,78 @@ describe("useTripChat", () => {
     expect(result.current.errorCode).toBe("MESSAGE_DELETED");
   });
 
+  it.each<{
+    direction: "add" | "remove";
+    emoji: ChatMessage["reactions"][number]["emoji"];
+    reactions: ChatMessage["reactions"];
+  }>([
+    { direction: "add", emoji: "😂", reactions: [] },
+    {
+      direction: "remove",
+      emoji: "👍",
+      reactions: [{ emoji: "👍", count: 1, reacted_by_ids: [ME.id] }],
+    },
+  ])(
+    "drops only a stale message when a $direction reaction finds it unavailable",
+    async ({ direction, emoji, reactions }) => {
+      chatApiMock.bffListChatHistory.mockResolvedValue({
+        results: [
+          makeMessage({ id: "hidden-elsewhere", reactions }),
+          makeMessage({ id: "still-visible", created_at: "2026-05-08T10:01:00Z" }),
+        ],
+        next_cursor: null,
+      });
+      const mutation =
+        direction === "add" ? chatApiMock.bffAddReaction : chatApiMock.bffRemoveReaction;
+      mutation.mockRejectedValueOnce({
+        isAxiosError: true,
+        response: {
+          status: 404,
+          data: { detail: "Message not found.", error_code: "MESSAGE_NOT_FOUND" },
+        },
+      });
+
+      const { result } = renderHook(() => useTripChat(TRIP_ID, ME));
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+
+      await act(async () => {
+        await result.current.toggleReaction("hidden-elsewhere", emoji);
+      });
+
+      expect(mutation).toHaveBeenCalledWith(TRIP_ID, "hidden-elsewhere", emoji);
+      expect(result.current.status).toBe("ready");
+      expect(result.current.errorCode).toBeNull();
+      expect(result.current.messages.map((message) => message.id)).toEqual([
+        "still-visible",
+      ]);
+      expect(wsBridgeMock.handle.leave).not.toHaveBeenCalled();
+    },
+  );
+
+  it("still leaves the room when a reaction discovers lost trip access", async () => {
+    chatApiMock.bffListChatHistory.mockResolvedValue({
+      results: [makeMessage({ id: "access-lost" })],
+      next_cursor: null,
+    });
+    chatApiMock.bffAddReaction.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: {
+        status: 404,
+        data: { detail: "Trip not found.", error_code: "TRIP_NOT_FOUND" },
+      },
+    });
+
+    const { result } = renderHook(() => useTripChat(TRIP_ID, ME));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+
+    await act(async () => {
+      await result.current.toggleReaction("access-lost", "👍");
+    });
+
+    expect(result.current.status).toBe("kicked");
+    expect(wsBridgeMock.handle.leave).toHaveBeenCalledTimes(1);
+  });
+
   it("discards inverted lower-sequence realtime reaction updates", async () => {
     chatApiMock.bffListChatHistory.mockResolvedValue({
       results: [makeMessage({ id: "reaction-order", change_sequence: 1 })],

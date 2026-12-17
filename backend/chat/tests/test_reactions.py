@@ -17,6 +17,7 @@ from chat.models import (
     MessageReaction,
 )
 from chat.services import (
+    ChatMessageNotFoundError,
     ChatReactionDuplicateError,
     ChatServiceError,
     ChatReactionInvalidEmojiError,
@@ -231,7 +232,7 @@ class AddReactionServiceTests(APITestCase):
         other_trip = _make_trip(other_captain)
         other_msg = _make_message(other_trip, other_captain)
 
-        with self.assertRaises(TripNotFoundError):
+        with self.assertRaises(ChatMessageNotFoundError):
             add_reaction(
                 user=self.member,
                 trip_id=self.trip.id,
@@ -274,13 +275,39 @@ class AddReactionServiceTests(APITestCase):
             user=self.member,
         )
 
-        with self.assertRaises(TripNotFoundError):
+        with self.assertRaises(ChatMessageNotFoundError):
             add_reaction(
                 user=self.member,
                 trip_id=self.trip.id,
                 message_id=self.message.id,
                 emoji="👍",
             )
+
+    def test_replace_reaction_on_hidden_message_keeps_existing_reaction(self):
+        MessageReaction.objects.create(
+            message=self.message,
+            user=self.member,
+            emoji="❤️",
+        )
+        ChatMessageHiddenForUser.objects.create(
+            message=self.message,
+            user=self.member,
+        )
+
+        with self.assertRaises(ChatMessageNotFoundError):
+            add_reaction(
+                user=self.member,
+                trip_id=self.trip.id,
+                message_id=self.message.id,
+                emoji="😂",
+            )
+
+        self.assertEqual(
+            list(MessageReaction.objects.filter(message=self.message).values_list("emoji", flat=True)),
+            ["❤️"],
+        )
+        self.trip.refresh_from_db()
+        self.assertEqual(self.trip.chat_change_sequence, 0)
 
 
 class RemoveReactionServiceTests(APITestCase):
@@ -385,7 +412,7 @@ class RemoveReactionServiceTests(APITestCase):
             user=self.member,
         )
 
-        with self.assertRaises(TripNotFoundError):
+        with self.assertRaises(ChatMessageNotFoundError):
             remove_reaction(
                 user=self.member,
                 trip_id=self.trip.id,
@@ -461,6 +488,7 @@ class MessageReactionAPIAddTests(APITestCase):
             **_auth(self.outsider),
         )
         self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.data["error_code"], "TRIP_NOT_FOUND")
 
     def test_unauthenticated_401(self):
         response = self.client.post(self.url, {"emoji": "❤️"}, format="json")
@@ -477,7 +505,19 @@ class MessageReactionAPIAddTests(APITestCase):
             format="json",
             **_auth(self.member),
         )
+        unknown = self.client.post(
+            _reactions_url(self.trip.id, uuid4()),
+            {"emoji": "❤️"},
+            format="json",
+            **_auth(self.member),
+        )
         self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.data["error_code"], "MESSAGE_NOT_FOUND")
+        self.assertEqual(
+            (response.status_code, response.data),
+            (unknown.status_code, unknown.data),
+        )
+        self.assertFalse(MessageReaction.objects.filter(message=other_msg).exists())
 
     def test_add_reaction_terminal_trip_returns_409(self):
         self.trip.status = TripStatus.COMPLETED
@@ -524,7 +564,7 @@ class MessageReactionAPIAddTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.data["error_code"], "TRIP_NOT_FOUND")
+        self.assertEqual(response.data["error_code"], "MESSAGE_NOT_FOUND")
 
     def test_all_allowed_emojis_accepted(self):
         # Each emoji from a different user or same user sequentially
@@ -602,6 +642,18 @@ class MessageReactionAPIRemoveTests(APITestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.data["error_code"], "REACTION_NOT_FOUND")
 
+    def test_removed_member_gets_trip_not_found(self):
+        self._add_reaction(self.member, "👍")
+        TripMember.objects.filter(trip=self.trip, user=self.member).update(
+            status=MemberStatus.REMOVED,
+        )
+
+        url = _reaction_detail_url(self.trip.id, self.message.id, "👍")
+        response = self.client.delete(url, **_auth(self.member))
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.data["error_code"], "TRIP_NOT_FOUND")
+
     def test_cannot_remove_others_reaction_404(self):
         self._add_reaction(self.captain, "❤️")
         url = _reaction_detail_url(self.trip.id, self.message.id, "❤️")
@@ -646,7 +698,7 @@ class MessageReactionAPIRemoveTests(APITestCase):
         response = self.client.delete(url, **_auth(self.member))
 
         self.assertEqual(response.status_code, 404)
-        self.assertEqual(response.data["error_code"], "TRIP_NOT_FOUND")
+        self.assertEqual(response.data["error_code"], "MESSAGE_NOT_FOUND")
         self.assertTrue(MessageReaction.objects.filter(
             message=self.message,
             user=self.member,
