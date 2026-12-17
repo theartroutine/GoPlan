@@ -1,5 +1,5 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TripMemoryVideo } from "@/features/trips/domain/memory-types";
 
@@ -11,6 +11,7 @@ const memoriesApiMock = vi.hoisted(() => ({
   bffGetTripMemoryCreateOptions: vi.fn(),
   bffListTripMemories: vi.fn(),
   bffListTripMemoryStatuses: vi.fn(),
+  bffUpdateTripMemory: vi.fn(),
 }));
 
 const photosApiMock = vi.hoisted(() => ({
@@ -32,6 +33,22 @@ vi.mock("@/features/trips/presentation/trip-context", () => ({
 }));
 
 import { MemoriesTab } from "@/features/trips/presentation/memories-tab";
+
+// Radix DropdownMenu needs pointer capture helpers in jsdom to open.
+beforeAll(() => {
+  if (!Element.prototype.hasPointerCapture) {
+    Element.prototype.hasPointerCapture = () => false;
+  }
+  if (!Element.prototype.releasePointerCapture) {
+    Element.prototype.releasePointerCapture = () => {};
+  }
+});
+
+function openActions(card: HTMLElement) {
+  const trigger = within(card).getByRole("button", { name: "Memory actions" });
+  fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+  fireEvent.pointerUp(trigger, { button: 0, pointerType: "mouse" });
+}
 
 function memory(overrides: Partial<TripMemoryVideo> = {}): TripMemoryVideo {
   return {
@@ -416,13 +433,151 @@ describe("MemoriesTab", () => {
 
     render(<MemoriesTab />);
 
-    const queuedCard = await screen.findByTestId("memory-card-queued_1");
-    const renderingCard = screen.getByTestId("memory-card-rendering_1");
+    for (const card of [
+      await screen.findByTestId("memory-card-queued_1"),
+      screen.getByTestId("memory-card-rendering_1"),
+    ]) {
+      openActions(card);
+      const menu = screen.getByRole("menu");
+      expect(within(menu).getByRole("menuitem", { name: "Rename" })).toBeInTheDocument();
+      expect(within(menu).queryByRole("menuitem", { name: "Delete memory" })).not.toBeInTheDocument();
+      fireEvent.keyDown(menu, { key: "Escape" });
+    }
+  });
 
-    expect(within(queuedCard).queryByRole("button", { name: "Memory actions" }))
-      .not.toBeInTheDocument();
-    expect(within(renderingCard).queryByRole("button", { name: "Memory actions" }))
-      .not.toBeInTheDocument();
+  it("renames a memory and updates the card and an open share dialog", async () => {
+    const original = memory({ share: { enabled: true, url: "https://example.test/m/abc" } });
+    const renamed = { ...original, title: "Hoi An nights", updated_at: "2026-05-24T02:00:00Z" };
+    memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({
+      results: [original],
+      nextCursor: null,
+      previousCursor: null,
+    });
+    memoriesApiMock.bffUpdateTripMemory.mockResolvedValueOnce(renamed);
+
+    render(<MemoriesTab />);
+    const card = await screen.findByTestId("memory-card-memory_1");
+    openActions(card);
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Rename" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Rename memory" });
+    const field = within(dialog).getByRole("textbox", { name: "Title" });
+    await waitFor(() => expect(field).toHaveFocus());
+    fireEvent.change(field, { target: { value: "Hoi An nights" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Rename memory" })).toBeNull());
+    await waitFor(() => expect(within(card).getByRole("button", { name: "Memory actions" })).toHaveFocus());
+    expect(within(card).getByRole("heading", { name: "Hoi An nights" })).toBeVisible();
+    expect(screen.queryByText("Da Nang recap")).toBeNull();
+
+    fireEvent.click(within(card).getByRole("button", { name: "Manage link" }));
+    const share = await screen.findByRole("dialog", { name: "Share memory" });
+    expect(within(share).getByText("Hoi An nights")).toBeVisible();
+  });
+
+  it("keeps a renamed title when an older status poll resolves afterwards", async () => {
+    vi.useFakeTimers();
+    const rendering = memory({ status: "rendering", updated_at: "2026-05-24T01:01:00Z" });
+    let resolvePoll: (value: { results: TripMemoryVideo[] }) => void = () => {};
+    memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({
+      results: [rendering],
+      nextCursor: null,
+      previousCursor: null,
+    });
+    memoriesApiMock.bffListTripMemoryStatuses.mockReturnValueOnce(
+      new Promise((done) => { resolvePoll = done; }),
+    );
+    memoriesApiMock.bffUpdateTripMemory.mockResolvedValueOnce({
+      ...rendering,
+      title: "Hoi An nights",
+      updated_at: "2026-05-24T01:05:00Z",
+    });
+    const flush = () => act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    render(<MemoriesTab />);
+    await flush();
+    const card = screen.getByTestId("memory-card-memory_1");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(memoriesApiMock.bffListTripMemoryStatuses).toHaveBeenCalledTimes(1);
+
+    openActions(card);
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Rename" }));
+    // The dialog opens once the menu has closed and returned focus.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const dialog = screen.getByRole("dialog", { name: "Rename memory" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), {
+      target: { value: "Hoi An nights" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await flush();
+    expect(within(card).getByRole("heading", { name: "Hoi An nights" })).toBeVisible();
+
+    await act(async () => {
+      resolvePoll({ results: [{ ...rendering, updated_at: "2026-05-24T01:02:00Z" }] });
+      await Promise.resolve();
+    });
+    expect(within(card).getByRole("heading", { name: "Hoi An nights" })).toBeVisible();
+  });
+
+  it.each([
+    ["a cancelled trip", "CANCELLED", true],
+    ["an unknown trip state", null, true],
+    ["a server flag that denies it, even for a manager", "COMPLETED", false],
+  ])("hides rename for %s", async (_label, status, canRename) => {
+    tripContextMock.status = status;
+    memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({
+      results: [memory({ status: "rendering", can_delete: false, can_rename: canRename })],
+      nextCursor: null,
+      previousCursor: null,
+    });
+
+    render(<MemoriesTab />);
+    const card = await screen.findByTestId("memory-card-memory_1");
+    expect(within(card).queryByRole("button", { name: "Memory actions" })).toBeNull();
+  });
+
+  it("locks Save but keeps the draft when the trip is cancelled while renaming", async () => {
+    memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({
+      results: [memory()],
+      nextCursor: null,
+      previousCursor: null,
+    });
+
+    const { rerender } = render(<MemoriesTab />);
+    openActions(await screen.findByTestId("memory-card-memory_1"));
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Rename" }));
+    const dialog = await screen.findByRole("dialog", { name: "Rename memory" });
+    const field = within(dialog).getByRole("textbox", { name: "Title" });
+    fireEvent.change(field, { target: { value: "Hoi An nights" } });
+
+    tripContextMock.status = "CANCELLED";
+    rerender(<MemoriesTab />);
+
+    expect(field).toHaveValue("Hoi An nights");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Cancelled trips cannot change memory videos.");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(memoriesApiMock.bffUpdateTripMemory).not.toHaveBeenCalled();
+  });
+
+  it("offers rename on a completed trip", async () => {
+    tripContextMock.status = "COMPLETED";
+    memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({
+      results: [memory({ status: "rendering" })],
+      nextCursor: null,
+      previousCursor: null,
+    });
+
+    render(<MemoriesTab />);
+    openActions(await screen.findByTestId("memory-card-memory_1"));
+    expect(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Rename" })).toBeInTheDocument();
   });
   it("keeps create memory on completed trips", async () => {
     tripContextMock.status = "COMPLETED";

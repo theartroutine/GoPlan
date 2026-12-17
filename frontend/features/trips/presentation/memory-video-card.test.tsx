@@ -161,6 +161,43 @@ describe("MemoryVideoCard", () => {
     expect(screen.queryByRole("button", { name: "Memory actions" })).not.toBeInTheDocument();
   });
 
+  it("offers rename while rendering when the server and live trip allow it, and never delete", async () => {
+    const onRename = vi.fn();
+    const rendering = memory({ status: "rendering" });
+    render(
+      <MemoryVideoCard
+        tripStatus="COMPLETED"
+        memory={rendering}
+        onRename={onRename}
+        onRetry={vi.fn()} onDelete={vi.fn()} onPlay={vi.fn()} onShare={vi.fn()}
+      />,
+    );
+    openMenu();
+    const menu = screen.getByRole("menu");
+    expect(within(menu).queryByRole("menuitem", { name: "Delete memory" })).not.toBeInTheDocument();
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename" }));
+    await waitFor(() => expect(onRename).toHaveBeenCalledWith(
+      rendering,
+      screen.getByRole("button", { name: "Memory actions" }),
+    ));
+  });
+
+  it.each([
+    ["a cancelled trip", "CANCELLED", true],
+    ["an unknown trip state", null, true],
+    ["a server flag that denies it", "PLANNING", false],
+  ] as const)("hides rename for %s", (_label, tripStatus, canRename) => {
+    render(
+      <MemoryVideoCard
+        tripStatus={tripStatus}
+        memory={memory({ status: "rendering", can_rename: canRename })}
+        onRename={vi.fn()}
+        onRetry={vi.fn()} onDelete={vi.fn()} onPlay={vi.fn()} onShare={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Memory actions" })).not.toBeInTheDocument();
+  });
+
   it("shows the failed badge and error, and offers only delete in the menu", () => {
     const onRetry = vi.fn();
     render(

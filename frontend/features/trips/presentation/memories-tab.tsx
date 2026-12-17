@@ -20,6 +20,7 @@ import {
 import { CreateMemoryDialog } from "@/features/trips/presentation/create-memory-dialog";
 import { MemoryVideoCard } from "@/features/trips/presentation/memory-video-card";
 import { MemoryVideoViewer } from "@/features/trips/presentation/memory-video-viewer";
+import { RenameMemoryDialog } from "@/features/trips/presentation/rename-memory-dialog";
 import { ShareMemoryDialog } from "@/features/trips/presentation/share-memory-dialog";
 import { useTripListAccessCheck, useTripPreviews } from "@/features/trips/presentation/trip-previews";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
@@ -50,6 +51,8 @@ const POLL_BACKOFF_AFTER_MS = 10 * 60_000;
 const POLL_BACKOFF_INTERVAL_MS = 60_000;
 const POLL_STOP_AFTER_MS = 30 * 60_000;
 const LOADING_SKELETON_KEYS = ["primary", "secondary", "tertiary"] as const;
+const RENAME_BLOCKED_CANCELLED = "Cancelled trips cannot change memory videos.";
+const RENAME_BLOCKED = "You can no longer rename this memory video.";
 
 type MemoryPollState = {
   firstSeenAt: number;
@@ -67,6 +70,15 @@ function inProgressMemoryIds(memories: TripMemoryVideo[]): string[] {
   return memories
     .filter((memory) => memory.status === "queued" || memory.status === "rendering")
     .map((memory) => memory.id);
+}
+
+// A status poll that started before a rename can resolve after it; keep the newer row.
+function newerMemory(
+  current: TripMemoryVideo,
+  incoming: TripMemoryVideo | undefined,
+): TripMemoryVideo {
+  if (!incoming) return current;
+  return Date.parse(incoming.updated_at) < Date.parse(current.updated_at) ? current : incoming;
 }
 
 function MemoryLoadingSkeleton() {
@@ -112,6 +124,8 @@ export function MemoriesTab() {
   const [createOpen, setCreateOpen] = useState(false);
   const [viewerMemory, setViewerMemory] = useState<TripMemoryVideo | null>(null);
   const [shareMemory, setShareMemory] = useState<TripMemoryVideo | null>(null);
+  const [renameMemory, setRenameMemory] = useState<TripMemoryVideo | null>(null);
+  const [renameTrigger, setRenameTrigger] = useState<HTMLElement | null>(null);
   const [memoryPendingDelete, setMemoryPendingDelete] =
     useState<TripMemoryVideo | null>(null);
   const activeMemoryIdsRef = useRef<string[]>([]);
@@ -120,6 +134,10 @@ export function MemoriesTab() {
   const hasActiveMemory = hasInProgressMemory(memories);
   // Follow the live trip status: a cancel closes dialogs opened before it.
   const createDialogOpen = createOpen && canCreate;
+  // Rename keeps its dialog open with Save locked, so a typed draft survives a cancel.
+  const liveRenameMemory = renameMemory
+    ? memories.find((memory) => memory.id === renameMemory.id) ?? renameMemory
+    : null;
   const deleteDialogOpen = memoryPendingDelete !== null && (
     deleting || getMemoryActions(memoryPendingDelete, tripStatus).delete
   );
@@ -187,7 +205,7 @@ export function MemoriesTab() {
           if (stopped || controller?.signal.aborted || results.length === 0) return;
           const updates = new Map(results.map((memory) => [memory.id, memory]));
           setMemories((current) =>
-            current.map((memory) => updates.get(memory.id) ?? memory),
+            current.map((memory) => newerMemory(memory, updates.get(memory.id))),
           );
         })
         .catch((error: unknown) => {
@@ -224,6 +242,17 @@ export function MemoriesTab() {
     );
   }
 
+  function handleRenamed(updated: TripMemoryVideo) {
+    const replace = (current: TripMemoryVideo | null) =>
+      current?.id === updated.id ? updated : current;
+    setMemories((current) =>
+      current.map((memory) => (memory.id === updated.id ? updated : memory)),
+    );
+    setViewerMemory(replace);
+    setShareMemory(replace);
+    setRenameMemory(null);
+  }
+
   async function handleConfirmDelete() {
     if (!memoryPendingDelete || deleting) return;
     if (!getMemoryActions(memoryPendingDelete, tripStatus).delete) return;
@@ -237,6 +266,7 @@ export function MemoriesTab() {
       setMemoryPendingDelete(null);
       if (viewerMemory?.id === memory.id) setViewerMemory(null);
       if (shareMemory?.id === memory.id) setShareMemory(null);
+      if (renameMemory?.id === memory.id) setRenameMemory(null);
     } catch (err) {
       setDeleteError(getTripMemoryErrorMessage(err, DELETE_ERROR));
     } finally {
@@ -300,6 +330,10 @@ export function MemoriesTab() {
               key={memory.id}
               memory={memory}
               tripStatus={tripStatus}
+              onRename={(target, trigger) => {
+                setRenameTrigger(trigger);
+                setRenameMemory(target);
+              }}
               onRetry={() => setCreateOpen(true)}
               onDelete={setMemoryPendingDelete}
               onPlay={setViewerMemory}
@@ -354,6 +388,21 @@ export function MemoriesTab() {
           tripStatus={tripStatus}
           onClose={() => setShareMemory(null)}
           onShareChanged={(share) => handleShareChanged(shareMemory.id, share)}
+        />
+      ) : null}
+
+      {renameMemory ? (
+        <RenameMemoryDialog
+          tripId={tripId}
+          memory={renameMemory}
+          returnFocusTo={renameTrigger}
+          blockedReason={
+            liveRenameMemory && getMemoryActions(liveRenameMemory, tripStatus).rename
+              ? null
+              : tripStatus === "CANCELLED" ? RENAME_BLOCKED_CANCELLED : RENAME_BLOCKED
+          }
+          onClose={() => setRenameMemory(null)}
+          onRenamed={handleRenamed}
         />
       ) : null}
 
