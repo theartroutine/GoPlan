@@ -294,3 +294,69 @@ class InactiveInviteeTests(APITestCase):
                 recipient=self.active_friend, type=NotificationType.TRIP_INVITATION
             ).exists()
         )
+
+
+class InvitationBatchTests(APITestCase):
+    """A batch holds 1 to 20 invitees and is created entirely or not at all (#322)."""
+
+    def setUp(self):
+        self.captain = create_completed_user("cap@example.com", "captain", "CAP001")
+        self.trip = _make_trip(self.captain)
+        self.friends = [
+            create_completed_user(f"b{n}@example.com", f"batch{n}", f"B{n:05d}")
+            for n in range(21)
+        ]
+        for friend in self.friends:
+            _make_friendship(self.captain, friend)
+
+    def _send(self, users):
+        return self.client.post(
+            _invite_url(self.trip.id),
+            {"invitee_ids": [str(u.id) for u in users]},
+            format="json",
+            **_auth(self.captain),
+        )
+
+    def test_twenty_invitees_are_accepted(self):
+        res = self._send(self.friends[:20])
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(len(res.data["invitations"]), 20)
+        self.assertEqual(TripInvitation.objects.filter(trip=self.trip).count(), 20)
+
+    def test_twenty_one_invitees_are_rejected_without_invitations(self):
+        res = self._send(self.friends)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("invitee_ids", res.data)
+        self.assertFalse(TripInvitation.objects.filter(trip=self.trip).exists())
+        self.assertFalse(Notification.objects.filter(recipient__in=self.friends).exists())
+
+    def test_empty_batch_is_rejected(self):
+        res = self._send([])
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("invitee_ids", res.data)
+
+    def test_one_stale_recipient_rolls_back_the_whole_batch(self):
+        from trips.services import invitations
+
+        batch = self.friends[:3]
+        original = invitations.create_notification
+
+        def others_join_after_first_invite(*args, **kwargs):
+            # The first invitation is written whatever order the batch is processed in.
+            result = original(*args, **kwargs)
+            for friend in batch:
+                if friend.pk != kwargs["recipient"].pk:
+                    TripMember.objects.create(
+                        trip=self.trip, user=friend, role=TripRole.MEMBER, status=MemberStatus.ACTIVE,
+                    )
+            return result
+
+        with patch.object(invitations, "create_notification", side_effect=others_join_after_first_invite) as notify:
+            res = self._send(batch)
+
+        notify.assert_called_once()
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error_code"], "ALREADY_MEMBER")
+        self.assertFalse(TripInvitation.objects.filter(trip=self.trip).exists())
+        self.assertFalse(Notification.objects.filter(recipient__in=self.friends).exists())
+        self.assertFalse(TripMember.objects.filter(trip=self.trip, user__in=batch).exists())
