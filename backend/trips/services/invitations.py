@@ -68,6 +68,22 @@ def get_invitable_friends(trip, captain):
     return User.objects.filter(pk__in=eligible, is_profile_completed=True, is_active=True)
 
 
+def _response_recipient(trip, invitation, actor):
+    """Return who hears about a direct invitation response, or None.
+
+    The inviter keeps hearing while still an ACTIVE member, whatever their role.
+    Once they left or were removed, the current ACTIVE captain hears instead.
+    Callers hold the trip lock, so departures and handoffs cannot interleave.
+    """
+    active = TripMember.objects.filter(trip=trip, status=MemberStatus.ACTIVE).select_related("user")
+    recipient = (
+        invitation.inviter
+        if active.filter(user=invitation.inviter_id).exists()
+        else getattr(active.filter(role=TripRole.CAPTAIN).first(), "user", None)
+    )
+    return None if recipient is None or recipient.pk == actor.pk else recipient
+
+
 def _assert_invitation_pending(invitation):
     if invitation.status == InvitationStatus.CANCELLED:
         raise InvitationCancelledError("This invitation is no longer pending because it was cancelled.")
@@ -198,7 +214,7 @@ def accept_invitation(invitation_id, actor) -> TripMember:
             invitation = (
                 TripInvitation.objects
                 .select_related("inviter")
-                .select_for_update()
+                .select_for_update(of=("self",))
                 .get(pk=invitation_id, invitee=actor, trip=trip)
             )
         except TripInvitation.DoesNotExist:
@@ -230,29 +246,50 @@ def accept_invitation(invitation_id, actor) -> TripMember:
 
         invalidate_trip_tab(trip.id, "trip")
         invalidate_trip_tab(trip.id, "expenses")
-        create_notification(
-            recipient=invitation.inviter,
-            notification_type=NotificationType.TRIP_INVITATION_ACCEPTED,
-            actor=actor,
-            payload={
-                "trip_id": str(trip.id),
-                "trip_name": trip.name,
-                "accepted_by_name": actor.display_name,
-            },
-        )
+        recipient = _response_recipient(trip, invitation, actor)
+        if recipient is not None:
+            create_notification(
+                recipient=recipient,
+                notification_type=NotificationType.TRIP_INVITATION_ACCEPTED,
+                actor=actor,
+                payload={
+                    "trip_id": str(trip.id),
+                    "trip_name": trip.name,
+                    "accepted_by_name": actor.display_name,
+                },
+            )
 
     return membership
 
 
 def decline_invitation(invitation_id, actor) -> TripInvitation:
-    """Decline a PENDING invitation."""
+    """Decline a PENDING invitation.
+
+    Lock the trip before the invitation, like acceptance, so the response sees
+    any departure or captaincy handoff that committed first.
+    """
     with transaction.atomic():
+        invitation_reference = (
+            TripInvitation.objects.filter(pk=invitation_id, invitee=actor)
+            .values("trip_id")
+            .first()
+        )
+        if invitation_reference is None:
+            raise TripNotFoundError("Invitation not found.")
+
+        try:
+            trip = Trip.objects.select_for_update().get(
+                pk=invitation_reference["trip_id"]
+            )
+        except Trip.DoesNotExist:
+            raise TripNotFoundError("Trip not found.")
+
         try:
             invitation = (
                 TripInvitation.objects
                 .select_related("inviter")
-                .select_for_update()
-                .get(pk=invitation_id, invitee=actor)
+                .select_for_update(of=("self",))
+                .get(pk=invitation_id, invitee=actor, trip=trip)
             )
         except TripInvitation.DoesNotExist:
             raise TripNotFoundError("Invitation not found.")
@@ -263,16 +300,18 @@ def decline_invitation(invitation_id, actor) -> TripInvitation:
         invitation.responded_at = timezone.now()
         invitation.save(update_fields=["status", "responded_at"])
 
-        create_notification(
-            recipient=invitation.inviter,
-            notification_type=NotificationType.TRIP_INVITATION_DECLINED,
-            actor=actor,
-            payload={
-                "trip_id": str(invitation.trip_id),
-                "trip_name": invitation.trip.name,
-                "declined_by_name": actor.display_name,
-            },
-        )
+        recipient = _response_recipient(trip, invitation, actor)
+        if recipient is not None:
+            create_notification(
+                recipient=recipient,
+                notification_type=NotificationType.TRIP_INVITATION_DECLINED,
+                actor=actor,
+                payload={
+                    "trip_id": str(trip.id),
+                    "trip_name": trip.name,
+                    "declined_by_name": actor.display_name,
+                },
+            )
 
     return invitation
 

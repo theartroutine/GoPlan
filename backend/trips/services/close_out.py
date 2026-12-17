@@ -31,7 +31,8 @@ def close_out_snapshot(trip, actor, *, lock_invitations=True):
     proposals = list(trip.expense_proposals.filter(
         status=ExpenseProposal.Status.PENDING,
     ).order_by("id").values_list("id", flat=True))
-    # An invitee can decline while holding just the invitation lock.
+    # Completion locks the pending invitations it reviews. Acceptance and decline
+    # take the trip lock first, so they wait for this revision check.
     invitation_rows = trip.invitations.select_for_update() if lock_invitations else trip.invitations.all()
     invitations = list(invitation_rows.filter(
         status=InvitationStatus.PENDING,
