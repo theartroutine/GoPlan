@@ -259,7 +259,7 @@ Visit `http://localhost:3000`. Register a local account and open Mailpit at `htt
 
 Agents can run development commands directly, including Docker and Podman. Keep real credentials out of development containers. The [dotenv hook](.codex/guard_env.py) checks explicit file references in shell commands for Codex and Claude Code. In Codex, review and trust the project hook via `/hooks` before relying on it. Templates ending in `.env.example` remain available.
 
-The hook cannot detect files loaded implicitly by a program. Codex uses the host's normal permissions by default. For extra filesystem filtering, run `scripts/agent-sandbox <command> [args...]` from the repository root. It selects the `goplan` profile and grants Git access to verified metadata outside a linked worktree. Access to the container engine still extends beyond the filesystem filter.
+Codex uses the permissions granted by the host, such as T3 Code or your local Codex settings. The project configuration only adds the hook and defines no filesystem sandbox, so a command can still read a dotenv file it reaches indirectly. The hook cannot detect files loaded implicitly by a program, such as Compose or a framework reading its own environment file.
 
 ### Verification
 
