@@ -1,4 +1,4 @@
-import { act, fireEvent, render as renderUI, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as renderUI, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -6,6 +6,7 @@ import {
   buildTimelineResponse,
   buildTimelineSection,
 } from "@/features/trips/presentation/timeline-test-helpers";
+import type { TimelineActivity } from "@/features/trips/domain/types";
 import { TIMELINE_ACTIVITY_FOCUS_EVENT } from "@/features/trips/presentation/timeline-focus-events";
 
 const tripsApiMock = vi.hoisted(() => ({
@@ -1181,5 +1182,120 @@ describe("TimelineTab", () => {
     expect(await screen.findByText("Delete day?")).not.toBeNull();
     expect(screen.getByText('This will permanently delete "Day 1".')).not.toBeNull();
     expect(screen.queryByText('This will permanently delete "Day 1" and its activities.')).toBeNull();
+  });
+
+  describe("write errors", () => {
+    const permissions = { can_edit_timeline: true, can_manage_custom_types: true, can_create_sections: true };
+    const activity = buildTimelineActivity({
+      id: "activity-1", title: "Breakfast", external_link: "https://example.org/menu",
+      capabilities: { can_edit: true, can_delete: false, can_update_status: false },
+    });
+
+    function renderEditableDay(activities: TimelineActivity[] = []) {
+      mockUseSearchParams("day=day-1");
+      tripsApiMock.bffGetTimeline.mockResolvedValue(buildTimelineResponse({
+        permissions, sections: [buildTimelineSection({ id: "day-1", label: "Day 1", activities })],
+      }));
+      render(<TimelineTab />);
+    }
+
+    async function draftNewActivity(link: string) {
+      fireEvent.click(await screen.findByRole("button", { name: "Add activity to Day 1" }));
+      const dialog = within(screen.getByRole("dialog"));
+      fireEvent.change(dialog.getByLabelText("Title *"), { target: { value: "Museum" } });
+      fireEvent.change(dialog.getByLabelText("Start time *"), { target: { value: "10:00" } });
+      fireEvent.change(dialog.getByLabelText("External link"), { target: { value: link } });
+      fireEvent.click(dialog.getByRole("button", { name: "Add activity" }));
+      return dialog;
+    }
+
+    async function editActivityLink(link: string) {
+      fireEvent.click(await screen.findByRole("button", { name: "Edit Breakfast" }));
+      const dialog = within(screen.getByRole("dialog"));
+      fireEvent.change(dialog.getByLabelText("External link"), { target: { value: link } });
+      fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
+      return dialog;
+    }
+
+    it("names the rejected field and keeps the new activity draft for a corrected retry", async () => {
+      tripsApiMock.bffCreateTimelineActivity
+        .mockRejectedValueOnce({ response: { status: 400, data: { external_link: ["Enter a valid URL."] } } })
+        .mockResolvedValueOnce(undefined);
+      renderEditableDay();
+
+      const dialog = await draftNewActivity("example.org");
+
+      expect(await dialog.findByRole("alert")).toHaveTextContent("External link: Enter a valid URL.");
+      expect(dialog.getByLabelText("Title *")).toHaveProperty("value", "Museum");
+      expect(dialog.getByLabelText("External link")).toHaveProperty("value", "example.org");
+
+      fireEvent.change(dialog.getByLabelText("External link"), { target: { value: "http://example.org" } });
+      fireEvent.click(dialog.getByRole("button", { name: "Add activity" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(tripsApiMock.bffCreateTimelineActivity).toHaveBeenLastCalledWith(
+        "trip-1", "day-1", expect.objectContaining({ external_link: "http://example.org" }), expect.any(String),
+      );
+    });
+
+    it("names the rejected field when editing an activity and sends an https link unchanged", async () => {
+      tripsApiMock.bffPatchTimelineActivity
+        .mockRejectedValueOnce({ response: { status: 400, data: { external_link: ["Enter a valid URL."] } } })
+        .mockResolvedValueOnce(undefined);
+      renderEditableDay([activity]);
+
+      const dialog = await editActivityLink("example.org");
+
+      expect(await dialog.findByRole("alert")).toHaveTextContent("External link: Enter a valid URL.");
+      expect(dialog.getByLabelText("External link")).toHaveProperty("value", "example.org");
+
+      fireEvent.change(dialog.getByLabelText("External link"), { target: { value: "https://example.org" } });
+      fireEvent.click(dialog.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(tripsApiMock.bffPatchTimelineActivity).toHaveBeenLastCalledWith(
+        "trip-1", "activity-1", expect.objectContaining({ external_link: "https://example.org" }),
+      );
+    });
+
+    it.each([
+      ["a detail message", { detail: "You no longer have access to this trip." }, "You no longer have access to this trip."],
+      ["a non-field error", { non_field_errors: ["End time must be after start time."] }, "End time must be after start time."],
+      ["a network failure", undefined, "Failed to update activity."],
+    ])("shows %s when an activity edit fails", async (_case, data, message) => {
+      tripsApiMock.bffPatchTimelineActivity.mockRejectedValueOnce(
+        data ? { response: { status: 400, data } } : new Error("Network Error"),
+      );
+      renderEditableDay([activity]);
+
+      const dialog = await editActivityLink("https://example.org/menu");
+
+      expect(await dialog.findByRole("alert")).toHaveTextContent(message);
+      expect(dialog.getByLabelText("Title *")).toHaveProperty("value", "Breakfast");
+    });
+
+    it("shows the create fallback when a new activity loses its connection", async () => {
+      tripsApiMock.bffCreateTimelineActivity.mockRejectedValueOnce(new Error("Network Error"));
+      renderEditableDay();
+
+      const dialog = await draftNewActivity("https://example.org");
+
+      expect(await dialog.findByRole("alert")).toHaveTextContent("Failed to create activity.");
+      expect(dialog.getByLabelText("External link")).toHaveProperty("value", "https://example.org");
+    });
+
+    it("names the rejected day field and keeps the day draft", async () => {
+      tripsApiMock.bffPatchTimelineSection.mockRejectedValueOnce({
+        response: { status: 400, data: { label: ["Ensure this field has no more than 120 characters."] } },
+      });
+      renderEditableDay();
+
+      fireEvent.click(await screen.findByRole("button", { name: "Edit Day 1" }));
+      fireEvent.change(screen.getByLabelText("Day name"), { target: { value: "Long name" } });
+      fireEvent.click(screen.getByRole("button", { name: "Save day" }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Day name: Ensure this field has no more than 120 characters.",
+      );
+      expect(screen.getByLabelText("Day name")).toHaveProperty("value", "Long name");
+    });
   });
 });

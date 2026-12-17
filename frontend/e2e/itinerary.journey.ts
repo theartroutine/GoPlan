@@ -171,4 +171,37 @@ test("chat advises first and only moves the visit after captain confirmation", a
     await page.keyboard.press("Escape");
     await expect(edit).toBeHidden();
   });
+
+  await test.step("Name the rejected link field, keep the draft and accept http and https links", async () => {
+    const link = (form: Locator) => form.getByLabel("External link", { exact: true });
+    const openDetails = async (form: Locator) => {
+      if (!await link(form).isVisible()) await activate(form.getByText("More Details", { exact: true }));
+    };
+    await activate(button("Add activity to Harbor morning"));
+    await dialog.getByLabel("Title *").fill("Night market");
+    await dialog.getByLabel("Start time *").fill("1900");
+    await openDetails(dialog);
+    await link(dialog).fill("example.org");
+    await activate(dialog.getByRole("button", { name: "Add activity", exact: true }));
+    await expect(dialog.getByRole("alert")).toHaveText("External link: Enter a valid URL.");
+    await expect(dialog.getByLabel("Title *")).toHaveValue("Night market");
+    await expect(link(dialog)).toHaveValue("example.org");
+    await link(dialog).fill("http://example.org");
+    await activate(dialog.getByRole("button", { name: "Add activity", exact: true }));
+    await expect(dialog).toBeHidden();
+    const market = stops.filter({ hasText: "Night market" });
+    await expect(market.getByRole("link", { name: "Open link" })).toHaveAttribute("href", "http://example.org");
+
+    await activate(button("Edit Night market"));
+    await openDetails(edit);
+    await expect(link(edit)).toHaveValue("http://example.org");
+    await link(edit).fill("example.org");
+    await activate(edit.getByRole("button", { name: "Save changes", exact: true }));
+    await expect(edit.getByRole("alert")).toHaveText("External link: Enter a valid URL.");
+    await expect(link(edit)).toHaveValue("example.org");
+    await link(edit).fill("https://example.org");
+    await activate(edit.getByRole("button", { name: "Save changes", exact: true }));
+    await expect(edit).toBeHidden();
+    await expect(market.getByRole("link", { name: "Open link" })).toHaveAttribute("href", "https://example.org");
+  });
 });
