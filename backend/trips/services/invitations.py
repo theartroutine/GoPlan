@@ -101,6 +101,8 @@ def send_trip_invitations(trip, captain, invitee_ids: list, *, request_id=None) 
             raise TripNotFoundError("Trip not found.")
 
         _assert_captain(locked_trip, captain)
+        invitee_pks = {invitee.pk for invitee in invitees}
+        batch = []
         if request_id is not None:
             batch = list(
                 TripInvitation.objects
@@ -108,25 +110,29 @@ def send_trip_invitations(trip, captain, invitee_ids: list, *, request_id=None) 
                 .select_related("invitee")
                 .order_by("created_at", "id")
             )
-            if batch:
-                if {inv.invitee_id for inv in batch} != {invitee.pk for invitee in invitees}:
-                    raise RequestAlreadyProcessedError(
-                        "This request was already processed. Check the latest invitations."
-                    )
+            if batch and {inv.invitee_id for inv in batch} == invitee_pks:
                 return batch
+
+        # An exact replay still returns its batch. Otherwise a deactivated
+        # invitee gets the same response as an unknown ID, before any other
+        # check. The row locks stop a concurrent deactivation from receiving a
+        # new invitation. The captain is locked in the same pk order as the
+        # friend request pair lock so the two paths cannot deadlock.
+        user_states = dict(
+            User.objects.select_for_update(no_key=True)
+            .filter(pk__in=invitee_pks | {captain.pk})
+            .order_by("pk")
+            .values_list("pk", "is_active")
+        )
+        if not all(user_states.get(pk) for pk in invitee_pks):
+            raise InviteError("One or more users not found.")
+
+        if batch:
+            raise RequestAlreadyProcessedError(
+                "This request was already processed. Check the latest invitations."
+            )
         if locked_trip.status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
             raise InviteError("Cannot invite members to a trip that is completed or cancelled.")
-
-        # Checked after the replay so a retry still returns its batch. The row
-        # lock keeps a concurrent deactivation from receiving a new invitation.
-        active_ids = list(
-            User.objects.select_for_update(no_key=True)
-            .filter(pk__in=[invitee.pk for invitee in invitees], is_active=True)
-            .order_by("pk")
-            .values_list("pk", flat=True)
-        )
-        if len(active_ids) != len(invitees):
-            raise InviteError("One or more users not found.")
 
         for invitee in invitees:
             if invitee == captain:

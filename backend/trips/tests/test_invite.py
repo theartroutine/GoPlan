@@ -241,6 +241,18 @@ class InactiveInviteeTests(APITestCase):
         self.assertFalse(TripInvitation.objects.filter(trip=self.trip).exists())
         self.assertFalse(Notification.objects.filter(recipient=self.inactive_friend).exists())
 
+    def test_closed_trip_does_not_reveal_inactive_friend(self):
+        Trip.objects.filter(pk=self.trip.pk).update(status=TripStatus.COMPLETED)
+        inactive = self._send([self.inactive_friend])
+        unknown = self.client.post(
+            _invite_url(self.trip.id),
+            {"invitee_ids": ["00000000-0000-0000-0000-000000000000"]},
+            format="json",
+            **_auth(self.captain),
+        )
+        self.assertEqual(inactive.status_code, 400)
+        self.assertEqual(inactive.data, unknown.data)
+
     def test_batch_with_inactive_friend_creates_nothing(self):
         res = self._send([self.active_friend, self.inactive_friend])
         self.assertEqual(res.status_code, 400)

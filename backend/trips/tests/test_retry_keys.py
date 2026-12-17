@@ -375,6 +375,23 @@ class SendInvitationsRetryTests(APITestCase):
         self.assertEqual(res.data["error_code"], "INVITE_ERROR")
         self.assertFalse(TripInvitation.objects.filter(trip=self.trip).exists())
 
+    def test_reused_key_with_an_inactive_invitee_matches_an_unknown_user(self):
+        key = str(uuid.uuid4())
+        self._send([self.friend1], key)
+        User.objects.filter(pk=self.friend2.pk).update(is_active=False)
+
+        inactive = self._send([self.friend1, self.friend2], key)
+        unknown = self.client.post(
+            self.url,
+            {"invitee_ids": [str(self.friend1.pk), str(uuid.uuid4())], "request_id": key},
+            format="json",
+            **_auth(self.captain),
+        )
+
+        self.assertEqual(inactive.status_code, 400)
+        self.assertEqual(inactive.data, unknown.data)
+        self.assertEqual(TripInvitation.objects.filter(trip=self.trip).count(), 1)
+
     def test_new_key_for_a_pending_invitee_still_fails(self):
         self._send([self.friend1], str(uuid.uuid4()))
 
