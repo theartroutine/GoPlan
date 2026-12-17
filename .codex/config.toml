@@ -1,38 +1,7 @@
-# Respect the host's permissions. The optional launcher selects goplan explicitly.
+# Codex uses the permissions granted by the host. This file only adds the dotenv hook.
 [[hooks.PreToolUse]]
 matcher = "^(Bash|apply_patch)$"
 
 [[hooks.PreToolUse.hooks]]
 type = "command"
 command = 'python3 -I "$(git rev-parse --show-toplevel)/.codex/guard_env.py"'
-
-[permissions.goplan.network]
-enabled = true
-
-[permissions.goplan.filesystem]
-":root" = "read"
-":tmpdir" = "write"
-":slash_tmp" = "write"
-"~/.cache/pip" = "write"
-"~/.cache/uv" = "write"
-"~/.cache/ms-playwright" = "write"
-"~/.cache/pnpm" = "write"
-"~/.local/share/pnpm/store" = "write"
-"~/.npm/_cacache" = "write"
-
-[permissions.goplan.filesystem.":workspace_roots"]
-"." = "write"
-".git" = "write"
-".codex" = "read"
-".claude" = "read"
-"scripts/agent-sandbox" = "read"
-
-# Match .env and db.env, including all suffixes except the literal "example".
-# Deny wins on ties, so an allow rule cannot reopen a matching template.
-"**/*.env" = "deny"
-"**/*.env.{?,??,???,????,?????,??????,????????*}" = "deny"
-"**/*.env.{[!e]*,e[!x]*,ex[!a]*,exa[!m]*,exam[!p]*,examp[!l]*,exampl[!e]*}" = "deny"
-"**/secrets/**" = "deny"
-"**/.secrets/**" = "deny"
-"**/{credentials,service-account,serviceAccountKey}.json" = "deny"
-"**/*.{pem,key,p8,p12,pfx,jks,keystore,mobileprovision}" = "deny"
