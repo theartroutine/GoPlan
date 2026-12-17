@@ -106,6 +106,12 @@ export function createMessageMutations(room: ChatMutationContext) {
         return;
       }
       const errorCode = extractErrorCode(error, "REACTION_FAILED");
+      if (errorCode === "MESSAGE_NOT_FOUND") {
+        // The trip is still accessible; only this row is stale, for example
+        // after "Remove for me" in another tab. Drop it and keep the room.
+        dispatch({ type: "HIDE_MESSAGES", messageIds: [messageId] });
+        return;
+      }
       reportError(errorCode);
     } finally {
       reactions.delete(messageId);
