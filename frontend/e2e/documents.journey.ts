@@ -210,13 +210,36 @@ test("offline QR survives interrupted updates and is revoked on reconnect", asyn
   await signIn(captain, "lead", "qr-");
   await openTripSection(captain, "Documents");
   await openTripSection(page, "Documents");
-  await page.getByLabel("Add a private file").setInputFiles({
-    name: "pass.png", mimeType: "image/png", buffer: await ticketImage(page),
-  });
-  await activate(button(page, "Upload pass.png"));
+  const pass = { name: "pass.png", mimeType: "image/png", buffer: await ticketImage(page) };
+  const dialog = page.getByRole("dialog", { name: "Upload file" });
+  const visibility = (name: string) => dialog.getByRole("radio", { name: new RegExp(name) });
+  const shareOnUpload = async () => {
+    if (info.project.use.hasTouch) await dialog.getByText("Share with trip", { exact: true }).tap();
+    else {
+      await visibility("Only you").focus();
+      await page.keyboard.press("ArrowRight");
+    }
+    await expect(visibility("Share with trip")).toBeChecked();
+    await expect(dialog).toContainText(/people who join later.*cannot recall copies already downloaded/);
+  };
+  await page.getByLabel("Add a private file").setInputFiles(pass);
+  await expect(visibility("Only you")).toBeChecked();
+  await shareOnUpload();
+  await activate(button(page, "Cancel"));
+  await expect(dialog).toHaveCount(0);
+  // Reopening with the same file starts private again.
+  await page.getByLabel("Add a private file").setInputFiles(pass);
+  await expect(visibility("Only you")).toBeChecked();
+  await expect(button(page, "Upload pass.png")).toBeVisible();
+  await shareOnUpload();
+  expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  const sent = page.waitForResponse((response) => response.request().method() === "POST" && /\/documents$/.test(response.url()));
+  await activate(button(page, "Upload and share pass.png"));
+  // Django echoes the stored state, so this proves the multipart opt-in crossed the BFF.
+  expect(await (await sent).json()).toMatchObject({ name: "pass.png", shared: true, is_owner: true });
+  await expect(page.getByRole("article", { name: "pass.png" })).toContainText("Shared by you");
   // A disconnected reader can only learn about an unshare on reconnect.
-  await manage(page, "Share");
-  await activate(button(page, "Share with trip"));
+  await expect(button(captain, "Save for offline")).toBeVisible();
   await saveOffline(captain);
   await captain.context().setOffline(true);
   await captain.goto("/");

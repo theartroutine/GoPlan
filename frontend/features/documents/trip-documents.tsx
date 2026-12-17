@@ -84,16 +84,17 @@ export function DocumentsPanel({ tripId, terminal = false }: { tripId: string; t
   const picker = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [activity, setActivity] = useState("");
+  const [pick, setPick] = useState(0);
   const closed = terminal || !!data?.terminal;
   const filtered = data?.activities.some((entry) => entry.id === filter) ? filter : "";
   const visible = data?.documents.filter((doc) => (!filtered || doc.activity_id === filtered) && matchesName(doc.name, query));
   const uploading = !!file && !!data && !closed;
   const image = preview && visible?.find((doc) => doc.id === preview.id);
 
-  function upload() {
+  function upload(shared: boolean) {
     if (!file) return;
     void write(async (signal) => {
-      await uploadDocument(tripId, file, activity, signal);
+      await uploadDocument(tripId, file, activity, shared, signal);
       if (signal.aborted) return;
       setFile(null);
       setActivity("");
@@ -124,9 +125,10 @@ export function DocumentsPanel({ tripId, terminal = false }: { tripId: string; t
             event.currentTarget.value = "";
             if (!next) return;
             setFile(next);
+            setPick((count) => count + 1);
             vault.setError("");
           }} />}
-        {file && uploading && <UploadDialog file={file} activities={data.activities} activity={activity}
+        {file && uploading && <UploadDialog key={pick} file={file} activities={data.activities} activity={activity}
           change={setActivity} replace={() => picker.current?.click()} upload={upload}
           cancel={() => { setFile(null); setActivity(""); vault.setError(""); }} busy={!!busy} error={error} />}
         {closed && <p className="text-muted-foreground">This trip has ended. You can still stop sharing or remove your files.</p>}

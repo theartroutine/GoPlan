@@ -48,3 +48,25 @@ it("streams only bounded attachments and never forwards a public cache policy", 
     expect.objectContaining({ cache: "no-store", headers }),
   );
 });
+
+it("stages and forwards the multipart share opt-in to Django unchanged", async () => {
+  const boundary = "synthetic-boundary";
+  const type = `multipart/form-data; boundary=${boundary}`;
+  const body = new TextEncoder().encode([
+    `--${boundary}`, 'Content-Disposition: form-data; name="file"; filename="ticket.png"', "Content-Type: image/png", "",
+    "synthetic", `--${boundary}`, 'Content-Disposition: form-data; name="shared"', "", "true", `--${boundary}--`, "",
+  ].join("\r\n"));
+  // Read the staged body while the route still owns its temporary file.
+  let forwarded = "";
+  const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+    forwarded = await (init?.body as Blob).text();
+    return Response.json({ id: documentId }, { status: 201 });
+  });
+  const response = await POST(new NextRequest(url, {
+    method: "POST", body, headers: { ...headers, "Content-Type": type, "Content-Length": String(body.length) },
+  }), { params: Promise.resolve({ tripId }) });
+  expect(response.status).toBe(201);
+  expect(upstream).toHaveBeenCalledWith(`https://django.test/api/trips/${tripId}/documents`,
+    expect.objectContaining({ method: "POST", headers: { ...headers, "Content-Type": type } }));
+  expect(forwarded).toBe(new TextDecoder().decode(body));
+});

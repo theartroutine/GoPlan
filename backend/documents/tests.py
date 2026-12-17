@@ -191,6 +191,26 @@ class DocumentsTests(APITestCase):
         self.assertEqual(callbacks, [])
         self.assertEqual(DocumentChunk.objects.get().document_id, first)
 
+    def test_multipart_share_opt_in_reaches_current_and_future_members_only_when_true(self):
+        with self.captureOnCommitCallbacks() as callbacks:
+            self.save(name="private.png")
+            self.save(name="explicit.png", shared="false")
+        self.assertEqual(callbacks, [])
+        with self.captureOnCommitCallbacks() as callbacks:
+            self.save(name="shared.png", shared="true", activity_id=self.activity.id)
+        self.assertEqual(len(callbacks), 1)
+        later = create_completed_user("vault-later@example.test", "vault", "VLT009")
+        TripMember.objects.create(trip=self.trip, user=later, role=TripRole.MEMBER)
+        for reader in (self.captain, later):
+            self.client.force_authenticate(reader)
+            record, = self.client.get(self.url).data["documents"]
+            self.assertEqual((record["name"], record["shared"], record["is_owner"]), ("shared.png", True, False))
+            self.assertEqual(async_to_sync(read)(self.client.get(self.original)), image())
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.share(False).status_code, 200)
+        self.client.force_authenticate(later)
+        self.assertEqual(self.client.get(self.url).data["documents"], [])
+
     def test_stream_original_and_recheck_access(self):
         data = pdf()
         self.save(name="ticket.pdf", data=data, mime="application/pdf", shared=True)

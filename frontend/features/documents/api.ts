@@ -26,10 +26,12 @@ export async function listDocuments(tripId: string, signal: AbortSignal) {
   return (await bff.get<Vault>(path(tripId), { signal })).data;
 }
 
-export async function uploadDocument(tripId: string, file: File, activity: string, signal: AbortSignal) {
+export async function uploadDocument(tripId: string, file: File, activity: string, shared: boolean, signal: AbortSignal) {
   const body = new FormData();
   body.set("file", file);
   if (activity) body.set("activity_id", activity);
+  // Omitting the field keeps Django's private default. Only an explicit opt-in shares.
+  if (shared) body.set("shared", "true");
   await bff.post(path(tripId), body, {
     headers: { "Content-Type": "multipart/form-data" }, timeout: 120_000, signal,
   });
