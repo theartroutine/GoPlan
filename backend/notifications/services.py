@@ -363,6 +363,20 @@ def can_open_push(user, *, device_id, notification_id):
     return bool(device and note and push_eligible(note, device))
 
 
+def get_recipient_notification(notification_id, user):
+    """Return one notification owned by ``user``.
+
+    Foreign and missing IDs raise the same error so the endpoint cannot be
+    used to probe other accounts' notifications.
+    """
+    try:
+        return Notification.objects.select_related("actor").get(
+            pk=notification_id, recipient=user
+        )
+    except Notification.DoesNotExist:
+        raise NotificationNotFoundError("Notification not found.")
+
+
 def mark_notification_read(notification_id, user):
     """Mark a single notification as read. Idempotent.
 

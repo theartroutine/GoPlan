@@ -14,6 +14,7 @@ from notifications.serializers import (
 from notifications.services import (
     NotificationNotFoundError,
     can_open_push,
+    get_recipient_notification,
     mark_all_notifications_read,
     mark_notification_read,
     resolve_trip_invitation_statuses,
@@ -52,6 +53,40 @@ class NotificationListAPIView(APIView):
             context={"invitation_statuses": invitation_statuses},
         )
         return paginator.get_paginated_response(serializer.data)
+
+
+class NotificationDetailAPIView(APIView):
+    """Read one notification with its current, server-resolved invitation status.
+
+    Clients use it to refresh a single stale row, including rows on older pages,
+    after a mutation reports that the invitation was already answered.
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_scope = "notifications_detail"
+
+    def get(self, request, notification_id):
+        try:
+            notification = get_recipient_notification(
+                notification_id, request.user
+            )
+        except NotificationNotFoundError:
+            return Response(
+                {
+                    "detail": "Notification not found.",
+                    "error_code": "NOTIFICATION_NOT_FOUND",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        invitation_statuses = resolve_trip_invitation_statuses(
+            [notification],
+            recipient_id=request.user.id,
+        )
+        serializer = NotificationSerializer(
+            notification,
+            context={"invitation_statuses": invitation_statuses},
+        )
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class NotificationUnreadCountAPIView(APIView):

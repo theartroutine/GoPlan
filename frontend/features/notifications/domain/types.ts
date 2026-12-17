@@ -10,6 +10,11 @@ export type TripInvitationStatus =
   | "DECLINED"
   | "CANCELLED";
 
+export type TerminalTripInvitationStatus = Exclude<
+  TripInvitationStatus,
+  "PENDING"
+>;
+
 export type TripInvitationPayload = {
   trip_id: string;
   trip_name: string;

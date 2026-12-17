@@ -7,7 +7,7 @@ from rest_framework.test import APITestCase
 
 from accounts.tokens import AccessToken
 from notifications.models import Notification, NotificationType
-from test_helpers import create_verified_user
+from test_helpers import create_completed_user, create_verified_user
 from trips.models import (
     InvitationStatus,
     MemberStatus,
@@ -25,6 +25,14 @@ MARK_ALL_READ_URL = "/api/notifications/read-all"
 
 def _mark_read_url(notification_id):
     return f"/api/notifications/{notification_id}/read"
+
+
+def _detail_url(notification_id):
+    return f"/api/notifications/{notification_id}"
+
+
+def _invitation_url(invitation_id, action):
+    return f"/api/invitations/{invitation_id}/{action}"
 
 
 def _auth_header(user):
@@ -272,6 +280,153 @@ class NotificationInvitationStatusTests(APITestCase):
                 for item in response.data["results"]
             )
         )
+
+
+class NotificationDetailTests(APITestCase):
+    """A stale session reads one row after its invitation response conflicts."""
+
+    def setUp(self):
+        self.recipient = create_completed_user(
+            "invitee@example.com", "invitee", "INV001"
+        )
+        self.inviter = create_completed_user(
+            "captain@example.com", "captain", "CAP001"
+        )
+
+    def _detail(self, notification, user=None):
+        return self.client.get(
+            _detail_url(notification.id),
+            **_auth_header(user or self.recipient),
+        )
+
+    def _respond(self, invitation, action):
+        return self.client.post(
+            _invitation_url(invitation.id, action),
+            **_auth_header(self.recipient),
+        )
+
+    def _assert_conflict_then_status(
+        self, invitation, notification, action, error_code, expected_status
+    ):
+        response = self._respond(invitation, action)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["error_code"], error_code)
+
+        detail = self._detail(notification)
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.data["id"], str(notification.id))
+        self.assertEqual(
+            detail.data["payload"]["invitation_status"], expected_status
+        )
+
+    def test_other_session_answer_is_returned_after_each_conflict(self):
+        cases = [
+            ("accept", "accept", InvitationStatus.ACCEPTED),
+            ("accept", "decline", InvitationStatus.ACCEPTED),
+            ("decline", "accept", InvitationStatus.DECLINED),
+            ("decline", "decline", InvitationStatus.DECLINED),
+        ]
+        for index, (first, stale, expected_status) in enumerate(cases):
+            with self.subTest(first=first, stale=stale):
+                trip = _make_trip(self.inviter, name=f"Two sessions {index}")
+                invitation, notification = _make_invitation_notification(
+                    trip=trip, inviter=self.inviter, invitee=self.recipient
+                )
+                self.assertEqual(self._respond(invitation, first).status_code, 200)
+
+                self._assert_conflict_then_status(
+                    invitation,
+                    notification,
+                    stale,
+                    "INVITATION_ERROR",
+                    expected_status,
+                )
+
+    def test_closed_trip_conflict_is_cancelled_not_accepted(self):
+        trip = _make_trip(self.inviter, status=TripStatus.CANCELLED)
+        invitation, notification = _make_invitation_notification(
+            trip=trip, inviter=self.inviter, invitee=self.recipient
+        )
+
+        self._assert_conflict_then_status(
+            invitation,
+            notification,
+            "accept",
+            "INVITATION_ERROR",
+            InvitationStatus.CANCELLED,
+        )
+
+    def test_already_member_conflict_is_accepted(self):
+        trip = _make_trip(self.inviter)
+        invitation, notification = _make_invitation_notification(
+            trip=trip, inviter=self.inviter, invitee=self.recipient
+        )
+        TripMember.objects.create(
+            trip=trip,
+            user=self.recipient,
+            role=TripRole.MEMBER,
+            status=MemberStatus.ACTIVE,
+        )
+
+        self._assert_conflict_then_status(
+            invitation,
+            notification,
+            "accept",
+            "ALREADY_MEMBER",
+            InvitationStatus.ACCEPTED,
+        )
+
+    def test_pending_invitation_stays_pending(self):
+        trip = _make_trip(self.inviter)
+        _invitation, notification = _make_invitation_notification(
+            trip=trip, inviter=self.inviter, invitee=self.recipient
+        )
+
+        response = self._detail(notification)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data["payload"]["invitation_status"],
+            InvitationStatus.PENDING,
+        )
+
+    def test_reading_does_not_mark_the_notification_read(self):
+        trip = _make_trip(self.inviter)
+        _invitation, notification = _make_invitation_notification(
+            trip=trip,
+            inviter=self.inviter,
+            invitee=self.recipient,
+            status=InvitationStatus.ACCEPTED,
+        )
+
+        response = self._detail(notification)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data["is_read"])
+        notification.refresh_from_db()
+        self.assertIsNone(notification.read_at)
+        self.assertNotIn("invitation_status", notification.payload)
+
+    def test_foreign_and_missing_ids_share_one_not_found_response(self):
+        other = create_verified_user(email="other@example.com")
+        trip = _make_trip(self.inviter)
+        _invitation, notification = _make_invitation_notification(
+            trip=trip, inviter=self.inviter, invitee=self.recipient
+        )
+
+        foreign = self._detail(notification, user=other)
+        missing = self.client.get(
+            _detail_url(uuid.uuid4()), **_auth_header(other)
+        )
+
+        self.assertEqual(foreign.status_code, 404)
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(foreign.data, missing.data)
+        self.assertEqual(foreign.data["error_code"], "NOTIFICATION_NOT_FOUND")
+
+    def test_detail_requires_auth(self):
+        response = self.client.get(_detail_url(uuid.uuid4()))
+        self.assertEqual(response.status_code, 401)
 
 
 class NotificationUnreadCountTests(APITestCase):

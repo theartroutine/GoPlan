@@ -340,6 +340,7 @@ REST_FRAMEWORK = {
         'auth_password_change': '5/hour',
         'realtime_ws_ticket': '20/minute',
         'notifications_list': '120/hour',
+        'notifications_detail': '120/hour',
         'notifications_push': '60/hour',
         'notifications_unread_count': '300/hour',
         'notifications_mark_read': '120/hour',

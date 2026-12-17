@@ -14,11 +14,13 @@ import {
 
 import type {
   Notification,
+  TerminalTripInvitationStatus,
   TripInvitationStatus,
 } from "@/features/notifications/domain/types";
 import {
   bffMarkAllRead,
   bffMarkRead,
+  bffNotification,
   bffNotificationsList,
   bffUnreadCount,
 } from "@/features/notifications/infrastructure/notifications-api";
@@ -28,11 +30,6 @@ import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 import type { WsMessage } from "@/features/realtime/domain/types";
 
 // -------- State --------
-
-type TerminalTripInvitationStatus = Exclude<
-  TripInvitationStatus,
-  "PENDING"
->;
 
 type NotificationsState = {
   unreadCount: number;
@@ -485,6 +482,11 @@ type NotificationsContextValue = {
     notificationId: string,
     status: TerminalTripInvitationStatus,
   ) => void;
+  /** Re-reads one invitation notification after a response conflict. Resolves
+   *  to the server's answered status, or null when it cannot be confirmed. */
+  syncTripInvitationStatus: (
+    notificationId: string,
+  ) => Promise<TerminalTripInvitationStatus | null>;
 };
 
 const NotificationsContext = createContext<NotificationsContextValue | null>(null);
@@ -740,6 +742,28 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const syncTripInvitationStatus = useCallback(
+    async (notificationId: string) => {
+      let notification: Notification;
+      try {
+        notification = await bffNotification(notificationId);
+      } catch {
+        return null;
+      }
+      // Only an answered status is recorded. PENDING or a neutral payload
+      // leaves the row actionable, and read state is left to the read events.
+      const status =
+        notification.id === notificationId
+          ? getTerminalInvitationStatus(notification)
+          : null;
+      if (status) {
+        dispatch({ type: "CONFIRM_INVITATION_STATUS", notificationId, status });
+      }
+      return status;
+    },
+    [],
+  );
+
   const value = useMemo(
     () => ({
       unreadCount: state.unreadCount,
@@ -753,8 +777,9 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       markRead,
       markAllRead,
       confirmTripInvitationStatus,
+      syncTripInvitationStatus,
     }),
-    [state.unreadCount, state.notifications, state.isLoading, state.listError, state.hasMore, state.isListLoaded, fetchNotifications, loadMore, markRead, markAllRead, confirmTripInvitationStatus],
+    [state.unreadCount, state.notifications, state.isLoading, state.listError, state.hasMore, state.isListLoaded, fetchNotifications, loadMore, markRead, markAllRead, confirmTripInvitationStatus, syncTripInvitationStatus],
   );
 
   return (
