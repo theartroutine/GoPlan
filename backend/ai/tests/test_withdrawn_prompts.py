@@ -1,5 +1,6 @@
 """Withdrawn @GoPlanAI requests finish quietly, with a fake provider."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from unittest.mock import patch
@@ -314,3 +315,86 @@ class WithdrawnDuringProviderWaitTransactionTests(WithdrawalMixin, TransactionTe
         self.assert_quiet(interaction)
         provider.assert_called_once()
         stopped.assert_called_once()
+
+
+@patch("ai.tasks.push_ai_typing_stopped")
+@patch("ai.tasks.push_ai_typing_started")
+class WithdrawnDraftUpdateTests(WithdrawalMixin, TestCase):
+    """Withdrawal outranks filling a draft and its expected business-error reply."""
+
+    def setUp(self):
+        self.make_trip()
+        self.provider = self.enterContext(patch("ai.agent.runner.complete_with_tools"))
+        self.provider.return_value = _result(("create_expense", '{"title":"Lunch"}'))
+        first = self.ask('Create expense "Lunch"')
+        run_goplan_ai_interaction(str(first.pk))
+        self.draft = AIActionDraft.objects.get(interaction=first, response_message__isnull=False)
+        self.assertEqual(self.draft.status, "NEEDS_INFO")
+        self.fill = _result(("update_action_draft", json.dumps(
+            {"draft_id": str(self.draft.pk), "fields": {"total_amount": "5000"}},
+        )))
+        self.provider.reset_mock()
+
+    def snapshot(self):
+        self.draft.refresh_from_db()
+        return self.draft.status, self.draft.payload, self.draft.missing_fields
+
+    def replies(self):
+        return ChatMessage.objects.filter(trip=self.trip, sender_kind=ChatMessageSenderKind.AI).count()
+
+    def test_withdrawal_during_provider_wait_prevents_the_edit(self, started, stopped):
+        before, replies = self.snapshot(), self.replies()
+        interaction = self.ask("Lunch was 5000")
+
+        def wait(*args, **kwargs):
+            self.withdraw(interaction, "deleted")
+            return self.fill
+
+        self.provider.side_effect = wait
+        with patch("ai.agent.handlers.patch_action_draft") as handler:
+            run_goplan_ai_interaction(str(interaction.pk))
+        handler.assert_not_called()
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.replies(), replies)
+        self.provider.assert_called_once()
+        interaction.refresh_from_db()
+        self.assertEqual((interaction.status, interaction.response_message_id), (AIInteractionStatus.FAILED, None))
+
+    def test_withdrawal_drops_a_late_business_error_reply_but_active_requests_get_it(self, started, stopped):
+        from ai import tasks
+        from ai.agent.draft_validation import AIActionDraftFieldValidationError
+
+        error = AIActionDraftFieldValidationError({"total_amount": "PrivateDetail"})
+        for withdrawn in (True, False):
+            with self.subTest(withdrawn=withdrawn):
+                before, replies = self.snapshot(), self.replies()
+                interaction = self.ask("Lunch was 5000")
+                real_finish = tasks.finish_interaction_success
+
+                def publish(**kwargs):
+                    if withdrawn:  # Withdrawn after the tools, just before publication.
+                        self.withdraw(interaction, "hidden")
+                    return real_finish(**kwargs)
+
+                self.provider.reset_mock()
+                self.provider.side_effect = None
+                self.provider.return_value = self.fill
+                with (
+                    patch("ai.agent.handlers.patch_action_draft", side_effect=error) as handler,
+                    patch("ai.tasks.finish_interaction_success", side_effect=publish),
+                ):
+                    run_goplan_ai_interaction(str(interaction.pk))  # A retry would raise here.
+                handler.assert_called_once()
+                self.provider.assert_called_once()
+                self.assertEqual(self.snapshot(), before)
+                interaction.refresh_from_db()
+                if withdrawn:
+                    self.assertEqual(self.replies(), replies)
+                    self.assertEqual(
+                        (interaction.status, interaction.response_message_id), (AIInteractionStatus.FAILED, None),
+                    )
+                else:
+                    self.assertEqual(self.replies(), replies + 1)
+                    self.assertEqual(interaction.status, AIInteractionStatus.SUCCEEDED)
+                    self.assertTrue(interaction.response_message.content.strip())
+                    self.assertNotIn("PrivateDetail", interaction.response_message.content)
