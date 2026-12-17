@@ -154,6 +154,8 @@ def seed(projects):
         host = create_completed_user(f"host-{device}@example.test", "host", f"HST{index}00", display_name="Jo Lake")
         create_completed_user(f"visitor-{device}@example.test", "visitor", f"VIS{index}00", display_name="Lee Park")
         create_verified_user(f"new-{device}@example.test")
+        create_completed_user(f"seeker-{device}@example.test", "seeker", f"SEK{index}00", display_name="Rin Vale")
+        create_completed_user(f"wanderer-{device}@example.test", "wanderer", f"WND{index}00", display_name="Mai Ford")
         trip = create_trip(
             captain=host, name="Island weekend", destination="Phu Quoc",
             start_date=date.today(), end_date=date.today(),

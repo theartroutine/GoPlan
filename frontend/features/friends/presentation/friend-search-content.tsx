@@ -4,6 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Check, Search } from "lucide-react";
 import Link from "next/link";
 
+import {
+  FRIEND_TAG_FORMAT_HINT,
+  normalizeFriendTag,
+} from "@/features/friends/domain/friend-tag";
 import type { FriendUser } from "@/features/friends/domain/types";
 import {
   bffSearchUser,
@@ -16,7 +20,17 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Spinner } from "@/shared/ui/spinner";
 
-type SearchState = "idle" | "loading" | "found" | "not-found" | "sent" | "error";
+type SearchState =
+  | "idle"
+  | "invalid"
+  | "loading"
+  | "found"
+  | "not-found"
+  | "sent"
+  | "error";
+
+// States that already answer the current tag, so submitting again is a no-op.
+const SETTLED_STATES: ReadonlySet<SearchState> = new Set(["loading", "found", "not-found", "sent"]);
 
 export function FriendSearchContent() {
   const [query, setQuery] = useState("");
@@ -24,23 +38,25 @@ export function FriendSearchContent() {
   const [foundUser, setFoundUser] = useState<FriendUser | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const requestRef = useRef<{ tag: string; controller: AbortController } | null>(null);
   const debounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Canonical name#CODE, or null while the input cannot pass the API validator.
+  const tag = normalizeFriendTag(query);
 
-  const handleSearch = useCallback(async () => {
-    const trimmed = query.trim();
-    if (trimmed.length < 2 || abortRef.current) return;
+  const runSearch = useCallback(async (nextTag: string) => {
     clearTimeout(debounce.current);
+    if (requestRef.current?.tag === nextTag) return;
+    requestRef.current?.controller.abort();
 
     const controller = new AbortController();
-    abortRef.current = controller;
+    requestRef.current = { tag: nextTag, controller };
 
     setState("loading");
     setError(null);
     setFoundUser(null);
 
     try {
-      const data = await bffSearchUser(trimmed, controller.signal);
+      const data = await bffSearchUser(nextTag, controller.signal);
       if (controller.signal.aborted) return;
       if (data.user) {
         setFoundUser(data.user);
@@ -51,7 +67,7 @@ export function FriendSearchContent() {
     } catch (err) {
       if (controller.signal.aborted) return;
       if (getApiErrorCode(err) === "INVALID_SEARCH_QUERY") {
-        setError("Use 3 to 24 letters (a-z), then # and six letters or digits, like minh#ABC123.");
+        setError(FRIEND_TAG_FORMAT_HINT);
       } else {
         setError(readFailure(err) === "throttled"
           ? "Too many searches. Please wait before retrying."
@@ -59,27 +75,38 @@ export function FriendSearchContent() {
       }
       setState("error");
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
+      if (requestRef.current?.controller === controller) requestRef.current = null;
     }
-  }, [query]);
+  }, []);
 
+  // Only a tag the API accepts is searched; whitespace or case edits keep the same tag.
   useEffect(() => {
-    if (query.trim().length < 2) return;
-    debounce.current = setTimeout(() => void handleSearch(), 300);
+    if (!tag) return;
+    debounce.current = setTimeout(() => void runSearch(tag), 300);
     return () => {
       clearTimeout(debounce.current);
-      abortRef.current?.abort();
-      abortRef.current = null;
+      requestRef.current?.controller.abort();
+      requestRef.current = null;
     };
-  }, [query, handleSearch]);
+  }, [tag, runSearch]);
+
+  const handleSubmit = () => {
+    if (sending || !query.trim() || SETTLED_STATES.has(state)) return;
+    if (!tag) {
+      setError(FRIEND_TAG_FORMAT_HINT);
+      setState("invalid");
+      return;
+    }
+    void runSearch(tag);
+  };
 
   const handleSend = async () => {
-    if (!foundUser || sending) return;
+    if (!foundUser || !tag || sending) return;
     setSending(true);
     setError(null);
 
     try {
-      await bffSendRequest(query.trim());
+      await bffSendRequest(tag);
       setState("sent");
     } catch {
       setError("Failed to send friend request.");
@@ -89,7 +116,7 @@ export function FriendSearchContent() {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !sending) void handleSearch();
+    if (e.key === "Enter") handleSubmit();
   };
 
   return (
@@ -106,15 +133,16 @@ export function FriendSearchContent() {
         <div className="flex flex-wrap gap-2">
           <Input
             id="friend-tag"
-            aria-describedby={state === "error" ? "search-error" : undefined}
+            aria-describedby={error ? "search-error" : undefined}
+            aria-invalid={state === "invalid" || undefined}
             placeholder="e.g. minh#ABC123"
             value={query}
             readOnly={sending}
             onChange={(e) => {
               const nextQuery = e.target.value;
-              abortRef.current?.abort();
+              const nextTag = normalizeFriendTag(nextQuery);
               setQuery(nextQuery);
-              if (state !== "idle") {
+              if (state !== "idle" && (nextTag === null || nextTag !== tag)) {
                 setState("idle");
                 setError(null);
                 setFoundUser(null);
@@ -126,8 +154,8 @@ export function FriendSearchContent() {
           <Button
             aria-label="Search"
             variant="outline"
-            onClick={() => void handleSearch()}
-            disabled={sending || state === "loading" || query.trim().length < 2}
+            onClick={handleSubmit}
+            disabled={sending || !query.trim() || SETTLED_STATES.has(state)}
           >
             {state === "loading" ? (
               <Spinner className="h-4 w-4" />
