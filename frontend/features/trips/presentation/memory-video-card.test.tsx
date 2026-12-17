@@ -41,6 +41,10 @@ function memory(overrides: Partial<TripMemoryVideo> = {}): TripMemoryVideo {
     music: { key: "sunrise", title: "Sunrise Road", artist: "GoPlan", license: "CC-BY" },
     created_by: { id: "user_1", display_name: "Minh" },
     can_manage: true,
+    can_rename: true,
+    can_retry: false,
+    can_delete: true,
+    can_enable_share: true,
     can_download: true,
     share: { enabled: false, url: null },
     render_error: null,
@@ -81,7 +85,7 @@ describe("MemoryVideoCard", () => {
 
   it("renders the play target and a duration badge for a ready memory", () => {
     render(
-      <MemoryVideoCard onRetry={vi.fn()} memory={memory()} onDelete={vi.fn()} onPlay={vi.fn()} onShare={vi.fn()} />,
+      <MemoryVideoCard tripStatus="PLANNING" onRetry={vi.fn()} memory={memory()} onDelete={vi.fn()} onPlay={vi.fn()} onShare={vi.fn()} />,
     );
     expect(screen.getByRole("button", { name: "Play Da Nang recap" })).toBeInTheDocument();
     expect(screen.getByText("1:35")).toBeInTheDocument();
@@ -91,7 +95,7 @@ describe("MemoryVideoCard", () => {
   it("plays when the poster is clicked", () => {
     const onPlay = vi.fn();
     render(
-      <MemoryVideoCard onRetry={vi.fn()} memory={memory()} onDelete={vi.fn()} onPlay={onPlay} onShare={vi.fn()} />,
+      <MemoryVideoCard tripStatus="PLANNING" onRetry={vi.fn()} memory={memory()} onDelete={vi.fn()} onPlay={onPlay} onShare={vi.fn()} />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Play Da Nang recap" }));
     expect(onPlay).toHaveBeenCalledTimes(1);
@@ -101,7 +105,7 @@ describe("MemoryVideoCard", () => {
     const onShare = vi.fn();
     const onDelete = vi.fn();
     render(
-      <MemoryVideoCard onRetry={vi.fn()} memory={memory()} onDelete={onDelete} onPlay={vi.fn()} onShare={onShare} />,
+      <MemoryVideoCard tripStatus="PLANNING" onRetry={vi.fn()} memory={memory()} onDelete={onDelete} onPlay={vi.fn()} onShare={onShare} />,
     );
     openMenu();
     const menu = screen.getByRole("menu");
@@ -132,6 +136,7 @@ describe("MemoryVideoCard", () => {
   it("does not render an actions menu while queued or rendering", () => {
     render(
       <MemoryVideoCard
+        tripStatus="PLANNING"
         onRetry={vi.fn()}
         memory={memory({ status: "queued" })}
         onDelete={vi.fn()}
@@ -146,6 +151,7 @@ describe("MemoryVideoCard", () => {
   it("shows the rendering badge and no actions while rendering", () => {
     render(
       <MemoryVideoCard
+        tripStatus="PLANNING"
         onRetry={vi.fn()}
         memory={memory({ status: "rendering" })}
         onDelete={vi.fn()} onPlay={vi.fn()} onShare={vi.fn()}
@@ -159,10 +165,13 @@ describe("MemoryVideoCard", () => {
     const onRetry = vi.fn();
     render(
       <MemoryVideoCard
+        tripStatus="PLANNING"
         onRetry={onRetry}
         memory={memory({
           status: "failed",
           can_download: false,
+          can_retry: true,
+          can_enable_share: false,
           render_error: { code: "MEMORY_SOURCE_UNAVAILABLE", message: "A source photo file is missing." },
         })}
         onDelete={vi.fn()}
@@ -179,5 +188,65 @@ describe("MemoryVideoCard", () => {
     expect(within(menu).queryByRole("menuitem", { name: "Share" })).not.toBeInTheDocument();
     expect(within(menu).queryByRole("menuitem", { name: "Download" })).not.toBeInTheDocument();
     expect(within(menu).getByRole("menuitem", { name: "Delete memory" })).toBeInTheDocument();
+  });
+  it("keeps watch, download and disable link but no retry or delete on a cancelled trip", () => {
+    const onShare = vi.fn();
+    const { rerender } = render(
+      <MemoryVideoCard
+        tripStatus="CANCELLED"
+        onRetry={vi.fn()}
+        memory={memory({ share: { enabled: true, url: "https://goplan.test/s/1" } })}
+        onDelete={vi.fn()} onPlay={vi.fn()} onShare={onShare}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Play Da Nang recap" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Manage link" }));
+    expect(onShare).toHaveBeenCalledOnce();
+    openMenu();
+    const menu = screen.getByRole("menu");
+    expect(within(menu).getByRole("menuitem", { name: "Download" })).toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: "Delete memory" })).not.toBeInTheDocument();
+
+    rerender(
+      <MemoryVideoCard
+        tripStatus="CANCELLED"
+        onRetry={vi.fn()}
+        memory={memory()}
+        onDelete={vi.fn()} onPlay={vi.fn()} onShare={onShare}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Share" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Manage link" })).not.toBeInTheDocument();
+
+    rerender(
+      <MemoryVideoCard
+        tripStatus="CANCELLED"
+        onRetry={vi.fn()}
+        memory={memory({ status: "failed", can_download: false, can_retry: true })}
+        onDelete={vi.fn()} onPlay={vi.fn()} onShare={onShare}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Choose photos again" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Memory actions" })).not.toBeInTheDocument();
+  });
+
+  it("hides manage actions from members who are not the creator or captain", () => {
+    render(
+      <MemoryVideoCard
+        tripStatus="ONGOING"
+        onRetry={vi.fn()}
+        memory={memory({
+          can_manage: false, can_rename: false, can_delete: false, can_enable_share: false,
+          share: { enabled: true, url: "https://goplan.test/s/1" },
+        })}
+        onDelete={vi.fn()} onPlay={vi.fn()} onShare={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Anyone with the link")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Manage link" })).not.toBeInTheDocument();
+    openMenu();
+    const menu = screen.getByRole("menu");
+    expect(within(menu).queryByRole("menuitem", { name: "Share" })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole("menuitem", { name: "Delete memory" })).not.toBeInTheDocument();
   });
 });

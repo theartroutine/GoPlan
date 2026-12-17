@@ -251,6 +251,10 @@ class TripMemoryVideoAPITests(APITestCase):
                 "duration_seconds",
                 "created_by",
                 "can_manage",
+                "can_rename",
+                "can_retry",
+                "can_delete",
+                "can_enable_share",
                 "can_download",
                 "render_error",
                 "share",
@@ -299,7 +303,10 @@ class TripMemoryVideoAPITests(APITestCase):
             "created_at",
             "updated_at",
         ).get(pk=memory.pk)
-        membership = TripMember.objects.get(trip=self.trip, user=self.member)
+        # Views load the membership with its trip, which the action flags read.
+        membership = TripMember.objects.select_related("trip").get(
+            trip=self.trip, user=self.member,
+        )
 
         with CaptureQueriesContext(connection) as captured:
             payload = TripMemoryVideoSerializer(
@@ -558,6 +565,122 @@ class TripMemoryVideoAPITests(APITestCase):
             f"{_public_memory_url(slug)}/video",
         ):
             self.assertEqual(self.client.get(url).status_code, 404, url)
+
+    def _memory_flags(self, memory: TripMemoryVideo, actor) -> dict:
+        response = self.client.get(_memory_detail_url(self.trip.id, memory.id), **_auth(actor))
+        self.assertEqual(response.status_code, 200)
+        payload = response.data["memory"]
+        return {key: value for key, value in payload.items() if key.startswith("can_")}
+
+    def test_action_flags_follow_role_memory_status_and_trip_status(self):
+        ready = self._shared_ready_memory(created_by=self.member, slug="flags-ready-share")
+        private_ready = self._save_ready_files(TripMemoryVideo.objects.create(
+            trip=self.trip, created_by=self.member, status=TripMemoryVideoStatus.READY,
+            source_mode=TripMemoryVideoSourceMode.MANUAL, source_photo_ids=[], music_key=MUSIC_KEY,
+        ))
+        failed = TripMemoryVideo.objects.create(
+            trip=self.trip, created_by=self.member, status=TripMemoryVideoStatus.FAILED,
+            source_mode=TripMemoryVideoSourceMode.MANUAL, source_photo_ids=[], music_key=MUSIC_KEY,
+            render_error_code="MEMORY_RENDER_FAILED", render_error_message="Render failed.",
+        )
+        rendering = TripMemoryVideo.objects.create(
+            trip=self.trip, created_by=self.member, status=TripMemoryVideoStatus.RENDERING,
+            source_mode=TripMemoryVideoSourceMode.MANUAL, source_photo_ids=[], music_key=MUSIC_KEY,
+        )
+
+        def expected(*, manage, change, memory):
+            is_ready = memory.status == TripMemoryVideoStatus.READY
+            is_failed = memory.status == TripMemoryVideoStatus.FAILED
+            return {
+                "can_manage": manage,
+                "can_rename": change,
+                "can_retry": change and is_failed,
+                "can_delete": change and (is_ready or is_failed),
+                "can_enable_share": change and is_ready,
+                "can_download": is_ready,
+            }
+
+        for trip_status in (
+            TripStatus.PLANNING,
+            TripStatus.ONGOING,
+            TripStatus.COMPLETED,
+            TripStatus.CANCELLED,
+        ):
+            self.trip.status = trip_status
+            self.trip.save(update_fields=["status"])
+            open_trip = trip_status != TripStatus.CANCELLED
+            for actor, manage in (
+                (self.member, True),
+                (self.captain, True),
+                (self.other_member, False),
+            ):
+                for memory in (ready, private_ready, failed, rendering):
+                    with self.subTest(
+                        trip_status=trip_status, actor=actor.email, memory=memory.status,
+                        shared=memory.share_enabled,
+                    ):
+                        self.assertEqual(
+                            self._memory_flags(memory, actor),
+                            expected(manage=manage, change=manage and open_trip, memory=memory),
+                        )
+
+    def test_list_and_status_reads_report_cancelled_trip_flags(self):
+        memory = self._shared_ready_memory(created_by=self.member, slug="flags-list-share")
+        self.trip.status = TripStatus.CANCELLED
+        self.trip.save(update_fields=["status"])
+
+        list_response = self.client.get(_memories_url(self.trip.id), **_auth(self.member))
+        status_response = self.client.get(
+            _status_url(self.trip.id), {"ids": str(memory.id)}, **_auth(self.captain),
+        )
+
+        self.assertEqual(list_response.status_code, 200)
+        self.assertEqual(status_response.status_code, 200)
+        for payload in (list_response.data["results"][0], status_response.data["results"][0]):
+            self.assertTrue(payload["can_manage"])
+            self.assertFalse(payload["can_rename"])
+            self.assertFalse(payload["can_delete"])
+            self.assertFalse(payload["can_enable_share"])
+            self.assertTrue(payload["can_download"])
+
+    def test_cancelled_trip_rejects_rename_and_retry_create(self):
+        failed = TripMemoryVideo.objects.create(
+            trip=self.trip, created_by=self.member, status=TripMemoryVideoStatus.FAILED,
+            source_mode=TripMemoryVideoSourceMode.MANUAL, source_photo_ids=[], music_key=MUSIC_KEY,
+        )
+        photos = self._photos(5)
+        self.trip.status = TripStatus.CANCELLED
+        self.trip.save(update_fields=["status"])
+
+        for actor in (self.member, self.captain):
+            rename = self.client.patch(
+                _memory_detail_url(self.trip.id, failed.id), {"title": "New"},
+                format="json", **_auth(actor),
+            )
+            retry = self.client.post(
+                _memories_url(self.trip.id),
+                {"title": "Retry", "source_mode": "manual", "photo_ids": [str(p.id) for p in photos]},
+                format="json", **_auth(actor),
+            )
+            self.assertEqual(rename.status_code, 409)
+            self.assertEqual(rename.data["error_code"], "TRIP_TERMINAL")
+            self.assertEqual(retry.status_code, 409)
+            self.assertEqual(retry.data["error_code"], "TRIP_TERMINAL")
+        self.assertEqual(TripMemoryVideo.objects.filter(trip=self.trip).count(), 1)
+
+    def test_completed_trip_still_creates_memory(self):
+        self.trip.status = TripStatus.COMPLETED
+        self.trip.save(update_fields=["status"])
+        photos = self._photos(5)
+
+        response = self.client.post(
+            _memories_url(self.trip.id),
+            {"title": "After trip", "source_mode": "manual", "photo_ids": [str(p.id) for p in photos]},
+            format="json", **_auth(self.member),
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.data["memory"]["can_rename"])
 
     def test_cancelled_trip_rejects_delete_and_share_enable(self):
         memory = self._save_ready_files(TripMemoryVideo.objects.create(

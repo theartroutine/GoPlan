@@ -8,6 +8,8 @@ import type {
   TripMemoryVideo,
 } from "@/features/trips/domain/memory-types";
 import { getTripMemoryErrorMessage } from "@/features/trips/domain/memory-errors";
+import { getMemoryActions } from "@/features/trips/domain/memory-permissions";
+import type { TripStatus } from "@/features/trips/domain/types";
 import {
   bffDisableTripMemoryShareLink,
   bffEnableTripMemoryShareLink,
@@ -24,6 +26,7 @@ import {
 type ShareMemoryDialogProps = {
   memory: TripMemoryVideo;
   tripId: string;
+  tripStatus: TripStatus | null;
   onClose: () => void;
   onShareChanged: (share: TripMemoryShare) => void;
 };
@@ -43,6 +46,7 @@ function isAbortError(error: unknown): boolean {
 export function ShareMemoryDialog({
   memory,
   tripId,
+  tripStatus,
   onClose,
   onShareChanged,
 }: ShareMemoryDialogProps) {
@@ -51,10 +55,14 @@ export function ShareMemoryDialog({
   const [confirmEnable, setConfirmEnable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // Use the local link state: this dialog turns the link on and off itself.
+  const actions = getMemoryActions({ ...memory, share }, tripStatus);
+  const confirming = confirmEnable && actions.enableShare;
   const canNativeShare =
     share.enabled && !!share.url && typeof (navigator as NavigatorWithShare).share === "function";
 
   async function handleEnable() {
+    if (!actions.enableShare) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -70,6 +78,7 @@ export function ShareMemoryDialog({
   }
 
   async function handleDisable() {
+    if (!actions.disableShare) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -112,9 +121,9 @@ export function ShareMemoryDialog({
     }}>
       <DialogContent showCloseButton={!busy} className="rounded-[14px] [&_button]:min-h-11">
         <DialogHeader className="pr-8 text-left">
-          <DialogTitle>{confirmEnable ? "Enable public link?" : "Share memory"}</DialogTitle>
+          <DialogTitle>{confirming ? "Enable public link?" : "Share memory"}</DialogTitle>
           <DialogDescription aria-live="polite">
-            {confirmEnable
+            {confirming
               ? "Anyone with the link can see the title and video, including people outside the trip. Disabling the link cannot remove saved copies."
               : share.enabled
                 ? "Anyone with the link can watch this video without signing in."
@@ -122,8 +131,8 @@ export function ShareMemoryDialog({
           </DialogDescription>
         </DialogHeader>
         <p className="wrap-anywhere font-medium">{memory.title.trim() || "Untitled memory"}</p>
-        {message && <p role={confirmEnable ? "alert" : "status"} className="text-sm">{message}</p>}
-        {confirmEnable ? (
+        {message && <p role={confirming ? "alert" : "status"} className="text-sm">{message}</p>}
+        {confirming ? (
           <div className="flex flex-wrap justify-end gap-2">
             <Button autoFocus variant="outline" disabled={busy}
               onClick={() => { setMessage(null); setConfirmEnable(false); }}>
@@ -152,18 +161,26 @@ export function ShareMemoryDialog({
                   <Share2 /> Share
                 </Button>
               )}
-              <Button variant="destructive" disabled={busy} onClick={() => void handleDisable()}>
-                {busy ? <Loader2 className="animate-spin" /> : <Unlink />}
-                Disable link
-              </Button>
+              {actions.disableShare && (
+                <Button variant="destructive" disabled={busy} onClick={() => void handleDisable()}>
+                  {busy ? <Loader2 className="animate-spin" /> : <Unlink />}
+                  Disable link
+                </Button>
+              )}
             </div>
           </>
         ) : (
           <>
             {revoked && <p role="status" className="text-sm">Public link disabled.</p>}
-            <Button disabled={busy} onClick={() => { setMessage(null); setConfirmEnable(true); }}>
-              <Share2 /> Enable public link
-            </Button>
+            {actions.enableShare ? (
+              <Button disabled={busy} onClick={() => { setMessage(null); setConfirmEnable(true); }}>
+                <Share2 /> Enable public link
+              </Button>
+            ) : tripStatus === "CANCELLED" ? (
+              <p className="text-sm text-muted-foreground">
+                This trip was cancelled, so the public link cannot be turned back on.
+              </p>
+            ) : null}
           </>
         )}
       </DialogContent>
