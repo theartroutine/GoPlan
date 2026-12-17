@@ -8,13 +8,12 @@ from celery import shared_task
 from ai.agent.runner import run_goplan_ai_agent
 from ai.deepseek import DeepSeekProviderError
 from ai.lifecycle import (
-    AbandonedRun,
     InteractionAlreadyRunningError,
+    abandoned_run_is_failure,
     claim_interaction_for_run,
     finish_interaction_failure,
     finish_interaction_success,
     release_interaction_for_retry,
-    settle_abandoned_interaction,
 )
 from ai.models import AIInteraction, AIInteractionErrorCode
 from ai.realtime import push_ai_typing_started, push_ai_typing_stopped
@@ -58,7 +57,7 @@ def _handle_failure(task, *, interaction: AIInteraction, error_code: str) -> Non
             error_code=error_code,
             retry_after_seconds=countdown,
         ):
-            # Withdrawn or already closed: never call the provider again.
+            # Withdrawn, closed or claimed again: never call the provider from here.
             return
         # task.retry() always raises; it never returns.
         task.retry(
@@ -97,7 +96,7 @@ def run_goplan_ai_interaction(self, interaction_id: str) -> None:
         if result.abandoned:
             # A withdrawn request closes quietly and a stale claim leaves the
             # row to its new owner. Only a current, visible claim is a failure.
-            if settle_abandoned_interaction(interaction) == AbandonedRun.ACTIVE:
+            if abandoned_run_is_failure(interaction):
                 resolved_error_code = AIInteractionErrorCode.INTERNAL_ERROR
         elif result.error_code:
             resolved_error_code = result.error_code

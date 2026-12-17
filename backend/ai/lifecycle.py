@@ -67,36 +67,41 @@ def _finish_withdrawn(interaction, *, now) -> None:
     )
 
 
-class AbandonedRun:
-    WITHDRAWN = "withdrawn"
-    STALE = "stale"
-    ACTIVE = "active"
+def close_if_withdrawn(interaction, *, now) -> bool:
+    """Close a withdrawn request quietly. The caller holds the Trip and interaction locks."""
+    if not _prompt_withdrawn(interaction):
+        return False
+    _finish_withdrawn(interaction, now=now)
+    return True
 
 
-def settle_abandoned_interaction(interaction) -> str:
-    """Decide why a worker stopped before publishing a reply.
+def _closed_or_withdrawn(locked, *, claimed_attempt, now) -> bool:
+    """Whether a worker must stop without changing the row. The caller holds both locks.
 
-    WITHDRAWN: the request is now closed quietly. STALE: another claim, the
-    stale recovery or an earlier publication owns the row, so leave it alone.
-    ACTIVE: the claim is current and the prompt is still visible, so the caller
-    must treat the stop as a genuine failure.
+    A withdrawn request is closed quietly first, whoever owns it, since every
+    owner rechecks here before it publishes. A newer claim owns the row after
+    this worker's attempt, so the older worker leaves it alone.
+    """
+    if locked.response_message_id is not None or locked.status not in ACTIVE_AI_STATUSES:
+        return True
+    if close_if_withdrawn(locked, now=now):
+        return True
+    return locked.attempt_count != claimed_attempt
+
+
+def abandoned_run_is_failure(interaction) -> bool:
+    """Whether a worker that stopped before replying hit a genuine failure.
+
+    Withdrawn requests close quietly and stale claims leave the row to its
+    owner. Only a current claim whose prompt is still visible is a failure.
     """
     now = timezone.now()
     with transaction.atomic():
         locked_trip = lock_trip_for_ai_chat_change(trip_id=interaction.trip_id)
         locked = AIInteraction.objects.select_for_update().get(pk=interaction.pk, trip=locked_trip)
-        if locked.response_message_id is not None or locked.status not in ACTIVE_AI_STATUSES:
-            return AbandonedRun.STALE
-        if _prompt_withdrawn(locked):
-            _finish_withdrawn(locked, now=now)
-            return AbandonedRun.WITHDRAWN
-        if (
-            locked.status != AIInteractionStatus.RUNNING
-            or locked.attempt_count != interaction.attempt_count
-            or locked.lock_expires_at <= now
-        ):
-            return AbandonedRun.STALE
-    return AbandonedRun.ACTIVE
+        if _closed_or_withdrawn(locked, claimed_attempt=interaction.attempt_count, now=now):
+            return False
+        return locked.status == AIInteractionStatus.RUNNING and locked.lock_expires_at > now
 
 
 def claim_interaction_for_run(interaction_id):
@@ -129,9 +134,8 @@ def claim_interaction_for_run(interaction_id):
             AIInteractionStatus.FAILED,
         ):
             return None
-        if _prompt_withdrawn(interaction):
-            # Close it here, so withdrawn work never starts typing or a provider call.
-            _finish_withdrawn(interaction, now=now)
+        if close_if_withdrawn(interaction, now=now):
+            # Withdrawn work never starts typing or a provider call.
             return None
         if (
             interaction.status == AIInteractionStatus.RUNNING
@@ -178,16 +182,14 @@ def finish_interaction_success(*, interaction, message_text: str) -> ChatMessage
     now = timezone.now()
     with transaction.atomic():
         locked_trip = lock_trip_for_ai_chat_change(trip_id=interaction.trip_id)
+        claimed_attempt = interaction.attempt_count
         interaction = AIInteraction.objects.select_for_update().get(
             pk=interaction.pk,
             trip=locked_trip,
         )
         if interaction.response_message_id is not None:
             return interaction.response_message
-        if interaction.status not in ACTIVE_AI_STATUSES:
-            return None
-        if _prompt_withdrawn(interaction):
-            _finish_withdrawn(interaction, now=now)
+        if _closed_or_withdrawn(interaction, claimed_attempt=claimed_attempt, now=now):
             return None
 
         content = (message_text or "").strip() or "GoPlanAI"
@@ -234,16 +236,9 @@ def release_interaction_for_retry(
     now = timezone.now()
     with transaction.atomic():
         locked_trip = lock_trip_for_ai_chat_change(trip_id=interaction.trip_id)
+        claimed_attempt = interaction.attempt_count
         interaction = AIInteraction.objects.select_for_update().get(pk=interaction.pk, trip=locked_trip)
-        if interaction.response_message_id is not None:
-            return False
-        if interaction.status in (
-            AIInteractionStatus.SUCCEEDED,
-            AIInteractionStatus.FAILED,
-        ):
-            return False
-        if _prompt_withdrawn(interaction):
-            _finish_withdrawn(interaction, now=now)
+        if _closed_or_withdrawn(interaction, claimed_attempt=claimed_attempt, now=now):
             return False
         interaction.status = AIInteractionStatus.PENDING
         interaction.error_code = error_code
@@ -264,16 +259,14 @@ def finish_interaction_failure(*, interaction, error_code: str) -> ChatMessage |
     now = timezone.now()
     with transaction.atomic():
         locked_trip = lock_trip_for_ai_chat_change(trip_id=interaction.trip_id)
+        claimed_attempt = interaction.attempt_count
         interaction = AIInteraction.objects.select_for_update().get(
             pk=interaction.pk,
             trip=locked_trip,
         )
         if interaction.response_message_id is not None:
             return interaction.response_message
-        if interaction.status not in ACTIVE_AI_STATUSES:
-            return None
-        if _prompt_withdrawn(interaction):
-            _finish_withdrawn(interaction, now=now)
+        if _closed_or_withdrawn(interaction, claimed_attempt=claimed_attempt, now=now):
             return None
         # No reply will attach drafts a failed attempt left behind.
         AIActionDraft.objects.filter(interaction=interaction, response_message__isnull=True).delete()

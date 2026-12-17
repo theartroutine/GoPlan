@@ -167,19 +167,26 @@ class WithdrawnPromptTaskTests(WithdrawalMixin, TestCase):
         self.provider.assert_not_called()
 
     def test_stale_claim_leaves_the_newer_attempt_alone(self, started, stopped):
-        interaction = self.ask()
+        for outcome in ("reply", "retryable", "final"):
+            with self.subTest(outcome=outcome):
+                self.make_trip()
+                interaction = self.ask()
 
-        def lose_claim(*args, **kwargs):
-            AIInteraction.objects.filter(pk=interaction.pk).update(attempt_count=2)
-            return _result(EXPENSE)
+                def lose_claim(*args, interaction=interaction, outcome=outcome, **kwargs):
+                    AIInteraction.objects.filter(pk=interaction.pk).update(attempt_count=2)
+                    if outcome == "retryable":
+                        raise DeepSeekProviderError(AIInteractionErrorCode.PROVIDER_UNAVAILABLE)
+                    if outcome == "final":
+                        raise DeepSeekProviderError(AIInteractionErrorCode.INSUFFICIENT_BALANCE)
+                    return _result(EXPENSE)
 
-        self.provider.side_effect = lose_claim
-        run_goplan_ai_interaction(str(interaction.pk))
-        interaction.refresh_from_db()
-        self.assertEqual((interaction.status, interaction.attempt_count), (AIInteractionStatus.RUNNING, 2))
-        self.assertIsNone(interaction.response_message_id)
-        self.assertIsNone(interaction.error_code)
-        self.assertFalse(AIActionDraft.objects.exists())
+                self.provider.side_effect = lose_claim
+                run_goplan_ai_interaction(str(interaction.pk))  # A retry would raise here.
+                interaction.refresh_from_db()
+                self.assertEqual((interaction.status, interaction.attempt_count), (AIInteractionStatus.RUNNING, 2))
+                self.assertIsNone(interaction.response_message_id)
+                self.assertIsNone(interaction.error_code)
+                self.assertFalse(AIActionDraft.objects.filter(interaction=interaction).exists())
 
     def test_unexplained_abandon_with_visible_prompt_is_a_real_failure(self, started, stopped):
         interaction = self.ask()
@@ -245,15 +252,18 @@ class WithdrawnPublicationTests(WithdrawalMixin, TestCase):
                 self.assert_quiet(interaction)
 
     @patch("ai.tasks.run_goplan_ai_interaction.delay")
-    def test_stale_recovery_does_not_post_an_error_for_withdrawn_prompt(self, delay):
-        interaction = self.claimed_with_draft()
-        self.withdraw(interaction, "left")
-        AIInteraction.objects.filter(pk=interaction.pk).update(
-            attempt_count=99, lock_expires_at=timezone.now() - timedelta(seconds=1),
-        )
-        self.assertEqual(recover_stale_ai_interactions()["failed"], 1)
-        delay.assert_not_called()
-        self.assert_quiet(interaction)
+    def test_stale_recovery_closes_withdrawn_prompt_without_retry_or_error(self, delay):
+        for attempts in (1, 99):
+            with self.subTest(attempts=attempts):
+                self.make_trip()
+                interaction = self.claimed_with_draft()
+                self.withdraw(interaction, "left")
+                AIInteraction.objects.filter(pk=interaction.pk).update(
+                    attempt_count=attempts, lock_expires_at=timezone.now() - timedelta(seconds=1),
+                )
+                self.assertEqual(recover_stale_ai_interactions()["failed"], 1)
+                delay.assert_not_called()
+                self.assert_quiet(interaction)
 
 
 @patch("ai.tasks.push_ai_typing_stopped")
@@ -263,7 +273,8 @@ class WithdrawnDuringProviderWaitTransactionTests(WithdrawalMixin, TransactionTe
 
     def test_committed_withdrawal_from_another_connection_wins(self, started, stopped):
         self.make_trip()
-        interaction = self.ask()
+        with patch("chat.services.enqueue_ai_interaction_after_commit"):  # No broker in this test.
+            interaction = self.ask()
 
         def withdraw_elsewhere():
             try:
