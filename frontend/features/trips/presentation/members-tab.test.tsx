@@ -132,7 +132,7 @@ describe("MembersTab", () => {
     fireEvent.click(friend);
     fireEvent.click(screen.getByRole("button", { name: "Invite (1)" }));
     expect(friend).toBeDisabled();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to send invitations");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm the invitations were sent");
     expect(friend).toBeEnabled();
     expect(friend).toBeChecked();
     // The outcome is unknown, so resending the same selection reuses the retry key.
