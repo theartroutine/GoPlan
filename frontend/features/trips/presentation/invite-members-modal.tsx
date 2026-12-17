@@ -63,8 +63,9 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
   }
 
   const atLimit = selected.size >= MAX_INVITEES_PER_BATCH;
-  const listLocked = sending || loadingFriends;
-  const canSend = selected.size > 0 && selected.size <= MAX_INVITEES_PER_BATCH && !listLocked && !loadFailed;
+  // After a failed reload the selection waits for the list, so the review notice counts what was dropped.
+  const listLocked = sending || loadingFriends || loadFailed;
+  const canSend = selected.size > 0 && selected.size <= MAX_INVITEES_PER_BATCH && !listLocked;
 
   function toggleSelect(id: string) {
     setSelected((prev) => {

@@ -128,6 +128,7 @@ describe("InviteMembersModal", () => {
 
     expect(await screen.findByText(/Could not check who can still be invited/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Invite (2)" })).toBeDisabled();
+    expect(checkbox("Friend 1")).toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Reload list" }));
 
