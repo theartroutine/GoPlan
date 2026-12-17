@@ -67,6 +67,7 @@ function deferredMutation() {
 
 const markReadMock = vi.fn().mockResolvedValue(undefined);
 const confirmTripInvitationStatusMock = vi.fn();
+const syncTripInvitationStatusMock = vi.fn();
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -82,6 +83,7 @@ beforeEach(() => {
     markRead: markReadMock,
     markAllRead: vi.fn().mockResolvedValue(undefined),
     confirmTripInvitationStatus: confirmTripInvitationStatusMock,
+    syncTripInvitationStatus: syncTripInvitationStatusMock,
   });
 });
 
@@ -145,5 +147,33 @@ describe("NotificationDropdown", () => {
     });
     expect(confirmTripInvitationStatusMock).not.toHaveBeenCalled();
     expect(markReadMock).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the page without marking read when another session already joined", async () => {
+    tripsApiMock.bffDeclineInvitation.mockRejectedValue({
+      response: { status: 409, data: { error_code: "INVITATION_ERROR" } },
+    });
+    syncTripInvitationStatusMock.mockResolvedValue("ACCEPTED");
+
+    render(<NotificationDropdown />);
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+
+    expect(await screen.findByText("✓ You joined the trip")).not.toBeNull();
+    expect(syncTripInvitationStatusMock).toHaveBeenCalledWith("notification-1");
+    expect(confirmTripInvitationStatusMock).not.toHaveBeenCalled();
+    expect(markReadMock).not.toHaveBeenCalled();
+    expect(routerMock.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read the status for a conflict from another cause", async () => {
+    tripsApiMock.bffAcceptInvitation.mockRejectedValue({
+      response: { status: 409, data: { error_code: "REQUEST_ALREADY_PROCESSED" } },
+    });
+
+    render(<NotificationDropdown />);
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+
+    expect(await screen.findByRole("alert")).not.toBeNull();
+    expect(syncTripInvitationStatusMock).not.toHaveBeenCalled();
   });
 });

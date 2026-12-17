@@ -3,7 +3,9 @@
 import { useRouter } from "next/navigation";
 
 import { bffAcceptInvitation, bffDeclineInvitation } from "@/features/trips/infrastructure/trips-api";
+import { isAnsweredElsewhereConflict } from "@/features/notifications/application/invitation-conflict";
 import { useNotifications } from "@/features/notifications/application/notifications-context";
+import type { TerminalTripInvitationStatus } from "@/features/notifications/domain/types";
 import { NotificationItem } from "@/features/notifications/presentation/notification-item";
 import { ListReadError } from "@/shared/ui/list-read-state";
 import { Spinner } from "@/shared/ui/spinner";
@@ -21,20 +23,44 @@ export function NotificationDropdown({ onNavigate }: { onNavigate?: () => void }
     markRead,
     markAllRead,
     confirmTripInvitationStatus,
+    syncTripInvitationStatus,
   } = useNotifications();
   const router = useRouter();
 
+  // Another session may have answered first. Show what the server recorded
+  // instead of guessing from the conflict code, and leave read state alone.
+  async function resolveConflict(
+    error: unknown,
+    notificationId: string,
+  ): Promise<TerminalTripInvitationStatus> {
+    if (!isAnsweredElsewhereConflict(error)) throw error;
+    const status = await syncTripInvitationStatus(notificationId);
+    if (!status) throw error;
+    if (status === "ACCEPTED") router.refresh();
+    return status;
+  }
+
   async function handleAcceptInvitation(invitationId: string, notificationId: string) {
-    await bffAcceptInvitation(invitationId);
+    try {
+      await bffAcceptInvitation(invitationId);
+    } catch (error) {
+      return resolveConflict(error, notificationId);
+    }
     confirmTripInvitationStatus(notificationId, "ACCEPTED");
     void markRead(notificationId);
     router.refresh();
+    return "ACCEPTED" as const;
   }
 
   async function handleDeclineInvitation(invitationId: string, notificationId: string) {
-    await bffDeclineInvitation(invitationId);
+    try {
+      await bffDeclineInvitation(invitationId);
+    } catch (error) {
+      return resolveConflict(error, notificationId);
+    }
     confirmTripInvitationStatus(notificationId, "DECLINED");
     void markRead(notificationId);
+    return "DECLINED" as const;
   }
 
   const canMarkAllRead =

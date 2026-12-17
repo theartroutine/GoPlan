@@ -16,6 +16,7 @@ vi.mock("next/headers", () => ({
 
 import { GET as listNotifications } from "@/app/api/notifications/route";
 import { GET as unreadCount } from "@/app/api/notifications/unread-count/route";
+import { GET as notificationDetail } from "@/app/api/notifications/[id]/route";
 
 function authed(path: string) {
   return new NextRequest(`http://localhost${path}`, {
@@ -130,6 +131,54 @@ describe("notifications BFF routes", () => {
 
       expect(response.status).toBe(429);
       expect(response.headers.get("Retry-After")).toBe("5");
+    });
+  });
+
+  describe("GET /api/notifications/[id]", () => {
+    const context = (id: string) => ({ params: Promise.resolve({ id }) });
+
+    it("passes one notification with its resolved invitation status through", async () => {
+      const notification = {
+        id: "note-1",
+        notification_type: "TRIP_INVITATION",
+        payload: { invitation_id: "inv-1", invitation_status: "DECLINED" },
+        is_read: false,
+      };
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json(notification));
+
+      const response = await notificationDetail(
+        authed("/api/notifications/note-1"),
+        context("note-1"),
+      );
+
+      const [url, init] = vi.mocked(fetch).mock.calls[0];
+      expect(url).toBe("https://api.example.com/api/notifications/note-1");
+      expect(init?.method).toBe("GET");
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual(notification);
+    });
+
+    it("rejects an id that would reach another upstream path", async () => {
+      const response = await notificationDetail(
+        authed("/api/notifications/x"),
+        context("../read-all"),
+      );
+
+      expect(response.status).toBe(400);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("keeps Django's 404 for a missing or foreign notification", async () => {
+      const body = { detail: "Notification not found.", error_code: "NOTIFICATION_NOT_FOUND" };
+      vi.mocked(fetch).mockResolvedValueOnce(upstreamError(404, body));
+
+      const response = await notificationDetail(
+        authed("/api/notifications/note-2"),
+        context("note-2"),
+      );
+
+      expect(response.status).toBe(404);
+      await expect(response.json()).resolves.toEqual(body);
     });
   });
 });

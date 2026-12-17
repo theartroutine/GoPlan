@@ -1,4 +1,7 @@
-import type { NotificationListResponse } from "@/features/notifications/domain/types";
+import type {
+  Notification,
+  NotificationListResponse,
+} from "@/features/notifications/domain/types";
 import { bff } from "@/shared/http/bff-client";
 
 export async function bffNotificationsList(
@@ -9,6 +12,15 @@ export async function bffNotificationsList(
   const res = await bff.get<NotificationListResponse>("/api/notifications", {
     params, signal, suppressThrottleToast: true,
   });
+  return res.data;
+}
+
+/** Reads one notification with its current server-resolved invitation status. */
+export async function bffNotification(id: string): Promise<Notification> {
+  const res = await bff.get<Notification>(
+    `/api/notifications/${encodeURIComponent(id)}`,
+    { suppressThrottleToast: true },
+  );
   return res.data;
 }
 

@@ -10,10 +10,16 @@ import type {
 import type { WsMessage } from "@/features/realtime/domain/types";
 
 const notificationsApiMock = vi.hoisted(() => ({
+  bffNotification: vi.fn(),
   bffNotificationsList: vi.fn(),
   bffUnreadCount: vi.fn(),
   bffMarkRead: vi.fn(),
   bffMarkAllRead: vi.fn(),
+}));
+
+const tripsApiMock = vi.hoisted(() => ({
+  bffAcceptInvitation: vi.fn(),
+  bffDeclineInvitation: vi.fn(),
 }));
 
 const wsManagerMock = vi.hoisted(() => ({
@@ -24,6 +30,7 @@ const wsManagerMock = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/features/notifications/infrastructure/notifications-api", () => notificationsApiMock);
+vi.mock("@/features/trips/infrastructure/trips-api", () => tripsApiMock);
 vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({
   wsManager: wsManagerMock,
 }));
@@ -621,5 +628,108 @@ describe("NotificationsProvider", () => {
         "n1:unread|",
       );
     });
+  });
+});
+
+describe("stale trip invitation responses", () => {
+  const conflict = (errorCode: string) => ({
+    response: { status: 409, data: { detail: "Conflict.", error_code: errorCode } },
+  });
+  const invitationRow = (status: TripInvitationStatus, isRead = false) => ({
+    ...makeTripInvitationNotification("n22", status),
+    is_read: isRead,
+    created_at: "2026-03-30T10:00:00.000Z",
+  });
+
+  // The invitation sits on the second page, so a first-page refresh cannot fix it.
+  async function openOlderInvitation() {
+    notificationsApiMock.bffUnreadCount.mockResolvedValue({ unread_count: 2 });
+    notificationsApiMock.bffNotificationsList
+      .mockResolvedValueOnce(makeListResponse([makeNotification("n1")], "older"))
+      .mockResolvedValueOnce(makeListResponse([invitationRow("PENDING")]));
+    render(
+      <NotificationsProvider>
+        <NotificationsHarness />
+        <NotificationDropdown />
+      </NotificationsProvider>,
+    );
+    fireEvent.click(screen.getByText("fetch"));
+    fireEvent.click(await screen.findByText("Load more"));
+    await screen.findByRole("button", { name: "Accept" });
+  }
+
+  it.each([
+    ["Accept", "INVITATION_ERROR", "DECLINED", "Invitation declined"],
+    ["Decline", "INVITATION_ERROR", "ACCEPTED", "✓ You joined the trip"],
+    ["Accept", "INVITATION_ERROR", "CANCELLED", "Invitation cancelled"],
+    ["Accept", "ALREADY_MEMBER", "ACCEPTED", "✓ You joined the trip"],
+  ] as const)("%s after a %s conflict shows the server's %s status", async (
+    button, errorCode, serverStatus, label,
+  ) => {
+    tripsApiMock.bffAcceptInvitation.mockRejectedValue(conflict(errorCode));
+    tripsApiMock.bffDeclineInvitation.mockRejectedValue(conflict(errorCode));
+    // The other session already read it; this one keeps its own read state.
+    notificationsApiMock.bffNotification.mockResolvedValue(invitationRow(serverStatus, true));
+    await openOlderInvitation();
+
+    fireEvent.click(screen.getByRole("button", { name: button }));
+
+    expect(await screen.findByText(label)).toBeInTheDocument();
+    expect(notificationsApiMock.bffNotification).toHaveBeenCalledExactlyOnceWith("n22");
+    expect(screen.queryByRole("button", { name: /^(Accept|Decline)$/ })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("invitation-statuses")).toHaveTextContent(`n22:${serverStatus}|`);
+    expect(screen.getByTestId("notification-states")).toHaveTextContent("n22:unread");
+    expect(notificationsApiMock.bffMarkRead).not.toHaveBeenCalled();
+
+    // A later stale snapshot cannot make the answered invitation actionable again.
+    notificationsApiMock.bffNotificationsList.mockResolvedValueOnce(
+      makeListResponse([invitationRow("PENDING")]),
+    );
+    fireEvent.click(screen.getByText("fetch"));
+    await waitFor(() => expect(notificationsApiMock.bffNotificationsList).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.getByTestId("is-loading")).toHaveTextContent("false"));
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  });
+
+  it("keeps the response retryable when the status cannot be confirmed", async () => {
+    tripsApiMock.bffAcceptInvitation.mockRejectedValue(conflict("INVITATION_ERROR"));
+    notificationsApiMock.bffNotification
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(invitationRow("PENDING"))
+      // Django's neutral payload for a reference it cannot resolve.
+      .mockResolvedValueOnce({ ...invitationRow("PENDING"), payload: {} })
+      .mockResolvedValueOnce(invitationRow("ACCEPTED"));
+    await openOlderInvitation();
+
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Failed to accept invitation. Please try again.",
+      );
+      expect(notificationsApiMock.bffNotification).toHaveBeenCalledTimes(attempt);
+      expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
+      expect(screen.getByTestId("invitation-statuses")).toHaveTextContent("n22:PENDING|");
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    expect(await screen.findByText("✓ You joined the trip")).toBeInTheDocument();
+    expect(notificationsApiMock.bffMarkRead).not.toHaveBeenCalled();
+  });
+
+  it("does not read the status for network errors or an explicit cancellation", async () => {
+    tripsApiMock.bffAcceptInvitation.mockRejectedValueOnce(new Error("Network Error"));
+    tripsApiMock.bffDeclineInvitation.mockRejectedValueOnce(conflict("INVITATION_CANCELLED"));
+    await openOlderInvitation();
+
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to accept invitation.");
+    expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    expect(await screen.findByText("Invitation cancelled")).toBeInTheDocument();
+    expect(notificationsApiMock.bffNotification).not.toHaveBeenCalled();
+    expect(notificationsApiMock.bffMarkRead).not.toHaveBeenCalled();
   });
 });

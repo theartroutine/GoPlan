@@ -1,6 +1,7 @@
 from django.urls import path
 
 from notifications.views import (
+    NotificationDetailAPIView,
     NotificationListAPIView,
     NotificationMarkAllReadAPIView,
     NotificationMarkReadAPIView,
@@ -19,6 +20,11 @@ urlpatterns = [
         "unread-count",
         NotificationUnreadCountAPIView.as_view(),
         name="unread-count",
+    ),
+    path(
+        "<uuid:notification_id>",
+        NotificationDetailAPIView.as_view(),
+        name="detail",
     ),
     path(
         "<uuid:notification_id>/read",

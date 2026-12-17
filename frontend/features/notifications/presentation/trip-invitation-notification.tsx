@@ -4,23 +4,27 @@ import { useState } from "react";
 
 import type {
   Notification,
-  TripInvitationStatus,
+  TerminalTripInvitationStatus,
 } from "@/features/notifications/domain/types";
 import { parseTripInvitationPayload } from "@/features/notifications/domain/payload-parsers";
 import { getApiErrorCode } from "@/shared/http/api-errors";
 import { Button } from "@/shared/ui/button";
 import { formatRelativeTime } from "@/shared/utils/relative-time";
 
+/** Resolves to the status the server recorded. A handler that resolves with
+ *  nothing means the requested response succeeded. */
+type InvitationResponseHandler = (
+  invitationId: string,
+  notificationId: string,
+) => Promise<TerminalTripInvitationStatus | void>;
+
 type Props = {
   notification: Notification;
-  onAccept: (invitationId: string, notificationId: string) => Promise<void>;
-  onDecline: (invitationId: string, notificationId: string) => Promise<void>;
+  onAccept: InvitationResponseHandler;
+  onDecline: InvitationResponseHandler;
 };
 
-const RESOLVED_STATUS_LABELS: Record<
-  Exclude<TripInvitationStatus, "PENDING">,
-  string
-> = {
+const RESOLVED_STATUS_LABELS: Record<TerminalTripInvitationStatus, string> = {
   ACCEPTED: "✓ You joined the trip",
   DECLINED: "Invitation declined",
   CANCELLED: "Invitation cancelled",
@@ -28,7 +32,7 @@ const RESOLVED_STATUS_LABELS: Record<
 
 export function TripInvitationNotification({ notification, onAccept, onDecline }: Props) {
   const [loading, setLoading] = useState<"accept" | "decline" | null>(null);
-  const [localStatus, setLocalStatus] = useState<Exclude<TripInvitationStatus, "PENDING"> | null>(null);
+  const [localStatus, setLocalStatus] = useState<TerminalTripInvitationStatus | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const payload = parseTripInvitationPayload(notification.payload);
@@ -52,8 +56,8 @@ export function TripInvitationNotification({ notification, onAccept, onDecline }
     setLoading("accept");
     setActionError(null);
     try {
-      await onAccept(invitationId, notification.id);
-      setLocalStatus("ACCEPTED");
+      const resolved = await onAccept(invitationId, notification.id);
+      setLocalStatus(resolved ?? "ACCEPTED");
     } catch (error) {
       if (getApiErrorCode(error) === "INVITATION_CANCELLED") setLocalStatus("CANCELLED");
       else setActionError("Failed to accept invitation. Please try again.");
@@ -66,8 +70,8 @@ export function TripInvitationNotification({ notification, onAccept, onDecline }
     setLoading("decline");
     setActionError(null);
     try {
-      await onDecline(invitationId, notification.id);
-      setLocalStatus("DECLINED");
+      const resolved = await onDecline(invitationId, notification.id);
+      setLocalStatus(resolved ?? "DECLINED");
     } catch (error) {
       if (getApiErrorCode(error) === "INVITATION_CANCELLED") setLocalStatus("CANCELLED");
       else setActionError("Failed to decline invitation. Please try again.");

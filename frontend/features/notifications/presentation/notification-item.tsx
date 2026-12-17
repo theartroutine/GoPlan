@@ -5,6 +5,7 @@ import { ChevronRight } from "lucide-react";
 
 import type {
   Notification,
+  TerminalTripInvitationStatus,
   TripCancelledPayload,
   TripInvitationRespondedPayload,
   TripMemberRemovedPayload,
@@ -50,12 +51,17 @@ function renderSimpleText(notification: Notification): string {
   }
 }
 
+type InvitationResponseHandler = (
+  invitationId: string,
+  notificationId: string,
+) => Promise<TerminalTripInvitationStatus | void>;
+
 type NotificationItemProps = {
   notification: Notification;
   onMarkRead: (id: string) => void | Promise<void>;
   onNavigate?: () => void;
-  onAcceptInvitation?: (invitationId: string, notificationId: string) => Promise<void>;
-  onDeclineInvitation?: (invitationId: string, notificationId: string) => Promise<void>;
+  onAcceptInvitation?: InvitationResponseHandler;
+  onDeclineInvitation?: InvitationResponseHandler;
 };
 
 export function NotificationItem({
