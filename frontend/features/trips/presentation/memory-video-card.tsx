@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import {
   Clock3,
@@ -12,6 +12,7 @@ import {
   Loader2,
   MoreVertical,
   Music2,
+  Pencil,
   Play,
   Share2,
   Trash2,
@@ -46,6 +47,8 @@ type MemoryVideoCardProps = {
   onDelete: (memory: TripMemoryVideo) => void;
   onPlay: (memory: TripMemoryVideo) => void;
   onShare: (memory: TripMemoryVideo) => void;
+  /** `trigger` is the actions button, so the rename dialog can return focus to it. */
+  onRename?: (memory: TripMemoryVideo, trigger: HTMLElement | null) => void;
 };
 
 const FAILED_STATUS_LABEL = "Render failed";
@@ -94,6 +97,7 @@ export function MemoryVideoCard({
   onDelete,
   onPlay,
   onShare,
+  onRename,
 }: MemoryVideoCardProps) {
   const previews = useTripPreviews();
   const [downloading, setDownloading] = useState(false);
@@ -110,7 +114,10 @@ export function MemoryVideoCard({
   const canShare = isReady && (actions.enableShare || actions.disableShare);
   const canDownload = isReady && memory.can_download;
   const canDelete = actions.delete && (isReady || isFailed);
-  const hasMenu = canShare || canDownload || canDelete;
+  const showRename = actions.rename && onRename !== undefined;
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const renameSelectedRef = useRef(false);
+  const hasMenu = showRename || canShare || canDownload || canDelete;
   const { ref, near } = useNearViewport();
   const posterAssetKey = isReady && near
     ? `${memory.trip_id}:${memory.id}:${memory.updated_at}:poster`
@@ -226,6 +233,7 @@ export function MemoryVideoCard({
             <DropdownMenu modal={false}>
               <DropdownMenuTrigger asChild>
                 <Button
+                  ref={menuTriggerRef}
                   aria-label="Memory actions"
                   className="absolute right-2 top-2 size-11 bg-background/95 backdrop-blur hover:bg-background"
                   size="icon-sm"
@@ -235,7 +243,26 @@ export function MemoryVideoCard({
                   <MoreVertical />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+              <DropdownMenuContent
+                align="end"
+                onCloseAutoFocus={() => {
+                  // Open the dialog only after the menu has gone. On desktop the
+                  // closing menu otherwise pulls focus out of the title field.
+                  if (!renameSelectedRef.current) return;
+                  renameSelectedRef.current = false;
+                  onRename?.(memory, menuTriggerRef.current);
+                }}
+              >
+                {showRename ? (
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      renameSelectedRef.current = true;
+                    }}
+                  >
+                    <Pencil />
+                    Rename
+                  </DropdownMenuItem>
+                ) : null}
                 {canShare ? (
                   <DropdownMenuItem onSelect={() => onShare(memory)}>
                     <Share2 />
@@ -251,7 +278,7 @@ export function MemoryVideoCard({
                     Download
                   </DropdownMenuItem>
                 ) : null}
-                {(canShare || canDownload) && canDelete ? <DropdownMenuSeparator /> : null}
+                {(showRename || canShare || canDownload) && canDelete ? <DropdownMenuSeparator /> : null}
                 {canDelete ? (
                   <DropdownMenuItem
                     className="text-destructive focus:text-destructive"

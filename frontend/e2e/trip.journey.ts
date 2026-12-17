@@ -311,6 +311,22 @@ test("publish and revoke a video made from five uploaded photos", async ({ page,
   await dialog.getByRole("button", { name: "Create memory" }).click();
   await expect(button(page, "Play Five views")).toBeVisible({ timeout: 45_000 });
   await expect(page.getByText("Trip members only")).toBeVisible();
+  await activate(button(page, "Memory actions"));
+  await activate(page.getByRole("menuitem", { name: "Rename" }));
+  const rename = page.getByRole("dialog", { name: "Rename memory" });
+  const title = rename.getByLabel("Title");
+  await expect(title).toBeFocused();
+  await title.fill("x".repeat(121));
+  await expect(rename.getByText("121/120")).toBeVisible();
+  await expect(rename.getByRole("button", { name: "Save" })).toBeDisabled();
+  await title.fill("Five views at dusk");
+  const renamed = page.waitForResponse((res) =>
+    res.request().method() === "PATCH" && /\/api\/trips\/[^/]+\/memories\/[^/]+$/.test(res.url()));
+  await title.press("Enter");
+  expect((await renamed).request().postDataJSON()).toEqual({ title: "Five views at dusk" });
+  await expect(rename).toHaveCount(0);
+  if (!test.info().project.use.hasTouch) await expect(button(page, "Memory actions")).toBeFocused();
+  await expect(button(page, "Play Five views at dusk")).toBeVisible();
   await activate(button(page, "Share"));
   await activate(button(page, "Enable public link"));
   await activate(button(page, "Make link public"));
@@ -318,8 +334,8 @@ test("publish and revoke a video made from five uploaded photos", async ({ page,
   const visitor = await browser.newPage();
   expect(new URL(url).origin).toEqual(new URL(page.url()).origin);
   await visitor.goto(url);
-  await expect(visitor.getByRole("heading", { name: "Five views" })).toBeVisible();
-  const video = visitor.getByLabel("Five views video");
+  await expect(visitor.getByRole("heading", { name: "Five views at dusk" })).toBeVisible();
+  const video = visitor.getByLabel("Five views at dusk video");
   await expect(video).toBeVisible();
   await expect(visitor.locator("body")).not.toContainText("Taylor Bay");
   await expect(visitor.locator("body")).not.toContainText("Five views of Hội An");
