@@ -105,6 +105,7 @@ describe("valid tags", () => {
     const field = setup();
     await type(field, "minh#ABC123", 500);
     await type(field, "minh#abc123 ", 500);
+    expect(screen.getByRole("button", { name: "Search" })).toBeDisabled();
     fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await act(async () => vi.advanceTimersByTimeAsync(500));

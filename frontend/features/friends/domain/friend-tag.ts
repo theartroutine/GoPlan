@@ -4,11 +4,14 @@ const NAME_PATTERN = /^[a-z]{3,24}$/;
 const CODE_PATTERN = /^[A-Z0-9]{6}$/;
 // Python str.strip() whitespace: unlike String.prototype.trim it also strips
 // U+001C-U+001F and U+0085 but keeps U+FEFF.
-const EDGE_WHITESPACE =
-  /^[\t\n\v\f\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
+const WHITESPACE = /[\t\n\v\f\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/;
 
 function strip(value: string): string {
-  return value.replace(EDGE_WHITESPACE, "");
+  let start = 0;
+  let end = value.length;
+  while (start < end && WHITESPACE.test(value[start])) start += 1;
+  while (end > start && WHITESPACE.test(value[end - 1])) end -= 1;
+  return value.slice(start, end);
 }
 
 export const FRIEND_TAG_FORMAT_HINT =

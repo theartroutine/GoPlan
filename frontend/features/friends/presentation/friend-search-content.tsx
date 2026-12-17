@@ -155,7 +155,7 @@ export function FriendSearchContent() {
             aria-label="Search"
             variant="outline"
             onClick={handleSubmit}
-            disabled={sending || state === "loading" || !query.trim()}
+            disabled={sending || !query.trim() || SETTLED_STATES.has(state)}
           >
             {state === "loading" ? (
               <Spinner className="h-4 w-4" />

@@ -39,4 +39,12 @@ describe("normalizeFriendTag", () => {
   ])("rejects %j", (input) => {
     expect(normalizeFriendTag(input)).toBeNull();
   });
+
+  it("strips long whitespace runs in linear time", () => {
+    const padding = " ".repeat(200_000);
+    const started = performance.now();
+    expect(normalizeFriendTag(`${padding}minh#ABC123${padding}`)).toBe("minh#ABC123");
+    expect(normalizeFriendTag(`minh${padding}x#ABC123`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
 });
