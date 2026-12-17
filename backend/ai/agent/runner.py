@@ -40,6 +40,7 @@ from ai.agent.itinerary import itinerary_reply
 from ai.agent.provider_context import provider_chat, provider_context
 from ai.agent.text import decode_unicode_escapes
 from ai.agent.tools import READ_RECENT_CHAT, openai_tool_params, resolve_tool
+from ai.chat_changes import lock_trip_for_ai_chat_change
 from ai.deepseek import (
     DeepSeekProviderError,
     DeepSeekToolResult,
@@ -57,12 +58,19 @@ class AgentRunResult:
     drafts_created: int = 0
     message_text: str | None = None
     error_code: str | None = None
+    # The prompt is no longer visible to this claim: it was withdrawn or the
+    # claim went stale. The task settles which one under the Trip lock.
+    abandoned: bool = False
 
 
 class _AgentToolRunError(Exception):
     def __init__(self, error_code: str):
         super().__init__(error_code)
         self.error_code = error_code
+
+
+class _PromptUnavailable(Exception):
+    """Stop the turn because the prompt was withdrawn or the claim went stale."""
 
 
 class _UnavailableTarget(Exception):
@@ -375,7 +383,7 @@ def _read_chat(interaction, result):
         trip=interaction.trip, actor=interaction.requested_by, before=interaction.prompt_message.created_at,
     )
     if not _prompt_visible(interaction):
-        raise DeepSeekProviderError(AIInteractionErrorCode.INTERNAL_ERROR)
+        raise _PromptUnavailable
     _v2_log("ai.context.chat_read", recent_chat=len(rows), has_older=older)
     return provider_chat(rows, older)
 
@@ -397,7 +405,8 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
     local = itinerary_reply(interaction)
     if local is not None:
         if not local.message:
-            return AgentRunResult(error_code=AIInteractionErrorCode.INTERNAL_ERROR)
+            # The local path only returns no message when the prompt is gone.
+            return AgentRunResult(abandoned=True)
         count = int(local.draft is not None)
         _v2_log("ai.interaction.completed", drafts_created=count)
         return AgentRunResult(message_text=local.message, drafts_created=count)
@@ -413,7 +422,7 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
             chat_before=(follow_up and follow_up.chat_before) or interaction.prompt_message.created_at,
         )
         if not _prompt_visible(interaction):
-            return AgentRunResult(error_code=AIInteractionErrorCode.INTERNAL_ERROR)
+            return AgentRunResult(abandoned=True)
         if follow_up and follow_up.clarification:
             return AgentRunResult(message_text=follow_up.clarification)
         context = provider_context(bundle.context, include_chat=include_chat, follow_up=follow_up)
@@ -461,6 +470,9 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
             _record_provider_sample(interaction, latency_ms, usage, reads)
         _v2_log("ai.provider.error", error_code=exc.error_code)
         return AgentRunResult(error_code=exc.error_code)
+    except _PromptUnavailable:
+        _record_provider_sample(interaction, int((time.monotonic() - start) * 1000), first_usage, reads)
+        return AgentRunResult(abandoned=True)
     except Exception:
         # Leave soft timeouts and unexpected errors to the task's existing policy.
         _record_provider_sample(interaction, int((time.monotonic() - start) * 1000), first_usage, reads)
@@ -497,6 +509,11 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
 
     try:
         with transaction.atomic():
+            # A late provider reply must not run tools for a withdrawn prompt.
+            # Withdrawal locks the Trip first, so it cannot slip in before commit.
+            lock_trip_for_ai_chat_change(trip_id=interaction.trip_id)
+            if not _prompt_visible(interaction):
+                raise _PromptUnavailable
             for tc in provider_result.tool_calls:
                 try:
                     tool = resolve_tool(tc.name)
@@ -597,6 +614,9 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
         needs_expense_title = False
     except _AgentToolRunError as exc:
         return AgentRunResult(error_code=exc.error_code)
+    except _PromptUnavailable:
+        _v2_log("ai.interaction.abandoned")
+        return AgentRunResult(abandoned=True)
 
     _v2_log(
         "ai.interaction.completed",

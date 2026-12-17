@@ -177,7 +177,8 @@ class ChatRetrieval(ScenarioCase):
                 self.requests.clear()
                 self.responses = [withdraw]
                 result = run_goplan_ai_agent(interaction=turn)
-                self.assertIsNotNone(result.error_code)
+                self.assertTrue(result.abandoned)
+                self.assertIsNone(result.error_code)
                 self.assertEqual(len(self.requests), 1)
                 AIInteraction.objects.filter(pk=turn.pk).update(status="FAILED")
 
