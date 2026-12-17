@@ -1,4 +1,5 @@
-import { CalendarDays, Check, ChevronDown, FileImage, FileText, LockKeyhole } from "lucide-react";
+import { useId, useState } from "react";
+import { CalendarDays, Check, ChevronDown, FileImage, FileText, LockKeyhole, UsersRound } from "lucide-react";
 import { DropdownMenu as Menu } from "radix-ui";
 import { formatDateOnly } from "@/features/trips/domain/date-only";
 import { cn } from "@/shared/lib/utils";
@@ -63,33 +64,62 @@ export function ActivityPicker({ activities, value, change, linking = false, dis
   );
 }
 
+const visibility = [
+  { shared: false, label: "Only you", hint: "Private until you share it.", Icon: LockKeyhole },
+  { shared: true, label: "Share with trip", hint: "All current and future members.", Icon: UsersRound },
+] as const;
+
+// Each file starts private. The caller remounts this dialog for every chosen
+// file, so a share choice never carries over to another file or attempt.
 export function UploadDialog({ file, activities, activity, change, replace, upload, cancel, busy, error }: {
   file: File;
   activities: Vault["activities"];
   activity: string;
   change: (id: string) => void;
   replace: () => void;
-  upload: () => void;
+  upload: (shared: boolean) => void;
   cancel: () => void;
   busy: boolean;
   error: string;
 }) {
+  const [shared, setShared] = useState(false);
+  const id = useId();
   const missing = !!activity && !activities.some((entry) => entry.id === activity);
   const invalid = file.size > MAX_DOCUMENT_BYTES || !file.size || !DOCUMENT_TYPES.includes(file.type);
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) cancel(); }}>
       <DialogContent className={dialogStyle} showCloseButton={!busy}>
         <DialogHeader className="pr-8 text-left">
-          <DialogTitle>Upload private file</DialogTitle>
-          <DialogDescription className="flex items-center gap-1.5">
-            <LockKeyhole aria-hidden className="size-4 shrink-0" />Only you can see it until you share.
-          </DialogDescription>
+          <DialogTitle>Upload file</DialogTitle>
+          <DialogDescription>Choose who can see it before you upload.</DialogDescription>
         </DialogHeader>
         <div className="flex items-center gap-3">
           <FileIcon pdf={file.type === "application/pdf"} />
           <span className="min-w-0 font-medium wrap-anywhere">{file.name}</span>
           <Button className="ml-auto h-11" variant="ghost" disabled={busy} onClick={replace}>Change</Button>
         </div>
+        <fieldset className="grid min-w-0 gap-2" disabled={busy}>
+          <legend className="mb-2 font-medium">Who can see it</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {visibility.map(({ shared: value, label, hint, Icon }) => (
+              <label key={label} className="cursor-pointer has-disabled:cursor-default has-disabled:opacity-60">
+                <input type="radio" name={id} className="peer sr-only" checked={shared === value}
+                  onChange={() => setShared(value)} aria-describedby={value ? id + "-notice" : undefined} />
+                <span className="flex min-h-11 items-start gap-2 rounded-lg border border-foreground/30 bg-card px-3 py-2.5 peer-checked:border-foreground peer-checked:bg-muted peer-focus-visible:ring-2 peer-focus-visible:ring-ring">
+                  <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
+                  <span className="grid gap-0.5">
+                    <span className="font-medium">{label}</span>
+                    <span className="text-[0.8125rem] text-muted-foreground">{hint}</span>
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+          {shared && <p id={id + "-notice"} className="rounded-lg bg-muted px-3 py-2.5">
+            Everyone active on this trip, including people who join later, can read and download this original
+            and its name. Stopping sharing later cannot recall copies already downloaded.
+          </p>}
+        </fieldset>
         {(activities.length > 0 || missing) && (
           <div className="grid min-w-0 gap-2">
             <span className="font-medium">Link to activity</span>
@@ -100,8 +130,10 @@ export function UploadDialog({ file, activities, activity, change, replace, uplo
         {(invalid || error) && <p role="alert" className="text-destructive">{invalid ? "Choose a PDF, PNG or JPEG up to 10 MiB." : error}</p>}
         <div className="flex justify-end gap-2">
           <Button className="h-11" variant="ghost" disabled={busy} onClick={cancel}>Cancel</Button>
-          <Button className="h-11 rounded-lg" disabled={busy || missing || invalid} onClick={upload}
-            aria-label={`Upload ${file.name}`}>{busy ? "Uploading…" : "Upload"}</Button>
+          <Button className="h-11 rounded-lg" disabled={busy || missing || invalid} onClick={() => upload(shared)}
+            aria-label={`${shared ? "Upload and share" : "Upload"} ${file.name}`}>
+            {busy ? "Uploading…" : shared ? "Upload and share" : "Upload"}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

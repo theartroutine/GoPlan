@@ -29,7 +29,14 @@ document lookups and missing files both return 404.
 - GET returns `{documents, activities, terminal, viewer_id, membership_id}`. Each document has `id`,
   `name`, `content_type`, `size`, `activity_id`, `is_owner`, `shared` and `version`.
 - POST accepts one multipart `file`, optional `activity_id` and optional
-  `shared` (default false). Web uploads are private. Use PATCH to share.
+  `shared` (default false). The web upload dialog starts at **Only you** for
+  every chosen file. Choosing **Share with trip** explains that all current and
+  future active members can read and download the original and its name, and
+  that stopping sharing cannot recall downloaded copies. **Upload and share**
+  then sends `shared=true`. Private uploads omit the field. The choice never
+  carries to another file or attempt. It resets after cancel, a new file, a
+  finished or failed upload and a refresh that closes the dialog. The activity
+  link grants nothing. Use PATCH to share or stop sharing later.
 - PATCH `/{id}` with JSON `{shared, expected_version}`. DELETE `/{id}` with
   `{expected_version}` returns 204. A stale version or closed-trip restriction
   returns 409. Refresh before acting again.

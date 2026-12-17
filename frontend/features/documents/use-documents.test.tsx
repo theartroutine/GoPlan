@@ -2,14 +2,14 @@ import { act, fireEvent, render, renderHook, screen } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { TripInvalidations, type TripListener } from "@/features/trips/presentation/trip-invalidation";
 import { removeDocuments } from "@/public/offline-document-store";
-import { changeDocument, listDocuments, original, type TripDocument } from "./api";
+import { changeDocument, listDocuments, original, uploadDocument, type TripDocument } from "./api";
 import { DocumentsPanel } from "./trip-documents";
 import { useDocuments } from "./use-documents";
 
 vi.mock("@/public/offline-document-store", () => ({
   documentIndex: async () => ({ copies: [] }), reconcileDocuments: vi.fn(), removeDocuments: vi.fn(),
 }));
-vi.mock("./api", () => ({ changeDocument: vi.fn(), listDocuments: vi.fn(), original: vi.fn() }));
+vi.mock("./api", () => ({ changeDocument: vi.fn(), listDocuments: vi.fn(), original: vi.fn(), uploadDocument: vi.fn() }));
 
 const item: TripDocument = {
   id: "one", name: "boarding.png", content_type: "image/png", size: 1,
@@ -142,4 +142,78 @@ it("filters authorized file names and keeps activity selection separate from new
   });
   expect(screen.getByRole("button", { name: "Link to activity" })).toHaveTextContent("No activity");
   expect(original).not.toHaveBeenCalled();
+});
+
+it("uploads privately unless the uploader explicitly shares this one file", async () => {
+  vi.mocked(listDocuments).mockResolvedValue(vault);
+  vi.mocked(uploadDocument).mockResolvedValue(undefined);
+  render(<DocumentsPanel tripId="trip" />);
+  const choose = async (name: string) => fireEvent.change(await screen.findByLabelText("Add a private file"), {
+    target: { files: [new File(["a"], name, { type: "image/png" })] },
+  });
+  const notice = () => screen.queryByText(/including people who join later/);
+  await choose("first.png");
+  expect(screen.getByRole("radio", { name: /Only you/ })).toBeChecked();
+  expect(notice()).toBeNull();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Upload first.png" })));
+  expect(vi.mocked(uploadDocument).mock.lastCall?.slice(0, 4)).toEqual(["trip", expect.any(File), "", false]);
+
+  await choose("second.png");
+  expect(screen.getByRole("radio", { name: /Only you/ })).toBeChecked();
+  const share = screen.getByRole("radio", { name: /Share with trip/ });
+  fireEvent.click(share);
+  expect(notice()).toHaveTextContent("cannot recall copies already downloaded");
+  expect(share).toHaveAccessibleDescription(/join later/);
+  expect(screen.queryByRole("button", { name: "Upload second.png" })).toBeNull();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Upload and share second.png" })));
+  expect(vi.mocked(uploadDocument).mock.lastCall?.slice(0, 4)).toEqual(["trip", expect.any(File), "", true]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  await choose("third.png");
+  expect(screen.getByRole("radio", { name: /Only you/ })).toBeChecked();
+  expect(notice()).toBeNull();
+});
+
+it("never carries a share choice across cancel, a changed file or a failed attempt", async () => {
+  vi.mocked(listDocuments).mockResolvedValue(vault);
+  vi.mocked(uploadDocument).mockRejectedValueOnce(new Error("offline"));
+  render(<DocumentsPanel tripId="trip" />);
+  const choose = async (name: string) => fireEvent.change(await screen.findByLabelText("Add a private file"), {
+    target: { files: [new File(["a"], name, { type: "image/png" })] },
+  });
+  const shareChecked = () => (screen.getByRole("radio", { name: /Share with trip/ }) as HTMLInputElement).checked;
+  await choose("pass.png");
+  fireEvent.click(screen.getByRole("radio", { name: /Share with trip/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await choose("pass.png");
+  expect(shareChecked()).toBe(false);
+  fireEvent.click(screen.getByRole("radio", { name: /Share with trip/ }));
+  await choose("other.png");
+  expect(screen.getByText("other.png")).toBeVisible();
+  expect(shareChecked()).toBe(false);
+  fireEvent.click(screen.getByRole("radio", { name: /Share with trip/ }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Upload and share other.png" })));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm the change");
+  expect(shareChecked()).toBe(false);
+  expect(screen.getByRole("button", { name: "Upload other.png" })).toBeEnabled();
+  expect(uploadDocument).toHaveBeenCalledOnce();
+});
+
+it("retries privately after a failure even when the follow-up read is batched", async () => {
+  vi.mocked(listDocuments).mockResolvedValue(vault);
+  vi.mocked(uploadDocument).mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+  render(<DocumentsPanel tripId="trip" />);
+  fireEvent.change(await screen.findByLabelText("Add a private file"), {
+    target: { files: [new File(["a"], "pass.png", { type: "image/png" })] },
+  });
+  fireEvent.click(screen.getByRole("radio", { name: /Share with trip/ }));
+  // One act scope batches the failed write and its refresh into a single render.
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Upload and share pass.png" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not confirm the change");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Upload pass.png" })));
+  expect(vi.mocked(uploadDocument).mock.calls.map((call) => call[3])).toEqual([true, false]);
 });
