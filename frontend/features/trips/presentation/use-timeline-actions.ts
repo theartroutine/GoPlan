@@ -17,7 +17,7 @@ import {
   bffUpdateTimelineActivityStatus,
 } from "@/features/trips/infrastructure/trips-api";
 import { useRetryKey } from "@/features/trips/application/retry-key";
-import { getApiErrorData } from "@/shared/http/api-errors";
+import { extractApiErrorMessage, getApiErrorData } from "@/shared/http/api-errors";
 import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import type { useTimelineData } from "@/features/trips/presentation/trip-tab-data";
 
@@ -47,11 +47,34 @@ function isCreatePayload(payload: PatchActivityPayload): payload is CreateActivi
   return payload.title !== undefined && payload.time_mode !== undefined;
 }
 
+// Form labels for fields whose API name does not read as the label.
+const FIELD_LABELS: Record<string, string> = {
+  section_date: "Date",
+  label: "Day name",
+  time_mode: "Schedule",
+  system_type: "Type",
+  custom_type_id: "Type",
+  assignee_scope: "Assignee",
+  assignee_user_id: "Assignee",
+  location_mode: "Location",
+  location_label: "Location",
+  place: "Location",
+  reminder_offsets_minutes: "Reminders",
+};
+
+function fieldLabel(field: string): string {
+  if (field === "detail" || field === "non_field_errors") return field;
+  const words = field.replaceAll("_", " ");
+  return FIELD_LABELS[field] ?? words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+// Show DRF field errors as "External link: Enter a valid URL."
 function extractError(err: unknown, fallback: string): string {
   const data = getApiErrorData(err);
-  return data && typeof data === "object" && "detail" in data && typeof data.detail === "string"
-    ? data.detail
-    : fallback;
+  const labeled = data && typeof data === "object" && !Array.isArray(data)
+    ? Object.fromEntries(Object.entries(data).map(([field, value]) => [fieldLabel(field), value]))
+    : data;
+  return extractApiErrorMessage(labeled) ?? fallback;
 }
 
 export function useTimelineActions(
