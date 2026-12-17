@@ -2,14 +2,18 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+from django.contrib.auth import get_user_model
 from django.core.cache import cache as throttle_cache
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.test import APITestCase
 
 from accounts.tokens import AccessToken
 from friends.models import Friendship
+from notifications.models import Notification, NotificationType
 from test_helpers import create_completed_user
 from trips.models import InvitationStatus, MemberStatus, Trip, TripInvitation, TripMember, TripRole, TripStatus
+
+User = get_user_model()
 
 
 def _auth(user):
@@ -196,3 +200,97 @@ class InvitableFriendsTests(APITestCase):
         res = self.client.get(_invitable_url(self.trip.id), **_auth(self.captain))
         ids = [u["id"] for u in res.data["users"]]
         self.assertNotIn(str(self.friend2.id), ids)
+
+
+class InactiveInviteeTests(APITestCase):
+    """Deactivated friends cannot be listed or newly invited."""
+
+    def setUp(self):
+        self.captain = create_completed_user("cap@example.com", "captain", "CAP001")
+        self.active_friend = create_completed_user("f1@example.com", "friend1", "F1_001")
+        self.inactive_friend = create_completed_user("f2@example.com", "friend2", "F2_001")
+        self.trip = _make_trip(self.captain)
+        _make_friendship(self.captain, self.active_friend)
+        _make_friendship(self.captain, self.inactive_friend)
+        User.objects.filter(pk=self.inactive_friend.pk).update(is_active=False)
+
+    def _send(self, users):
+        return self.client.post(
+            _invite_url(self.trip.id),
+            {"invitee_ids": [str(u.id) for u in users]},
+            format="json",
+            **_auth(self.captain),
+        )
+
+    def test_invitable_friends_excludes_inactive_friend(self):
+        res = self.client.get(_invitable_url(self.trip.id), **_auth(self.captain))
+        self.assertEqual(res.status_code, 200)
+        ids = [u["id"] for u in res.data["users"]]
+        self.assertEqual(ids, [str(self.active_friend.id)])
+
+    def test_inviting_inactive_friend_matches_unknown_user_response(self):
+        inactive = self._send([self.inactive_friend])
+        unknown = self.client.post(
+            _invite_url(self.trip.id),
+            {"invitee_ids": ["00000000-0000-0000-0000-000000000000"]},
+            format="json",
+            **_auth(self.captain),
+        )
+        self.assertEqual(inactive.status_code, 400)
+        self.assertEqual(inactive.data, unknown.data)
+        self.assertFalse(TripInvitation.objects.filter(trip=self.trip).exists())
+        self.assertFalse(Notification.objects.filter(recipient=self.inactive_friend).exists())
+
+    def test_closed_trip_does_not_reveal_inactive_friend(self):
+        Trip.objects.filter(pk=self.trip.pk).update(status=TripStatus.COMPLETED)
+        inactive = self._send([self.inactive_friend])
+        unknown = self.client.post(
+            _invite_url(self.trip.id),
+            {"invitee_ids": ["00000000-0000-0000-0000-000000000000"]},
+            format="json",
+            **_auth(self.captain),
+        )
+        self.assertEqual(inactive.status_code, 400)
+        self.assertEqual(inactive.data, unknown.data)
+
+    def test_batch_with_inactive_friend_creates_nothing(self):
+        res = self._send([self.active_friend, self.inactive_friend])
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error_code"], "INVITE_ERROR")
+        self.assertFalse(TripInvitation.objects.filter(trip=self.trip).exists())
+        self.assertFalse(
+            Notification.objects.filter(
+                recipient__in=[self.active_friend, self.inactive_friend]
+            ).exists()
+        )
+
+    def test_deactivation_after_lookup_is_caught_under_the_trip_lock(self):
+        User.objects.filter(pk=self.inactive_friend.pk).update(is_active=True)
+        from trips.services import invitations
+
+        original = invitations._assert_captain
+
+        def deactivate_then_check(trip, captain):
+            User.objects.filter(pk=self.inactive_friend.pk).update(is_active=False)
+            return original(trip, captain)
+
+        with patch.object(invitations, "_assert_captain", side_effect=deactivate_then_check):
+            res = self._send([self.active_friend, self.inactive_friend])
+
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["error_code"], "INVITE_ERROR")
+        self.assertFalse(TripInvitation.objects.filter(trip=self.trip).exists())
+
+    def test_active_friend_control_still_invited(self):
+        res = self._send([self.active_friend])
+        self.assertEqual(res.status_code, 201)
+        self.assertTrue(
+            TripInvitation.objects.filter(
+                trip=self.trip, invitee=self.active_friend, status=InvitationStatus.PENDING
+            ).exists()
+        )
+        self.assertTrue(
+            Notification.objects.filter(
+                recipient=self.active_friend, type=NotificationType.TRIP_INVITATION
+            ).exists()
+        )

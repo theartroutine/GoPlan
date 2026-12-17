@@ -65,7 +65,7 @@ def get_invitable_friends(trip, captain):
         if fid not in excluded_ids:
             eligible.append(fid)
 
-    return User.objects.filter(pk__in=eligible, is_profile_completed=True)
+    return User.objects.filter(pk__in=eligible, is_profile_completed=True, is_active=True)
 
 
 def _assert_invitation_pending(invitation):
@@ -101,6 +101,8 @@ def send_trip_invitations(trip, captain, invitee_ids: list, *, request_id=None) 
             raise TripNotFoundError("Trip not found.")
 
         _assert_captain(locked_trip, captain)
+        invitee_pks = {invitee.pk for invitee in invitees}
+        batch = []
         if request_id is not None:
             batch = list(
                 TripInvitation.objects
@@ -108,12 +110,27 @@ def send_trip_invitations(trip, captain, invitee_ids: list, *, request_id=None) 
                 .select_related("invitee")
                 .order_by("created_at", "id")
             )
-            if batch:
-                if {inv.invitee_id for inv in batch} != {invitee.pk for invitee in invitees}:
-                    raise RequestAlreadyProcessedError(
-                        "This request was already processed. Check the latest invitations."
-                    )
+            if batch and {inv.invitee_id for inv in batch} == invitee_pks:
                 return batch
+
+        # An exact replay still returns its batch. Otherwise a deactivated
+        # invitee gets the same response as an unknown ID, before any other
+        # check. The row locks stop a concurrent deactivation from receiving a
+        # new invitation. The captain is locked in the same pk order as the
+        # friend request pair lock so the two paths cannot deadlock.
+        user_states = dict(
+            User.objects.select_for_update(no_key=True)
+            .filter(pk__in=invitee_pks | {captain.pk})
+            .order_by("pk")
+            .values_list("pk", "is_active")
+        )
+        if not all(user_states.get(pk) for pk in invitee_pks):
+            raise InviteError("One or more users not found.")
+
+        if batch:
+            raise RequestAlreadyProcessedError(
+                "This request was already processed. Check the latest invitations."
+            )
         if locked_trip.status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
             raise InviteError("Cannot invite members to a trip that is completed or cancelled.")
 

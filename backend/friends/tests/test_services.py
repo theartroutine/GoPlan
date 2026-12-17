@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError
 from django.test import TransactionTestCase
@@ -253,6 +255,48 @@ class SearchTests(APITestCase):
 
         result = search_user_by_identify_tag("incomplete#ZZZ999", self.alice)
         self.assertIsNone(result)
+
+
+class InactiveTargetServiceTests(APITestCase):
+
+    def setUp(self):
+        self.alice = create_completed_user("alice@example.com", "alice", "ABC123")
+        self.bob = create_completed_user("bob@example.com", "bob", "DEF456")
+
+    def _deactivate_bob(self):
+        User.objects.filter(pk=self.bob.pk).update(is_active=False)
+
+    def test_search_inactive_user_returns_none(self):
+        self._deactivate_bob()
+        self.assertIsNone(search_user_by_identify_tag("bob#DEF456", self.alice))
+
+    def test_send_to_inactive_user_creates_no_request_or_notification(self):
+        self._deactivate_bob()
+        with self.assertRaises(UserNotFoundError):
+            send_friend_request(self.alice, "bob#DEF456")
+        self.assertFalse(FriendRequest.objects.filter(receiver=self.bob).exists())
+        self.assertFalse(Notification.objects.filter(recipient=self.bob).exists())
+
+    def test_deactivation_after_lookup_is_caught_under_the_user_lock(self):
+        stale_bob = User.objects.get(pk=self.bob.pk)
+        self._deactivate_bob()
+        with patch(
+            "friends.services._resolve_user_by_identify_tag", return_value=stale_bob
+        ):
+            with self.assertRaises(UserNotFoundError):
+                send_friend_request(self.alice, "bob#DEF456")
+        self.assertFalse(FriendRequest.objects.filter(receiver=self.bob).exists())
+        self.assertFalse(Notification.objects.filter(recipient=self.bob).exists())
+
+    def test_active_user_control_still_sends(self):
+        fr = send_friend_request(self.alice, "bob#DEF456")
+        self.assertEqual(fr.receiver, self.bob)
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.bob, type=NotificationType.FRIEND_REQUEST
+            ).count(),
+            1,
+        )
 
 
 # -------- Notification Integration Tests --------
