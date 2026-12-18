@@ -14,7 +14,7 @@ export function TripToolPage({ title, panel: Panel }: {
   if (!title) return content;
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 pt-2 text-sm">
-      <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+      <h1 className="trip-page-title">{title}</h1>
       {content}
     </div>
   );

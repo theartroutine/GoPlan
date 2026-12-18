@@ -23,7 +23,7 @@ export function PollPanel({ tripId, terminal }: Props) {
   return (
     <div className="mx-auto max-w-[1000px] space-y-4 pt-2 text-sm @rail/trip:pt-4">
       <header className="flex flex-wrap items-center gap-2 [&>button]:min-h-11">
-        <h1 className="mr-auto text-2xl font-semibold tracking-tight sm:text-3xl">Polls</h1>
+        <h1 className="trip-page-title mr-auto">Polls</h1>
         <Button variant="outline" className="min-w-11" disabled={!!busy} onClick={() => void load()}>
           <RefreshCcw className={busy === "loading" ? "animate-spin motion-reduce:animate-none" : ""} />
           {error && !data ? "Retry" : <span className="sr-only sm:not-sr-only">Refresh polls</span>}

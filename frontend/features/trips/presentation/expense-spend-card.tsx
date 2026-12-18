@@ -105,16 +105,16 @@ export function ExpenseLedgerFooter({
                 {summary.surplus && (
                   <>
                     {" · "}
-                    <span className="font-semibold text-amber-800 dark:text-amber-400">{summary.surplus} collected extra</span>
+                    <span className="font-semibold text-warning">{summary.surplus} collected extra</span>
                   </>
                 )}
                 . Ready to settle up.
               </>
             ) : (
               <>
-                {summary.missing && <span className="font-semibold text-amber-800 dark:text-amber-400">{summary.missing} still to collect</span>}
+                {summary.missing && <span className="font-semibold text-warning">{summary.missing} still to collect</span>}
                 {summary.missing && summary.surplus && " · "}
-                {summary.surplus && <span className="font-semibold text-amber-800 dark:text-amber-400">{summary.surplus} collected extra</span>}
+                {summary.surplus && <span className="font-semibold text-warning">{summary.surplus} collected extra</span>}
               </>
             )}
           </p>

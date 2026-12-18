@@ -175,7 +175,7 @@ function TripPage({ children }: { children: React.ReactNode }) {
       {pathname.endsWith("/photos") && <h1 className="sr-only">Photos</h1>}
       {tabTitle && (
         <div className="px-4 pt-5 pb-1 sm:px-6">
-          <h1 className="text-xl font-semibold tracking-tight">{tabTitle}</h1>
+          <h1 className="trip-page-title">{tabTitle}</h1>
         </div>
       )}
       <div className="px-4 pb-4 pt-3 sm:px-6 sm:pb-6">

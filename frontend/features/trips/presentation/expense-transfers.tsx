@@ -188,7 +188,7 @@ function Status({ status }: { status: TransferLine["status"] }) {
     <span
       className={cn(
         "inline-flex shrink-0 items-center gap-1 font-medium",
-        received && "text-emerald-800 dark:text-emerald-400",
+        received && "text-success",
       )}
     >
       {received && <Check aria-hidden="true" className="size-4" />}

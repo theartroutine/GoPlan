@@ -36,7 +36,7 @@ export function useTimelineNow(timeZone: string) {
 
 export function NowDivider({ displayTime }: { displayTime: string }) {
   return (
-    <div className="flex min-h-8 items-center gap-3 text-[0.8125rem] font-medium tabular-nums text-[#b43c1e] dark:text-[#ff9778]">
+    <div className="flex min-h-8 items-center gap-3 text-[0.8125rem] font-medium tabular-nums text-signal">
       <span>Now · {displayTime}</span>
       <span role="separator" aria-label={`Current time: ${displayTime}`}
         className="h-px flex-1 bg-linear-to-r from-current/45 to-transparent" />

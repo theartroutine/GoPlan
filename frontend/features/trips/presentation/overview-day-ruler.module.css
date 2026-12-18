@@ -1,12 +1,10 @@
 .schedule {
-  --ruler-accent: #b43c1e;
+  --ruler-accent: var(--signal);
   container-type: inline-size;
   min-width: 0;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-
-:global(.dark) .schedule { --ruler-accent: #ff9778; }
 
 .track {
   position: relative;

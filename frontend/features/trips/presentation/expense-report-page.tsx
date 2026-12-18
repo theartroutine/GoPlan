@@ -170,7 +170,7 @@ export function ExpenseReportPage() {
       </Link>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-2xl font-bold tracking-tight">Expense report</h1>
+          <h1 className="trip-page-title">Expense report</h1>
           <p className="mt-1 wrap-anywhere text-sm text-muted-foreground">{trip?.trip.name} · All recorded expenses</p>
         </div>
         <Button className="min-h-11" onClick={() => void download()} disabled={!ready || !ready.expenses.length || exporting}>

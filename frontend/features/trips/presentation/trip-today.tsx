@@ -76,7 +76,7 @@ export function TripToday({ data, now }: { data: TimelineResponse; now: Date }) 
       {groups.map(([label, rows]) => (
         <div key={label} className="mt-3 grid gap-x-4 @2xl/overview:grid-cols-[7rem_minmax(0,1fr)]">
           <h3 className={cn("text-sm font-semibold text-muted-foreground @2xl/overview:pt-5",
-            label === "Now" && "text-[#b43c1e] dark:text-[#ff9778]")}>{label}</h3>
+            label === "Now" && "text-signal")}>{label}</h3>
           <ol>
             {rows.map((item) => (
               <TodayStop key={item.id} item={item} viewer={user.id} timeline={`/trips/${tripId}/timeline`} />
