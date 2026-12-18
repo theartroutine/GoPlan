@@ -6,6 +6,7 @@ import {
   expenseAmountHint,
   formatAmountSum,
   formatExpenseMoney,
+  formatPaymentMoney,
   isReadyToFinalize,
   readBackExpenseAmount,
   getExpenseFundingPercent,
@@ -50,6 +51,28 @@ describe("expense money helpers", () => {
     expect(formatExpenseMoney("10.5", "USD")).toBe("$10.50");
     expect(formatExpenseMoney(0, "USD")).toBe("$0.00");
     expect(formatExpenseMoney("90071992547409.93", "USD")).toBe("$90,071,992,547,409.93");
+  });
+
+  it("formats cross-trip payment amounts without repeating VND while keeping non-VND codes unambiguous", () => {
+    const vnd = formatPaymentMoney("4230000.00", "VND");
+    expect(vnd).toMatch(/4\.230\.000\s*₫/);
+    expect(vnd).not.toMatch(/VND/i);
+    expect(formatPaymentMoney("4230000", " vnd ")).toBe(vnd);
+    expect(formatPaymentMoney("9007199254740993", "VND")).toMatch(/9\.007\.199\.254\.740\.993\s*₫/);
+
+    const usd = formatPaymentMoney("100.00", "USD");
+    expect(usd).toContain("USD");
+    expect(usd).toContain("100.00");
+    expect(usd).not.toContain("$");
+
+    const sgd = formatPaymentMoney("100.00", "SGD");
+    expect(sgd).toContain("SGD");
+    expect(sgd).toContain("100.00");
+    expect(sgd).not.toContain("$");
+
+    expect(formatPaymentMoney("90071992547409.93", "USD")).toContain("90,071,992,547,409.93");
+    expect(formatPaymentMoney("12500", "JPY")).toMatch(/JPY\s*12,500/);
+    expect(formatPaymentMoney("100.00", "CHF")).toMatch(/^CHF\s*100\.00$/);
   });
 
   it("normalizes zero-decimal currency money input with common grouping separators", () => {

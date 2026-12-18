@@ -149,5 +149,42 @@ test("completion allows outstanding transfers, live confirmation and the final r
   await expect(link(page, "Open Memories")).toBeVisible();
   await activate(link(page, "Expense report"));
   await expect(page.getByRole("region", { name: "Settlement progress" })).toContainText("1 of 1 received");
+
+  await guest.goto("/payments");
+  await expect(guest.locator(".global-workspace")).toBeVisible();
+  const paymentCard = guest.getByRole("article").filter({ hasText: "River retreat" });
+  await expect(paymentCard).toContainText(/40[.,]000\s*₫/);
+  await expect(paymentCard).not.toContainText("VND");
+  await expect(paymentCard).toContainText("Received");
+  expect(await guest.evaluate(() => {
+    const main = document.querySelector("main");
+    const workspace = document.querySelector(".global-workspace");
+    return {
+      docFits: document.documentElement.scrollWidth <= window.innerWidth,
+      mainFits: main ? main.scrollWidth <= main.clientWidth : false,
+      workspaceFits: workspace ? workspace.scrollWidth <= workspace.clientWidth : false,
+      font: getComputedStyle(document.body).fontFamily,
+    };
+  })).toEqual({
+    docFits: true,
+    mainFits: true,
+    workspaceFits: true,
+    font: expect.stringContaining("Be Vietnam Pro"),
+  });
+  await guest.route("**/api/payments*", (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  const refreshButton = button(guest, "Refresh");
+  await activate(refreshButton);
+  const refreshAlert = guest.getByRole("main").getByRole("alert");
+  await expect(refreshAlert).toContainText("Could not refresh payments");
+  await expect(paymentCard).toBeVisible();
+  const retryResponse = guest.waitForResponse(
+    (response) => response.url().includes("/api/payments") && response.status() === 200,
+  );
+  await activate(button(guest, "Try again"));
+  await retryResponse;
+  await expect(refreshButton).toBeEnabled();
+  await expect(refreshButton).toHaveAttribute("aria-busy", "false");
+  await expect(refreshAlert).toHaveCount(0);
+  await expect(paymentCard).toBeVisible();
   await guest.close();
 });
