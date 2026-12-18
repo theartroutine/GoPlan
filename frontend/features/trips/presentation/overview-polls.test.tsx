@@ -163,3 +163,22 @@ it("drops a started poll when a read shows the captain role is gone", async () =
   fireEvent.click(await screen.findByText("New poll"));
   expect(screen.getByLabelText("Question")).toHaveValue("");
 });
+
+it("does not offer a poll again when its save lands after a lookup", async () => {
+  const sent = Promise.withResolvers<PollSnapshot>();
+  vi.mocked(createPoll).mockReturnValueOnce(sent.promise);
+  const visit = (shown: boolean) => (
+    <TripDraftsProvider>{shown && <PollPanel tripId="one" terminal={false} />}</TripDraftsProvider>
+  );
+  const view = render(visit(true));
+  fireEvent.click(await screen.findByText("New poll"));
+  fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Which trail?" } });
+  fireEvent.change(screen.getByLabelText("Choice 1"), { target: { value: "River" } });
+  fireEvent.change(screen.getByLabelText("Choice 2"), { target: { value: "Hill" } });
+  fireEvent.click(button("Create poll"));
+  view.rerender(visit(false));
+  await act(async () => sent.resolve(snapshot));
+  view.rerender(visit(true));
+  expect(await screen.findByText("New poll")).toBeVisible();
+  expect(screen.queryByText("Resume poll")).toBeNull();
+});

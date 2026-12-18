@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Plus, X } from "lucide-react";
 
 import type { PollDraft } from "@/features/trips/domain/polls";
-import { useTripDrafts, type PollDraftFields } from "@/features/trips/presentation/trip-drafts";
+import { useKeptDraft, useTripDrafts, type PollDraftFields } from "@/features/trips/presentation/trip-drafts";
 import { Button } from "@/shared/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -44,15 +44,15 @@ export function PollForm({ busy, error, onRetry, onCancel, onCreate }: Props) {
   const [invalid, setInvalid] = useState("");
   const { requestId: id, question: text, choices: fields } = draft;
   const dirty = started(draft);
+  // A poll being sent is not kept, so one created after a lookup is not offered again.
+  const finish = useKeptDraft("poll", dirty && !busy ? draft : null);
 
   function update(next: Partial<PollDraftFields>) {
-    const value = { ...draft, ...next };
-    setDraft(value);
-    drafts.set("poll", started(value) ? value : null);
+    setDraft({ ...draft, ...next });
   }
 
   function discard() {
-    drafts.set("poll", null);
+    finish();
     onCancel();
   }
 

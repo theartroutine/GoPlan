@@ -73,7 +73,9 @@ export function TaskEditor({ editor, members, initialOwner, draft, setDraft, sav
     title: task?.title ?? "", assignee: task ? task.assignee_id ?? "" : initialOwner ?? "", requestId: requestId(),
   });
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const dirty = (next: TaskDraft) => !!next.title.trim() || next.assignee !== (initialOwner ?? "");
+  // Compare with the default owner when this editor opened, not the current filter.
+  const [defaultOwner] = useState(initialOwner ?? "");
+  const dirty = (next: TaskDraft) => !!next.title.trim() || next.assignee !== defaultOwner;
   function update(next: TaskDraft) {
     setFields(next);
     // An unsent task survives Escape and a lookup in another trip tab.

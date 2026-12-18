@@ -359,12 +359,15 @@ export function ExpensesTab() {
       JSON.stringify(selectedExpenseDetail) !== JSON.stringify(expensePendingDelete))) {
     setExpensePendingDelete(null);
   }
-  const currentEdit = expenseForEdit && (listRows.find((row) => row.id === expenseForEdit.id) ??
-    (selectedExpenseDetail?.id === expenseForEdit.id ? selectedExpenseDetail : undefined));
-  const editChanged = expenseForEdit && (!currentEdit || currentEdit.updated_at !== expenseForEdit.updated_at ||
-    currentEdit.title !== expenseForEdit.title ||
+  // A resumed edit can be older than either the list row or a fresher detail read.
+  const currentEdits = expenseForEdit ? [
+    listRows.find((row) => row.id === expenseForEdit.id),
+    selectedExpenseDetail?.id === expenseForEdit.id ? selectedExpenseDetail : undefined,
+  ].filter((row) => row !== undefined) : [];
+  const editChanged = expenseForEdit && (!currentEdits.length || currentEdits.some((currentEdit) =>
+    currentEdit.updated_at !== expenseForEdit.updated_at || currentEdit.title !== expenseForEdit.title ||
     currentEdit.description !== expenseForEdit.description || currentEdit.total_amount !== expenseForEdit.total_amount ||
-    currentEdit.collector.id !== expenseForEdit.collector.id);
+    currentEdit.collector.id !== expenseForEdit.collector.id));
   const canReopenSettlement = canManageExpenses && settlementFinalized && !tripTerminal && !transfersStarted;
   const spend = getSpendSummary(dashboard, tripMembers.length);
   const settleStep = getSettleStep(dashboard, canCreateExpense);
@@ -589,7 +592,10 @@ export function ExpensesTab() {
             setCreateDialogOpen(false);
             setEditDialogOpen(false);
             setDetailDrawerOpen(false);
-            drafts.clear((key) => key === "expense" || key === "proposal" || key.startsWith("expense-edit:"));
+            // Only the open forms are discarded. Closed drafts stay resumable.
+            if (createDialogOpen) drafts.set("expense", null);
+            if (editDialogOpen && expenseForEdit) drafts.set(`expense-edit:${expenseForEdit.id}`, null);
+            if (proposalDraft) drafts.set("proposal", null);
           }}
         />
       )}

@@ -1896,18 +1896,38 @@ describe("ExpensesTab", () => {
       fireEvent.keyDown(screen.getByLabelText("Expense name"), { key: "Escape" });
       await waitFor(() => expect(dialog()).toBeNull());
 
-      const newer = { title: "Seafood dinner", updated_at: "2026-05-02T08:00:00Z" };
-      expensesApiMock.getExpenseDetail.mockResolvedValue(buildExpenseDetailResponse({ id: "expense-food", ...newer }));
-      expensesApiMock.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({
-        permissions: { can_manage_expenses: true }, expenses: [buildExpenseListItem(newer)],
+      // The list row is still the old version. Only the detail read is newer.
+      expensesApiMock.getExpenseDetail.mockResolvedValue(buildExpenseDetailResponse({
+        id: "expense-food", updated_at: "2026-05-02T08:00:00Z",
       }));
       view.rerender(visit(false));
       view.rerender(visit(true));
-      fireEvent.click(await screen.findByRole("button", { name: /Seafood dinner/i }));
+      fireEvent.click(await screen.findByRole("button", { name: /Dinner in Da Nang/i }));
       fireEvent.click(await screen.findByRole("button", { name: "Resume expense edit" }));
       expect(screen.getByLabelText("Expense name")).toHaveValue("Late dinner");
       expect(await screen.findByText(/This expense changed/)).toBeVisible();
       expect(screen.getByRole("button", { name: "Save expense" })).toBeDisabled();
+    });
+
+    it("discards only the open form from a failed refresh and keeps closed drafts", async () => {
+      renderUI(visit(true));
+      fireEvent.click(await screen.findByRole("button", { name: /Dinner in Da Nang/i }));
+      fireEvent.click(await screen.findByRole("button", { name: "Edit expense" }));
+      fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Late dinner" } });
+      fireEvent.keyDown(screen.getByLabelText("Expense name"), { key: "Escape" });
+      await waitFor(() => expect(dialog()).toBeNull());
+      fireEvent.click(screen.getByRole("button", { name: "Close expense details" }));
+      fireEvent.click((await screen.findAllByRole("button", { name: "Add expense" }))[0]);
+      fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Taxi" } });
+
+      expensesApiMock.getExpensesDashboard.mockRejectedValueOnce({ response: { status: 503 } });
+      fireEvent.click(screen.getByRole("button", { name: "Refresh proposals", hidden: true }));
+      fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+      await waitFor(() => expect(dialog()).toBeNull());
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+      expect((await screen.findAllByRole("button", { name: "Add expense" }))[0]).toBeVisible();
+      fireEvent.click(await screen.findByRole("button", { name: /Dinner in Da Nang/i }));
+      expect(await screen.findByRole("button", { name: "Resume expense edit" })).toBeVisible();
     });
 
     it("clears the new expense draft once it is saved", async () => {

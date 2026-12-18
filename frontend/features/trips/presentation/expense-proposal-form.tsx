@@ -62,7 +62,7 @@ export function ExpenseProposalForm({
   const [draft, setDraft] = useState(() => kept?.split ?? initialSplit());
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const dirty = scanned || !!(title.trim() || total.trim() || notes.trim()) ||
-    JSON.stringify([selected, draft]) !== JSON.stringify([everyone, initialSplit()]);
+    JSON.stringify([[...selected].sort(), draft]) !== JSON.stringify([[...everyone].sort(), initialSplit()]);
   const preview = previewSplit(total, currencyCode, ids, draft);
   const [saving, setSaving] = useState(false);
   const finish = useKeptDraft("proposal", dirty && !saving ? {
