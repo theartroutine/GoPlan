@@ -29,6 +29,8 @@ type CreateMemoryDialogProps = {
   tripId: string;
   onCreated: (memory: TripMemoryVideo) => void;
   onOpenChange: (open: boolean) => void;
+  /** Trip IANA zone for photo dates. */
+  timeZone?: string;
 };
 
 const CREATE_ERROR = "Could not create memory video.";
@@ -39,6 +41,7 @@ export function CreateMemoryDialog({
   tripId,
   onCreated,
   onOpenChange,
+  timeZone,
 }: CreateMemoryDialogProps) {
   const [title, setTitle] = useState("");
   const [sourceMode, setSourceMode] = useState<TripMemorySourceMode>("manual");
@@ -162,6 +165,7 @@ export function CreateMemoryDialog({
               </div>
               <MemoryPhotoPicker
                 tripId={tripId}
+                timeZone={timeZone}
                 selectedIds={selectedPhotoIds}
                 maxSelectable={photoLimits?.max ?? 0}
                 disabled={submitting || !photoLimits}

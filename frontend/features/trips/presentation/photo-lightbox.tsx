@@ -15,16 +15,14 @@ import {
   DialogTitle,
 } from "@/shared/ui/dialog";
 import { Spinner } from "@/shared/ui/spinner";
+import { formatTripInstant } from "@/shared/utils/zoned-time";
 
 function photoDescription(photo: TripPhoto): string {
   return `photo uploaded by ${photo.uploaded_by.display_name}`;
 }
 
-function formatPhotoDate(iso: string): string {
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-  }).format(new Date(iso));
+function formatPhotoDate(iso: string, timeZone?: string): string {
+  return formatTripInstant(iso, { month: "short", day: "numeric" }, timeZone) ?? "";
 }
 
 export type PhotoLightboxProps = {
@@ -40,6 +38,8 @@ export type PhotoLightboxProps = {
   onRequestDownload: (photo: TripPhoto) => void;
   onNavigatePrevious: () => void;
   onNavigateNext: () => void;
+  /** Trip IANA zone for the upload date. */
+  timeZone?: string;
 };
 
 export function PhotoLightbox({
@@ -55,6 +55,7 @@ export function PhotoLightbox({
   onRequestDownload,
   onNavigatePrevious,
   onNavigateNext,
+  timeZone,
 }: PhotoLightboxProps) {
   const closeButton = useRef<HTMLButtonElement>(null);
   const previousButton = useRef<HTMLButtonElement>(null);
@@ -232,7 +233,7 @@ export function PhotoLightbox({
               >
                 <div className="min-w-0 text-white">
                   <p className="truncate text-sm font-medium">{photo.uploaded_by.display_name}</p>
-                  <p className="text-xs text-white/70">{formatPhotoDate(photo.created_at)}</p>
+                  <p className="text-xs text-white/70">{formatPhotoDate(photo.created_at, timeZone)}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <Button

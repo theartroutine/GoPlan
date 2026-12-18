@@ -745,6 +745,7 @@ export function ExpensesTab() {
           draftOpen={proposalDraft}
           onDraftChange={setProposalDraft}
           reloadDashboard={loadDashboard}
+          timeZone={tripData?.trip.timezone}
         />
       )}
 

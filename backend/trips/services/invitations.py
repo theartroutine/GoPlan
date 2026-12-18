@@ -182,6 +182,7 @@ def send_trip_invitations(trip, captain, invitee_ids: list, *, request_id=None) 
                 payload={
                     "trip_id": str(locked_trip.id),
                     "trip_name": locked_trip.name,
+                    "trip_timezone": locked_trip.timezone,
                     "destination": locked_trip.destination,
                     "start_date": str(locked_trip.start_date),
                     "end_date": str(locked_trip.end_date),
@@ -255,6 +256,7 @@ def accept_invitation(invitation_id, actor) -> TripMember:
                 payload={
                     "trip_id": str(trip.id),
                     "trip_name": trip.name,
+                    "trip_timezone": trip.timezone,
                     "accepted_by_name": actor.display_name,
                 },
             )
@@ -309,6 +311,7 @@ def decline_invitation(invitation_id, actor) -> TripInvitation:
                 payload={
                     "trip_id": str(trip.id),
                     "trip_name": trip.name,
+                    "trip_timezone": trip.timezone,
                     "declined_by_name": actor.display_name,
                 },
             )

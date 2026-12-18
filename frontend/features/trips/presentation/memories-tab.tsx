@@ -353,6 +353,7 @@ export function MemoriesTab() {
 
       <CreateMemoryDialog
         tripId={tripId}
+        timeZone={tripData?.trip.timezone}
         open={createDialogOpen}
         onOpenChange={setCreateOpen}
         onCreated={handleCreated}

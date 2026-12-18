@@ -62,11 +62,12 @@ const CREATED_MEMORY: TripMemoryVideo = {
   updated_at: "2026-05-24T01:01:00Z",
 };
 
-function renderDialog(onCreated = vi.fn()) {
+function renderDialog(onCreated = vi.fn(), timeZone?: string) {
   return render(
     <TripPreviewProvider>
       <CreateMemoryDialog
         tripId="trip_1"
+        timeZone={timeZone}
         open
         onOpenChange={() => {}}
         onCreated={onCreated}
@@ -131,6 +132,17 @@ describe("CreateMemoryDialog", () => {
       "thumbnail",
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
+  });
+
+  it("dates picker photos in the trip's zone", async () => {
+    photosApiMock.bffListTripPhotos.mockResolvedValue({
+      results: [{ ...photo("photo_1"), created_at: "2026-12-10T16:30:00Z" }],
+      nextCursor: null,
+      previousCursor: null,
+    });
+    renderDialog(vi.fn(), "Asia/Tokyo");
+
+    expect(await screen.findByText("Dec 11")).toBeInTheDocument();
   });
 
   it("requires 5 to 50 selected photos in manual mode", async () => {

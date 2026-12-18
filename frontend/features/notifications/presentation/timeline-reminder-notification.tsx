@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 
 import type { Notification } from "@/features/notifications/domain/types";
-import { parseTripTimelineReminderPayload } from "@/features/notifications/domain/payload-parsers";
+import { notificationTripTimeZone, parseTripTimelineReminderPayload } from "@/features/notifications/domain/payload-parsers";
 import { dispatchTimelineActivityFocus } from "@/features/trips/presentation/timeline-focus-events";
 import { buildActivityHref } from "@/features/trips/presentation/timeline-url-state";
 import { formatRelativeTime } from "@/shared/utils/relative-time";
@@ -53,7 +53,7 @@ export function TimelineReminderNotification({ notification, onMarkRead, onNavig
         <span className="block text-[0.8125rem] text-muted-foreground">{payload.location_label}</span>
       )}
       <span className="mt-2 block text-[0.8125rem] text-muted-foreground">
-        {!notification.is_read && "Unread · "}{formatRelativeTime(notification.created_at)}
+        {!notification.is_read && "Unread · "}{formatRelativeTime(notification.created_at, notificationTripTimeZone(notification))}
       </span>
       <span className="mt-2 block text-sm font-medium underline underline-offset-4">View timeline</span>
     </button>

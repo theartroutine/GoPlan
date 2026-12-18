@@ -106,6 +106,7 @@ def use_invite_link(actor, *, credential, action, user_id):
             notification_type=NotificationType.TRIP_INVITATION_ACCEPTED,
             actor=actor, payload={
                 "trip_id": str(trip.pk), "trip_name": trip.name,
+                "trip_timezone": trip.timezone,
                 "accepted_by_name": actor.display_name,
             },
         )

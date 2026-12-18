@@ -18,6 +18,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/shared/ui/dialog";
 import { FormErrorBanner } from "@/shared/ui/form-error-banner";
+import { DATE_TIME_FIELDS, formatTripInstant } from "@/shared/utils/zoned-time";
 
 type Props = {
   tripId: string;
@@ -31,13 +32,15 @@ type Props = {
   onDraftChange?: (open: boolean) => void;
   draftOpen?: boolean;
   reloadDashboard: () => Promise<void>;
+  /** Trip IANA zone for absolute times. */
+  timeZone?: string;
 };
 
 const statusLabels = { PENDING: "Pending", APPROVED: "Approved", REJECTED: "Rejected" };
 
 export function ExpenseProposals({
   tripId, userId, members, currencyCode, captain, locked, reloadDashboard,
-  refreshing, expenseIds, onDraftChange, draftOpen,
+  refreshing, expenseIds, onDraftChange, draftOpen, timeZone,
 }: Props) {
   const invalidate = useTripAttention()?.invalidate;
   const checkAccess = useTripListAccessCheck();
@@ -198,16 +201,17 @@ export function ExpenseProposals({
       )}
       {selected && selected !== "new" && (
         <ProposalDetails proposal={selected} tripId={tripId} canReview={captain && !locked && !refreshing && !loading && !failed}
-          onClose={() => setSelected(null)} onDecided={saved} />
+          timeZone={timeZone} onClose={() => setSelected(null)} onDecided={saved} />
       )}
     </section>
   );
 }
 
-function ProposalDetails({ proposal, tripId, canReview, onClose, onDecided }: {
+function ProposalDetails({ proposal, tripId, canReview, timeZone, onClose, onDecided }: {
   proposal: ExpenseProposal;
   tripId: string;
   canReview: boolean;
+  timeZone?: string;
   onClose: () => void;
   onDecided: (result: ExpenseProposal) => void;
 }) {
@@ -217,6 +221,7 @@ function ProposalDetails({ proposal, tripId, canReview, onClose, onDecided }: {
   const amount = formatExpenseMoney(proposal.total_amount, proposal.currency_code);
   const pending = proposal.status === "PENDING";
   const payer = proposal.proposer;
+  const decidedAt = proposal.decided_at && formatTripInstant(proposal.decided_at, DATE_TIME_FIELDS, timeZone);
 
   async function decide(decision: ProposalDecision) {
     if (saving) return;
@@ -268,7 +273,7 @@ function ProposalDetails({ proposal, tripId, canReview, onClose, onDecided }: {
         ) : (
           <p>
             {statusLabels[proposal.status]} by {proposal.decided_by?.display_name}
-            {proposal.decided_at && ` on ${new Date(proposal.decided_at).toLocaleString()}`}.
+            {decidedAt && ` on ${decidedAt}`}.
             {proposal.expense_id ? " Payment recorded at approval." : " No payment recorded."}
           </p>
         )}

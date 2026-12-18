@@ -63,6 +63,23 @@ NOTIFICATION_PAYLOAD_SCHEMAS = {
 }
 
 
+# Trip notifications may carry the trip's IANA zone, captured at creation, so
+# clients can show absolute times in trip-local time. Older rows lack it.
+_TRIP_NOTIFICATION_TYPES = frozenset(
+    {
+        NotificationType.TRIP_INVITATION,
+        NotificationType.TRIP_INVITATION_ACCEPTED,
+        NotificationType.TRIP_INVITATION_DECLINED,
+        NotificationType.TRIP_CANCELLED,
+        NotificationType.TRIP_MEMBER_REMOVED,
+        NotificationType.TRIP_TIMELINE_REMINDER,
+    }
+)
+NOTIFICATION_OPTIONAL_PAYLOAD_KEYS = {
+    type_value: frozenset({"trip_timezone"}) for type_value in _TRIP_NOTIFICATION_TYPES
+}
+
+
 def _normalize_notification_type(notification_type):
     """Return the string value for NotificationType enum members."""
     return (
@@ -87,9 +104,10 @@ def validate_notification_payload(notification_type, payload):
         )
 
     expected_keys = NOTIFICATION_PAYLOAD_SCHEMAS[type_value]
+    optional_keys = NOTIFICATION_OPTIONAL_PAYLOAD_KEYS.get(type_value, frozenset())
     payload_keys = set(normalized_payload.keys())
     missing_keys = expected_keys - payload_keys
-    extra_keys = payload_keys - expected_keys
+    extra_keys = payload_keys - expected_keys - optional_keys
     if missing_keys:
         raise NotificationPayloadValidationError(
             "Notification payload is missing required keys: "
@@ -102,7 +120,7 @@ def validate_notification_payload(notification_type, payload):
         )
 
     invalid_string_keys = [
-        key for key in sorted(expected_keys)
+        key for key in sorted(expected_keys | (optional_keys & payload_keys))
         if not isinstance(normalized_payload[key], str)
     ]
     if invalid_string_keys:

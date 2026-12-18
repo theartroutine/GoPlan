@@ -468,6 +468,7 @@ class TimelineReminderDispatchTests(APITestCase):
         payload = notifications.first().payload
         self.assertEqual(payload["trip_id"], str(self.trip.id))
         self.assertEqual(payload["trip_name"], self.trip.name)
+        self.assertEqual(payload["trip_timezone"], self.trip.timezone)
         self.assertEqual(payload["activity_id"], str(reminder.activity_id))
         self.assertEqual(payload["activity_title"], "Board train")
         self.assertEqual(payload["section_label"], self.section.label)

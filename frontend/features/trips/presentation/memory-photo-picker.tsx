@@ -10,6 +10,7 @@ import { useCursorList } from "@/shared/hooks/use-cursor-list";
 import { cn } from "@/shared/lib/utils";
 import { ListReadError, LoadMore } from "@/shared/ui/list-read-state";
 import { Spinner } from "@/shared/ui/spinner";
+import { formatTripInstant } from "@/shared/utils/zoned-time";
 
 type MemoryPhotoPickerProps = {
   disabled?: boolean;
@@ -17,22 +18,18 @@ type MemoryPhotoPickerProps = {
   selectedIds: string[];
   tripId: string;
   onSelectionChange: (ids: string[]) => void;
+  /** Trip IANA zone for upload dates. */
+  timeZone?: string;
 };
 
 const LOAD_ERROR = "Could not load trip photos.";
-const PHOTO_DATE_FORMATTER = new Intl.DateTimeFormat("en", {
-  day: "numeric",
-  month: "short",
-});
 
 function photoAlt(photo: TripPhoto): string {
   return `Trip photo uploaded by ${photo.uploaded_by.display_name}`;
 }
 
-function formatPhotoDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Uploaded photo";
-  return PHOTO_DATE_FORMATTER.format(date);
+function formatPhotoDate(value: string, timeZone?: string): string {
+  return formatTripInstant(value, { day: "numeric", month: "short" }, timeZone, "en") ?? "Uploaded photo";
 }
 
 export function MemoryPhotoPicker({
@@ -41,6 +38,7 @@ export function MemoryPhotoPicker({
   selectedIds,
   tripId,
   onSelectionChange,
+  timeZone,
 }: MemoryPhotoPickerProps) {
   const { items: photos, empty, failure, loading, hasMore, loadingMore, loadPage } = useCursorList(
     (cursor, signal) => bffListTripPhotos(tripId, { cursor, signal, pageSize: 50 }),
@@ -135,7 +133,7 @@ export function MemoryPhotoPicker({
                   {photo.uploaded_by.display_name}
                 </span>
                 <span className="block truncate text-xs text-muted-foreground">
-                  {formatPhotoDate(photo.created_at)}
+                  {formatPhotoDate(photo.created_at, timeZone)}
                 </span>
               </span>
             </label>

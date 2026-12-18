@@ -321,6 +321,7 @@ function Gallery({ onRefresh }: { onRefresh: () => void }) {
         onRequestDownload={(photo) => void handleDownloadSingle(photo)}
         onNavigatePrevious={handleNavigatePreviousPhoto}
         onNavigateNext={handleNavigateNextPhoto}
+        timeZone={data?.trip.timezone}
       />
 
       <AlertDialog
