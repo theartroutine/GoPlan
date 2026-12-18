@@ -7,10 +7,12 @@ import { chatReducer, initialState } from "@/features/chat/application/chat-stat
 import { selectVisibleMessages } from "@/features/chat/application/chat-transcript";
 import { canonicalizeChatTripId } from "@/features/chat/domain/trip-id";
 
+import type { HideMessagesOutcome } from "@/features/chat/application/chat-message-mutations";
 import type { ChatViewer, SendOutcome } from "@/features/chat/application/chat-send";
 import type { ChatRoomStatus, SendLockReason } from "@/features/chat/application/chat-state";
 import type { ChatMessage, DeleteChatMessageMode } from "@/features/chat/domain/types";
 
+export type { HideMessagesOutcome } from "@/features/chat/application/chat-message-mutations";
 export type { ChatRoomStatus } from "@/features/chat/application/chat-state";
 
 export type UseTripChatResult = {
@@ -32,7 +34,7 @@ export type UseTripChatResult = {
   retryPending: (clientMessageId: string) => Promise<SendOutcome>;
   toggleReaction: (messageId: string, emoji: string) => Promise<void>;
   deleteMessage: (messageId: string, mode: DeleteChatMessageMode) => Promise<void>;
-  hideMessagesForMe: (messageIds: string[]) => Promise<void>;
+  hideMessagesForMe: (messageIds: string[]) => Promise<HideMessagesOutcome>;
 };
 
 export function useTripChat(rawTripId: string, currentUser: ChatViewer): UseTripChatResult {
@@ -112,7 +114,12 @@ export function useTripChat(rawTripId: string, currentUser: ChatViewer): UseTrip
     [getSession],
   );
   const hideMessagesForMe = useCallback(
-    async (messageIds: string[]) => getSession()?.hideMessagesForMe(messageIds),
+    async (messageIds: string[]): Promise<HideMessagesOutcome> =>
+      getSession()?.hideMessagesForMe(messageIds) ?? {
+        status: "blocked",
+        hiddenIds: [],
+        failedIds: Array.from(new Set(messageIds)),
+      },
     [getSession],
   );
 

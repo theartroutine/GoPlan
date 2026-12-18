@@ -61,6 +61,9 @@ function getChatWarning(errorCode: string | null): string | null {
   if (errorCode === "THROTTLED") {
     return "You are sending GoPlanAI too quickly. Your prompt is kept; try again shortly.";
   }
+  if (errorCode === "CHAT_ACTION_THROTTLED") {
+    return "Too many chat actions. Please wait a moment and try again.";
+  }
   if (
     errorCode === "REACTION_DUPLICATE" ||
     errorCode === "REACTION_NOT_FOUND" ||
@@ -68,7 +71,12 @@ function getChatWarning(errorCode: string | null): string | null {
   ) {
     return "Could not update reaction. Please try again.";
   }
-  if (errorCode === "DELETE_FAILED" || errorCode === "REACTION_FAILED") {
+  if (
+    errorCode === "DELETE_FAILED" ||
+    errorCode === "REACTION_FAILED" ||
+    errorCode === "INVALID_MESSAGE_IDS" ||
+    errorCode === "BAD_REQUEST"
+  ) {
     return "Could not update chat. Please try again.";
   }
   return null;

@@ -1,6 +1,8 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { HideMessagesOutcome } from "@/features/chat/application/chat-message-mutations";
 import type { ChatMessage } from "@/features/chat/domain/types";
 import { MessageList } from "@/features/chat/presentation/message-list";
 
@@ -26,7 +28,7 @@ function makeMessage(overrides: Partial<ChatMessage> = {}): ChatMessage {
     is_deleted_for_everyone: false,
     deleted_for_everyone_at: null,
     deleted_for_everyone_by_id: null,
-    delete_for_everyone_until: "2026-05-08T10:05:00Z",
+    delete_for_everyone_until: "2099-05-08T10:05:00Z",
     can_delete_for_everyone: true,
     reactions: [],
     action_drafts: [],
@@ -88,6 +90,10 @@ function getMessageListForMessage(content: string): HTMLElement {
 }
 
 describe("MessageList", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("offers a manual older-message load when older pages exist", () => {
     const onLoadOlder = vi.fn();
 
@@ -109,8 +115,8 @@ describe("MessageList", () => {
     expect(onLoadOlder).toHaveBeenCalledTimes(1);
   });
 
-  it("opens remove dialog with both modes when the backend allows everyone-delete", () => {
-    const onDeleteMessage = vi.fn();
+  it("opens remove dialog with both modes when the backend allows everyone-delete", async () => {
+    const onDeleteMessage = vi.fn().mockResolvedValue(undefined);
 
     render(
       <MessageList
@@ -133,10 +139,17 @@ describe("MessageList", () => {
 
     fireEvent.mouseEnter(getBubbleForMessage("hello"));
     fireEvent.click(screen.getByRole("button", { name: "Remove message" }));
-    fireEvent.click(screen.getByLabelText(/Thu hồi với mọi người/));
-    fireEvent.click(screen.getByRole("button", { name: "Gỡ" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove message?" });
+    expect(within(dialog).getByRole("radio", { name: /Hide for me/ })).toBeChecked();
+    expect(within(dialog).getByRole("button", { name: "Hide for me" })).toBeVisible();
+
+    fireEvent.click(within(dialog).getByLabelText(/Delete for everyone/));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete for everyone" }));
 
     expect(onDeleteMessage).toHaveBeenCalledWith("m-1", "for_everyone");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   });
 
   it("hides everyone-delete when the backend says the window is closed", () => {
@@ -155,9 +168,12 @@ describe("MessageList", () => {
     );
 
     fireEvent.mouseEnter(getBubbleForMessage("hello"));
-    fireEvent.click(screen.getByRole("button", { name: "Remove message" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide message for me" }));
 
-    expect(screen.queryByLabelText(/Thu hồi với mọi người/)).toBeNull();
+    const dialog = screen.getByRole("dialog", { name: "Hide message for me?" });
+    expect(within(dialog).getByText(/Other trip members can still see it/)).toBeVisible();
+    expect(within(dialog).queryByLabelText(/Delete for everyone/)).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Delete for everyone" })).toBeNull();
   });
 
   it("uses neutral tombstone copy for globally deleted messages", () => {
@@ -189,8 +205,8 @@ describe("MessageList", () => {
       />,
     );
 
-    expect(screen.getByText("Tin nhắn đã được xóa")).not.toBeNull();
-    expect(screen.queryByText("Bạn đã xóa một tin nhắn")).toBeNull();
+    expect(screen.getByText("This message was deleted")).not.toBeNull();
+    expect(screen.queryByText("Tin nhắn đã được xóa")).toBeNull();
   });
 
   it("highlights the trip captain sender name in red", () => {
@@ -221,8 +237,14 @@ describe("MessageList", () => {
       .toBe(true);
   });
 
-  it("bulk selection only offers remove for current user", () => {
-    const onHideMessagesForMe = vi.fn();
+  it("bulk selection confirms count and personal scope before hiding for current user", async () => {
+    const onHideMessagesForMe = vi.fn<
+      (ids: string[]) => Promise<HideMessagesOutcome>
+    >().mockResolvedValue({
+      status: "ok",
+      hiddenIds: ["m-1", "m-2"],
+      failedIds: [],
+    });
 
     render(
       <MessageList
@@ -246,11 +268,658 @@ describe("MessageList", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Select message" })[1]);
 
     expect(screen.getByText("2 selected")).not.toBeNull();
-    expect(screen.queryByText("Thu hồi với mọi người")).toBeNull();
+    expect(screen.queryByText("Delete for everyone")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Thu hồi với bạn" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide for me" }));
+    expect(onHideMessagesForMe).not.toHaveBeenCalled();
+
+    const dialog = screen.getByRole("alertdialog", { name: "Hide 2 messages for me?" });
+    expect(
+      within(dialog).getByText(
+        "This removes 2 selected messages from your chat history only. Other trip members will still see them.",
+      ),
+    ).toBeVisible();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hide 2 messages" }));
 
     expect(onHideMessagesForMe).toHaveBeenCalledWith(["m-1", "m-2"]);
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(screen.queryByText("2 selected")).toBeNull();
+    });
+  });
+
+  it("cancelling bulk hide confirmation preserves selection and restores focus", async () => {
+    const onHideMessagesForMe = vi.fn<(ids: string[]) => Promise<HideMessagesOutcome>>();
+
+    render(
+      <MessageList
+        messages={[
+          makeMessage({ id: "m-1", content: "one" }),
+          makeMessage({ id: "m-2", content: "two" }),
+        ]}
+        currentUserId={CURRENT_USER_ID}
+        pendingClientIds={new Set()}
+        failedClientIds={new Set()}
+        hasMoreOlder={false}
+        isLoadingOlder={false}
+        onLoadOlder={vi.fn()}
+        onRetry={vi.fn()}
+        onHideMessagesForMe={onHideMessagesForMe}
+      />,
+    );
+
+    fireEvent.mouseEnter(getBubbleForMessage("one"));
+    fireEvent.click(screen.getByRole("button", { name: "Select message" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Select message" })[1]);
+
+    const trigger = screen.getByRole("button", { name: "Hide for me" });
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole("alertdialog", { name: "Hide 2 messages for me?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(onHideMessagesForMe).not.toHaveBeenCalled();
+    expect(screen.getByText("2 selected")).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Select message", pressed: true })).toHaveLength(2);
+    expect(trigger).toHaveFocus();
+
+    fireEvent.click(trigger);
+    const reopened = screen.getByRole("alertdialog", { name: "Hide 2 messages for me?" });
+    fireEvent.keyDown(reopened, { key: "Escape" });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+    expect(screen.getByText("2 selected")).toBeVisible();
+    expect(trigger).toHaveFocus();
+  });
+
+  it("prevents bulk hide double-submit while a request is in flight", async () => {
+    let resolveHide!: (outcome: HideMessagesOutcome) => void;
+    const onHideMessagesForMe = vi.fn<(ids: string[]) => Promise<HideMessagesOutcome>>(
+      () => new Promise((resolve) => {
+        resolveHide = resolve;
+      }),
+    );
+
+    render(
+      <MessageList
+        messages={[
+          makeMessage({ id: "m-1", content: "one" }),
+          makeMessage({ id: "m-2", content: "two" }),
+        ]}
+        currentUserId={CURRENT_USER_ID}
+        pendingClientIds={new Set()}
+        failedClientIds={new Set()}
+        hasMoreOlder={false}
+        isLoadingOlder={false}
+        onLoadOlder={vi.fn()}
+        onRetry={vi.fn()}
+        onHideMessagesForMe={onHideMessagesForMe}
+      />,
+    );
+
+    fireEvent.mouseEnter(getBubbleForMessage("one"));
+    fireEvent.click(screen.getByRole("button", { name: "Select message" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide for me" }));
+
+    const dialog = screen.getByRole("alertdialog", { name: "Hide 1 message for me?" });
+    const confirmButton = within(dialog).getByRole("button", { name: "Hide 1 message" });
+    fireEvent.click(confirmButton);
+    fireEvent.click(confirmButton);
+
+    expect(onHideMessagesForMe).toHaveBeenCalledTimes(1);
+    expect(within(dialog).getByRole("button", { name: "Hiding…" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("alertdialog")).toBeVisible();
+
+    await act(async () => {
+      resolveHide({ status: "ok", hiddenIds: ["m-1"], failedIds: [] });
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(screen.queryByText("1 selected")).toBeNull();
+    });
+  });
+
+  it("preserves failed selections on full and partial bulk hide errors and clears hidden IDs for retry", async () => {
+    const onHideMessagesForMe = vi
+      .fn<(ids: string[]) => Promise<HideMessagesOutcome>>()
+      .mockResolvedValueOnce({
+        status: "error",
+        hiddenIds: [],
+        failedIds: ["m-1", "m-2"],
+        errorCode: "DELETE_FAILED",
+      })
+      .mockResolvedValueOnce({
+        status: "partial",
+        hiddenIds: ["m-1"],
+        failedIds: ["m-2"],
+        errorCode: "DELETE_FAILED",
+      })
+      .mockResolvedValueOnce({
+        status: "ok",
+        hiddenIds: ["m-2"],
+        failedIds: [],
+      });
+
+    render(
+      <MessageList
+        messages={[
+          makeMessage({ id: "m-1", content: "one" }),
+          makeMessage({ id: "m-2", content: "two" }),
+        ]}
+        currentUserId={CURRENT_USER_ID}
+        pendingClientIds={new Set()}
+        failedClientIds={new Set()}
+        hasMoreOlder={false}
+        isLoadingOlder={false}
+        onLoadOlder={vi.fn()}
+        onRetry={vi.fn()}
+        onHideMessagesForMe={onHideMessagesForMe}
+      />,
+    );
+
+    fireEvent.mouseEnter(getBubbleForMessage("one"));
+    fireEvent.click(screen.getByRole("button", { name: "Select message" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Select message" })[1]);
+    fireEvent.click(screen.getByRole("button", { name: "Hide for me" }));
+
+    const dialog = screen.getByRole("alertdialog", { name: "Hide 2 messages for me?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hide 2 messages" }));
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        "Could not hide the selected messages. Your selection is kept so you can try again.",
+      );
+    });
+    expect(screen.getByText("2 selected")).toBeVisible();
+
+    // Retry: partial success clears m-1 and keeps m-2 selected.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hide 2 messages" }));
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole("alert")).toHaveTextContent(
+        "1 message was hidden for you, but 1 could not be hidden. Your remaining selection is kept so you can retry.",
+      );
+    });
+    expect(screen.getByRole("alertdialog", { name: "Hide 1 message for me?" })).toBeVisible();
+    expect(screen.getByText("1 selected")).toBeVisible();
+
+    // Retry remaining failed ID only.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hide 1 message" }));
+
+    expect(onHideMessagesForMe).toHaveBeenNthCalledWith(3, ["m-2"]);
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(screen.queryByText("1 selected")).toBeNull();
+    });
+  });
+
+  it("does not allow a trip captain to delete another member's message for everyone", () => {
+    const onDeleteMessage = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <MessageList
+        messages={[
+          makeMessage({
+            id: "other-1",
+            content: "member message",
+            sender: {
+              id: "user-other",
+              display_name: "Member",
+              identify_tag: null,
+              avatar_url: null,
+            },
+            can_delete_for_everyone: true,
+          }),
+        ]}
+        currentUserId={CURRENT_USER_ID}
+        captainUserId={CURRENT_USER_ID}
+        pendingClientIds={new Set()}
+        failedClientIds={new Set()}
+        hasMoreOlder={false}
+        isLoadingOlder={false}
+        onLoadOlder={vi.fn()}
+        onRetry={vi.fn()}
+        onDeleteMessage={onDeleteMessage}
+      />,
+    );
+
+    fireEvent.mouseEnter(getBubbleForMessage("member message"));
+    expect(screen.queryByRole("button", { name: "Remove message" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Hide message for me" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Hide message for me?" });
+    expect(within(dialog).queryByLabelText(/Delete for everyone/)).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hide for me" }));
+
+    expect(onDeleteMessage).toHaveBeenCalledWith("other-1", "for_me");
+  });
+
+  it("supports touch message action trigger to enter selection and confirm bulk hide", async () => {
+    const onHideMessagesForMe = vi
+      .fn<(ids: string[]) => Promise<HideMessagesOutcome>>()
+      .mockResolvedValue({ status: "ok", hiddenIds: ["m-2"], failedIds: [] });
+
+    render(
+      <MessageList
+        messages={[
+          makeMessage({ id: "m-1", content: "first touch message" }),
+          makeMessage({ id: "m-2", content: "second touch message" }),
+        ]}
+        currentUserId={CURRENT_USER_ID}
+        pendingClientIds={new Set()}
+        failedClientIds={new Set()}
+        hasMoreOlder={false}
+        isLoadingOlder={false}
+        onLoadOlder={vi.fn()}
+        onRetry={vi.fn()}
+        onHideMessagesForMe={onHideMessagesForMe}
+      />,
+    );
+
+    const triggers = screen.getAllByRole("button", { name: "Message actions" });
+    fireEvent.click(triggers[0]);
+    // Switching to a second message on touch fires compatibility mousemove/mouseleave
+    // around layout shift; neither must collapse touch-opened actions.
+    fireEvent.mouseMove(triggers[1]);
+    expect(screen.getByRole("button", { name: "Select message" })).toBeVisible();
+    fireEvent.click(triggers[1]);
+    fireEvent.mouseLeave(getInteractionForMessage("second touch message"));
+    fireEvent.mouseLeave(getMessageListForMessage("second touch message"));
+    expect(screen.getByRole("button", { name: "Select message" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Select message" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide for me" }));
+
+    const dialog = screen.getByRole("alertdialog", { name: "Hide 1 message for me?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hide 1 message" }));
+
+    expect(onHideMessagesForMe).toHaveBeenCalledWith(["m-2"]);
+    await waitFor(() => {
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+    });
+  });
+
+  it("prevents double-submit on single message removal", async () => {
+    let resolveDelete!: () => void;
+    const onDeleteMessage = vi.fn(
+      () => new Promise<void>((resolve) => {
+        resolveDelete = resolve;
+      }),
+    );
+
+    render(
+      <MessageList
+        messages={[makeMessage({ id: "m-1", content: "one", can_delete_for_everyone: true })]}
+        currentUserId={CURRENT_USER_ID}
+        pendingClientIds={new Set()}
+        failedClientIds={new Set()}
+        hasMoreOlder={false}
+        isLoadingOlder={false}
+        onLoadOlder={vi.fn()}
+        onRetry={vi.fn()}
+        onDeleteMessage={onDeleteMessage}
+      />,
+    );
+
+    fireEvent.mouseEnter(getBubbleForMessage("one"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove message" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove message?" });
+    const confirmButton = within(dialog).getByRole("button", { name: "Hide for me" });
+    fireEvent.click(confirmButton);
+    fireEvent.click(confirmButton);
+
+    expect(onDeleteMessage).toHaveBeenCalledTimes(1);
+    expect(within(dialog).getByRole("button", { name: "Hiding…" })).toBeDisabled();
+
+    await act(async () => {
+      resolveDelete();
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
+  it("blocks accidental Hide for me when realtime deletion revokes Delete for everyone mid-dialog", () => {
+    const onDeleteMessage = vi.fn().mockResolvedValue(undefined);
+    const initialMessage = makeMessage({
+      id: "m-1",
+      content: "hello",
+      can_delete_for_everyone: true,
+    });
+    const baseProps = {
+      currentUserId: CURRENT_USER_ID,
+      pendingClientIds: new Set<string>(),
+      failedClientIds: new Set<string>(),
+      hasMoreOlder: false,
+      isLoadingOlder: false,
+      onLoadOlder: vi.fn(),
+      onRetry: vi.fn(),
+      onDeleteMessage,
+    };
+
+    const { rerender } = render(
+      <MessageList {...baseProps} messages={[initialMessage]} />,
+    );
+
+    fireEvent.mouseEnter(getBubbleForMessage("hello"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove message" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove message?" });
+    fireEvent.click(within(dialog).getByLabelText(/Delete for everyone/));
+    expect(
+      within(dialog).getByRole("button", { name: "Delete for everyone" }),
+    ).toBeEnabled();
+
+    rerender(
+      <MessageList
+        {...baseProps}
+        messages={[
+          {
+            ...initialMessage,
+            content: "",
+            is_deleted_for_everyone: true,
+            can_delete_for_everyone: false,
+            delete_for_everyone_until: null,
+          },
+        ]}
+      />,
+    );
+
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      /already been deleted for everyone/i,
+    );
+    const confirmBtn = within(dialog).getByRole("button", {
+      name: "Delete for everyone",
+    });
+    expect(confirmBtn).toBeDisabled();
+    fireEvent.click(confirmBtn);
+    expect(onDeleteMessage).not.toHaveBeenCalled();
+
+    // User must explicitly opt in to Hide for me before confirming.
+    fireEvent.click(within(dialog).getByLabelText(/Hide for me/));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hide for me" }));
+    expect(onDeleteMessage).toHaveBeenCalledWith("m-1", "for_me");
+  });
+
+  it("enforces delete_for_everyone_until expiry before and during an open remove dialog", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-18T10:00:00Z"));
+    const onDeleteMessage = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <MessageList
+        messages={[
+          makeMessage({
+            id: "m-expired",
+            content: "already expired",
+            can_delete_for_everyone: true,
+            delete_for_everyone_until: "2026-12-18T09:59:59Z",
+          }),
+          makeMessage({
+            id: "m-expiring",
+            content: "expiring soon",
+            can_delete_for_everyone: true,
+            delete_for_everyone_until: "2026-12-18T10:00:05Z",
+          }),
+        ]}
+        currentUserId={CURRENT_USER_ID}
+        pendingClientIds={new Set()}
+        failedClientIds={new Set()}
+        hasMoreOlder={false}
+        isLoadingOlder={false}
+        onLoadOlder={vi.fn()}
+        onRetry={vi.fn()}
+        onDeleteMessage={onDeleteMessage}
+      />,
+    );
+
+    fireEvent.mouseEnter(getBubbleForMessage("already expired"));
+    expect(
+      getInteractionForMessage("already expired").querySelector(
+        'button[aria-label="Hide message for me"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      getInteractionForMessage("already expired").querySelector(
+        'button[aria-label="Remove message"]',
+      ),
+    ).toBeNull();
+
+    fireEvent.mouseEnter(getBubbleForMessage("expiring soon"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove message" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove message?" });
+    fireEvent.click(within(dialog).getByLabelText(/Delete for everyone/));
+    expect(
+      within(dialog).getByRole("button", { name: "Delete for everyone" }),
+    ).toBeEnabled();
+
+    act(() => {
+      vi.advanceTimersByTime(6_000);
+    });
+
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      /window to delete this message for everyone has ended/i,
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "Delete for everyone" }),
+    ).toBeDisabled();
+    expect(onDeleteMessage).not.toHaveBeenCalled();
+  });
+
+  it("blocks Delete for everyone at submit time even if the expiry timer has not fired yet", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-18T10:00:00Z"));
+    const onDeleteMessage = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <MessageList
+        messages={[
+          makeMessage({
+            id: "m-lagged",
+            content: "timer lagged",
+            can_delete_for_everyone: true,
+            delete_for_everyone_until: "2026-12-18T10:00:05Z",
+          }),
+        ]}
+        currentUserId={CURRENT_USER_ID}
+        pendingClientIds={new Set()}
+        failedClientIds={new Set()}
+        hasMoreOlder={false}
+        isLoadingOlder={false}
+        onLoadOlder={vi.fn()}
+        onRetry={vi.fn()}
+        onDeleteMessage={onDeleteMessage}
+      />,
+    );
+
+    fireEvent.mouseEnter(getBubbleForMessage("timer lagged"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove message" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove message?" });
+    fireEvent.click(within(dialog).getByLabelText(/Delete for everyone/));
+
+    // Move wall clock past the deadline without firing the pending setTimeout.
+    vi.setSystemTime(new Date("2026-12-18T10:00:06Z"));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Delete for everyone" }),
+    );
+
+    expect(onDeleteMessage).not.toHaveBeenCalled();
+    expect(within(dialog).getByRole("alert")).toHaveTextContent(
+      /window to delete this message for everyone has ended/i,
+    );
+    expect(
+      within(dialog).getByRole("button", { name: "Delete for everyone" }),
+    ).toBeDisabled();
+  });
+
+  it("restores focus to chat history when the room turns read-only while a dialog is open", () => {
+    const message = makeMessage({ id: "m-1", content: "closing room" });
+    const baseProps = {
+      messages: [message],
+      currentUserId: CURRENT_USER_ID,
+      pendingClientIds: new Set<string>(),
+      failedClientIds: new Set<string>(),
+      hasMoreOlder: false,
+      isLoadingOlder: false,
+      onLoadOlder: vi.fn(),
+      onRetry: vi.fn(),
+    };
+
+    const { rerender } = render(
+      <MessageList
+        {...baseProps}
+        onToggleReaction={vi.fn()}
+        onDeleteMessage={vi.fn()}
+        onHideMessagesForMe={vi.fn()}
+      />,
+    );
+
+    fireEvent.mouseEnter(getBubbleForMessage("closing room"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove message" }));
+    expect(screen.getByRole("dialog", { name: "Remove message?" })).toBeVisible();
+
+    rerender(
+      <MessageList
+        {...baseProps}
+        onToggleReaction={undefined}
+        onDeleteMessage={undefined}
+        onHideMessagesForMe={undefined}
+      />,
+    );
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("region", { name: "Chat history" })).toHaveFocus();
+  });
+
+  it("moves focus to a neighboring message or chat history when hiding a single message", async () => {
+    function Harness() {
+      const [items, setItems] = useState([
+        makeMessage({ id: "m-1", content: "first message" }),
+        makeMessage({ id: "m-2", content: "second message" }),
+      ]);
+      return (
+        <MessageList
+          messages={items}
+          currentUserId={CURRENT_USER_ID}
+          pendingClientIds={new Set()}
+          failedClientIds={new Set()}
+          hasMoreOlder={false}
+          isLoadingOlder={false}
+          onLoadOlder={vi.fn()}
+          onRetry={vi.fn()}
+          onDeleteMessage={async (messageId, mode) => {
+            if (mode === "for_me") {
+              setItems((prev) => prev.filter((item) => item.id !== messageId));
+            }
+          }}
+        />
+      );
+    }
+
+    render(<Harness />);
+
+    fireEvent.mouseEnter(getBubbleForMessage("first message"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove message" }));
+    const firstDialog = screen.getByRole("dialog", { name: "Remove message?" });
+    fireEvent.click(within(firstDialog).getByRole("button", { name: "Hide for me" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("first message")).toBeNull();
+    });
+    expect(getInteractionForMessage("second message")).toHaveFocus();
+
+    fireEvent.mouseEnter(getBubbleForMessage("second message"));
+    fireEvent.click(screen.getByRole("button", { name: "Remove message" }));
+    const secondDialog = screen.getByRole("dialog", { name: "Remove message?" });
+    fireEvent.click(within(secondDialog).getByRole("button", { name: "Hide for me" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("second message")).toBeNull();
+    });
+    expect(screen.getByRole("region", { name: "Chat history" })).toHaveFocus();
+  });
+
+  it("drops stale selected IDs when messages leave the list externally", () => {
+    const onHideMessagesForMe = vi.fn<(ids: string[]) => Promise<HideMessagesOutcome>>();
+    const first = makeMessage({ id: "m-1", content: "one" });
+    const second = makeMessage({ id: "m-2", content: "two" });
+    const baseProps = {
+      currentUserId: CURRENT_USER_ID,
+      pendingClientIds: new Set<string>(),
+      failedClientIds: new Set<string>(),
+      hasMoreOlder: false,
+      isLoadingOlder: false,
+      onLoadOlder: vi.fn(),
+      onRetry: vi.fn(),
+      onHideMessagesForMe,
+    };
+
+    const { rerender } = render(
+      <MessageList {...baseProps} messages={[first, second]} />,
+    );
+
+    fireEvent.mouseEnter(getBubbleForMessage("one"));
+    fireEvent.click(screen.getByRole("button", { name: "Select message" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Select message" })[1]);
+    expect(screen.getByText("2 selected")).toBeVisible();
+
+    rerender(<MessageList {...baseProps} messages={[second]} />);
+    expect(screen.getByText("1 selected")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide for me" }));
+    expect(
+      screen.getByRole("alertdialog", { name: "Hide 1 message for me?" }),
+    ).toBeVisible();
+
+    rerender(<MessageList {...baseProps} messages={[]} />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByText(/selected/)).toBeNull();
+  });
+
+  it("blocks Delete for everyone on AI messages even when payload flags are inconsistent", () => {
+    render(
+      <MessageList
+        messages={[
+          makeMessage({
+            id: "ai-inconsistent",
+            sender_kind: "AI",
+            ai_status: "SUCCESS",
+            sender: {
+              id: CURRENT_USER_ID,
+              display_name: "GoPlanAI",
+              identify_tag: null,
+              avatar_url: null,
+            },
+            content: "AI inconsistent reply",
+            can_delete_for_everyone: true,
+            delete_for_everyone_until: "2099-05-08T10:05:00Z",
+          }),
+        ]}
+        currentUserId={CURRENT_USER_ID}
+        pendingClientIds={new Set()}
+        failedClientIds={new Set()}
+        hasMoreOlder={false}
+        isLoadingOlder={false}
+        onLoadOlder={vi.fn()}
+        onRetry={vi.fn()}
+        onDeleteMessage={vi.fn()}
+      />,
+    );
+
+    fireEvent.mouseEnter(
+      screen.getByText("AI inconsistent reply").parentElement as HTMLElement,
+    );
+    expect(screen.queryByRole("button", { name: "Remove message" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Hide message for me" }));
+    expect(screen.queryByLabelText(/Delete for everyone/)).toBeNull();
   });
 
   it("keeps hover controls active for only the latest hovered message", () => {
@@ -531,8 +1200,8 @@ describe("MessageList", () => {
 
     expect(screen.getByText("GoPlanAI")).toBeDefined();
     fireEvent.mouseEnter(screen.getByText("AI reply").parentElement as HTMLElement);
-    fireEvent.click(screen.getByRole("button", { name: "Remove message" }));
-    expect(screen.queryByLabelText(/Thu hồi với mọi người/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Hide message for me" }));
+    expect(screen.queryByLabelText(/Delete for everyone/)).toBeNull();
   });
 
   it("renders the GoPlanAI typing indicator when AI is replying", () => {
@@ -550,7 +1219,7 @@ describe("MessageList", () => {
       />,
     );
 
-    expect(screen.getByText("GoPlanAI đang trả lời…")).toBeInTheDocument();
+    expect(screen.getByText("GoPlanAI is replying…")).toBeInTheDocument();
   });
 
   it("centers hover controls beside multiline message bubbles", () => {

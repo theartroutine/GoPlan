@@ -9,8 +9,10 @@ import {
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 
+import type { HideMessagesOutcome } from "@/features/chat/application/chat-message-mutations";
 import type {
   ChatMessage,
   DeleteChatMessageMode,
@@ -18,6 +20,15 @@ import type {
 import { AITypingIndicator } from "@/features/chat/presentation/ai-typing-indicator";
 import { MessageBubble } from "@/features/chat/presentation/message-bubble";
 import { useMessageWindow } from "@/features/chat/presentation/message-window";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/shared/ui/alert-dialog";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 
@@ -34,10 +45,37 @@ type Props = {
   onLoadOlder: () => void;
   onRetry: (clientMessageId: string) => void;
   onToggleReaction?: (messageId: string, emoji: string) => void;
-  onDeleteMessage?: (messageId: string, mode: DeleteChatMessageMode) => void;
-  onHideMessagesForMe?: (messageIds: string[]) => void;
+  onDeleteMessage?: (messageId: string, mode: DeleteChatMessageMode) => Promise<unknown> | void;
+  onHideMessagesForMe?: (messageIds: string[]) => Promise<HideMessagesOutcome>;
   isAITyping?: boolean;
 };
+
+function formatBulkHideError(
+  outcome: Exclude<HideMessagesOutcome, { status: "ok" }>,
+): string {
+  if (outcome.status === "partial") {
+    const hiddenCount = outcome.hiddenIds.length;
+    const failedCount = outcome.failedIds.length;
+    const hiddenLabel =
+      hiddenCount === 1 ? "1 message was" : `${hiddenCount} messages were`;
+    const failedLabel =
+      failedCount === 1 ? "1 could not" : `${failedCount} could not`;
+    return `${hiddenLabel} hidden for you, but ${failedLabel} be hidden. Your remaining selection is kept so you can retry.`;
+  }
+  if (outcome.status === "blocked") {
+    return "Could not hide the selected messages right now. Your selection is kept.";
+  }
+  if (outcome.errorCode === "TRIP_TERMINAL") {
+    return "This trip is closed. Messages can no longer be hidden.";
+  }
+  if (
+    outcome.errorCode === "THROTTLED" ||
+    outcome.errorCode === "CHAT_ACTION_THROTTLED"
+  ) {
+    return "Too many requests. Your selection is kept so you can try again shortly.";
+  }
+  return "Could not hide the selected messages. Your selection is kept so you can try again.";
+}
 
 const MemoBubble = memo(MessageBubble);
 const SCROLL_LOAD_TRIGGER_PX = 200;
@@ -85,7 +123,10 @@ function RoomMessages({
   }
   const { scroller, list, rows, offsets, start, end, focusRow, pinDraft, showRow, cancelResume } =
     useMessageWindow(messages, { hasMoreOlder, isLoadingOlder, onLoadOlder });
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkHideDialogOpen, setBulkHideDialogOpen] = useState(false);
+  const [isHidingSelected, setIsHidingSelected] = useState(false);
+  const [bulkHideError, setBulkHideError] = useState<string | null>(null);
   const [activeMessageId, setActiveMessageId] = useState<string | null>(null);
   const [openReactionPickerMessageId, setOpenReactionPickerMessageId] =
     useState<string | null>(null);
@@ -93,9 +134,68 @@ function RoomMessages({
   // scroller. Keeps the initial render (which can have scrollTop ≈ 0 if there
   // are few messages) from triggering a load immediately on mount.
   const userInteractedRef = useRef(false);
-  const isSelectionMode = selectedIds.size > 0;
+  const activatedByTouchRef = useRef(false);
+  const bulkHideSubmittingRef = useRef(false);
+  const bulkHideTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const hadBulkDialogOpenRef = useRef(false);
+  const messagesRef = useRef(messages);
+  const focusAfterSingleHideRef = useRef<{
+    removedId: string;
+    fallbackId: string | null;
+  } | null>(null);
+  const canBulkHide = onHideMessagesForMe !== undefined;
+  const [prevCanBulkHide, setPrevCanBulkHide] = useState(canBulkHide);
+  if (prevCanBulkHide !== canBulkHide) {
+    setPrevCanBulkHide(canBulkHide);
+    if (!canBulkHide) {
+      setBulkHideDialogOpen(false);
+      setBulkHideError(null);
+    }
+  }
+  const selectableMessageIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const message of messages) {
+      const cid = message.client_message_id;
+      const isPending = cid !== null && pendingClientIds.has(cid);
+      const isFailed = cid !== null && failedClientIds.has(cid);
+      if (!isPending && !isFailed) {
+        ids.add(message.id);
+      }
+    }
+    return ids;
+  }, [messages, pendingClientIds, failedClientIds]);
+  const activeSelectedIds = useMemo(() => {
+    const next = new Set<string>();
+    for (const id of selectedIds) {
+      if (selectableMessageIds.has(id)) {
+        next.add(id);
+      }
+    }
+    return next;
+  }, [selectedIds, selectableMessageIds]);
+  const selectedCount = activeSelectedIds.size;
+  const [prevSelectedCount, setPrevSelectedCount] = useState(selectedCount);
+  if (prevSelectedCount !== selectedCount) {
+    setPrevSelectedCount(selectedCount);
+    if (selectedCount === 0 && bulkHideDialogOpen) {
+      setBulkHideDialogOpen(false);
+      setBulkHideError(null);
+    }
+  }
+  const isSelectionMode = canBulkHide && selectedCount > 0;
+  const isBulkHideDialogOpen =
+    canBulkHide && bulkHideDialogOpen && selectedCount > 0;
 
   const activateMessage = useCallback((messageId: string) => {
+    activatedByTouchRef.current = false;
+    setActiveMessageId(messageId);
+    setOpenReactionPickerMessageId((current) =>
+      current === null || current === messageId ? current : null,
+    );
+  }, []);
+
+  const activateMessageFromTouch = useCallback((messageId: string) => {
+    activatedByTouchRef.current = true;
     setActiveMessageId(messageId);
     setOpenReactionPickerMessageId((current) =>
       current === null || current === messageId ? current : null,
@@ -103,6 +203,7 @@ function RoomMessages({
   }, []);
 
   const deactivateMessage = useCallback((messageId: string) => {
+    if (activatedByTouchRef.current) return;
     setActiveMessageId((current) => (current === messageId ? null : current));
     setOpenReactionPickerMessageId((current) =>
       current === messageId ? null : current,
@@ -110,19 +211,24 @@ function RoomMessages({
   }, []);
 
   const clearActiveMessage = useCallback(() => {
+    activatedByTouchRef.current = false;
     setActiveMessageId(null);
     setOpenReactionPickerMessageId(null);
   }, []);
 
   const clearActiveMessageFromBlankSpace = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (activatedByTouchRef.current) return;
       const target = event.target;
       if (!(target instanceof Element)) {
         clearActiveMessage();
         return;
       }
 
-      if (target.closest("[data-chat-message-hover-surface]") !== null) {
+      if (
+        target.closest("[data-chat-message-hover-surface]") !== null ||
+        target.closest("[data-chat-message-action-trigger]") !== null
+      ) {
         return;
       }
 
@@ -130,6 +236,24 @@ function RoomMessages({
         return;
       }
 
+      clearActiveMessage();
+    },
+    [clearActiveMessage],
+  );
+
+  const dismissTouchActionsOnBlankPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (!activatedByTouchRef.current) return;
+      const target = event.target;
+      if (!(target instanceof Element) || !event.currentTarget.contains(target)) {
+        return;
+      }
+      if (
+        target.closest('[data-chat-message-active="true"]') !== null ||
+        target.closest("[data-chat-message-action-trigger]") !== null
+      ) {
+        return;
+      }
       clearActiveMessage();
     },
     [clearActiveMessage],
@@ -150,37 +274,188 @@ function RoomMessages({
     [],
   );
 
+  const restoreListFocus = useCallback(() => {
+    const scrollerEl = scroller.current;
+    if (!scrollerEl) return;
+    if (
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== scrollerEl &&
+      scrollerEl.contains(document.activeElement)
+    ) {
+      return;
+    }
+    scrollerEl.focus({ preventScroll: true });
+  }, [scroller]);
+
+  useLayoutEffect(() => {
+    const wasOpen = hadBulkDialogOpenRef.current;
+    hadBulkDialogOpenRef.current = isBulkHideDialogOpen;
+    if (
+      wasOpen &&
+      !isBulkHideDialogOpen &&
+      (document.activeElement === null ||
+        document.activeElement === document.body)
+    ) {
+      scroller.current?.focus({ preventScroll: true });
+    }
+  }, [isBulkHideDialogOpen, scroller]);
+
+  useLayoutEffect(() => {
+    messagesRef.current = messages;
+    const pendingFocus = focusAfterSingleHideRef.current;
+    if (!pendingFocus) return;
+    if (messages.some((item) => item.id === pendingFocus.removedId)) return;
+    focusAfterSingleHideRef.current = null;
+    if (pendingFocus.fallbackId && scroller.current) {
+      const regions = scroller.current.querySelectorAll<HTMLElement>(
+        "[data-chat-message-hover-region]",
+      );
+      for (const region of regions) {
+        if (
+          region.getAttribute("data-chat-message-hover-region") ===
+          pendingFocus.fallbackId
+        ) {
+          region.focus();
+          return;
+        }
+      }
+    }
+    scroller.current?.focus({ preventScroll: true });
+  }, [messages, scroller]);
+
+  const handleDeleteMessage = useCallback(
+    async (messageId: string, mode: DeleteChatMessageMode) => {
+      if (!onDeleteMessage) return;
+      if (mode === "for_me") {
+        const currentMessages = messagesRef.current;
+        const index = currentMessages.findIndex((item) => item.id === messageId);
+        const neighbor =
+          index >= 0
+            ? (currentMessages[index + 1] ?? currentMessages[index - 1] ?? null)
+            : null;
+        focusAfterSingleHideRef.current = {
+          removedId: messageId,
+          fallbackId: neighbor?.id ?? null,
+        };
+      } else {
+        focusAfterSingleHideRef.current = null;
+      }
+      try {
+        await onDeleteMessage(messageId, mode);
+      } finally {
+        if (mode === "for_me") {
+          setTimeout(() => {
+            if (focusAfterSingleHideRef.current?.removedId === messageId) {
+              focusAfterSingleHideRef.current = null;
+            }
+          }, 0);
+        }
+      }
+    },
+    [onDeleteMessage],
+  );
+
   // Selection mode replaces the focused action with a checkbox, and vice versa.
   const selectionRow = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     if (!selectionRow.current) return;
+    if (!selectionRow.current.isConnected) {
+      if (!isSelectionMode) {
+        selectionRow.current = null;
+        scroller.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
     const target = isSelectionMode ? "[data-message-select]" : "[data-chat-message-hover-region]";
     selectionRow.current.querySelector<HTMLElement>(target)?.focus();
     if (!isSelectionMode) selectionRow.current = null;
-  }, [isSelectionMode]);
+  }, [isSelectionMode, scroller]);
 
   const toggleSelected = useCallback((messageId: string) => {
+    if (bulkHideSubmittingRef.current) return;
     if (document.activeElement?.matches(":focus-visible")) {
       selectionRow.current = document.activeElement.closest("[data-message-id]");
     }
+    activatedByTouchRef.current = false;
+    setActiveMessageId(null);
+    setOpenReactionPickerMessageId(null);
+    setBulkHideError(null);
     setSelectedIds((prev) => {
-      const next = new Set(prev);
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (selectableMessageIds.has(id)) {
+          next.add(id);
+        }
+      }
       if (next.has(messageId)) {
         next.delete(messageId);
-      } else {
+      } else if (selectableMessageIds.has(messageId)) {
         next.add(messageId);
       }
       return next;
     });
-  }, []);
+  }, [selectableMessageIds]);
 
-  const clearSelection = () => setSelectedIds(new Set());
+  const clearSelection = () => {
+    if (bulkHideSubmittingRef.current) return;
+    setBulkHideDialogOpen(false);
+    setBulkHideError(null);
+    setSelectedIds(new Set());
+  };
 
-  const hideSelectedForMe = () => {
-    const ids = Array.from(selectedIds);
+  const openBulkHideDialog = () => {
+    if (bulkHideSubmittingRef.current || selectedCount === 0 || !onHideMessagesForMe) {
+      return;
+    }
+    setBulkHideError(null);
+    setBulkHideDialogOpen(true);
+  };
+
+  const handleBulkHideDialogOpenChange = (open: boolean) => {
+    if (!open && bulkHideSubmittingRef.current) return;
+    setBulkHideDialogOpen(open);
+    if (!open) {
+      setBulkHideError(null);
+    }
+  };
+
+  const confirmHideSelectedForMe = async () => {
+    if (bulkHideSubmittingRef.current || !onHideMessagesForMe) return;
+    const ids = Array.from(activeSelectedIds);
     if (ids.length === 0) return;
-    onHideMessagesForMe?.(ids);
-    clearSelection();
+
+    bulkHideSubmittingRef.current = true;
+    setIsHidingSelected(true);
+    setBulkHideError(null);
+    try {
+      const outcome = await onHideMessagesForMe(ids);
+      const hiddenSet = new Set(outcome.hiddenIds);
+      const remainingIds = ids.filter((id) => !hiddenSet.has(id));
+
+      setSelectedIds((prev) => {
+        const next = new Set<string>();
+        for (const id of prev) {
+          if (!hiddenSet.has(id) && selectableMessageIds.has(id)) {
+            next.add(id);
+          }
+        }
+        return next;
+      });
+
+      if (outcome.status === "ok" || remainingIds.length === 0) {
+        setBulkHideDialogOpen(false);
+        setBulkHideError(null);
+      } else {
+        setBulkHideError(formatBulkHideError(outcome));
+      }
+    } catch {
+      setBulkHideError(
+        "Could not hide the selected messages. Your selection is kept so you can try again.",
+      );
+    } finally {
+      bulkHideSubmittingRef.current = false;
+      setIsHidingSelected(false);
+    }
   };
 
   const markInput = () => {
@@ -219,7 +494,10 @@ function RoomMessages({
       role="region"
       aria-label="Chat history"
       tabIndex={0}
-      onPointerDownCapture={cancelResume}
+      onPointerDownCapture={(event) => {
+        cancelResume();
+        dismissTouchActionsOnBlankPointerDown(event);
+      }}
       onKeyDownCapture={cancelResume}
       onWheel={markInput}
       onTouchMove={markInput}
@@ -239,7 +517,9 @@ function RoomMessages({
         }
       }}
       onMouseMove={clearActiveMessageFromBlankSpace}
-      onMouseLeave={clearActiveMessage}
+      onMouseLeave={() => {
+        if (!activatedByTouchRef.current) clearActiveMessage();
+      }}
       className={`flex flex-1 min-h-0 flex-col overflow-y-auto [overflow-anchor:none] px-3 py-3 sm:px-4 ${isSelectionMode ? "scroll-pt-16" : ""}`}
     >
       {hasMoreOlder && (
@@ -259,27 +539,35 @@ function RoomMessages({
         </div>
       )}
       {isSelectionMode && (
-        <div className="sticky top-0 z-10 mb-2 flex items-center justify-between gap-2 border-b border-border bg-background/95 px-1 py-2 backdrop-blur">
+        <div
+          role="region"
+          aria-label="Selected message actions"
+          className="sticky top-0 z-10 mb-2 flex items-center justify-between gap-2 border-b border-border bg-background/95 px-1 py-2 backdrop-blur"
+        >
           <span className="text-xs font-medium text-foreground">
-            {selectedIds.size} selected
+            {selectedCount} selected
           </span>
           <div className="flex items-center gap-2">
             <Button
               type="button"
               size="sm"
               variant="ghost"
+              className="any-pointer-coarse:min-h-11"
               onClick={clearSelection}
+              disabled={isHidingSelected}
             >
               Cancel
             </Button>
             <Button
+              ref={bulkHideTriggerRef}
               type="button"
               size="sm"
               variant="destructive"
-              onClick={hideSelectedForMe}
-              disabled={!onHideMessagesForMe}
+              className="any-pointer-coarse:min-h-11"
+              onClick={openBulkHideDialog}
+              disabled={!canBulkHide || isHidingSelected}
             >
-              Thu hồi với bạn
+              Hide for me
             </Button>
           </div>
         </div>
@@ -338,17 +626,20 @@ function RoomMessages({
                     showMeta={!continuesNext}
                     isGroupContinuation={continuesPrev}
                     currentUserId={currentUserId}
-                    isSelected={selectedIds.has(message.id)}
+                    isSelected={activeSelectedIds.has(message.id)}
                     isSelectionMode={isSelectionMode}
+                    isSelectionDisabled={isHidingSelected}
                     isHovered={activeMessageId === message.id}
                     isReactionPickerOpen={openReactionPickerMessageId === message.id}
                     onRetry={isFailed && cid ? () => onRetry(cid) : undefined}
                     onHoverStart={activateMessage}
+                    onTouchActionsOpen={activateMessageFromTouch}
                     onHoverEnd={deactivateMessage}
                     onToggleReaction={onToggleReaction}
                     onReactionPickerOpenChange={setReactionPickerOpen}
-                    onDeleteMessage={onDeleteMessage}
+                    onDeleteMessage={onDeleteMessage ? handleDeleteMessage : undefined}
                     onToggleSelected={onHideMessagesForMe ? toggleSelected : undefined}
+                    onRestoreListFocus={restoreListFocus}
                   />
                 </div>
               </Fragment>
@@ -359,6 +650,72 @@ function RoomMessages({
       )}
       {end < messages.length && pageButton(false)}
       {isAITyping && <AITypingIndicator />}
+      <AlertDialog
+        open={isBulkHideDialogOpen}
+        onOpenChange={handleBulkHideDialogOpenChange}
+      >
+        <AlertDialogContent
+          className="wrap-anywhere sm:max-w-md"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (bulkHideTriggerRef.current?.isConnected) {
+              bulkHideTriggerRef.current.focus();
+              if (document.activeElement === bulkHideTriggerRef.current) return;
+            }
+            if (selectionRow.current?.isConnected) {
+              const region = selectionRow.current.querySelector<HTMLElement>(
+                "[data-chat-message-hover-region]",
+              );
+              selectionRow.current = null;
+              if (region) {
+                region.focus();
+                if (document.activeElement === region) return;
+              }
+            } else {
+              selectionRow.current = null;
+            }
+            scroller.current?.focus({ preventScroll: true });
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {selectedCount === 1
+                ? "Hide 1 message for me?"
+                : `Hide ${selectedCount} messages for me?`}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {selectedCount === 1
+                ? "This removes 1 selected message from your chat history only. Other trip members will still see it."
+                : `This removes ${selectedCount} selected messages from your chat history only. Other trip members will still see them.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {bulkHideError && (
+            <p role="alert" className="text-sm text-destructive">
+              {bulkHideError}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel className="min-h-11" disabled={isHidingSelected}>
+              Cancel
+            </AlertDialogCancel>
+            <Button
+              type="button"
+              variant="destructive"
+              className="min-h-11"
+              disabled={isHidingSelected || selectedCount === 0 || !canBulkHide}
+              onClick={() => {
+                void confirmHideSelectedForMe();
+              }}
+            >
+              {isHidingSelected
+                ? "Hiding…"
+                : selectedCount === 1
+                  ? "Hide 1 message"
+                  : `Hide ${selectedCount} messages`}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -119,6 +119,71 @@ async function chat(page: Page, guest: Page) {
   await send(page, "Gate two");
   await expect(text(guest, "Gate two")).toBeVisible();
 
+  // Guest verifies English single/bulk hide actions without altering captain's history.
+  const revealMessageActions = async (row: Locator, messageText: string) => {
+    if (test.info().project.use.hasTouch) {
+      const actions = row.getByRole("button", { name: "Message actions" });
+      if (await actions.isVisible()) await actions.tap();
+    } else {
+      await row.getByText(messageText, { exact: true }).hover();
+    }
+  };
+  const secondGuestRow = guest
+    .getByTestId("chat-message")
+    .filter({ hasText: "Gate two" });
+  await revealMessageActions(secondGuestRow, "Gate two");
+  await expect(secondGuestRow.getByRole("button", { name: "Remove message" })).toHaveCount(0);
+  await activate(secondGuestRow.getByRole("button", { name: "Hide message for me" }));
+  const singleHideDialog = guest.getByRole("dialog", { name: "Hide message for me?" });
+  await expect(singleHideDialog.getByText(/Other trip members can still see it/)).toBeVisible();
+  await expect(singleHideDialog.getByText(/Delete for everyone/)).toHaveCount(0);
+  await activate(singleHideDialog.getByRole("button", { name: "Cancel" }));
+  await expect(singleHideDialog).toBeHidden();
+
+  await revealMessageActions(secondGuestRow, "Gate two");
+  await activate(secondGuestRow.getByRole("button", { name: "Select message" }));
+  await activate(
+    guest
+      .getByTestId("chat-message")
+      .filter({ hasText: "Meet at the gate" })
+      .getByRole("button", { name: "Select message" }),
+  );
+  await expect(guest.getByText("2 selected")).toBeVisible();
+  await activate(button(guest, "Hide for me"));
+  const bulkDialog = guest.getByRole("alertdialog", { name: "Hide 2 messages for me?" });
+  await expect(bulkDialog).toContainText("from your chat history only");
+  await expect(bulkDialog).toContainText("Other trip members will still see them.");
+  await activate(bulkDialog.getByRole("button", { name: "Cancel" }));
+  await expect(bulkDialog).toBeHidden();
+  await expect(guest.getByText("2 selected")).toBeVisible();
+  await activate(button(guest, "Hide for me"));
+  await activate(guest.getByRole("button", { name: "Hide 2 messages", exact: true }));
+  await expect(guest.getByText("Meet at the gate", { exact: true })).toHaveCount(0);
+  await expect(guest.getByText("Gate two", { exact: true })).toHaveCount(0);
+  if (!test.info().project.use.hasTouch) {
+    await expect(guest.getByRole("region", { name: "Chat history" })).toBeFocused();
+  }
+  await guest.reload();
+  await expect(guest.getByRole("region", { name: "Chat history" })).toBeVisible();
+  await expect(guest.getByText("Meet at the gate", { exact: true })).toHaveCount(0);
+  await expect(guest.getByText("Gate two", { exact: true })).toHaveCount(0);
+  await expect(text(page, "Meet at the gate")).toBeVisible();
+  await expect(text(page, "Gate two")).toBeVisible();
+
+  // Captain deletes their own recent message for everyone and both see the English tombstone.
+  await send(page, "Wrong turn");
+  await expect(text(guest, "Wrong turn")).toBeVisible();
+  const captainWrongTurn = page
+    .getByTestId("chat-message")
+    .filter({ hasText: "Wrong turn" });
+  await revealMessageActions(captainWrongTurn, "Wrong turn");
+  await activate(captainWrongTurn.getByRole("button", { name: "Remove message" }));
+  const removeDialog = page.getByRole("dialog", { name: "Remove message?" });
+  await activate(removeDialog.getByLabel(/Delete for everyone/));
+  await activate(removeDialog.getByRole("button", { name: "Delete for everyone", exact: true }));
+  await expect(text(page, "This message was deleted")).toBeVisible();
+  await expect(text(guest, "This message was deleted")).toBeVisible();
+
   await activate(timelineLink(guest));
   await activate(firstDay(guest));
   await expect(firstDay(guest)).toHaveAttribute("aria-current", "page");

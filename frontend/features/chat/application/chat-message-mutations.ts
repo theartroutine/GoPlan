@@ -14,6 +14,14 @@ import type {
   WsChatReactionUpdate,
 } from "@/features/chat/domain/types";
 
+const BULK_HIDE_BATCH_SIZE = 100;
+
+export type HideMessagesOutcome =
+  | { status: "ok"; hiddenIds: string[]; failedIds: [] }
+  | { status: "partial"; hiddenIds: string[]; failedIds: string[]; errorCode: string }
+  | { status: "error"; hiddenIds: []; failedIds: string[]; errorCode: string }
+  | { status: "blocked"; hiddenIds: string[]; failedIds: string[] };
+
 function reactionProofMatchesIntent(
   proof: WsChatReactionUpdate,
   currentUserId: string,
@@ -26,6 +34,11 @@ function reactionProofMatchesIntent(
   return wasRemoving
     ? currentReaction === undefined
     : currentReaction?.emoji === requestedEmoji;
+}
+
+function mapMutationErrorCode(error: unknown, fallback: string): string {
+  const errorCode = extractErrorCode(error, fallback);
+  return errorCode === "THROTTLED" ? "CHAT_ACTION_THROTTLED" : errorCode;
 }
 
 export function createMessageMutations(room: ChatMutationContext) {
@@ -105,7 +118,7 @@ export function createMessageMutations(room: ChatMutationContext) {
         dispatch({ type: "CLEAR_ROOM_ERROR" });
         return;
       }
-      const errorCode = extractErrorCode(error, "REACTION_FAILED");
+      const errorCode = mapMutationErrorCode(error, "REACTION_FAILED");
       if (errorCode === "MESSAGE_NOT_FOUND") {
         // The trip is still accessible; only this row is stale, for example
         // after "Remove for me" in another tab. Drop it and keep the room.
@@ -142,24 +155,61 @@ export function createMessageMutations(room: ChatMutationContext) {
         dispatch({ type: "CLEAR_ROOM_ERROR" });
         return;
       }
-      const errorCode = extractErrorCode(error, "DELETE_FAILED");
+      const errorCode = mapMutationErrorCode(error, "DELETE_FAILED");
       reportError(errorCode);
     } finally {
       deletions.delete(messageId);
     }
   }
 
-  async function hideMessagesForMe(messageIds: string[]) {
-    if (!messageIds.length || !canMutate() || hiding) return;
+  async function hideMessagesForMe(messageIds: string[]): Promise<HideMessagesOutcome> {
+    const uniqueIds = Array.from(new Set(messageIds));
+    if (!uniqueIds.length || !canMutate() || hiding) {
+      return { status: "blocked", hiddenIds: [], failedIds: uniqueIds };
+    }
     hiding = true;
+    const hiddenSet = new Set<string>();
     try {
-      const result = await bffHideChatMessagesForMe(tripId, messageIds);
-      if (!canSettle()) return;
-      dispatch({ type: "HIDE_MESSAGES", messageIds: result.hidden_message_ids });
+      for (let index = 0; index < uniqueIds.length; index += BULK_HIDE_BATCH_SIZE) {
+        if (index > 0 && !canMutate()) {
+          const hiddenIds = uniqueIds.filter((id) => hiddenSet.has(id));
+          const failedIds = uniqueIds.filter((id) => !hiddenSet.has(id));
+          return { status: "blocked", hiddenIds, failedIds };
+        }
+        const batch = uniqueIds.slice(index, index + BULK_HIDE_BATCH_SIZE);
+        const result = await bffHideChatMessagesForMe(tripId, batch);
+        if (!canSettle()) {
+          const hiddenIds = uniqueIds.filter((id) => hiddenSet.has(id));
+          const failedIds = uniqueIds.filter((id) => !hiddenSet.has(id));
+          return { status: "blocked", hiddenIds, failedIds };
+        }
+        if (result.hidden_message_ids.length > 0) {
+          dispatch({ type: "HIDE_MESSAGES", messageIds: result.hidden_message_ids });
+          for (const id of result.hidden_message_ids) {
+            hiddenSet.add(id);
+          }
+        }
+      }
+      const hiddenIds = uniqueIds.filter((id) => hiddenSet.has(id));
+      const failedIds = uniqueIds.filter((id) => !hiddenSet.has(id));
+      if (failedIds.length > 0) {
+        reportError("DELETE_FAILED");
+        return hiddenIds.length > 0
+          ? { status: "partial", hiddenIds, failedIds, errorCode: "DELETE_FAILED" }
+          : { status: "error", hiddenIds: [], failedIds, errorCode: "DELETE_FAILED" };
+      }
+      return { status: "ok", hiddenIds, failedIds: [] };
     } catch (error) {
-      if (!canSettle()) return;
-      const errorCode = extractErrorCode(error, "DELETE_FAILED");
+      const hiddenIds = uniqueIds.filter((id) => hiddenSet.has(id));
+      const failedIds = uniqueIds.filter((id) => !hiddenSet.has(id));
+      if (!canSettle()) {
+        return { status: "blocked", hiddenIds, failedIds };
+      }
+      const errorCode = mapMutationErrorCode(error, "DELETE_FAILED");
       reportError(errorCode);
+      return hiddenIds.length > 0
+        ? { status: "partial", hiddenIds, failedIds, errorCode }
+        : { status: "error", hiddenIds: [], failedIds, errorCode };
     } finally {
       hiding = false;
     }
