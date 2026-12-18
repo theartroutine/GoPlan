@@ -22,7 +22,7 @@ type Props = {
   onCreate: (draft: PollDraft) => void;
 };
 
-function requestId() {
+export function pollRequestId() {
   if (crypto.randomUUID) return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 15) | 64;
@@ -38,7 +38,7 @@ export function PollForm({ busy, error, onRetry, onCancel, onCreate }: Props) {
   const drafts = useTripDrafts();
   // The request ID stays with the draft so a retry replays a created poll.
   const [draft, setDraft] = useState<PollDraftFields>(() => drafts.get("poll") ?? {
-    requestId: requestId(), question: "", choices: [{ key: 0, label: "" }, { key: 1, label: "" }],
+    requestId: pollRequestId(), question: "", choices: [{ key: 0, label: "" }, { key: 1, label: "" }],
   });
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [invalid, setInvalid] = useState("");

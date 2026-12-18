@@ -3,6 +3,7 @@ import { useCallback, useState } from "react";
 import type { PollDraft, PollSnapshot } from "@/features/trips/domain/polls";
 import { listPolls } from "@/features/trips/infrastructure/polls-api";
 import { extractApiErrorMessage, getApiErrorData, getApiErrorStatus } from "@/shared/http/api-errors";
+import { pollRequestId } from "./poll-form";
 import { useTripDrafts } from "./trip-drafts";
 import { useTripPanel } from "./use-trip-panel";
 
@@ -39,11 +40,13 @@ export function usePolls(tripId: string) {
   }
 
   // A created poll is never offered again, even if its response lands after a
-  // lookup. A draft edited since it was sent stays.
+  // lookup. A draft edited since it was sent stays as a new request.
   function forgetDraft(sent: PollDraft) {
     const kept = drafts.get("poll");
-    if (!kept || kept.requestId !== sent.request_id || kept.question.trim() !== sent.question) return;
-    if (kept.choices.map(({ label }) => label.trim()).join("\n") === sent.choices.join("\n")) drafts.set("poll", null);
+    if (kept?.requestId !== sent.request_id) return;
+    const same = kept.question.trim() === sent.question &&
+      kept.choices.map(({ label }) => label.trim()).join("\n") === sent.choices.join("\n");
+    drafts.set("poll", same ? null : { ...kept, requestId: pollRequestId() });
   }
 
   function load() {

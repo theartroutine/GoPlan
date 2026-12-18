@@ -231,4 +231,11 @@ it("keeps edits made to a resumed poll when the earlier save lands", async () =>
   await act(async () => sent.resolve(snapshot));
   fireEvent.click(await screen.findByText("Resume poll"));
   expect(screen.getByLabelText("Question")).toHaveValue("Which lake?");
+  // The first request created a poll, so the edited one is sent as a new request.
+  vi.mocked(createPoll).mockResolvedValueOnce(snapshot);
+  fireEvent.click(button("Create poll"));
+  await screen.findByText("New poll");
+  const [first, second] = vi.mocked(createPoll).mock.calls;
+  expect(second[1]).toMatchObject({ question: "Which lake?" });
+  expect(second[1].request_id).not.toBe(first[1].request_id);
 });
