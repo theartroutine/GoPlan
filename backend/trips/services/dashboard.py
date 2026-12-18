@@ -29,6 +29,8 @@ def _next_activity(trips, now):
         TimelineActivity.objects.filter(
             trip__in=trips,
             section__trip_id=F("trip_id"),
+            section__section_date__gte=F("trip__start_date"),
+            section__section_date__lte=F("trip__end_date"),
             status=TimelineActivityStatus.UPCOMING,
             time_mode__in=(TimelineActivityTimeMode.AT_TIME, TimelineActivityTimeMode.TIME_RANGE),
             start_time__isnull=False,
@@ -37,7 +39,7 @@ def _next_activity(trips, now):
         )
         .annotate(starts_at=starts_at)
         .filter(starts_at__gt=now, starts_at__lte=now + timedelta(days=1))
-        .order_by("starts_at", "id")
+        .order_by("starts_at", "position", "id")
         .values(
             "trip_id", "title", "starts_at",
             trip_name=F("trip__name"), timezone=F("trip__timezone"),
@@ -80,7 +82,10 @@ def get_dashboard_action(user):
     if activity:
         return {"kind": "activity", **activity}
 
-    day = TimelineSection.objects.filter(trip_id=OuterRef("pk"), section_date=OuterRef("today"))
+    day = TimelineSection.objects.filter(
+        trip_id=OuterRef("pk"), section_date=OuterRef("today"),
+        section_date__gte=OuterRef("start_date"), section_date__lte=OuterRef("end_date"),
+    )
     current_first = Case(When(start_date__lte=F("today"), end_date__gte=F("today"), then=0), default=1)
     ongoing = (
         trips.filter(status=TripStatus.ONGOING)

@@ -39,7 +39,7 @@ it("opens the actual activity day in trip time across midnight UTC+7", async () 
     render(<DashboardContent />);
     const link = await screen.findByRole("link", { name: /View timeline/ });
     expect(link).toHaveAttribute("href", "/trips/trip/timeline?day=day&activity=boat");
-    expect(link).toHaveTextContent(/Dec12.*00:10 GMT\+7.*Pier.*Da Nang/);
+    expect(link).toHaveTextContent(/Dec12.*Next start · 00:10 GMT\+7.*Pier.*Da Nang/);
   } finally {
     clock.mockRestore();
   }

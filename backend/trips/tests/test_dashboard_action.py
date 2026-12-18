@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, time
 from unittest.mock import patch
+from uuid import UUID
 
 from rest_framework.test import APITestCase
 
@@ -73,6 +74,49 @@ class DashboardActionTests(APITestCase):
         self.assertEqual(self.action()["day_id"], str(day.pk))
         day.delete()
         self.assertIsNone(self.action()["day_id"])
+
+    def test_extra_days_cannot_supply_a_start_or_the_ongoing_day_link(self):
+        for start in (date(2026, 12, 11), date(2026, 12, 13)):
+            trip = self.trip("Extra day", TripStatus.ONGOING, start=start)
+            day = TimelineSection.objects.create(trip=trip, section_date=TODAY)
+            TimelineActivity.objects.create(
+                trip=trip, section=day, title="Outside", time_mode="AT_TIME", start_time=time(0, 10),
+            )
+            with self.assertNumQueries(2):
+                action = get_dashboard_action(self.me)
+            self.assertEqual(action["kind"], "ongoing")
+            self.assertIsNone(action["day_id"])
+            self.assertEqual(action["trip_id"], trip.pk)
+
+    def test_next_start_skips_current_and_closed_stops_and_respects_itinerary_order(self):
+        trip = self.trip("Hoi An", TripStatus.ONGOING)
+        day = TimelineSection.objects.create(trip=trip, section_date=TODAY)
+        TimelineActivity.objects.create(
+            trip=trip, section=day, title="A", time_mode="TIME_RANGE", start_time=time(21, 30), end_time=time(23),
+        )
+        for position, (start, status) in enumerate([
+            (time(21, 35), "UPCOMING"), (time(22), "IN_PROGRESS"), (time(22, 5), "DONE"),
+            (time(22, 10), "CANCELLED"), (time(23, 15), "UPCOMING"), (time(23, 15), "UPCOMING"),
+        ]):
+            TimelineActivity.objects.create(
+                id=UUID(int=10 - position), trip=trip, section=day, position=position,
+                title="B" if position == 4 else "Other", time_mode="AT_TIME", start_time=start, status=status,
+            )
+        with patch("trips.services.dashboard.timezone.now", return_value=datetime(2026, 12, 12, 14, 35, tzinfo=UTC)):
+            self.assertEqual(self.action()["title"], "B")
+        with patch("trips.services.dashboard.timezone.now", return_value=datetime(2026, 12, 12, 16, 15, tzinfo=UTC)):
+            self.assertEqual(self.action()["kind"], "ongoing")
+
+    def test_includes_exactly_24_hours_but_no_later(self):
+        trip = self.trip("Tomorrow", start=date(2026, 12, 13))
+        day = TimelineSection.objects.create(trip=trip, section_date=trip.start_date)
+        stop = TimelineActivity.objects.create(
+            trip=trip, section=day, title="Pier", time_mode="AT_TIME", start_time=time(0, 5),
+        )
+        self.assertEqual(self.action()["activity_id"], str(stop.pk))
+        stop.start_time = time(0, 6)
+        stop.save()
+        self.assertEqual(self.action()["kind"], "planning")
 
     def test_nearest_plan_excludes_expired_terminal_and_inaccessible_trips(self):
         self.assertIsNone(self.action())

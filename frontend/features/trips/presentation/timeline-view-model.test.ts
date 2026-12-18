@@ -339,6 +339,15 @@ describe("next meeting shared by the agenda and trip overview", () => {
     expect(next([buildTimelineSection({ activities: [morning, evening] })])?.activity).toBe(evening);
   });
 
+  it("breaks scheduled ties by position then ID like Dashboard, regardless of title", () => {
+    const later = { ...evening, id: "a", title: "Bus", position: 1 };
+    const first = { ...evening, id: "ddaa0000-0000-4000-8000-000000000000", title: "Walk" };
+    const tied = { ...evening, id: "deaa0000-0000-4000-8000-000000000000", title: "Boat" };
+    const day = buildTimelineSection({ activities: [later, tied, first] });
+    expect(next([day])?.activity).toBe(first);
+    expect(groupActivitiesForDay(day.activities).timeline).toEqual([first, tied, later]);
+  });
+
   it("includes the start of an ongoing interval but excludes its end", () => {
     const visit = buildTimelineActivity({ time_mode: "TIME_RANGE", start_time: "14:00", end_time: "15:00" });
     expect(next([buildTimelineSection({ activities: [visit, evening] })])?.current).toBe(true);

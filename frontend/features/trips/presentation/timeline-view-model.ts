@@ -240,7 +240,8 @@ function sortScheduledActivities(activities: TimelineActivity[]): TimelineActivi
     const positionComparison = left.position - right.position;
     if (positionComparison !== 0) return positionComparison;
 
-    return left.title.localeCompare(right.title);
+    // Positions can repeat after a deletion. Match Dashboard regardless of device locale.
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
   });
 }
 

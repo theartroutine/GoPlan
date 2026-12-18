@@ -20,7 +20,7 @@ function describe(action: DashboardAction) {
       });
       const params = new URLSearchParams({ day: action.day_id, activity: action.activity_id });
       return {
-        icon: CalendarDays, label: `Next activity · ${time}`, title: action.title,
+        icon: CalendarDays, label: `Next start · ${time}`, title: action.title,
         month: start.toLocaleDateString("en-US", { ...zone, month: "short" }),
         day: start.toLocaleDateString("en-US", { ...zone, day: "numeric" }),
         href: `/trips/${action.trip_id}/timeline?${params}`, cta: "View timeline",
