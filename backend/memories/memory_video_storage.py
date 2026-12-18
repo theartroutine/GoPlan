@@ -30,7 +30,7 @@ def _delete_storage_file_best_effort(name: str) -> None:
     try:
         default_storage.delete(name)
     except Exception:
-        logger.warning("Failed to clean up memory video storage file %s", name, exc_info=True)
+        logger.warning("Failed to clean up a memory video storage file.")
 
 
 def _resolve_render_source_photos(memory: TripMemoryVideo) -> list[TripPhoto]:

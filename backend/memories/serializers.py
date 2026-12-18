@@ -5,6 +5,7 @@ from urllib.parse import quote
 from rest_framework import serializers
 
 from accounts.services import resolve_avatar_url
+from memories.memory_video_jobs import memory_render_error_message
 from memories.memory_video_services import (
     build_memory_share_url,
     get_memory_music_track,
@@ -230,7 +231,7 @@ class TripMemoryVideoSerializer(serializers.ModelSerializer):
             return None
         return {
             "code": obj.render_error_code,
-            "message": obj.render_error_message,
+            "message": memory_render_error_message(obj.render_error_code),
         }
 
     def get_share(self, obj: TripMemoryVideo) -> dict:

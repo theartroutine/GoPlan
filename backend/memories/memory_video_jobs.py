@@ -18,6 +18,22 @@ logger = logging.getLogger(__name__)
 
 MEMORY_RENDER_ENQUEUE_FAILED = "MEMORY_RENDER_ENQUEUE_FAILED"
 MEMORY_RENDER_STALE = "MEMORY_RENDER_STALE"
+MEMORY_RENDER_FAILED = "MEMORY_RENDER_FAILED"
+MEMORY_SOURCE_UNAVAILABLE = "MEMORY_SOURCE_UNAVAILABLE"
+MEMORY_STORAGE_ERROR = "MEMORY_STORAGE_ERROR"
+
+_RENDER_ERROR_MESSAGES = {
+    MEMORY_RENDER_ENQUEUE_FAILED: "We couldn't start the video. Try again later.",
+    MEMORY_RENDER_STALE: "The video took too long to finish. Try again later.",
+    MEMORY_SOURCE_UNAVAILABLE: "A photo or music track is unavailable. Try again later or choose different photos.",
+    MEMORY_STORAGE_ERROR: "We couldn't save the video. Try again later.",
+    MEMORY_RENDER_FAILED: "We couldn't create the video. Try again later.",
+}
+
+
+def memory_render_error_message(error_code: str) -> str:
+    # Legacy messages can contain worker commands and private paths.
+    return _RENDER_ERROR_MESSAGES.get(error_code, _RENDER_ERROR_MESSAGES[MEMORY_RENDER_FAILED])
 
 
 class _RenderTaskProxy:
@@ -76,12 +92,11 @@ def _enqueue_trip_memory_render(memory_id: str, *, source_photo_count: int) -> N
             **_render_task_time_limits(source_photo_count),
         )
     except Exception:
-        logger.exception("Failed to enqueue memory video render %s", memory_id)
+        logger.error("Failed to enqueue memory video render %s", memory_id)
         # A republished job may already be rendering from its first message.
         _mark_memory_render_failed(
             memory_id=memory_id,
             error_code=MEMORY_RENDER_ENQUEUE_FAILED,
-            message="Memory video render could not be queued.",
             expected_status=TripMemoryVideoStatus.QUEUED,
         )
         return
@@ -145,7 +160,6 @@ def _mark_memory_render_failed(
     *,
     memory_id: str,
     error_code: str,
-    message: str,
     expected_started_at=None,
     expected_status=None,
 ) -> None:
@@ -162,7 +176,7 @@ def _mark_memory_render_failed(
         status=TripMemoryVideoStatus.FAILED,
         render_finished_at=now,
         render_error_code=error_code,
-        render_error_message=message[:240],
+        render_error_message=memory_render_error_message(error_code),
         updated_at=now,
     )
 
@@ -249,7 +263,7 @@ def recover_stale_memory_renders(*, limit: int = 25) -> dict[str, int]:
                 memory.status = TripMemoryVideoStatus.FAILED
                 memory.render_finished_at = timezone.now()
                 memory.render_error_code = MEMORY_RENDER_STALE
-                memory.render_error_message = "Memory video render became stale."
+                memory.render_error_message = memory_render_error_message(MEMORY_RENDER_STALE)
                 memory.save(
                     update_fields=[
                         "status",
@@ -298,7 +312,7 @@ def recover_stale_memory_renders(*, limit: int = 25) -> dict[str, int]:
                 memory.status = TripMemoryVideoStatus.FAILED
                 memory.render_finished_at = timezone.now()
                 memory.render_error_code = MEMORY_RENDER_STALE
-                memory.render_error_message = "Memory video render was never picked up."
+                memory.render_error_message = memory_render_error_message(MEMORY_RENDER_STALE)
                 memory.save(update_fields=[
                     "status", "render_finished_at", "render_error_code", "render_error_message", "updated_at",
                 ])

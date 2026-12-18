@@ -933,7 +933,7 @@ class TripMemoryVideoAPITests(APITestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.data["error_code"], "TRIP_NOT_FOUND")
 
-    def test_failed_memory_response_includes_render_error(self):
+    def test_failed_memory_reads_ignore_legacy_render_messages(self):
         memory = TripMemoryVideo.objects.create(
             trip=self.trip,
             created_by=self.member,
@@ -942,23 +942,27 @@ class TripMemoryVideoAPITests(APITestCase):
             source_photo_ids=[],
             source_photo_count=5,
             music_key=MUSIC_KEY,
-            render_error_code="MEMORY_SOURCE_UNAVAILABLE",
-            render_error_message="A source photo file is missing.",
+            render_error_message="private-worker-detail",
         )
 
-        response = self.client.get(
-            _memory_detail_url(self.trip.id, memory.id),
-            **_auth(self.member),
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.data["memory"]["render_error"],
-            {
-                "code": "MEMORY_SOURCE_UNAVAILABLE",
-                "message": "A source photo file is missing.",
-            },
-        )
+        for code, message in (
+            ("MEMORY_SOURCE_UNAVAILABLE", "A photo or music track is unavailable. Try again later or choose different photos."),
+            ("MEMORY_RENDER_FAILED", "We couldn't create the video. Try again later."),
+            ("OLD_ERROR", "We couldn't create the video. Try again later."),
+        ):
+            with self.subTest(code=code):
+                memory.render_error_code = code
+                memory.save(update_fields=["render_error_code"])
+                auth = _auth(self.member)
+                listing = self.client.get(_memories_url(self.trip.id), **auth)
+                detail = self.client.get(_memory_detail_url(self.trip.id, memory.id), **auth)
+                statuses = self.client.get(_status_url(self.trip.id), {"ids": str(memory.id)}, **auth)
+                for response in (listing, detail, statuses):
+                    self.assertEqual(response.status_code, 200)
+                for payload in (listing.data["results"][0], detail.data["memory"], statuses.data["results"][0]):
+                    self.assertEqual(payload["render_error"], {"code": code, "message": message})
+                memory.refresh_from_db()
+                self.assertEqual(memory.render_error_message, "private-worker-detail")
 
     def test_share_link_post_rejects_not_ready_memory(self):
         memory = TripMemoryVideo.objects.create(

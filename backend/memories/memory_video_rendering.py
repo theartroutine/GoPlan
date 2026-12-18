@@ -12,7 +12,6 @@ from django.conf import settings
 from memories.music_catalog import get_memory_music_track, resolve_music_asset_path
 
 logger = logging.getLogger(__name__)
-FFMPEG_STDERR_LOG_LIMIT = 4000
 
 
 @dataclass(frozen=True)
@@ -408,43 +407,20 @@ def _build_poster_args(
     ]
 
 
-def _stderr_excerpt(stderr: object) -> str:
-    if stderr is None:
-        return ""
-    if isinstance(stderr, bytes):
-        text = stderr.decode("utf-8", errors="replace")
-    else:
-        text = str(stderr)
-    return text.strip()[-FFMPEG_STDERR_LOG_LIMIT:]
-
-
 def _run_ffmpeg(args: list[str], *, timeout: int) -> None:
     try:
         subprocess.run(
             args,
             check=True,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
+            stderr=subprocess.DEVNULL,
             timeout=timeout,
         )
     except subprocess.CalledProcessError as exc:
-        stderr = _stderr_excerpt(exc.stderr)
-        if stderr:
-            logger.error(
-                "ffmpeg failed with exit code %s. stderr:\n%s",
-                exc.returncode,
-                stderr,
-            )
-        else:
-            logger.error("ffmpeg failed with exit code %s and no stderr.", exc.returncode)
+        logger.error("ffmpeg failed with exit code %s.", exc.returncode)
         raise
-    except subprocess.TimeoutExpired as exc:
-        stderr = _stderr_excerpt(exc.stderr)
-        if stderr:
-            logger.error("ffmpeg timed out after %ss. stderr:\n%s", timeout, stderr)
-        else:
-            logger.error("ffmpeg timed out after %ss with no stderr.", timeout)
+    except subprocess.TimeoutExpired:
+        logger.error("ffmpeg timed out after %ss.", timeout)
         raise
 
 
