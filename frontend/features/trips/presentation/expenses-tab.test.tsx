@@ -100,6 +100,7 @@ vi.mock("@/features/auth/application/auth-context", () => ({
 }));
 
 import { ExpensesTab } from "@/features/trips/presentation/expenses-tab";
+import { TripDraftsProvider } from "@/features/trips/presentation/trip-drafts";
 import { TripTabDataProvider } from "@/features/trips/presentation/trip-tab-data";
 
 function render(ui: React.ReactElement) {
@@ -1836,6 +1837,118 @@ describe("ExpensesTab", () => {
     fireEvent.keyDown(document.body, { key: "Escape" });
     await waitFor(() => {
       expect(screen.queryByRole("region", { name: "Details for Airport van" })).toBeNull();
+    });
+  });
+
+  describe("unsaved drafts", () => {
+    const visit = (shown: boolean) => (
+      <TripTabDataProvider><TripDraftsProvider>{shown && <ExpensesTab />}</TripDraftsProvider></TripTabDataProvider>
+    );
+    const dialog = () => screen.queryByRole("dialog", { name: /(Add|Edit) expense/ });
+
+    beforeEach(() => {
+      expensesApiMock.getExpensesDashboard.mockResolvedValue(
+        buildExpenseDashboardResponse({ permissions: { can_manage_expenses: true } }),
+      );
+      expensesApiMock.getExpenseDetail.mockResolvedValue(buildExpenseDetailResponse({ id: "expense-food" }));
+    });
+
+    it("keeps a new expense and each edit apart through Escape and a lookup", async () => {
+      const view = renderUI(visit(true));
+      fireEvent.click((await screen.findAllByRole("button", { name: "Add expense" }))[0]);
+      fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Taxi" } });
+      fireEvent.change(screen.getByLabelText("Total amount"), { target: { value: "40000" } });
+      fireEvent.keyDown(screen.getByLabelText("Expense name"), { key: "Escape" });
+      await waitFor(() => expect(dialog()).toBeNull());
+
+      view.rerender(visit(false));
+      navigationMock.currentSearchParams = "";
+      view.rerender(visit(true));
+      fireEvent.click(await screen.findByRole("button", { name: "Resume expense" }));
+      expect(screen.getByLabelText("Expense name")).toHaveValue("Taxi");
+      expect(screen.getByLabelText("Total amount")).toHaveValue("40000");
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Keep Editing" }));
+      fireEvent.keyDown(screen.getByLabelText("Expense name"), { key: "Escape" });
+      await waitFor(() => expect(dialog()).toBeNull());
+
+      // A recorded expense edit starts from that expense, not the new draft.
+      fireEvent.click(await screen.findByRole("button", { name: /Dinner in Da Nang/i }));
+      fireEvent.click(await screen.findByRole("button", { name: "Edit expense" }));
+      expect(screen.getByLabelText("Expense name")).toHaveValue("Dinner in Da Nang");
+      fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Late dinner" } });
+      fireEvent.click(within(screen.getByRole("dialog", { name: "Edit expense" })).getByRole("button", { name: "Close dialog" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Resume expense edit" }));
+      expect(screen.getByLabelText("Expense name")).toHaveValue("Late dinner");
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+      expect(await screen.findByRole("button", { name: "Edit expense" })).toBeVisible();
+      expect(screen.getAllByRole("button", { name: "Resume expense", hidden: true })[0]).toBeVisible();
+      expect(expensesApiMock.createExpense).not.toHaveBeenCalled();
+      expect(expensesApiMock.updateExpense).not.toHaveBeenCalled();
+    });
+
+    it("blocks saving a resumed edit after someone else changed the expense", async () => {
+      const view = renderUI(visit(true));
+      fireEvent.click(await screen.findByRole("button", { name: /Dinner in Da Nang/i }));
+      fireEvent.click(await screen.findByRole("button", { name: "Edit expense" }));
+      fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Late dinner" } });
+      fireEvent.keyDown(screen.getByLabelText("Expense name"), { key: "Escape" });
+      await waitFor(() => expect(dialog()).toBeNull());
+
+      // The list row is still the old version. Only the detail read is newer.
+      expensesApiMock.getExpenseDetail.mockResolvedValue(buildExpenseDetailResponse({
+        id: "expense-food", updated_at: "2026-05-02T08:00:00Z",
+      }));
+      view.rerender(visit(false));
+      view.rerender(visit(true));
+      fireEvent.click(await screen.findByRole("button", { name: /Dinner in Da Nang/i }));
+      fireEvent.click(await screen.findByRole("button", { name: "Resume expense edit" }));
+      expect(screen.getByLabelText("Expense name")).toHaveValue("Late dinner");
+      expect(await screen.findByText(/This expense changed/)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Save expense" })).toBeDisabled();
+    });
+
+    it("discards only the open form from a failed refresh and keeps closed drafts", async () => {
+      renderUI(visit(true));
+      fireEvent.click(await screen.findByRole("button", { name: /Dinner in Da Nang/i }));
+      fireEvent.click(await screen.findByRole("button", { name: "Edit expense" }));
+      fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Late dinner" } });
+      fireEvent.keyDown(screen.getByLabelText("Expense name"), { key: "Escape" });
+      await waitFor(() => expect(dialog()).toBeNull());
+      fireEvent.click(screen.getByRole("button", { name: "Close expense details" }));
+      fireEvent.click((await screen.findAllByRole("button", { name: "Add expense" }))[0]);
+      fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Taxi" } });
+
+      expensesApiMock.getExpensesDashboard.mockRejectedValueOnce({ response: { status: 503 } });
+      fireEvent.click(screen.getByRole("button", { name: "Refresh proposals", hidden: true }));
+      fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+      await waitFor(() => expect(dialog()).toBeNull());
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+      expect((await screen.findAllByRole("button", { name: "Add expense" }))[0]).toBeVisible();
+      fireEvent.click(await screen.findByRole("button", { name: /Dinner in Da Nang/i }));
+      expect(await screen.findByRole("button", { name: "Resume expense edit" })).toBeVisible();
+    });
+
+    it("clears the new expense draft once it is saved", async () => {
+      expensesApiMock.createExpense.mockRejectedValueOnce(new Error("Network Error")).mockResolvedValueOnce({
+        id: "expense-created", title: "Taxi", description: "", total_amount: "40000", currency_code: "VND",
+        locked_at: null, created_at: "2026-05-01T00:00:00Z",
+      });
+      renderUI(visit(true));
+      fireEvent.click((await screen.findAllByRole("button", { name: "Add expense" }))[0]);
+      fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Taxi" } });
+      fireEvent.change(screen.getByLabelText("Total amount"), { target: { value: "40000" } });
+      fireEvent.click(screen.getByRole("button", { name: "Create expense" }));
+      await waitFor(() => expect(expensesApiMock.createExpense).toHaveBeenCalledTimes(1));
+      fireEvent.keyDown(screen.getByLabelText("Expense name"), { key: "Escape" });
+      fireEvent.click(await screen.findByRole("button", { name: "Resume expense" }));
+      fireEvent.click(screen.getByRole("button", { name: "Create expense" }));
+      await waitFor(() => expect(dialog()).toBeNull());
+      const [first, retry] = expensesApiMock.createExpense.mock.calls.map(([, payload]) => payload);
+      expect(retry).toEqual(first);
+      fireEvent.click((await screen.findAllByRole("button", { name: "Add expense" }))[0]);
+      expect(screen.getByLabelText("Expense name")).toHaveValue("");
     });
   });
 });

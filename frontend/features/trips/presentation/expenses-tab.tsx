@@ -4,6 +4,7 @@ import {
   ChartNoAxesColumn,
   Loader2,
   LockKeyhole,
+  Pencil,
   Plus,
   RefreshCcw,
   RotateCcw,
@@ -61,6 +62,7 @@ import {
 import { useExpenseList } from "@/features/trips/presentation/use-expense-list";
 import { TripTabRefreshError, useExpensesData } from "@/features/trips/presentation/trip-tab-data";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
+import { useTripDrafts } from "@/features/trips/presentation/trip-drafts";
 import { useTripPreviews, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import {
   AlertDialog,
@@ -86,6 +88,7 @@ export function ExpensesTab() {
   const { user } = useAuth();
   const previews = useTripPreviews();
   const checkWriteAccess = useTripWriteAccessCheck();
+  const drafts = useTripDrafts();
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -356,12 +359,15 @@ export function ExpensesTab() {
       JSON.stringify(selectedExpenseDetail) !== JSON.stringify(expensePendingDelete))) {
     setExpensePendingDelete(null);
   }
-  const currentEdit = expenseForEdit && (listRows.find((row) => row.id === expenseForEdit.id) ??
-    (selectedExpenseDetail?.id === expenseForEdit.id ? selectedExpenseDetail : undefined));
-  const editChanged = expenseForEdit && (!currentEdit || currentEdit.updated_at !== expenseForEdit.updated_at ||
-    currentEdit.title !== expenseForEdit.title ||
+  // A resumed edit can be older than either the list row or a fresher detail read.
+  const currentEdits = expenseForEdit ? [
+    listRows.find((row) => row.id === expenseForEdit.id),
+    selectedExpenseDetail?.id === expenseForEdit.id ? selectedExpenseDetail : undefined,
+  ].filter((row) => row !== undefined) : [];
+  const editChanged = expenseForEdit && (!currentEdits.length || currentEdits.some((currentEdit) =>
+    currentEdit.updated_at !== expenseForEdit.updated_at || currentEdit.title !== expenseForEdit.title ||
     currentEdit.description !== expenseForEdit.description || currentEdit.total_amount !== expenseForEdit.total_amount ||
-    currentEdit.collector.id !== expenseForEdit.collector.id);
+    currentEdit.collector.id !== expenseForEdit.collector.id));
   const canReopenSettlement = canManageExpenses && settlementFinalized && !tripTerminal && !transfersStarted;
   const spend = getSpendSummary(dashboard, tripMembers.length);
   const settleStep = getSettleStep(dashboard, canCreateExpense);
@@ -392,9 +398,11 @@ export function ExpensesTab() {
     mutationLockReason: expenseMutationLockReason,
     onContributionChanged: handleContributionChanged,
     onEditExpense: (expense: ExpenseDetailResponse) => {
-      setExpenseForEdit(expense);
+      // A resumed edit keeps the version it started from, so a newer save shows as changed.
+      setExpenseForEdit(drafts.get(`expense-edit:${expense.id}`)?.base ?? expense);
       setEditDialogOpen(true);
     },
+    editDraft: !!selectedExpense && drafts.has(`expense-edit:${selectedExpense.id}`),
     onDeleteExpense: setExpensePendingDelete,
   };
 
@@ -569,8 +577,7 @@ export function ExpensesTab() {
         </Button>
         {canCreateExpense && (
           <Button type="button" className="min-h-11 sm:min-h-9" onClick={() => setCreateDialogOpen(true)}>
-            <Plus className="size-4" />
-            Add expense
+            {drafts.has("expense") ? <><Pencil className="size-4" />Resume expense</> : <><Plus className="size-4" />Add expense</>}
           </Button>
         )}
       </div>
@@ -585,6 +592,10 @@ export function ExpensesTab() {
             setCreateDialogOpen(false);
             setEditDialogOpen(false);
             setDetailDrawerOpen(false);
+            // Only the open forms are discarded. Closed drafts stay resumable.
+            if (createDialogOpen) drafts.set("expense", null);
+            if (editDialogOpen && expenseForEdit) drafts.set(`expense-edit:${expenseForEdit.id}`, null);
+            if (proposalDraft) drafts.set("proposal", null);
           }}
         />
       )}

@@ -82,6 +82,7 @@ test("only the confirmed successor can manage the trip, and the former captain c
   expect((await rosterRefresh).status()).toBe(200);
   await expect(draft).toHaveValue("Unsent bus fare");
   await activate(button(rider, "Cancel"));
+  await activate(button(rider, "Discard"));
   await openTripSection(rider, "Members");
   await expect(button(rider, "Invite")).toHaveCount(0);
   await expect(rider.getByText("Captain", { exact: true }).locator("..")).toContainText("Casey Park");

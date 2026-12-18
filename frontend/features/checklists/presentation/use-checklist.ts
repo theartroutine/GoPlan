@@ -1,16 +1,18 @@
 import { useCallback, useState } from "react";
 
 import type { Task, TaskChange } from "@/features/checklists/domain/checklist";
+import type { TaskDraft } from "@/features/trips/presentation/trip-drafts";
 import { changeChecklist, getChecklist } from "@/features/checklists/infrastructure/checklist-api";
 import { useTripPanel } from "@/features/trips/presentation/use-trip-panel";
 import { extractApiErrorMessage, getApiErrorCode, getApiErrorData, getApiErrorStatus } from "@/shared/http/api-errors";
-import { useTaskDraft } from "./task-draft";
+import { useTripDrafts } from "@/features/trips/presentation/trip-drafts";
 
 type Editor = { kind: "create" } | { kind: "edit" | "delete"; task: Task };
 
 export function useChecklist(tripId: string) {
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [draft, setDraft] = useTaskDraft();
+  const drafts = useTripDrafts();
+  const setDraft = useCallback((next: TaskDraft | null) => drafts.set("task", next), [drafts]);
   const discard = useCallback(() => {
     setEditor(null);
     setDraft(null);
@@ -18,9 +20,10 @@ export function useChecklist(tripId: string) {
   const panel = useTripPanel(tripId, "checklist", getChecklist, discard);
   const { data, busy, setError } = panel;
 
-  function edit(next: Editor | null) {
+  // Closing keeps an unsent task for later. Only an explicit discard drops it.
+  function edit(next: Editor | null, discardDraft = false) {
     if (busy) return;
-    if (!next && editor?.kind === "create") setDraft(null);
+    if (discardDraft) setDraft(null);
     setError("");
     setEditor(next);
   }
@@ -54,6 +57,6 @@ export function useChecklist(tripId: string) {
     ? "This task changed. Close this draft and review the latest task." : panel.error;
   return {
     data, loading: busy === "loading", saving: busy === "saving", error, editor, edit, reload: panel.load, save,
-    stale: !!stale, draft, setDraft,
+    stale: !!stale, draft: drafts.get("task"), hasDraft: drafts.has("task"), setDraft,
   };
 }

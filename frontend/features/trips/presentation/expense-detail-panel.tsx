@@ -26,6 +26,8 @@ type ExpenseDetailPanelProps = {
   mutationLockReason: "settlement" | "terminal" | null;
   onContributionChanged: (expenseId: string) => void | Promise<void>;
   onEditExpense: (expense: ExpenseDetailResponse) => void;
+  /** An unsaved edit of this expense is waiting to be resumed. */
+  editDraft?: boolean;
   onDeleteExpense: (expense: ExpenseListItem | ExpenseDetailResponse) => void;
 };
 
@@ -40,6 +42,7 @@ export function ExpenseDetailPanel({
   mutationLockReason,
   onContributionChanged,
   onEditExpense,
+  editDraft,
   onDeleteExpense,
 }: ExpenseDetailPanelProps) {
   if (!expense) {
@@ -142,11 +145,11 @@ export function ExpenseDetailPanel({
                 type="button"
                 variant="outline"
                 size="sm"
-                aria-label="Edit expense"
+                aria-label={editDraft ? "Resume expense edit" : "Edit expense"}
                 onClick={() => onEditExpense(matchedDetail)}
               >
                 <Pencil className="size-3.5" />
-                Edit
+                {editDraft ? "Resume edit" : "Edit"}
               </Button>
               <Button
                 type="button"

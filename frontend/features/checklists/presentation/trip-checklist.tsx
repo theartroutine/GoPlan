@@ -12,7 +12,7 @@ import { useChecklist } from "./use-checklist";
 const filters = ["All", "Mine", "Outstanding"] as const;
 
 export function ChecklistPanel({ tripId, terminal, myTasks = false }: { tripId: string; terminal: boolean; myTasks?: boolean }) {
-  const { data: snapshot, error, loading, saving, reload, editor, edit, save, stale, draft, setDraft } = useChecklist(tripId);
+  const { data: snapshot, error, loading, saving, reload, editor, edit, save, stale, draft, hasDraft, setDraft } = useChecklist(tripId);
   const data = snapshot && terminal ? { ...snapshot, writable: false, can_manage: false } : snapshot;
   const [filter, setFilter] = useState<typeof filters[number]>(myTasks ? "Mine" : "All");
   const opener = useRef<HTMLButtonElement>(null);
@@ -63,7 +63,7 @@ export function ChecklistPanel({ tripId, terminal, myTasks = false }: { tripId: 
           {data?.can_manage && !creating && (
             <Button ref={add} className="min-h-11 rounded-lg px-3 shadow-none" disabled={busy}
               onClick={(event) => openEditor(event.currentTarget, { kind: "create" })}>
-              {draft ? <><Pencil aria-hidden />Resume task</> : <><Plus aria-hidden />Add task</>}
+              {hasDraft ? <><Pencil aria-hidden />Resume task</> : <><Plus aria-hidden />Add task</>}
             </Button>
           )}
         </div>
@@ -96,7 +96,7 @@ export function ChecklistPanel({ tripId, terminal, myTasks = false }: { tripId: 
           draft={draft} setDraft={setDraft}
           saving={busy} error={error} stale={stale} retry={!data ? () => void reload() : undefined}
           restoreFocus={() => (opener.current?.isConnected ? opener.current : activeFilter.current)?.focus()}
-          close={() => edit(null)} save={save} />
+          close={() => edit(null)} discard={() => edit(null, true)} save={save} />
       )}
       {(!editor || terminal) && error && <p className="text-destructive" role="alert">{error}</p>}
       {!data && (!editor || terminal) && (loading ? <p role="status">Loading checklist...</p> : (

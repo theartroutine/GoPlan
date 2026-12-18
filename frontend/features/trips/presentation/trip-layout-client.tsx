@@ -6,9 +6,9 @@ import { usePathname } from "next/navigation";
 
 import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 import { useAuth } from "@/features/auth/application/auth-context";
-import { TaskDraftProvider } from "@/features/checklists/presentation/task-draft";
 import { TripTabDataProvider, TripTabRefreshError } from "@/features/trips/presentation/trip-tab-data";
 import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
+import { TripDraftsProvider } from "@/features/trips/presentation/trip-drafts";
 import { Spinner } from "@/shared/ui/spinner";
 import { TripProvider, useTripContext } from "@/features/trips/presentation/trip-context";
 import { TripAttentionProvider } from "./trip-attention";
@@ -79,9 +79,9 @@ function TripShell({ children }: { children: React.ReactNode }) {
         <TripAttentionProvider>
           <TripChatContinuityProvider>
             <OverviewRulerProvider>
-              <TaskDraftProvider>
+              <TripDraftsProvider>
                 <TripContent>{children}</TripContent>
-              </TaskDraftProvider>
+              </TripDraftsProvider>
             </OverviewRulerProvider>
           </TripChatContinuityProvider>
         </TripAttentionProvider>

@@ -5,6 +5,7 @@ import type { ExpenseProposal } from "@/features/trips/domain/expense-proposals"
 import type { TripMemberItem } from "@/features/trips/domain/types";
 import { decideProposal, listProposals, submitProposal } from "@/features/trips/infrastructure/expense-proposals-api";
 import { ExpenseProposals } from "@/features/trips/presentation/expense-proposals";
+import { TripDraftsProvider } from "@/features/trips/presentation/trip-drafts";
 import { TripInvalidations, type TripListener } from "@/features/trips/presentation/trip-invalidation";
 import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 
@@ -62,6 +63,37 @@ describe("Expense proposals", () => {
     });
     expect(vi.mocked(submitProposal).mock.calls[0]).toEqual(vi.mocked(submitProposal).mock.calls[1]);
     expect(props.reloadDashboard).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unsent proposal through Escape and a lookup, then asks before Cancel discards it", async () => {
+    const visit = (shown: boolean, roster = members) => (
+      <TripDraftsProvider>{shown && <ExpenseProposals {...props} members={roster} />}</TripDraftsProvider>
+    );
+    const view = render(visit(true));
+    await screen.findByText("Taxi");
+    fireEvent.click(button("Propose expense"));
+    fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Bus" } });
+    fireEvent.change(screen.getByLabelText("Amount you paid (USD)"), { target: { value: "15" } });
+    fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Night bus" } });
+    fireEvent.keyDown(screen.getByLabelText("Expense name"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    view.rerender(visit(false));
+    // Jo left the trip while the payer looked something up.
+    view.rerender(visit(true, members.slice(1)));
+    await screen.findByText("Taxi");
+    fireEvent.click(button("Resume proposal"));
+    expect(screen.getByLabelText("Expense name")).toHaveValue("Bus");
+    expect(screen.getByLabelText("Amount you paid (USD)")).toHaveValue("15");
+    expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Night bus");
+    expect(screen.getByText(/A selected member left/)).toBeVisible();
+    expect(button("Send proposal")).toBeDisabled();
+
+    fireEvent.click(button("Cancel"));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(button("Propose expense"));
+    expect(screen.getByLabelText("Expense name")).toHaveValue("");
+    expect(submitProposal).not.toHaveBeenCalled();
   });
 
   it("requires review of a changed split without discarding an unsent proposal", async () => {
