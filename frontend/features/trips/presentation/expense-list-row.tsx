@@ -58,7 +58,7 @@ export function ExpenseListRow({ expense, selected, active = selected, currentUs
       {problem && (
         <span
           id={`${id}-problem`}
-          className="text-right text-sm font-semibold text-amber-800 tabular-nums wrap-anywhere @xl:col-start-3 dark:text-amber-400"
+          className="text-right text-sm font-semibold text-warning tabular-nums wrap-anywhere @xl:col-start-3"
         >
           <span className="sr-only">Status </span>
           {problem}

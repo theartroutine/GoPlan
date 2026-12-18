@@ -189,7 +189,7 @@ export function TimelineActivityNode({ activity, isCurrent, isHighlighted, actio
     <div data-current={current || undefined} data-highlighted={isHighlighted || undefined} data-status={status}
       className="grid min-w-0 grid-cols-[4.25rem_minmax(0,1fr)] text-sm wrap-anywhere @lg/day:grid-cols-[5.5rem_minmax(0,1fr)]">
       <div className={cn("relative border-r pt-5 pr-2 font-medium tabular-nums",
-        current ? "text-[#b43c1e] dark:text-[#ff9778]" : closed && "text-muted-foreground")}>
+        current ? "text-signal" : closed && "text-muted-foreground")}>
         <span aria-hidden className={cn("absolute top-8 right-0 size-2 translate-x-1/2 -translate-y-1/2 rounded-full ring-[3px] ring-background",
           current ? "size-2.5 bg-current" : "bg-muted-foreground/60")} />
         {start ? (

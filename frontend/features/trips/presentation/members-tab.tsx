@@ -305,7 +305,7 @@ export function MembersTab() {
     <div className="mx-auto max-w-[1000px] space-y-5 pt-2 @rail/trip:pt-4">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Members</h1>
+          <h1 className="trip-page-title">Members</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {members.length} {members.length === 1 ? "member" : "members"} in this trip
           </p>

@@ -83,6 +83,11 @@ body:has(.trip-shell, .global-workspace) {
   --primary: var(--foreground);
   --primary-foreground: var(--background);
   --destructive: #a92538;
+  /* DESIGN.md accent role: time marker and active choices. shadcn --accent stays the hover surface. */
+  --signal: #b43c1e;
+  --success: #226548;
+  /* Money or tasks that still need action, always paired with explicit text. */
+  --warning: #973c00;
   font-family: var(--font-geist-sans);
   font-variant-numeric: tabular-nums;
 }
@@ -95,4 +100,7 @@ body:has(.trip-shell, .global-workspace) {
   --muted-foreground: #afb6ae;
   --border: #393e39;
   --destructive: #ff95a0;
+  --signal: #ff9778;
+  --success: #92d7af;
+  --warning: #ffb900;
 }

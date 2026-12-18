@@ -54,7 +54,7 @@ export function ChecklistPanel({ tripId, terminal, myTasks = false }: { tripId: 
   return (
     <div className="min-w-0 space-y-4 text-sm">
       <header className="flex min-h-11 flex-wrap items-center justify-between gap-2">
-        <h1 className="text-[1.625rem] leading-snug font-semibold tracking-tight">Checklist</h1>
+        <h1 className="trip-page-title">Checklist</h1>
         <div className="flex items-center gap-2">
           {data && (
             <Button size="icon" variant="ghost" className="size-11 text-muted-foreground" aria-label="Refresh checklist"

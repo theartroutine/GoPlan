@@ -42,7 +42,7 @@ export function TripCard({
       </div>
       <div className="grid items-center gap-2 text-[0.8125rem] text-muted-foreground sm:text-sm lg:grid-cols-2 lg:gap-6">
         <div className="space-y-1">
-          <p className={trip.status === "ONGOING" ? "font-semibold text-[#226548] dark:text-[#92d7af]" : undefined}>
+          <p className={trip.status === "ONGOING" ? "font-semibold text-success" : undefined}>
             {trip.status[0]}{trip.status.slice(1).toLowerCase()}
           </p>
           <h2 className="text-lg leading-snug font-semibold text-foreground group-hover:underline sm:text-[1.375rem]">

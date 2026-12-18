@@ -53,7 +53,7 @@ function DayHeading({ section, editor, date, isToday }: {
               <TooltipContent>Edit day</TooltipContent>
             </Tooltip>
           )}
-          {isToday && <span className={cn("shrink-0 text-sm font-medium text-[#b43c1e] dark:text-[#ff9778]", !editor && "ml-3")}>Today</span>}
+          {isToday && <span className={cn("shrink-0 text-sm font-medium text-signal", !editor && "ml-3")}>Today</span>}
         </div>
         <div className="ml-auto flex flex-wrap justify-end gap-x-2 text-sm text-muted-foreground">
           {!section.is_in_trip_range && <span>Outside trip dates</span>}

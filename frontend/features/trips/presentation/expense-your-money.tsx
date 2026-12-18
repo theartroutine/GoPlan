@@ -6,7 +6,7 @@ import { STAT_CARD, STAT_VALUE } from "@/features/trips/presentation/expense-spe
 import { cn } from "@/shared/lib/utils";
 
 const SEGMENT_COLORS: Record<MoneySegment["key"], string> = {
-  done: "bg-emerald-700 dark:bg-emerald-500",
+  done: "bg-success",
   sent: "bg-foreground",
   open: "bg-border",
 };
@@ -31,7 +31,7 @@ export function ExpenseYourMoney({
   return (
     <section aria-labelledby="your-money" className={STAT_CARD}>
       <h2 id="your-money" className="text-[0.9375rem] font-semibold">{money.label}</h2>
-      <p className={cn(STAT_VALUE, money.tone === "in" && finalized && "text-emerald-800 dark:text-emerald-400")}>
+      <p className={cn(STAT_VALUE, money.tone === "in" && finalized && "text-success")}>
         {money.value}
       </p>
 

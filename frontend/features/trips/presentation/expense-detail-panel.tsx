@@ -105,9 +105,9 @@ export function ExpenseDetailPanel({
               <span className="wrap-anywhere">Collected by {displayExpense.collector.display_name}</span>
             </span>
             {problem ? (
-              <span className="font-semibold text-amber-800 tabular-nums dark:text-amber-400">{problem}</span>
+              <span className="font-semibold text-warning tabular-nums">{problem}</span>
             ) : (
-              <span className="inline-flex items-center gap-1 font-semibold text-emerald-800 dark:text-emerald-400">
+              <span className="inline-flex items-center gap-1 font-semibold text-success">
                 <Check aria-hidden="true" className="size-4" />
                 Fully paid in
               </span>

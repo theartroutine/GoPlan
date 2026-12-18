@@ -89,7 +89,7 @@ function PlanningDays({ start, timeline, plan, onAdd, page, setPage }: {
           return (
             <li key={date} className={cn("border-t-2 text-sm",
               day?.stops ? "border-foreground" : "border-border",
-              offset === gap && (day || onAdd) && "border-current text-[#b43c1e] dark:text-[#ff9778]")}>
+              offset === gap && (day || onAdd) && "border-current text-signal")}>
               {day ? (
                 <Link id={`plan-day-${date}`} href={buildDayHref(timeline, "", day.id)} prefetch={false}
                   className="block py-3 hover:bg-muted active:bg-muted focus-visible:-outline-offset-2">

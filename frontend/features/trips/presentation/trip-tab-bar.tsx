@@ -150,7 +150,7 @@ function TripNavigation({ tripId, pathname }: { tripId: string; pathname: string
               <span
                 aria-hidden
                 className={cn(
-                  "block size-2 rounded-full bg-emerald-700 ring-2 ring-background dark:bg-emerald-400",
+                  "block size-2 rounded-full bg-success ring-2 ring-background",
                   !child && "absolute -top-1 -right-1.5",
                 )}
               />

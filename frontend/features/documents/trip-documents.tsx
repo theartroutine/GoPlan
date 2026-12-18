@@ -112,7 +112,7 @@ export function DocumentsPanel({ tripId, terminal = false }: { tripId: string; t
   return (
     <div className="min-w-0 space-y-4 text-sm">
       <header className="flex min-h-11 flex-wrap items-center justify-between gap-2">
-        <h1 className="text-[1.625rem] leading-snug font-semibold tracking-tight">Documents</h1>
+        <h1 className="trip-page-title">Documents</h1>
         {data && !closed && (
           <Button className="min-h-11 rounded-lg px-3 shadow-none" onClick={() => picker.current?.click()} disabled={!!busy}>
             <Plus aria-hidden />Add file
