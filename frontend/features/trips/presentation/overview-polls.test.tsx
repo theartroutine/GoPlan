@@ -210,3 +210,25 @@ it("keeps a started poll through a retried read and a conflict that closes the f
   expect(screen.getByLabelText("Question")).toHaveValue("Which trail?");
   expect(screen.getByLabelText("Choice 2")).toHaveValue("Hill");
 });
+
+it("keeps edits made to a resumed poll when the earlier save lands", async () => {
+  const sent = Promise.withResolvers<PollSnapshot>();
+  vi.mocked(createPoll).mockReturnValueOnce(sent.promise);
+  const visit = (shown: boolean) => (
+    <TripDraftsProvider>{shown && <PollPanel tripId="one" terminal={false} />}</TripDraftsProvider>
+  );
+  const view = render(visit(true));
+  fireEvent.click(await screen.findByText("New poll"));
+  fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Which trail?" } });
+  fireEvent.change(screen.getByLabelText("Choice 1"), { target: { value: "River" } });
+  fireEvent.change(screen.getByLabelText("Choice 2"), { target: { value: "Hill" } });
+  fireEvent.click(button("Create poll"));
+  view.rerender(visit(false));
+  view.rerender(visit(true));
+  fireEvent.click(await screen.findByText("Resume poll"));
+  fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Which lake?" } });
+  fireEvent.keyDown(screen.getByLabelText("Question"), { key: "Escape" });
+  await act(async () => sent.resolve(snapshot));
+  fireEvent.click(await screen.findByText("Resume poll"));
+  expect(screen.getByLabelText("Question")).toHaveValue("Which lake?");
+});

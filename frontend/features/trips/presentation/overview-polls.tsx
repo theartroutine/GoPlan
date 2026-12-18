@@ -58,7 +58,7 @@ export function PollPanel({ tripId, terminal }: Props) {
           onRetry={data ? undefined : load}
           onCreate={async (draft) => {
             const created = () => createPoll(tripId, draft).then((result) => {
-              forgetDraft(draft.request_id);
+              forgetDraft(draft);
               return result;
             });
             if (await save(created, "Poll created.")) toggleForm(false);
