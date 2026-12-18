@@ -4,6 +4,7 @@ import {
   ChartNoAxesColumn,
   Loader2,
   LockKeyhole,
+  Pencil,
   Plus,
   RefreshCcw,
   RotateCcw,
@@ -61,6 +62,7 @@ import {
 import { useExpenseList } from "@/features/trips/presentation/use-expense-list";
 import { TripTabRefreshError, useExpensesData } from "@/features/trips/presentation/trip-tab-data";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
+import { useTripDrafts } from "@/features/trips/presentation/trip-drafts";
 import { useTripPreviews, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import {
   AlertDialog,
@@ -86,6 +88,7 @@ export function ExpensesTab() {
   const { user } = useAuth();
   const previews = useTripPreviews();
   const checkWriteAccess = useTripWriteAccessCheck();
+  const drafts = useTripDrafts();
   const pathname = usePathname();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -392,9 +395,11 @@ export function ExpensesTab() {
     mutationLockReason: expenseMutationLockReason,
     onContributionChanged: handleContributionChanged,
     onEditExpense: (expense: ExpenseDetailResponse) => {
-      setExpenseForEdit(expense);
+      // A resumed edit keeps the version it started from, so a newer save shows as changed.
+      setExpenseForEdit(drafts.get(`expense-edit:${expense.id}`)?.base ?? expense);
       setEditDialogOpen(true);
     },
+    editDraft: !!selectedExpense && drafts.has(`expense-edit:${selectedExpense.id}`),
     onDeleteExpense: setExpensePendingDelete,
   };
 
@@ -569,8 +574,7 @@ export function ExpensesTab() {
         </Button>
         {canCreateExpense && (
           <Button type="button" className="min-h-11 sm:min-h-9" onClick={() => setCreateDialogOpen(true)}>
-            <Plus className="size-4" />
-            Add expense
+            {drafts.has("expense") ? <><Pencil className="size-4" />Resume expense</> : <><Plus className="size-4" />Add expense</>}
           </Button>
         )}
       </div>
@@ -585,6 +589,7 @@ export function ExpensesTab() {
             setCreateDialogOpen(false);
             setEditDialogOpen(false);
             setDetailDrawerOpen(false);
+            drafts.clear((key) => key === "expense" || key === "proposal" || key.startsWith("expense-edit:"));
           }}
         />
       )}

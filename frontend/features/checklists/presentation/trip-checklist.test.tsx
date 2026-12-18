@@ -5,7 +5,7 @@ import type { Checklist } from "@/features/checklists/domain/checklist";
 import { changeChecklist, getChecklist } from "@/features/checklists/infrastructure/checklist-api";
 import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 import { ChecklistPanel, TripChecklist } from "./trip-checklist";
-import { TaskDraftProvider } from "./task-draft";
+import { TripDraftsProvider } from "@/features/trips/presentation/trip-drafts";
 
 vi.mock("@/features/checklists/infrastructure/checklist-api", () => ({
   getChecklist: vi.fn(),
@@ -29,7 +29,7 @@ beforeEach(() => vi.resetAllMocks());
 it("offers an unsent task on return only after a fresh authorized read", async () => {
   vi.mocked(getChecklist).mockResolvedValue(list);
   const visit = (shown: boolean) => (
-    <TaskDraftProvider>{shown && <ChecklistPanel tripId="trip" terminal={false} />}</TaskDraftProvider>
+    <TripDraftsProvider>{shown && <ChecklistPanel tripId="trip" terminal={false} />}</TripDraftsProvider>
   );
   const view = render(visit(true));
   fireEvent.click(await screen.findByText("Add task"));
@@ -204,4 +204,27 @@ it("keeps completion separate from the assignee label and moves focus when an ou
   expect(button("Outstanding")).toHaveFocus();
   expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "1 of 1 done");
   expect(vi.mocked(changeChecklist).mock.calls[0][1]).toMatchObject({ kind: "complete", done: true });
+});
+
+it("keeps an unsent task on Escape and asks before Cancel discards it", async () => {
+  vi.mocked(getChecklist).mockResolvedValue(list);
+  render(<TripDraftsProvider><ChecklistPanel tripId="trip" terminal={false} /></TripDraftsProvider>);
+  fireEvent.click(await screen.findByText("Add task"));
+  fireEvent.keyDown(screen.getByLabelText("Task name"), { key: "Escape" });
+  // An untouched form leaves nothing to resume.
+  fireEvent.click(await screen.findByText("Add task"));
+  fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Book bus" } });
+  fireEvent.keyDown(screen.getByLabelText("Task name"), { key: "Escape" });
+  fireEvent.click(await screen.findByText("Resume task"));
+  expect(screen.getByLabelText("Task name")).toHaveValue("Book bus");
+
+  fireEvent.click(button("Cancel"));
+  expect(screen.getByRole("alertdialog", { name: "Discard changes?" })).toBeVisible();
+  fireEvent.click(button("Keep Editing"));
+  expect(screen.getByLabelText("Task name")).toHaveValue("Book bus");
+  fireEvent.click(button("Cancel"));
+  fireEvent.click(button("Discard"));
+  fireEvent.click(await screen.findByText("Add task"));
+  expect(screen.getByLabelText("Task name")).toHaveValue("");
+  expect(changeChecklist).not.toHaveBeenCalled();
 });

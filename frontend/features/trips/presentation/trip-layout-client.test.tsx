@@ -7,6 +7,7 @@ import { TimelineTab } from "./timeline-tab";
 import { ExpensesTab } from "./expenses-tab";
 import { ExpenseReportPage } from "./expense-report-page";
 import { OverviewBudgetCard } from "./overview-budget-card";
+import { useTripDrafts } from "./trip-drafts";
 import { buildTimelineResponse, buildTimelineSection } from "./timeline-test-helpers";
 import { buildExpenseDashboardResponse } from "./expenses-test-helpers";
 
@@ -54,6 +55,12 @@ function page(tab: string, tripId = "one") {
       </TripLayoutClient>
     </StrictMode>
   );
+}
+
+function DraftProbe() {
+  const drafts = useTripDrafts();
+  const start = () => drafts.set("poll", { requestId: "r", question: "Private question", choices: [] });
+  return <button type="button" onClick={start}>{drafts.has("poll") ? "Resume poll" : "New poll"}</button>;
 }
 
 const detail = { trip: { status: "PLANNING" }, my_membership: { role: "MEMBER" }, members: [] };
@@ -299,6 +306,35 @@ describe("authenticated trip entry", () => {
     await act(async () => pending[3].fail(404));
     expect(screen.queryByDisplayValue("Unsent")).toBeNull();
     expect(screen.getByText(/not a member/)).toBeVisible();
+  });
+
+  it("drops unsent drafts when the role changes or another trip opens", async () => {
+    const pending = requests();
+    mocks.path = "/trips/one/polls";
+    const view = render(<TripLayoutClient tripId="one"><DraftProbe /></TripLayoutClient>);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending[0].respond(detail));
+    fireEvent.click(await screen.findByText("New poll"));
+    expect(screen.getByText("Resume poll")).toBeVisible();
+    act(() => {
+      setSocketStatus("connecting");
+      setSocketStatus("connected");
+    });
+    await act(async () => pending[1].respond(detail));
+    expect(screen.getByText("Resume poll")).toBeVisible();
+    act(() => {
+      setSocketStatus("connecting");
+      setSocketStatus("connected");
+    });
+    await act(async () => pending[2].respond({ ...detail, my_membership: { role: "CAPTAIN" } }));
+    expect(await screen.findByText("New poll")).toBeVisible();
+
+    fireEvent.click(screen.getByText("New poll"));
+    mocks.path = "/trips/two/polls";
+    view.rerender(<TripLayoutClient tripId="two"><DraftProbe /></TripLayoutClient>);
+    await waitFor(() => expect(pending).toHaveLength(4));
+    await act(async () => pending[3].respond(detail));
+    expect(await screen.findByText("New poll")).toBeVisible();
   });
 
   it("clears privileged tab data when a reconnect reveals a missed handoff", async () => {

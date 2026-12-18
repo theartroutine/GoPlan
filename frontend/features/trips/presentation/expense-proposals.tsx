@@ -11,6 +11,7 @@ import type { TripMemberItem } from "@/features/trips/domain/types";
 import { decideProposal, listProposals } from "@/features/trips/infrastructure/expense-proposals-api";
 import { ExpenseProposalForm } from "@/features/trips/presentation/expense-proposal-form";
 import { useTripAttention } from "@/features/trips/presentation/trip-attention";
+import { useTripDrafts } from "@/features/trips/presentation/trip-drafts";
 import { useTripInvalidation } from "@/features/trips/presentation/trip-invalidation";
 import { useTripListAccessCheck, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
@@ -43,6 +44,7 @@ export function ExpenseProposals({
   refreshing, expenseIds, onDraftChange, draftOpen, timeZone,
 }: Props) {
   const invalidate = useTripAttention()?.invalidate;
+  const drafts = useTripDrafts();
   const checkAccess = useTripListAccessCheck();
   const request = useRef<AbortController | null>(null);
   const [items, setItems] = useState<ExpenseProposal[]>([]);
@@ -161,7 +163,7 @@ export function ExpenseProposals({
           <Button disabled={loading || failed} onClick={() => {
             setSelected("new");
             onDraftChange?.(true);
-          }}>Propose expense</Button>
+          }}>{drafts.has("proposal") ? "Resume proposal" : "Propose expense"}</Button>
         )}
       </div>
       {feedback && <p role="status">{feedback}</p>}

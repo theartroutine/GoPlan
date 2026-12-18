@@ -79,6 +79,10 @@ test("captain and assignee prepare a trip without itinerary days", async ({ page
   await activate(button(page, "Resume task"));
   await expect(page.getByLabel("Task name")).toHaveValue(title);
   await expect(button(page, "Assigned to")).toHaveAccessibleDescription("Sam Green");
+  await activate(button(page, "Cancel"));
+  await expect(page.getByRole("alertdialog", { name: "Discard changes?" })).toBeVisible();
+  await activate(button(page, "Keep Editing"));
+  await expect(page.getByLabel("Task name")).toHaveValue(title);
   await page.route(checklistApi, async (route) => {
     const response = await route.fetch();
     expect(response.status()).toBe(201);

@@ -71,6 +71,19 @@ test("a captain and member decide together without changing the itinerary", asyn
   await page.getByLabel("Question").fill(question);
   await page.getByLabel("Choice 1").fill(long);
   await page.getByLabel("Choice 2").fill("Lake");
+  // Closing keeps the started poll through a lookup. Cancel asks first.
+  if (test.info().project.use.hasTouch) await button(page, "Close dialog").tap();
+  else await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await openTripSection(page, "Members");
+  await openTripSection(page, "Polls");
+  await activate(button(page, "Resume poll"));
+  await expect(page.getByLabel("Question")).toHaveValue(question);
+  await expect(page.getByLabel("Choice 2")).toHaveValue("Lake");
+  await activate(button(page, "Cancel"));
+  await expect(page.getByRole("alertdialog", { name: "Discard changes?" })).toBeVisible();
+  await activate(button(page, "Keep Editing"));
+  await expect(page.getByLabel("Choice 1")).toHaveValue(long);
   await page.route("**/api/trips/*/polls", async (route) => {
     const result = await route.fetch();
     expect(result.status()).toBe(201);
@@ -118,6 +131,8 @@ test("a captain and member decide together without changing the itinerary", asyn
   await expect(draft).toHaveValue("Keep this draft");
   await expect(draft).toBeFocused();
   await activate(button(page, "Cancel"));
+  await activate(button(page, "Discard"));
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   const changed = Date.now();
   const ballotUrl = member.url();
   await activate(button(member, /^Waterfall/));

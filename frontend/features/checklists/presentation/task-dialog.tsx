@@ -11,19 +11,21 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/shared/
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/shared/ui/dropdown-menu";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
-import type { TaskDraft } from "./task-draft";
+import type { TaskDraft } from "@/features/trips/presentation/trip-drafts";
+import { UnsavedChangesDialog } from "@/shared/ui/unsaved-changes-dialog";
 
 type Props = {
   editor: { kind: "create" } | { kind: "edit" | "delete"; task: Task };
   members: Checklist["members"];
   initialOwner?: string;
   draft: TaskDraft | null;
-  setDraft: (draft: TaskDraft) => void;
+  setDraft: (draft: TaskDraft | null) => void;
   saving: boolean;
   stale: boolean;
   retry?: () => void;
   error: string | null;
   close: () => void;
+  discard: () => void;
   restoreFocus: () => void;
   save: (change: TaskChange) => void;
 };
@@ -65,13 +67,18 @@ function TaskOwner({ members, value, change, disabled }: {
   );
 }
 
-export function TaskEditor({ editor, members, initialOwner, draft, setDraft, saving, stale, retry, error, close, save, restoreFocus }: Props) {
+export function TaskEditor({ editor, members, initialOwner, draft, setDraft, saving, stale, retry, error, close, discard, save, restoreFocus }: Props) {
   const task = editor.kind === "create" ? null : editor.task;
-  const [local, setLocal] = useState(() => ({
+  const [fields, setFields] = useState(() => (!task && draft) || {
     title: task?.title ?? "", assignee: task ? task.assignee_id ?? "" : initialOwner ?? "", requestId: requestId(),
-  }));
-  const fields = task ? local : draft ?? local;
-  const update = task ? setLocal : setDraft;
+  });
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const dirty = (next: TaskDraft) => !!next.title.trim() || next.assignee !== (initialOwner ?? "");
+  function update(next: TaskDraft) {
+    setFields(next);
+    // An unsent task survives Escape and a lookup in another trip tab.
+    if (!task) setDraft(dirty(next) ? next : null);
+  }
   const { title, assignee, requestId: id } = fields;
   const missingOwner = assignee && !members.some((member) => member.id === assignee);
   const blocked = saving || stale || !!retry || !!missingOwner;
@@ -132,7 +139,12 @@ export function TaskEditor({ editor, members, initialOwner, draft, setDraft, sav
         <TaskOwner members={members} value={assignee} change={(assignee) => update({ ...fields, assignee })} disabled={saving || !!retry} />
       </div>
       <div className="flex flex-wrap justify-end gap-2">
-        <Button className="min-h-11 rounded-lg" type="button" variant="ghost" disabled={saving} onClick={close}>Cancel</Button>
+        <Button className="min-h-11 rounded-lg" type="button" variant="ghost" disabled={saving}
+          onClick={() => {
+            if (task) close();
+            else if (dirty(fields)) setConfirmDiscard(true);
+            else discard();
+          }}>Cancel</Button>
         <Button className="min-h-11 rounded-lg shadow-none" type="submit" disabled={blocked || !title.trim()}>
           {saving ? "Saving..." : "Save task"}
         </Button>
@@ -141,7 +153,13 @@ export function TaskEditor({ editor, members, initialOwner, draft, setDraft, sav
     </form>
   );
 
-  if (!task) return form;
+  if (!task) return (
+    <>
+      {form}
+      <UnsavedChangesDialog open={confirmDiscard} onCancel={() => setConfirmDiscard(false)}
+        onDiscard={() => { setConfirmDiscard(false); discard(); }} />
+    </>
+  );
   return (
     <Dialog open onOpenChange={dismiss}>
       <DialogContent className="grid-cols-[minmax(0,1fr)] rounded-[14px] border-0 bg-card p-5 sm:max-w-[26rem] sm:p-6"

@@ -16,6 +16,7 @@ import type { TripMemberItem } from "@/features/trips/domain/types";
 import { submitProposal } from "@/features/trips/infrastructure/expense-proposals-api";
 import { ExpenseSplitEditor } from "@/features/trips/presentation/expense-split-editor";
 import { ReceiptReview, ReceiptScanner } from "@/features/trips/presentation/receipt-scanner";
+import { useKeptDraft, useTripDrafts } from "@/features/trips/presentation/trip-drafts";
 import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import {
@@ -25,6 +26,7 @@ import { FormErrorBanner } from "@/shared/ui/form-error-banner";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Textarea } from "@/shared/ui/textarea";
+import { UnsavedChangesDialog } from "@/shared/ui/unsaved-changes-dialog";
 
 type Props = {
   tripId: string;
@@ -32,26 +34,40 @@ type Props = {
   readOnly?: boolean;
   members: TripMemberItem[];
   currencyCode: string;
+  // Closing keeps a started proposal for later. Cancel asks before dropping it.
   onClose: () => void;
   onSent: (proposal: ExpenseProposal) => void;
 };
 
-export function ExpenseProposalForm({ tripId, userId, members, currencyCode: initialCurrency, readOnly, onClose, onSent }: Props) {
+export function ExpenseProposalForm({
+  tripId, userId, members, currencyCode: initialCurrency, readOnly, onClose, onSent,
+}: Props) {
   const checkAccess = useTripWriteAccessCheck();
+  const drafts = useTripDrafts();
+  const [kept] = useState(() => drafts.get("proposal"));
   // Keep the amount in the unit the payer saw. The server rejects stale currency.
-  const [currencyCode] = useState(initialCurrency);
-  const [requestId] = useState(newRequestId);
+  const [currencyCode] = useState(kept?.currencyCode ?? initialCurrency);
+  // The request ID stays with the draft so a retry replays a sent proposal.
+  const [requestId] = useState(() => kept?.requestId ?? newRequestId());
   // A roster refresh can remove a participant or replace a membership after rejoining.
-  const [selected, setSelected] = useState(() => members.map((member) => member.membership_id));
+  const [everyone] = useState(() => members.map((member) => member.membership_id));
+  const [selected, setSelected] = useState(() => kept?.selected ?? everyone);
   const participants = members.filter((member) => selected.includes(member.membership_id));
   const splitChanged = participants.length !== selected.length;
   const ids = participants.map(({ user }) => user.id);
-  const [scanned, setScanned] = useState(false);
-  const [title, setTitle] = useState("");
-  const [total, setTotal] = useState("");
-  const [draft, setDraft] = useState(() => initialSplit());
+  const [scanned, setScanned] = useState(kept?.scanned ?? false);
+  const [title, setTitle] = useState(kept?.title ?? "");
+  const [total, setTotal] = useState(kept?.total ?? "");
+  const [notes, setNotes] = useState(kept?.notes ?? "");
+  const [draft, setDraft] = useState(() => kept?.split ?? initialSplit());
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const dirty = scanned || !!(title.trim() || total.trim() || notes.trim()) ||
+    JSON.stringify([selected, draft]) !== JSON.stringify([everyone, initialSplit()]);
   const preview = previewSplit(total, currencyCode, ids, draft);
   const [saving, setSaving] = useState(false);
+  const finish = useKeptDraft("proposal", dirty && !saving ? {
+    requestId, currencyCode, title, total, notes, selected, split: draft, scanned,
+  } : null);
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<{ field: "title" | "amount"; message: string } | null>(null);
   const amountReadBack = readBackExpenseAmount(total, currencyCode);
@@ -59,7 +75,6 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || readOnly || splitChanged || preview.error) return;
-    const form = new FormData(event.currentTarget);
     const cleanTitle = title.trim();
     const amount = normalizeExpenseMoneyInput(total, currencyCode);
     const nameError = expenseTitleError(cleanTitle);
@@ -77,12 +92,14 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
     setFieldError(null);
     setSaving(true);
     try {
-      onSent(await submitProposal(tripId, {
+      const proposal = await submitProposal(tripId, {
         request_id: requestId, title: cleanTitle, total_amount: amount.value, currency_code: currencyCode,
-        description: String(form.get("notes")).trim(),
+        description: notes.trim(),
         ...(scanned && { participant_membership_ids: participants.map((member) => member.membership_id) }),
         participant_ids: ids, check_participant_order: true, ...preview.payload,
-      }));
+      });
+      finish();
+      onSent(proposal);
     } catch (err) {
       checkAccess(err, "role");
       setError(getExpenseErrorMessage(err, "Could not send your proposal. Try again."));
@@ -144,7 +161,8 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
             </div>
             <div className="space-y-2">
               <Label htmlFor="proposal-notes">Notes (optional)</Label>
-              <Textarea id="proposal-notes" name="notes" maxLength={2000} />
+              <Textarea id="proposal-notes" name="notes" maxLength={2000} value={notes}
+                onChange={(event) => setNotes(event.target.value)} />
             </div>
             <fieldset className="min-w-0 space-y-2">
               <legend className="text-sm font-medium">Who shares this cost</legend>
@@ -179,12 +197,18 @@ export function ExpenseProposalForm({ tripId, userId, members, currencyCode: ini
             {scanned && <ReceiptReview key={JSON.stringify([title, total, selected, ids, draft])} currency={currencyCode} />}
             {error && <FormErrorBanner>{error}</FormErrorBanner>}
             <DialogFooter className="flex-row flex-wrap justify-end">
-              <Button type="button" className="min-h-11" variant="outline" onClick={onClose}>Cancel</Button>
+              <Button type="button" className="min-h-11" variant="outline"
+                onClick={() => dirty ? setConfirmDiscard(true) : onClose()}>Cancel</Button>
               <Button type="submit" className="min-h-11" disabled={readOnly || splitChanged || !!preview.error}>{saving ? "Sending..." : "Send proposal"}</Button>
             </DialogFooter>
           </fieldset>
         </form>
       </DialogContent>
+      <UnsavedChangesDialog open={confirmDiscard} onCancel={() => setConfirmDiscard(false)} onDiscard={() => {
+        setConfirmDiscard(false);
+        finish();
+        onClose();
+      }} />
     </Dialog>
   );
 }

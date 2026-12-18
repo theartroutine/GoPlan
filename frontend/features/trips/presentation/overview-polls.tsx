@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, LockKeyhole, Plus, RefreshCcw } from "lucide-react";
+import { Check, LockKeyhole, Pencil, Plus, RefreshCcw } from "lucide-react";
 
 import { pollLeaders, type TripPoll } from "@/features/trips/domain/polls";
 import { closePoll, createPoll, vote } from "@/features/trips/infrastructure/polls-api";
@@ -17,7 +17,7 @@ import { FormErrorBanner } from "@/shared/ui/form-error-banner";
 type Props = { tripId: string; terminal: boolean };
 
 export function PollPanel({ tripId, terminal }: Props) {
-  const { data, busy, error, feedback, load, save, creating, toggleForm } = usePolls(tripId);
+  const { data, busy, error, feedback, load, save, creating, toggleForm, hasDraft } = usePolls(tripId);
   const writable = data?.can_vote && !terminal;
   const manage = writable && data?.can_manage;
   return (
@@ -30,7 +30,7 @@ export function PollPanel({ tripId, terminal }: Props) {
         </Button>
         {manage && data.polls.length < 30 && (
           <Button size="lg" disabled={!!busy} onClick={() => toggleForm(true)}>
-            <Plus />New poll
+            {hasDraft ? <><Pencil />Resume poll</> : <><Plus />New poll</>}
           </Button>
         )}
       </header>
@@ -57,7 +57,7 @@ export function PollPanel({ tripId, terminal }: Props) {
         <PollForm busy={!!busy} error={error} onCancel={() => toggleForm(false)}
           onRetry={data ? undefined : load}
           onCreate={async (draft) => {
-            if (await save(() => createPoll(tripId, draft), "Poll created.")) toggleForm(false);
+            if (await save(() => createPoll(tripId, draft), "Poll created.")) toggleForm(false, true);
           }} />
       )}
     </div>

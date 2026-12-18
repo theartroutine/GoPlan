@@ -70,6 +70,12 @@ test("member outlay is private until the captain records one verified payment", 
   release();
   await expect(payer.getByRole("alert")).toContainText("Lost confirmation");
   await expect(payer.getByLabel("Expense name")).toHaveValue("Duplicate fare");
+  // An outside tap or Escape keeps the unsent proposal and its request ID.
+  if (test.info().project.use.hasTouch) await payer.touchscreen.tap(8, 8);
+  else await payer.keyboard.press("Escape");
+  await expect(payer.getByRole("dialog")).toHaveCount(0);
+  await activate(button(payer, "Resume proposal"));
+  await expect(payer.getByLabel("Expense name")).toHaveValue("Duplicate fare");
   await activate(button(payer, "Send proposal"));
   await expect(proposals(payer)).toContainText("1 pending");
   await openExpenses(page, "lead");

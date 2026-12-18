@@ -25,6 +25,7 @@ import {
 } from "@/features/trips/infrastructure/expenses-api";
 import { ExpenseSplitEditor } from "@/features/trips/presentation/expense-split-editor";
 import { ReceiptReview, ReceiptScanner } from "@/features/trips/presentation/receipt-scanner";
+import { useKeptDraft, useTripDrafts } from "@/features/trips/presentation/trip-drafts";
 import { useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
 import { Button } from "@/shared/ui/button";
 import {
@@ -39,6 +40,7 @@ import { FormErrorBanner } from "@/shared/ui/form-error-banner";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Textarea } from "@/shared/ui/textarea";
+import { UnsavedChangesDialog } from "@/shared/ui/unsaved-changes-dialog";
 
 type ExpenseFormDialogProps = {
   tripId: string;
@@ -83,24 +85,37 @@ function ExpenseForm({
 }: ExpenseFormDialogProps & { submitting: boolean; setSubmitting: (value: boolean) => void }) {
   const checkWriteAccess = useTripWriteAccessCheck();
   const isEditMode = mode === "edit";
-  const [currencyCode] = useState(initialCurrency);
-  // One id per open form: a retry after a lost response replays the saved expense.
-  const [requestId] = useState(newRequestId);
-  const [scanned, setScanned] = useState(false);
-  const [draft, setDraft] = useState(() => initialSplit(expense));
-  const [title, setTitle] = useState(expense?.title ?? "");
-  const [description, setDescription] = useState(expense?.description ?? "");
-  const [totalAmount, setTotalAmount] = useState(() =>
-    apiBudgetToInputValue(expense?.total_amount, currencyCode),
-  );
+  // A new expense and each recorded expense edit keep separate drafts.
+  const draftKey = isEditMode ? `expense-edit:${expense?.id ?? ""}` as const : "expense";
+  const drafts = useTripDrafts();
+  const [kept] = useState(() => isEditMode && !expense ? null : drafts.get(draftKey));
+  const [currencyCode] = useState(kept?.currencyCode ?? initialCurrency);
+  // One id per draft: a retry after a lost response replays the saved expense.
+  const [requestId] = useState(() => kept?.requestId ?? newRequestId());
+  const [scanned, setScanned] = useState(kept?.scanned ?? false);
   // Freeze the visible roster for this draft, including the default "everyone" selection.
-  const [roster] = useState(members);
-  const [collectorId, setCollectorId] = useState(
-    expense?.collector.id ?? roster.find((member) => member.role === "CAPTAIN")?.user.id ?? "",
-  );
-  const [selected, setSelected] = useState(() => new Set(
-    expense?.participants.map((row) => row.user_id) ?? roster.map(({ user }) => user.id),
-  ));
+  const [roster] = useState(kept?.roster ?? members);
+  const [pristine] = useState(() => ({
+    title: expense?.title ?? "",
+    description: expense?.description ?? "",
+    total: apiBudgetToInputValue(expense?.total_amount, currencyCode),
+    collectorId: expense?.collector.id ?? roster.find((member) => member.role === "CAPTAIN")?.user.id ?? "",
+    selected: expense?.participants.map((row) => row.user_id) ?? roster.map(({ user }) => user.id),
+    split: initialSplit(expense),
+  }));
+  const [draft, setDraft] = useState(kept?.split ?? pristine.split);
+  const [title, setTitle] = useState(kept?.title ?? pristine.title);
+  const [description, setDescription] = useState(kept?.description ?? pristine.description);
+  const [totalAmount, setTotalAmount] = useState(kept?.total ?? pristine.total);
+  const [collectorId, setCollectorId] = useState(kept?.collectorId ?? pristine.collectorId);
+  const [selected, setSelected] = useState(() => new Set(kept?.selected ?? pristine.selected));
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const fields = { title, description, total: totalAmount, collectorId, selected: [...selected].sort(), split: draft };
+  const dirty = scanned ||
+    JSON.stringify(fields) !== JSON.stringify({ ...pristine, selected: [...pristine.selected].sort() });
+  const finish = useKeptDraft(draftKey, dirty && !submitting && (!isEditMode || expense) ? {
+    ...fields, requestId, currencyCode, roster, scanned, base: expense,
+  } : null);
   const [invalidField, setInvalidField] = useState<"title" | "amount" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const split = expenseSelection(roster, expense, selected, collectorId);
@@ -156,6 +171,7 @@ function ExpenseForm({
         }
 
         const updatedExpense = await updateExpense(tripId, expense.id, payload);
+        finish();
         await onUpdated?.(updatedExpense);
       } else {
         const payload = {
@@ -172,6 +188,7 @@ function ExpenseForm({
           participant_ids: split.ids, check_participant_order: true,
         };
         const createdExpense = await createExpense(tripId, payload);
+        finish();
         await onCreated?.(createdExpense);
       }
 
@@ -223,7 +240,7 @@ function ExpenseForm({
           }} />
         )}
         {changed && !submitting && (
-          <FormErrorBanner>This expense changed. Copy your draft and reopen the expense to review it.</FormErrorBanner>
+          <FormErrorBanner>This expense changed. Copy anything you need, then discard this draft to review the latest version.</FormErrorBanner>
         )}
         <div className="space-y-2">
           <Label htmlFor={titleId}>Expense name</Label>
@@ -344,7 +361,8 @@ function ExpenseForm({
         {scanned && <ReceiptReview key={JSON.stringify([title, totalAmount, split.ids, draft, collectorId])} currency={currencyCode} direct />}
         {error && <FormErrorBanner>{error}</FormErrorBanner>}
         <DialogFooter className="flex-row flex-wrap justify-end">
-          <Button type="button" className="min-h-11" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>
+          <Button type="button" className="min-h-11" variant="outline" disabled={submitting}
+            onClick={() => dirty ? setConfirmDiscard(true) : onOpenChange(false)}>
             Cancel
           </Button>
           <Button type="submit" className="min-h-11" disabled={readOnly || submitting || Boolean(split.error || preview.error)}>
@@ -359,6 +377,11 @@ function ExpenseForm({
           </Button>
         </DialogFooter>
       </form>
+      <UnsavedChangesDialog open={confirmDiscard} onCancel={() => setConfirmDiscard(false)} onDiscard={() => {
+        setConfirmDiscard(false);
+        finish();
+        onOpenChange(false);
+      }} />
     </>
   );
 }
