@@ -7,6 +7,7 @@ import type {
 import {
   DEFAULT_TRIP_CURRENCY,
   getTripCurrencyOption,
+  isVndCurrency,
   isZeroDecimalTripCurrency,
   normalizeCurrencyCode,
 } from "@/features/trips/domain/money";
@@ -42,9 +43,10 @@ function isDecimalAmount(value: string | number): value is `${number}` {
   return typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value);
 }
 
-export function formatExpenseMoney(
+function formatCurrencyAmount(
   amount: string | number,
   currencyCode: string,
+  currencyDisplay: "symbol" | "code",
 ): string {
   const numericAmount = isDecimalAmount(amount) ? amount : parseMoneyAmount(amount);
   const normalizedCurrencyCode = normalizeCurrencyCode(currencyCode) || DEFAULT_TRIP_CURRENCY;
@@ -56,6 +58,7 @@ export function formatExpenseMoney(
     return new Intl.NumberFormat(locale, {
       style: "currency",
       currency: normalizedCurrencyCode,
+      currencyDisplay,
       minimumFractionDigits: maximumFractionDigits,
       maximumFractionDigits,
     }).format(numericAmount);
@@ -65,6 +68,30 @@ export function formatExpenseMoney(
       maximumFractionDigits: 2,
     }).format(numericAmount)} ${normalizedCurrencyCode}`;
   }
+}
+
+export function formatExpenseMoney(
+  amount: string | number,
+  currencyCode: string,
+): string {
+  return formatCurrencyAmount(amount, currencyCode, "symbol");
+}
+
+/**
+ * Format an amount for cross-trip payment lists and confirmations.
+ * VND keeps one local currency indicator (`4.230.000 ₫`); other currencies
+ * display their ISO code so USD, SGD, AUD and CAD stay unambiguous.
+ */
+export function formatPaymentMoney(
+  amount: string | number,
+  currencyCode: string,
+): string {
+  const normalizedCurrencyCode = normalizeCurrencyCode(currencyCode) || DEFAULT_TRIP_CURRENCY;
+  return formatCurrencyAmount(
+    amount,
+    normalizedCurrencyCode,
+    isVndCurrency(normalizedCurrencyCode) ? "symbol" : "code",
+  );
 }
 
 export function normalizeExpenseMoneyInput(

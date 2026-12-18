@@ -2,6 +2,7 @@ import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from "axios
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { tokenManager } from "@/features/auth/infrastructure/token-manager";
 import { bindOfflineAccount } from "@/shared/offline/session";
 import { bff } from "@/shared/http/bff-client";
 
@@ -15,14 +16,13 @@ vi.mock("@/public/offline-store.js", () => ({
   forgetOffline: vi.fn(), notifyOfflineChange: vi.fn(),
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  tokenManager.clear();
+  vi.unstubAllGlobals();
+});
 
 vi.mock("sonner", () => ({
   toast: { error: vi.fn() },
-}));
-
-vi.mock("@/features/auth/infrastructure/token-manager", () => ({
-  tokenManager: { get: () => null, set: vi.fn() },
 }));
 
 function throttledAdapter(config: InternalAxiosRequestConfig) {
@@ -79,4 +79,81 @@ it("does not clear another account's files on a stale tab's trip denial", async 
   })).rejects.toMatchObject({ response: { status: 404 } });
   expect(files.documentIndex).toHaveBeenCalledOnce();
   expect(files.removeDocuments).not.toHaveBeenCalled();
+});
+
+describe("bff client session token capture", () => {
+  it("refreshes the access token for responses belonging to the active session", async () => {
+    tokenManager.set("token-a-1");
+    await bff.get("/api/payments", {
+      adapter: async (config) => ({
+        status: 200,
+        statusText: "OK",
+        data: {},
+        headers: new AxiosHeaders({ "x-access-token": "token-a-2" }),
+        config,
+      }),
+    });
+    expect(tokenManager.get()).toBe("token-a-2");
+  });
+
+  it("ignores a rotated access token from an in-flight request after switching accounts or logging out", async () => {
+    tokenManager.set("token-a-1");
+    let postStarted!: () => void;
+    const waitPostStarted = new Promise<void>((resolve) => { postStarted = resolve; });
+    let finishStalePost!: () => void;
+    const stalePost = bff.post(
+      "/api/trips/trip-1/settlement/transfers/transfer-1/sent",
+      undefined,
+      {
+        adapter: (config) => {
+          postStarted();
+          return new Promise((resolve) => {
+            finishStalePost = () =>
+              resolve({
+                status: 200,
+                statusText: "OK",
+                data: {},
+                headers: new AxiosHeaders({ "x-access-token": "token-a-2" }),
+                config,
+              });
+          });
+        },
+      },
+    );
+
+    await waitPostStarted;
+    // Switch directly to account B while account A's POST is still in flight.
+    tokenManager.set("token-b-1");
+    finishStalePost();
+    await stalePost;
+
+    expect(tokenManager.get()).toBe("token-b-1");
+
+    // Logging out also rejects late tokens from the prior session.
+    let getStarted!: () => void;
+    const waitGetStarted = new Promise<void>((resolve) => { getStarted = resolve; });
+    let finishBeforeLogout!: () => void;
+    const beforeLogout = bff.get("/api/payments", {
+      adapter: (config) => {
+        getStarted();
+        return new Promise((resolve) => {
+          finishBeforeLogout = () =>
+            resolve({
+              status: 200,
+              statusText: "OK",
+              data: {},
+              headers: new AxiosHeaders({ "x-access-token": "token-b-2" }),
+              config,
+            });
+        });
+      },
+    });
+
+    await waitGetStarted;
+    tokenManager.clear();
+    finishBeforeLogout();
+    await beforeLogout;
+
+    expect(tokenManager.get()).toBeNull();
+  });
 });

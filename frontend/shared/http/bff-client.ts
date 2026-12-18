@@ -13,6 +13,7 @@ declare module "axios" {
      */
     suppressThrottleToast?: boolean;
     offlineAccount?: string;
+    authSessionVersion?: number;
   }
 }
 
@@ -25,6 +26,7 @@ const bff = axios.create({
 
 bff.interceptors.request.use((config) => {
   config.offlineAccount = offlineOwner();
+  config.authSessionVersion = tokenManager.version?.();
   const token = tokenManager.get();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -32,11 +34,19 @@ bff.interceptors.request.use((config) => {
   return config;
 });
 
-function captureAccessToken(headers: Record<string, unknown>) {
-  const newToken = headers["x-access-token"];
-  if (typeof newToken === "string" && newToken.length > 0) {
-    tokenManager.set(newToken);
+function captureAccessToken(
+  headers: Record<string, unknown>,
+  sessionVersion?: number,
+) {
+  const newToken = getHeaderValue(headers, "x-access-token");
+  if (!newToken) return;
+  if (typeof tokenManager.refresh === "function") {
+    if (typeof sessionVersion === "number") {
+      tokenManager.refresh(newToken, sessionVersion);
+    }
+    return;
   }
+  tokenManager.set(newToken);
 }
 
 function getHeaderValue(headers: Record<string, unknown>, key: string): string | null {
@@ -66,7 +76,7 @@ function getRetryAfterMessage(headers: Record<string, unknown>): string {
 
 bff.interceptors.response.use(
   (response) => {
-    captureAccessToken(response.headers);
+    captureAccessToken(response.headers, response.config?.authSessionVersion);
     return response;
   },
   async (error: unknown) => {
@@ -75,14 +85,18 @@ bff.interceptors.response.use(
     }
     if (error && typeof error === "object" && "response" in error) {
       const axiosError = error as {
-        config?: { suppressThrottleToast?: boolean };
+        config?: { suppressThrottleToast?: boolean; authSessionVersion?: number };
         response?: {
+          config?: { authSessionVersion?: number };
           headers?: Record<string, unknown>;
           status?: number;
         };
       };
       if (axiosError.response?.headers) {
-        captureAccessToken(axiosError.response.headers);
+        captureAccessToken(
+          axiosError.response.headers,
+          axiosError.config?.authSessionVersion ?? axiosError.response.config?.authSessionVersion,
+        );
       }
       if (
         axiosError.response?.status === 429 &&
