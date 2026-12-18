@@ -232,6 +232,8 @@ describe("ChatRoom", () => {
     fireEvent.mouseEnter(bubbleEl);
 
     expect(screen.queryByRole("button", { name: "Remove message" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Hide message for me" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Select message" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add reaction" })).toBeNull();
     const reactionButton = screen.getByRole("button", { name: "👍 1" });
     expect((reactionButton as HTMLButtonElement).disabled).toBe(true);
@@ -258,5 +260,40 @@ describe("ChatRoom", () => {
     ).toBeDefined();
     expect(screen.queryByLabelText("Message")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add reaction" })).toBeNull();
+  });
+
+  it("surfaces bulk hide validation errors as a visible room warning", () => {
+    chatMock.state.errorCode = "INVALID_MESSAGE_IDS";
+
+    render(
+      <ChatRoom
+        tripId="trip-1"
+        isTerminal={false}
+        currentUser={CURRENT_USER}
+      />,
+    );
+
+    expect(
+      screen.getByText("Could not update chat. Please try again."),
+    ).toBeDefined();
+  });
+
+  it("shows a neutral throttling warning for chat actions instead of GoPlanAI copy", () => {
+    chatMock.state.errorCode = "CHAT_ACTION_THROTTLED";
+
+    render(
+      <ChatRoom
+        tripId="trip-1"
+        isTerminal={false}
+        currentUser={CURRENT_USER}
+      />,
+    );
+
+    expect(
+      screen.getByText("Too many chat actions. Please wait a moment and try again."),
+    ).toBeDefined();
+    expect(
+      screen.queryByText(/GoPlanAI too quickly/),
+    ).toBeNull();
   });
 });

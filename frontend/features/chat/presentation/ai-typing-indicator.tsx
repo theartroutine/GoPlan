@@ -17,7 +17,7 @@ export function AITypingIndicator() {
           className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/60"
           aria-hidden="true"
         />
-        <span className="sr-only">GoPlanAI đang trả lời…</span>
+        <span className="sr-only">GoPlanAI is replying…</span>
       </div>
     </div>
   );

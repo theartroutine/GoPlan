@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { HideMessagesOutcome } from "@/features/chat/application/chat-message-mutations";
 import type { ChatMessage } from "@/features/chat/domain/types";
 
 const chatApiMock = vi.hoisted(() => ({
@@ -4081,15 +4082,241 @@ describe("useTripChat", () => {
     const { result } = renderHook(() => useTripChat(TRIP_ID, ME));
     await waitFor(() => expect(result.current.status).toBe("ready"));
 
-    let first!: Promise<void>;
-    let second!: Promise<void>;
+    let first!: Promise<HideMessagesOutcome>;
+    let second!: Promise<HideMessagesOutcome>;
     act(() => {
       first = result.current.hideMessagesForMe(["hide-single-flight"]);
       second = result.current.hideMessagesForMe(["hide-single-flight"]);
     });
     expect(chatApiMock.bffHideChatMessagesForMe).toHaveBeenCalledTimes(1);
     hide.resolve({ hidden_message_ids: ["hide-single-flight"] });
-    await act(async () => Promise.all([first, second]));
+    const [firstOutcome, secondOutcome] = await act(async () =>
+      Promise.all([first, second]),
+    );
+    expect(firstOutcome).toEqual({
+      status: "ok",
+      hiddenIds: ["hide-single-flight"],
+      failedIds: [],
+    });
+    expect(secondOutcome).toEqual({
+      status: "blocked",
+      hiddenIds: [],
+      failedIds: ["hide-single-flight"],
+    });
+  });
+
+  it("returns structured partial and error outcomes for bulk hide and chunks batches over 100", async () => {
+    const messages = Array.from({ length: 102 }, (_, index) =>
+      makeMessage({
+        id: `bulk-${index + 1}`,
+        created_at: `2026-05-08T10:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}Z`,
+      }),
+    );
+    chatApiMock.bffListChatHistory.mockResolvedValue({
+      results: messages,
+      next_cursor: null,
+    });
+    const firstBatchIds = messages.slice(0, 100).map((message) => message.id);
+    const secondBatchIds = messages.slice(100).map((message) => message.id);
+    chatApiMock.bffHideChatMessagesForMe
+      .mockResolvedValueOnce({ hidden_message_ids: firstBatchIds })
+      .mockRejectedValueOnce(new Error("network failure"))
+      .mockResolvedValueOnce({ hidden_message_ids: [secondBatchIds[0]] })
+      .mockRejectedValueOnce(new Error("still offline"));
+
+    const { result } = renderHook(() => useTripChat(TRIP_ID, ME));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+
+    let chunkOutcome!: HideMessagesOutcome;
+    await act(async () => {
+      chunkOutcome = await result.current.hideMessagesForMe(
+        messages.map((message) => message.id),
+      );
+    });
+    expect(chatApiMock.bffHideChatMessagesForMe).toHaveBeenNthCalledWith(
+      1,
+      TRIP_ID,
+      firstBatchIds,
+    );
+    expect(chatApiMock.bffHideChatMessagesForMe).toHaveBeenNthCalledWith(
+      2,
+      TRIP_ID,
+      secondBatchIds,
+    );
+    expect(chunkOutcome).toEqual({
+      status: "partial",
+      hiddenIds: firstBatchIds,
+      failedIds: secondBatchIds,
+      errorCode: "DELETE_FAILED",
+    });
+    expect(result.current.messages.map((message) => message.id)).toEqual(
+      secondBatchIds,
+    );
+
+    let partialServerOutcome!: HideMessagesOutcome;
+    await act(async () => {
+      partialServerOutcome = await result.current.hideMessagesForMe(secondBatchIds);
+    });
+    expect(partialServerOutcome).toEqual({
+      status: "partial",
+      hiddenIds: [secondBatchIds[0]],
+      failedIds: [secondBatchIds[1]],
+      errorCode: "DELETE_FAILED",
+    });
+    expect(result.current.messages.map((message) => message.id)).toEqual([
+      secondBatchIds[1],
+    ]);
+
+    let fullFailureOutcome!: HideMessagesOutcome;
+    await act(async () => {
+      fullFailureOutcome = await result.current.hideMessagesForMe([
+        secondBatchIds[1],
+      ]);
+    });
+    expect(fullFailureOutcome).toEqual({
+      status: "error",
+      hiddenIds: [],
+      failedIds: [secondBatchIds[1]],
+      errorCode: "DELETE_FAILED",
+    });
+    expect(result.current.messages.map((message) => message.id)).toEqual([
+      secondBatchIds[1],
+    ]);
+  });
+
+  it("deduplicates IDs, succeeds across >100 chunks, blocks when terminal locks mid-batch, and maps 429 to CHAT_ACTION_THROTTLED", async () => {
+    const messages = Array.from({ length: 102 }, (_, index) =>
+      makeMessage({
+        id: `all-${index + 1}`,
+        created_at: `2026-05-08T10:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}Z`,
+      }),
+    );
+    chatApiMock.bffListChatHistory.mockResolvedValue({
+      results: messages,
+      next_cursor: null,
+    });
+    const firstBatchIds = messages.slice(0, 100).map((message) => message.id);
+    const secondBatchIds = messages.slice(100).map((message) => message.id);
+    chatApiMock.bffHideChatMessagesForMe
+      .mockResolvedValueOnce({ hidden_message_ids: firstBatchIds })
+      .mockResolvedValueOnce({ hidden_message_ids: secondBatchIds });
+
+    const firstHook = renderHook(() => useTripChat(TRIP_ID, ME));
+    await waitFor(() => expect(firstHook.result.current.status).toBe("ready"));
+
+    let fullOutcome!: HideMessagesOutcome;
+    await act(async () => {
+      fullOutcome = await firstHook.result.current.hideMessagesForMe([
+        ...firstBatchIds,
+        firstBatchIds[0],
+        ...secondBatchIds,
+        secondBatchIds[0],
+      ]);
+    });
+    expect(chatApiMock.bffHideChatMessagesForMe).toHaveBeenNthCalledWith(
+      1,
+      TRIP_ID,
+      firstBatchIds,
+    );
+    expect(chatApiMock.bffHideChatMessagesForMe).toHaveBeenNthCalledWith(
+      2,
+      TRIP_ID,
+      secondBatchIds,
+    );
+    expect(fullOutcome).toEqual({
+      status: "ok",
+      hiddenIds: [...firstBatchIds, ...secondBatchIds],
+      failedIds: [],
+    });
+    expect(firstHook.result.current.messages).toEqual([]);
+    firstHook.unmount();
+
+    // Verify subscription lock between batch 1 and batch 2 lets batch 1 settle and blocks batch 2.
+    const batch1Deferred = deferred<{ hidden_message_ids: string[] }>();
+    chatApiMock.bffHideChatMessagesForMe.mockReset();
+    chatApiMock.bffHideChatMessagesForMe.mockReturnValueOnce(batch1Deferred.promise);
+    const secondHook = renderHook(() => useTripChat(TRIP_ID, ME));
+    await waitFor(() => expect(secondHook.result.current.status).toBe("ready"));
+
+    let midBatchPromise!: Promise<HideMessagesOutcome>;
+    act(() => {
+      midBatchPromise = secondHook.result.current.hideMessagesForMe([
+        ...firstBatchIds,
+        ...secondBatchIds,
+      ]);
+    });
+    await act(async () => {
+      const listeners = wsBridgeMock.listenersRef.current as unknown as TestChatListeners;
+      listeners.onError?.({
+        type: "chat.error",
+        trip_id: TRIP_ID,
+        error_code: "SUBSCRIPTION_LIMIT_REACHED",
+        detail: "Too many subscriptions.",
+      });
+    });
+    batch1Deferred.resolve({ hidden_message_ids: firstBatchIds });
+    const midBatchOutcome = await act(async () => midBatchPromise);
+    expect(chatApiMock.bffHideChatMessagesForMe).toHaveBeenCalledTimes(1);
+    expect(midBatchOutcome).toEqual({
+      status: "blocked",
+      hiddenIds: firstBatchIds,
+      failedIds: secondBatchIds,
+    });
+    secondHook.unmount();
+
+    // Verify terminal lock discovered while batch 1 is in flight blocks settling batch 1 as well.
+    const terminalBatch1 = deferred<{ hidden_message_ids: string[] }>();
+    chatApiMock.bffHideChatMessagesForMe.mockReset();
+    chatApiMock.bffHideChatMessagesForMe.mockReturnValueOnce(terminalBatch1.promise);
+    chatApiMock.bffSendChatMessage.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: {
+        status: 409,
+        data: { error_code: "TRIP_TERMINAL", detail: "Trip closed." },
+      },
+    });
+    const terminalHook = renderHook(() => useTripChat(TRIP_ID, ME));
+    await waitFor(() => expect(terminalHook.result.current.status).toBe("ready"));
+
+    let terminalBatchPromise!: Promise<HideMessagesOutcome>;
+    act(() => {
+      terminalBatchPromise = terminalHook.result.current.hideMessagesForMe([
+        ...firstBatchIds,
+        ...secondBatchIds,
+      ]);
+    });
+    await act(async () => {
+      expect(await terminalHook.result.current.sendMessage("discover terminal")).toBe("failed");
+    });
+    terminalBatch1.resolve({ hidden_message_ids: firstBatchIds });
+    const terminalBatchOutcome = await act(async () => terminalBatchPromise);
+    expect(chatApiMock.bffHideChatMessagesForMe).toHaveBeenCalledTimes(1);
+    expect(terminalBatchOutcome).toEqual({
+      status: "blocked",
+      hiddenIds: [],
+      failedIds: [...firstBatchIds, ...secondBatchIds],
+    });
+    terminalHook.unmount();
+
+    // Verify 429 on hide maps to CHAT_ACTION_THROTTLED rather than AI THROTTLED.
+    chatApiMock.bffHideChatMessagesForMe.mockReset();
+    chatApiMock.bffHideChatMessagesForMe.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 429, data: { error_code: "THROTTLED" } },
+    });
+    const thirdHook = renderHook(() => useTripChat(TRIP_ID, ME));
+    await waitFor(() => expect(thirdHook.result.current.status).toBe("ready"));
+    let throttleOutcome!: HideMessagesOutcome;
+    await act(async () => {
+      throttleOutcome = await thirdHook.result.current.hideMessagesForMe(["all-1"]);
+    });
+    expect(throttleOutcome).toEqual({
+      status: "error",
+      hiddenIds: [],
+      failedIds: ["all-1"],
+      errorCode: "CHAT_ACTION_THROTTLED",
+    });
+    expect(thirdHook.result.current.errorCode).toBe("CHAT_ACTION_THROTTLED");
   });
 
   it("terminal lock clears pending, failed, typing and synchronously blocks every mutation", async () => {
@@ -4201,7 +4428,7 @@ describe("useTripChat", () => {
 
     let reactionPromise!: Promise<void>;
     let deletionPromise!: Promise<void>;
-    let hidePromise!: Promise<void>;
+    let hidePromise!: Promise<HideMessagesOutcome>;
     act(() => {
       reactionPromise = result.current.toggleReaction("late-reaction", "👍");
       deletionPromise = result.current.deleteMessage("late-delete", "for_me");

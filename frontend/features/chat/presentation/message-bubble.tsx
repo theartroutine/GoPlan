@@ -44,15 +44,18 @@ type Props = {
   currentUserId: string | null;
   isSelected?: boolean;
   isSelectionMode?: boolean;
+  isSelectionDisabled?: boolean;
   isHovered: boolean;
   isReactionPickerOpen: boolean;
   onRetry?: () => void;
   onHoverStart: (messageId: string) => void;
+  onTouchActionsOpen?: (messageId: string) => void;
   onHoverEnd: (messageId: string) => void;
   onToggleReaction?: (messageId: string, emoji: string) => void;
   onReactionPickerOpenChange: (messageId: string, open: boolean) => void;
-  onDeleteMessage?: (messageId: string, mode: DeleteChatMessageMode) => void;
+  onDeleteMessage?: (messageId: string, mode: DeleteChatMessageMode) => Promise<unknown> | void;
   onToggleSelected?: (messageId: string) => void;
+  onRestoreListFocus?: () => void;
 };
 
 function formatTime(iso: string, timeZone?: string): string {
@@ -121,9 +124,29 @@ function renderMessageContent(message: ChatMessage, isOwn: boolean, tripId: stri
 }
 
 const LONG_PRESS_MS = 400;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
-function canDeleteForEveryone(message: ChatMessage, isOwn: boolean): boolean {
-  return isOwn && !message.is_deleted_for_everyone && message.can_delete_for_everyone;
+function parseDeleteForEveryoneUntil(message: ChatMessage): number | null {
+  if (!message.delete_for_everyone_until) return null;
+  const parsed = Date.parse(message.delete_for_everyone_until);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function canDeleteForEveryone(
+  message: ChatMessage,
+  isOwn: boolean,
+  nowMs: number,
+): boolean {
+  if (
+    !isOwn ||
+    message.sender_kind !== "USER" ||
+    message.is_deleted_for_everyone ||
+    !message.can_delete_for_everyone
+  ) {
+    return false;
+  }
+  const deadlineMs = parseDeleteForEveryoneUntil(message);
+  return deadlineMs === null || nowMs <= deadlineMs;
 }
 
 export function MessageBubble({
@@ -141,20 +164,29 @@ export function MessageBubble({
   currentUserId,
   isSelected = false,
   isSelectionMode = false,
+  isSelectionDisabled = false,
   isHovered,
   isReactionPickerOpen,
   onRetry,
   onHoverStart,
+  onTouchActionsOpen,
   onHoverEnd,
   onToggleReaction,
   onReactionPickerOpenChange,
   onDeleteMessage,
   onToggleSelected,
+  onRestoreListFocus,
 }: Props) {
   const effectiveTripId = tripId ?? message.trip_id;
   const [keyboardActive, setKeyboardActive] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleteMode, setDeleteMode] = useState<DeleteChatMessageMode>("for_me");
+  const [isSubmittingDelete, setIsSubmittingDelete] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const submittingDeleteRef = useRef(false);
+  const hadDeleteDialogOpenRef = useRef(false);
+  const groupRef = useRef<HTMLDivElement | null>(null);
+  const trashBtnRef = useRef<HTMLButtonElement | null>(null);
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const time = formatTime(message.created_at, timeZone);
@@ -165,7 +197,15 @@ export function MessageBubble({
     !isDeletedForEveryone && !isPending && !isFailed && onToggleReaction !== undefined;
   const canRemove = !isPending && !isFailed && onDeleteMessage !== undefined;
   const canSelect = !isPending && !isFailed && onToggleSelected !== undefined;
-  const canRemoveForEveryone = canDeleteForEveryone(message, isOwn);
+  const deleteDeadlineMs = parseDeleteForEveryoneUntil(message);
+  const canRemoveForEveryone = canDeleteForEveryone(message, isOwn, nowMs);
+  const [prevCanRemove, setPrevCanRemove] = useState(canRemove);
+  if (prevCanRemove !== canRemove) {
+    setPrevCanRemove(canRemove);
+    if (!canRemove) {
+      setDeleteDialogOpen(false);
+    }
+  }
 
   // Find the emoji the current user has already reacted with (if any).
   const currentUserEmoji: string | null =
@@ -184,7 +224,59 @@ export function MessageBubble({
 
   useEffect(() => clearLongPress, [clearLongPress]);
 
-  const activateMessage = () => onHoverStart(message.id);
+  useEffect(() => {
+    const wasOpen = hadDeleteDialogOpenRef.current;
+    hadDeleteDialogOpenRef.current = canRemove && deleteDialogOpen;
+    if (
+      wasOpen &&
+      !canRemove &&
+      (document.activeElement === null ||
+        document.activeElement === document.body)
+    ) {
+      onRestoreListFocus?.();
+    }
+  }, [canRemove, deleteDialogOpen, onRestoreListFocus]);
+
+  const actionsVisible = isHovered || keyboardActive || deleteDialogOpen;
+
+  useEffect(() => {
+    if (
+      !actionsVisible ||
+      !isOwn ||
+      message.sender_kind !== "USER" ||
+      isDeletedForEveryone ||
+      !message.can_delete_for_everyone ||
+      deleteDeadlineMs === null
+    ) {
+      return;
+    }
+    if (nowMs > deleteDeadlineMs) return;
+    const delay = Math.max(
+      0,
+      Math.min(deleteDeadlineMs - Date.now() + 1, MAX_TIMEOUT_MS),
+    );
+    const timer = setTimeout(() => {
+      setNowMs(Date.now());
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [
+    actionsVisible,
+    deleteDeadlineMs,
+    isDeletedForEveryone,
+    isOwn,
+    message.can_delete_for_everyone,
+    message.sender_kind,
+    nowMs,
+  ]);
+
+  const activateMessage = () => {
+    if (deleteDeadlineMs !== null) setNowMs(Date.now());
+    onHoverStart(message.id);
+  };
+  const openTouchActions = () => {
+    if (deleteDeadlineMs !== null) setNowMs(Date.now());
+    (onTouchActionsOpen ?? onHoverStart)(message.id);
+  };
 
   // When mouse leaves the message row, hide trigger and close picker.
   // The picker panel is a DOM descendant of this container, so moving the mouse
@@ -214,17 +306,46 @@ export function MessageBubble({
     onReactionPickerOpenChange(message.id, open);
   };
 
+  const isDeleteModeUnavailable =
+    deleteMode === "for_everyone" && !canRemoveForEveryone;
+
   const openDeleteDialog = () => {
+    if (deleteDeadlineMs !== null) setNowMs(Date.now());
     setDeleteMode("for_me");
     setDeleteDialogOpen(true);
   };
 
-  const handleConfirmDelete = () => {
-    onDeleteMessage?.(message.id, deleteMode);
-    setDeleteDialogOpen(false);
+  const handleDeleteDialogOpenChange = (open: boolean) => {
+    if (!open && submittingDeleteRef.current) return;
+    setDeleteDialogOpen(open);
   };
 
-  const actionsVisible = isHovered || keyboardActive || deleteDialogOpen;
+  const handleConfirmDelete = async () => {
+    if (submittingDeleteRef.current || !onDeleteMessage) return;
+    const currentNow = Date.now();
+    if (
+      deleteMode === "for_everyone" &&
+      !canDeleteForEveryone(message, isOwn, currentNow)
+    ) {
+      setNowMs(currentNow);
+      return;
+    }
+    submittingDeleteRef.current = true;
+    setIsSubmittingDelete(true);
+    try {
+      await onDeleteMessage(message.id, deleteMode);
+    } catch {
+      // Mutation errors are surfaced by the chat room; keep the dialog closable.
+    } finally {
+      submittingDeleteRef.current = false;
+      setIsSubmittingDelete(false);
+      setDeleteDialogOpen(false);
+    }
+  };
+
+  const removeActionLabel = canRemoveForEveryone
+    ? "Remove message"
+    : "Hide message for me";
 
   const selectTriggerBtn = canSelect ? (
     <button
@@ -246,9 +367,11 @@ export function MessageBubble({
 
   const trashBtn = canRemove ? (
     <button
+      ref={trashBtnRef}
       type="button"
       onClick={openDeleteDialog}
-      aria-label="Remove message"
+      aria-label={removeActionLabel}
+      title={removeActionLabel}
       className="flex size-7 any-pointer-coarse:size-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-destructive"
     >
       <Trash2 size={15} />
@@ -280,10 +403,11 @@ export function MessageBubble({
     <button
       type="button"
       onClick={() => onToggleSelected?.(message.id)}
+      disabled={isSelectionDisabled}
       aria-label="Select message"
       data-message-select=""
       aria-pressed={isSelected}
-      className={`flex size-7 any-pointer-coarse:size-10 shrink-0 items-center justify-center rounded-full transition-colors ${
+      className={`flex size-7 any-pointer-coarse:size-10 shrink-0 items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-50 ${
         isSelected ? "text-primary" : "text-muted-foreground hover:text-foreground"
       } ${isOwn ? "" : "self-center"}`}
     >
@@ -305,7 +429,7 @@ export function MessageBubble({
         {...bubbleSurfaceProps}
         className="min-w-0 rounded-2xl border border-dashed border-foreground/60 px-3 py-1.5 text-xs italic text-muted-foreground"
       >
-        Tin nhắn đã được xóa
+        This message was deleted
       </div>
     ) : (
       <div
@@ -337,7 +461,8 @@ export function MessageBubble({
     <button
       type="button"
       aria-label="Message actions"
-      onClick={activateMessage}
+      data-chat-message-action-trigger="true"
+      onClick={openTouchActions}
       className={`hidden size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground any-pointer-coarse:flex ${
         isAIActionMessage ? "self-start" : isOwn ? "absolute right-full" : "absolute left-full"
       }`}
@@ -383,11 +508,15 @@ export function MessageBubble({
   // revealed icons. Enter behavior lives on the visible bubble surface only;
   // hidden icon slots must not activate hover.
   const bubbleInteractionProps = {
+    ref: groupRef,
     role: "group",
     "aria-label": `Message from ${senderLabel(message)} at ${time}`,
     tabIndex: !isSelectionMode && (canReact || canSelect || canRemove) ? 0 : undefined,
     onFocus: (event: FocusEvent<HTMLDivElement>) => {
-      if (event.target.matches(":focus-visible")) setKeyboardActive(true);
+      if (event.target.matches(":focus-visible")) {
+        if (deleteDeadlineMs !== null) setNowMs(Date.now());
+        setKeyboardActive(true);
+      }
     },
     onBlur: (event: FocusEvent<HTMLDivElement>) => {
       if (!event.currentTarget.contains(event.relatedTarget) && !deleteDialogOpen) {
@@ -401,59 +530,111 @@ export function MessageBubble({
     onMouseLeave: handleMouseLeave,
   };
 
+  const confirmDeleteLabel =
+    deleteMode === "for_everyone"
+      ? isSubmittingDelete
+        ? "Deleting…"
+        : "Delete for everyone"
+      : isSubmittingDelete
+        ? "Hiding…"
+        : "Hide for me";
+
   const deleteDialogEl = canRemove ? (
-    <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
-      <DialogContent>
+    <Dialog open={deleteDialogOpen} onOpenChange={handleDeleteDialogOpenChange}>
+      <DialogContent
+        showCloseButton={!isSubmittingDelete}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (trashBtnRef.current?.isConnected) {
+            trashBtnRef.current.focus();
+            if (document.activeElement === trashBtnRef.current) return;
+          }
+          if (groupRef.current?.isConnected) {
+            groupRef.current.focus();
+            if (document.activeElement === groupRef.current) return;
+          }
+          onRestoreListFocus?.();
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>Gỡ tin nhắn?</DialogTitle>
+          <DialogTitle>
+            {canRemoveForEveryone || isDeleteModeUnavailable
+              ? "Remove message?"
+              : "Hide message for me?"}
+          </DialogTitle>
           <DialogDescription>
-            Chọn cách bạn muốn thu hồi tin nhắn này.
+            {canRemoveForEveryone
+              ? "Choose whether to hide this message only for you or delete it for everyone in this trip."
+              : "This removes the message from your chat history only. Other trip members can still see it."}
           </DialogDescription>
         </DialogHeader>
-        <div className="grid gap-2">
-          <label className="flex cursor-pointer items-start gap-3 rounded-md border border-border p-3 text-sm">
-            <input
-              type="radio"
-              name={`delete-mode-${message.id}`}
-              value="for_me"
-              checked={deleteMode === "for_me"}
-              onChange={() => setDeleteMode("for_me")}
-              className="mt-1"
-            />
-            <span>
-              <span className="block font-medium">Thu hồi với bạn</span>
-              <span className="block text-xs text-muted-foreground">
-                Chỉ ẩn tin nhắn khỏi khung chat của bạn.
-              </span>
-            </span>
-          </label>
-          {canRemoveForEveryone && (
+        {isDeleteModeUnavailable && (
+          <p role="alert" className="text-sm text-destructive">
+            {isDeletedForEveryone
+              ? "This message has already been deleted for everyone. Select Hide for me below or cancel."
+              : "The window to delete this message for everyone has ended. Select Hide for me below or cancel."}
+          </p>
+        )}
+        {(canRemoveForEveryone || isDeleteModeUnavailable) && (
+          <fieldset className="grid gap-2" disabled={isSubmittingDelete}>
+            <legend className="sr-only">Message removal scope</legend>
             <label className="flex cursor-pointer items-start gap-3 rounded-md border border-border p-3 text-sm">
               <input
                 type="radio"
                 name={`delete-mode-${message.id}`}
-                value="for_everyone"
-                checked={deleteMode === "for_everyone"}
-                onChange={() => setDeleteMode("for_everyone")}
+                value="for_me"
+                checked={deleteMode === "for_me"}
+                onChange={() => setDeleteMode("for_me")}
                 className="mt-1"
               />
               <span>
-                <span className="block font-medium">Thu hồi với mọi người</span>
+                <span className="block font-medium">Hide for me</span>
                 <span className="block text-xs text-muted-foreground">
-                  Nội dung sẽ được thay bằng thông báo đã xóa.
+                  Removes this message from your chat history only. Other trip members can still see it.
                 </span>
               </span>
             </label>
-          )}
-        </div>
+            {canRemoveForEveryone && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-md border border-border p-3 text-sm">
+                <input
+                  type="radio"
+                  name={`delete-mode-${message.id}`}
+                  value="for_everyone"
+                  checked={deleteMode === "for_everyone"}
+                  onChange={() => setDeleteMode("for_everyone")}
+                  className="mt-1"
+                />
+                <span>
+                  <span className="block font-medium">Delete for everyone</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Replaces this message for all trip members with a deleted notice.
+                  </span>
+                </span>
+              </label>
+            )}
+          </fieldset>
+        )}
         <DialogFooter>
           <DialogClose asChild>
-            <Button type="button" variant="outline">
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11"
+              disabled={isSubmittingDelete}
+            >
               Cancel
             </Button>
           </DialogClose>
-          <Button type="button" variant="destructive" onClick={handleConfirmDelete}>
-            Gỡ
+          <Button
+            type="button"
+            variant="destructive"
+            className="min-h-11"
+            disabled={isSubmittingDelete || isDeleteModeUnavailable}
+            onClick={() => {
+              void handleConfirmDelete();
+            }}
+          >
+            {confirmDeleteLabel}
           </Button>
         </DialogFooter>
       </DialogContent>
