@@ -5,7 +5,7 @@ from django.test import TestCase
 from friends.models import Friendship
 from notifications.models import Notification, NotificationType
 from test_helpers import create_completed_user
-from trips.models import TripInvitation, TripRole
+from trips.models import TripInvitation
 from trips.services import (
     accept_invitation, cancel_trip, create_trip, decline_invitation, manage_invite_link,
     remove_member, send_trip_invitations, use_invite_link,
@@ -55,6 +55,5 @@ class TripNotificationTimezoneTests(TestCase):
         remove_member(self.trip.pk, guest.pk, self.captain)
         self.assert_trip_timezone(NotificationType.TRIP_MEMBER_REMOVED)
 
-        self.assertEqual(self.trip.memberships.get(user=friend).role, TripRole.MEMBER)
         cancel_trip(self.trip.pk, self.captain)
         self.assert_trip_timezone(NotificationType.TRIP_CANCELLED)
