@@ -143,6 +143,27 @@ describe("trip-local Today", () => {
     expect(tripToday({ ...data, sections: [] }, oldDates, now).outside).toBe(true);
   });
 
+  it("shows the current meeting on Overview while Today also shows the next start", () => {
+    const section = buildTimelineSection({ activities: [
+      stop({ id: "b", title: "Boat", start_time: "23:15" }),
+      stop({ id: "a", title: "Walk", time_mode: "TIME_RANGE", start_time: "21:30", end_time: "23:00" }),
+    ] });
+    vi.mocked(useTimelineData).mockReturnValue({ ...ready, data: buildTimelineResponse({ sections: [section] }) });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-01T14:35:00Z"));
+    render(<Expanded />);
+    const schedule = within(screen.getByRole("region", { name: "Trip schedule" }));
+    const today = screen.getByRole("region", { name: /^Today/ });
+    expect(schedule.getByText("Now 21:35")).toBeVisible();
+    expect(schedule.getByText("Walk")).toBeVisible();
+    expect(today).toHaveTextContent(/Now\s*21:30–23:00\s*Walk.*Up next\s*23:15\s*Boat/);
+    vi.setSystemTime(new Date("2026-06-01T16:15:59Z"));
+    fireEvent(document, new Event("visibilitychange"));
+    expect(schedule.getByText("Boat")).toBeVisible();
+    expect(schedule.getByText("Now")).toBeVisible();
+    expect(today).toHaveTextContent(/Now\s*23:15\s*Boat.*Earlier\s*21:30–23:00\s*Walk/);
+  });
+
   it("keeps overlapping ranges and tied starts together without reviving closed activities", () => {
     const section = buildTimelineSection({ activities: [
       stop({ id: "later", start_time: "12:00" }),
