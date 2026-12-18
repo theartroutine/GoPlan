@@ -5,6 +5,7 @@ import {
 } from "react";
 
 import type { SplitDraft } from "@/features/trips/domain/expense-split";
+import type { PollDraft } from "@/features/trips/domain/polls";
 import type { ExpenseDetailResponse } from "@/features/trips/domain/expenses-types";
 import type { TripMemberItem } from "@/features/trips/domain/types";
 
@@ -26,6 +27,8 @@ export type ExpenseDraft = {
 type Drafts = {
   task: TaskDraft;
   poll: PollDraftFields;
+  // The last poll this visit confirmed as created, so an edited resend is a new request.
+  "poll-created": PollDraft;
   proposal: ProposalDraft;
   expense: ExpenseDraft;
   [edit: `expense-edit:${string}`]: ExpenseDraft;

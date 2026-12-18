@@ -15,6 +15,10 @@ export type PollSnapshot = {
 
 export type PollDraft = { request_id: string; question: string; choices: string[] };
 
+export function samePoll(a: PollDraft, b: PollDraft) {
+  return a.request_id === b.request_id && a.question === b.question && a.choices.join("\n") === b.choices.join("\n");
+}
+
 export function pollLeaders(poll: TripPoll) {
   const highest = Math.max(...poll.choices.map((choice) => choice.votes));
   return poll.choices.filter((choice) => highest > 0 && choice.votes === highest);

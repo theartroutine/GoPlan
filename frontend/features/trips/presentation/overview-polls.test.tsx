@@ -239,3 +239,30 @@ it("keeps edits made to a resumed poll when the earlier save lands", async () =>
   expect(second[1]).toMatchObject({ question: "Which lake?" });
   expect(second[1].request_id).not.toBe(first[1].request_id);
 });
+
+it("sends edits made while a resumed poll is open as a new request once the earlier save lands", async () => {
+  const sent = Promise.withResolvers<PollSnapshot>();
+  vi.mocked(createPoll).mockReturnValueOnce(sent.promise).mockResolvedValueOnce(snapshot);
+  const visit = (shown: boolean) => (
+    <TripDraftsProvider>{shown && <PollPanel tripId="one" terminal={false} />}</TripDraftsProvider>
+  );
+  const view = render(visit(true));
+  fireEvent.click(await screen.findByText("New poll"));
+  fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Which trail?" } });
+  fireEvent.change(screen.getByLabelText("Choice 1"), { target: { value: "River" } });
+  fireEvent.change(screen.getByLabelText("Choice 2"), { target: { value: "Hill" } });
+  fireEvent.click(button("Create poll"));
+  view.rerender(visit(false));
+  view.rerender(visit(true));
+  fireEvent.click(await screen.findByText("Resume poll"));
+  fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Which lake?" } });
+  await act(async () => sent.resolve(snapshot));
+  fireEvent.change(screen.getByLabelText("Choice 2"), { target: { value: "Pond" } });
+  fireEvent.click(button("Create poll"));
+  await screen.findByText("New poll");
+  const [first, second] = vi.mocked(createPoll).mock.calls;
+  expect(second[1]).toMatchObject({ question: "Which lake?", choices: ["River", "Pond"] });
+  expect(second[1].request_id).not.toBe(first[1].request_id);
+  fireEvent.click(button("New poll"));
+  expect(screen.getByLabelText("Question")).toHaveValue("");
+});

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Plus, X } from "lucide-react";
 
-import type { PollDraft } from "@/features/trips/domain/polls";
+import { samePoll, type PollDraft } from "@/features/trips/domain/polls";
 import { useKeptDraft, useTripDrafts, type PollDraftFields } from "@/features/trips/presentation/trip-drafts";
 import { Button } from "@/shared/ui/button";
 import {
@@ -22,7 +22,7 @@ type Props = {
   onCreate: (draft: PollDraft) => void;
 };
 
-export function pollRequestId() {
+function pollRequestId() {
   if (crypto.randomUUID) return crypto.randomUUID();
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 15) | 64;
@@ -71,7 +71,16 @@ export function PollForm({ busy, error, onRetry, onCancel, onCreate }: Props) {
       return;
     }
     setInvalid("");
-    onCreate({ request_id: id, question, choices });
+    // This ID already created a poll with other content, even if that response
+    // landed after a lookup. Changed content is a new poll. A lost response
+    // keeps the ID, so a retry stays idempotent.
+    const created = drafts.get("poll-created");
+    const sent = { request_id: id, question, choices };
+    if (created?.request_id === id && !samePoll(created, sent)) {
+      sent.request_id = pollRequestId();
+      setDraft({ ...draft, requestId: sent.request_id });
+    }
+    onCreate(sent);
   }
 
   return (
