@@ -53,3 +53,16 @@ it("removes both copy and QR when an open invitation expires", async () => {
   expect(screen.queryByRole("img")).toBeNull();
   expect(screen.queryByLabelText("Invitation link")).toBeNull();
 });
+
+it("shows live and expired link times in the trip's zone", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-10T12:00:00Z"));
+  vi.mocked(getInviteLink)
+    .mockResolvedValueOnce({ ...active, expires_at: "2026-12-10T16:30:00Z" })
+    .mockResolvedValueOnce({ status: "expired", version: active.version, expires_at: "2026-12-10T16:30:00Z" });
+  const view = render(<InviteLinkDialog tripId="trip" timeZone="Asia/Tokyo" onClose={vi.fn()} />);
+  expect(await screen.findByText("Expires 12/11/2026, 1:30:00 AM")).toBeVisible();
+  view.unmount();
+  render(<InviteLinkDialog tripId="trip" timeZone="Asia/Tokyo" onClose={vi.fn()} />);
+  expect(await screen.findByText("The previous link expired on 12/11/2026, 1:30:00 AM.")).toBeVisible();
+});

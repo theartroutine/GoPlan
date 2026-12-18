@@ -283,6 +283,7 @@ def cancel_trip(trip_id, actor) -> Trip:
                 payload={
                     "trip_id": str(trip.id),
                     "trip_name": trip.name,
+                    "trip_timezone": trip.timezone,
                 },
             )
 

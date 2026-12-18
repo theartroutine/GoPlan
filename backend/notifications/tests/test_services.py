@@ -133,6 +133,25 @@ class NotificationPayloadValidationTests(APITestCase):
                 {"trip_id": "trip-1", "trip_name": 123},
             )
 
+    def test_trip_payloads_accept_an_optional_trip_timezone(self):
+        legacy = {"trip_id": "trip-1", "trip_name": "Da Nang"}
+        current = {**legacy, "trip_timezone": "Asia/Tokyo"}
+
+        self.assertEqual(
+            validate_notification_payload(NotificationType.TRIP_CANCELLED, legacy), legacy
+        )
+        self.assertEqual(
+            validate_notification_payload(NotificationType.TRIP_CANCELLED, current), current
+        )
+        with self.assertRaises(NotificationPayloadValidationError):
+            validate_notification_payload(
+                NotificationType.TRIP_CANCELLED, {**legacy, "trip_timezone": None}
+            )
+        with self.assertRaises(NotificationPayloadValidationError):
+            validate_notification_payload(
+                NotificationType.FRIEND_REQUEST, {"trip_timezone": "Asia/Tokyo"}
+            )
+
     def test_validate_trip_payload_rejects_output_only_status(self):
         payload = {
             "trip_id": "trip-1",
@@ -228,6 +247,28 @@ class TripInvitationPayloadBuilderTests(APITestCase):
         notification.refresh_from_db()
         self.assertEqual(notification.payload, stored_payload)
         self.assertNotIn("invitation_status", notification.payload)
+
+    def test_invitation_with_trip_timezone_resolves_and_keeps_the_zone(self):
+        invitation = TripInvitation.objects.create(
+            trip=self.trip,
+            inviter=self.inviter,
+            invitee=self.recipient,
+            status=InvitationStatus.PENDING,
+        )
+        notification = Notification.objects.create(
+            recipient=self.recipient,
+            actor=self.inviter,
+            type=NotificationType.TRIP_INVITATION,
+            payload={
+                **_trip_invitation_payload(self.trip, invitation.id),
+                "trip_timezone": "Asia/Tokyo",
+            },
+        )
+
+        payload = build_ws_notification_message(notification)["notification"]["payload"]
+
+        self.assertEqual(payload["invitation_status"], InvitationStatus.PENDING)
+        self.assertEqual(payload["trip_timezone"], "Asia/Tokyo")
 
     def test_websocket_missing_invitation_is_neutral(self):
         notification = Notification.objects.create(

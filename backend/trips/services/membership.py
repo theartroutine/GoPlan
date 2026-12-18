@@ -87,6 +87,7 @@ def remove_member(trip_id, target_user_id, actor) -> TripMember:
             payload={
                 "trip_id": str(trip.id),
                 "trip_name": trip.name,
+                "trip_timezone": trip.timezone,
             },
         )
 

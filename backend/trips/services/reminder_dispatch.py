@@ -26,6 +26,7 @@ def _timeline_reminder_payload(reminder: TimelineActivityReminder) -> dict[str, 
     return {
         "trip_id": str(activity.trip_id),
         "trip_name": activity.trip.name,
+        "trip_timezone": activity.trip.timezone,
         "activity_id": str(activity.id),
         "activity_title": activity.title,
         "section_label": activity.section.label,

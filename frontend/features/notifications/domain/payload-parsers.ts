@@ -1,4 +1,6 @@
 import type {
+  Notification,
+  NotificationType,
   TripInvitationPayload,
   TripInvitationStatus,
   TripTimelineReminderPayload,
@@ -71,4 +73,28 @@ export function parseTripTimelineReminderPayload(
     activity_time: p.activity_time,
     location_label: p.location_label,
   };
+}
+
+const TRIP_NOTIFICATION_TYPES = new Set<NotificationType>([
+  "TRIP_INVITATION",
+  "TRIP_INVITATION_ACCEPTED",
+  "TRIP_INVITATION_DECLINED",
+  "TRIP_CANCELLED",
+  "TRIP_MEMBER_REMOVED",
+  "TRIP_TIMELINE_REMINDER",
+]);
+
+/**
+ * Zone for a notification's absolute time. Personal events return undefined
+ * (viewer zone). Trip events return the zone the server captured with that
+ * notification, or null when an older payload lacks it. Never use the trip
+ * page that happens to be open, because the notification may be about
+ * another trip.
+ */
+export function notificationTripTimeZone(
+  notification: Pick<Notification, "notification_type" | "payload">,
+): string | null | undefined {
+  if (!TRIP_NOTIFICATION_TYPES.has(notification.notification_type)) return undefined;
+  const zone = notification.payload?.trip_timezone;
+  return typeof zone === "string" && zone ? zone : null;
 }

@@ -7,10 +7,11 @@ import { QRCodeSVG } from "qrcode.react";
 import { changeInviteLink, getInviteLink, type InviteLink } from "@/features/trips/infrastructure/invite-link-api";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/shared/ui/dialog";
+import { DATE_TIME_FIELDS, formatTripInstant } from "@/shared/utils/zoned-time";
 
 type Action = "replace" | "revoke";
 
-export function InviteLinkDialog({ tripId, onClose }: { tripId: string; onClose: () => void }) {
+export function InviteLinkDialog({ tripId, timeZone, onClose }: { tripId: string; timeZone?: string; onClose: () => void }) {
   const [link, setLink] = useState<InviteLink>();
   const [request, setRequest] = useState(0);
   const [confirm, setConfirm] = useState<Action>();
@@ -18,6 +19,7 @@ export function InviteLinkDialog({ tripId, onClose }: { tripId: string; onClose:
   const [failed, setFailed] = useState(false);
   const [feedback, setFeedback] = useState("");
   const field = useRef<HTMLInputElement>(null);
+  const expiresAt = link?.status === "active" || link?.status === "expired" ? formatTripInstant(link.expires_at, DATE_TIME_FIELDS, timeZone) : null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -82,7 +84,7 @@ export function InviteLinkDialog({ tripId, onClose }: { tripId: string; onClose:
           <p role="status">Checking link…</p>
         ) : link.status === "active" ? (
           <>
-            <p className="text-sm">Expires {new Date(link.expires_at).toLocaleString()}</p>
+            <p className="text-sm">Expires {expiresAt}</p>
             <ShareLink credential={link.credential} field={field} onCopy={copy} disabled={saving} />
             {confirm ? (
               <>
@@ -104,7 +106,7 @@ export function InviteLinkDialog({ tripId, onClose }: { tripId: string; onClose:
         ) : (
           <>
             {link.status === "expired" && (
-              <p className="text-sm">The previous link expired on {new Date(link.expires_at).toLocaleString()}.</p>
+              <p className="text-sm">The previous link expired on {expiresAt}.</p>
             )}
             {link.status === "revoked" && <p role="status" className="text-sm">Link revoked.</p>}
             <Button disabled={saving} onClick={() => change("replace")}>Create link</Button>

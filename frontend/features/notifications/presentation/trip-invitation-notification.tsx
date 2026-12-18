@@ -6,7 +6,7 @@ import type {
   Notification,
   TerminalTripInvitationStatus,
 } from "@/features/notifications/domain/types";
-import { parseTripInvitationPayload } from "@/features/notifications/domain/payload-parsers";
+import { notificationTripTimeZone, parseTripInvitationPayload } from "@/features/notifications/domain/payload-parsers";
 import { getApiErrorCode } from "@/shared/http/api-errors";
 import { Button } from "@/shared/ui/button";
 import { formatRelativeTime } from "@/shared/utils/relative-time";
@@ -91,7 +91,7 @@ export function TripInvitationNotification({ notification, onAccept, onDecline }
         {payload.end_date !== payload.start_date && ` → ${payload.end_date}`}
       </p>
       <p className="mt-1 text-[0.8125rem] text-muted-foreground">
-        {!notification.is_read && "Unread · "}{formatRelativeTime(notification.created_at)}
+        {!notification.is_read && "Unread · "}{formatRelativeTime(notification.created_at, notificationTripTimeZone(notification))}
       </p>
       {status !== "PENDING" ? (
         <p className="mt-2 text-[0.8125rem] text-muted-foreground">

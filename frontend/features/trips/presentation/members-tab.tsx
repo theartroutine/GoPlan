@@ -383,7 +383,7 @@ export function MembersTab() {
       )}
 
       {showLink && canManage && (
-        <InviteLinkDialog key={trip.id} tripId={trip.id} onClose={() => setShowLink(false)} />
+        <InviteLinkDialog key={trip.id} tripId={trip.id} timeZone={trip.timezone} onClose={() => setShowLink(false)} />
       )}
       {showInvite && canManage && (
         <InviteMembersModal

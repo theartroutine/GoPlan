@@ -10,6 +10,7 @@ import type {
   TripInvitationRespondedPayload,
   TripMemberRemovedPayload,
 } from "@/features/notifications/domain/types";
+import { notificationTripTimeZone } from "@/features/notifications/domain/payload-parsers";
 import { TimelineReminderNotification } from "@/features/notifications/presentation/timeline-reminder-notification";
 import { TripInvitationNotification } from "@/features/notifications/presentation/trip-invitation-notification";
 import { formatRelativeTime } from "@/shared/utils/relative-time";
@@ -105,7 +106,7 @@ export function NotificationItem({
           {renderSimpleText(notification)}
         </span>
         <span className="mt-1 block text-[0.8125rem] text-muted-foreground">
-          {!notification.is_read && "Unread · "}{formatRelativeTime(notification.created_at)}
+          {!notification.is_read && "Unread · "}{formatRelativeTime(notification.created_at, notificationTripTimeZone(notification))}
         </span>
       </span>
       {href && <ChevronRight aria-hidden className="size-4 shrink-0" />}

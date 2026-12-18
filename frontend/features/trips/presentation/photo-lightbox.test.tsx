@@ -36,6 +36,7 @@ function renderLightbox(overrides: Partial<React.ComponentProps<typeof PhotoLigh
     onRequestDownload: vi.fn(),
     onNavigatePrevious: vi.fn(),
     onNavigateNext: vi.fn(),
+    timeZone: "Asia/Ho_Chi_Minh",
     ...overrides,
   };
   return { ...render(<PhotoLightbox {...props} />), props };
@@ -109,6 +110,12 @@ describe("PhotoLightbox", () => {
       "max-w-[100vw]",
       "object-contain",
     );
+  });
+
+  it("dates the photo in the trip's zone", () => {
+    renderLightbox({ photo: { ...PHOTO, created_at: "2026-12-10T16:30:00Z" }, timeZone: "Asia/Tokyo" });
+
+    expect(screen.getByText("Dec 11")).toBeInTheDocument();
   });
 
   it("shows a delete button only when can_delete is true", () => {

@@ -117,6 +117,16 @@ describe("Expense proposals", () => {
     expect(props.reloadDashboard).not.toHaveBeenCalled();
   });
 
+  it("shows the decision time in the trip's zone", async () => {
+    vi.mocked(listProposals).mockResolvedValue([{
+      ...pending, status: "APPROVED", decided_by: members[0].user,
+      decided_at: "2026-12-10T16:30:00Z", expense_id: "expense",
+    }]);
+    render(<ExpenseProposals {...props} timeZone="Asia/Tokyo" />);
+    fireEvent.click(await screen.findByText("Taxi"));
+    expect(screen.getByText(/Approved by Jo on 12\/11\/2026, 1:30:00 AM\./)).toBeVisible();
+  });
+
   it("refreshes balances on approval and hides review actions while locked", async () => {
     vi.mocked(decideProposal).mockResolvedValueOnce({ ...pending, status: "APPROVED", expense_id: "expense" });
     const view = render(<ExpenseProposals {...props} captain userId="user-0" locked />);
