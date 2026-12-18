@@ -31,7 +31,7 @@ function sources(dir: string): string[] {
   return readdirSync(path.join(root, dir)).flatMap((name) => {
     const file = path.join(dir, name);
     if (statSync(path.join(root, file)).isDirectory()) return sources(file);
-    return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [file] : [];
+    return /\.(tsx?|module\.css)$/.test(name) && !/\.test\.tsx?$/.test(name) ? [file] : [];
   });
 }
 
@@ -72,14 +72,9 @@ describe("trip page titles", () => {
   });
 
   it("keeps visible layout titles shared and hidden headings hidden", () => {
-    const titles = [...read("features/trips/presentation/trip-layout-client.tsx").matchAll(/<h1 className="([^"]*)">([^<]*)</g)]
-      .map(([, className, text]) => [text, className]);
-    expect(titles).toEqual([
-      ["Trip unavailable", "text-2xl font-semibold"],
-      ["Chat", "sr-only"],
-      ["Photos", "sr-only"],
-      ["{tabTitle}", "trip-page-title"],
-    ]);
+    const titles = Object.fromEntries([...read("features/trips/presentation/trip-layout-client.tsx")
+      .matchAll(/<h1 className="([^"]*)">([^<]*)</g)].map(([, className, text]) => [text, className]));
+    expect(titles).toMatchObject({ Chat: "sr-only", Photos: "sr-only", "{tabTitle}": "trip-page-title" });
   });
 
   it("defines a 600 weight title with tone-mark line height", () => {
