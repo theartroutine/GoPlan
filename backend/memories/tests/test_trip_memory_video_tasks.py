@@ -202,7 +202,7 @@ class TripMemoryVideoTaskTests(TestCase):
         apply_async.side_effect = RuntimeError("broker unavailable")
         photos = self._photos(2)
 
-        with self.captureOnCommitCallbacks(execute=True):
+        with self.assertLogs("memories", level="ERROR") as captured, self.captureOnCommitCallbacks(execute=True):
             memory = create_trip_memory_video(
                 trip_id=self.trip.id,
                 actor=self.captain,
@@ -214,6 +214,8 @@ class TripMemoryVideoTaskTests(TestCase):
         memory.refresh_from_db()
         self.assertEqual(memory.status, TripMemoryVideoStatus.FAILED)
         self.assertEqual(memory.render_error_code, "MEMORY_RENDER_ENQUEUE_FAILED")
+        self.assertEqual(memory.render_error_message, "We couldn't start the video. Try again later.")
+        self.assertNotIn("broker unavailable", "\n".join(captured.output))
         self.assertEqual(memory.celery_task_id, "")
 
     @patch("memories.memory_video_services.render_memory_video")
@@ -300,16 +302,26 @@ class TripMemoryVideoTaskTests(TestCase):
             return stored[-1]
 
         render.side_effect = render_files
-        with patch.object(default_storage, "save", side_effect=save):
+        with patch.object(default_storage, "save", side_effect=save), self.assertLogs("memories") as captured:
             render_trip_memory_video_task(str(memory.id))
+        self.assertNotIn("Poster unavailable", "\n".join(captured.output))
         memory.refresh_from_db()
         self.assertEqual(staged, [b"image-1", b"image-0"])
         self.assertTrue(all(not path.exists() for path in render.call_args.kwargs["source_image_paths"]))
         self.assertEqual(memory.status, TripMemoryVideoStatus.FAILED)
         self.assertEqual(memory.render_error_code, "MEMORY_STORAGE_ERROR")
+        self.assertEqual(memory.render_error_message, "We couldn't save the video. Try again later.")
         self.assertEqual(len(stored), 1)
         self.assertFalse(default_storage.exists(stored[0]))
         self.assertTrue(all(default_storage.exists(photo.medium.name) for photo in photos))
+
+    def test_failed_cleanup_keeps_storage_details_out_of_logs(self):
+        from memories.memory_video_storage import _delete_storage_file_best_effort
+
+        with patch.object(default_storage, "delete", side_effect=OSError("private-diagnostic")):
+            with self.assertLogs("memories", level="WARNING") as captured:
+                _delete_storage_file_best_effort("private-file")
+        self.assertNotIn("private-", "\n".join(captured.output))
 
     def test_losing_stale_render_attempt_does_not_delete_winning_files(self):
         photos = self._photos(2)
@@ -446,7 +458,7 @@ class TripMemoryVideoTaskTests(TestCase):
         with patch.object(timezone, "now", return_value=overdue):
             self.assertEqual(_claim_memory_for_render(str(memory.id)).render_started_at, overdue)
         _mark_memory_render_failed(
-            memory_id=str(memory.id), expected_started_at=started_at, error_code="OLD", message="Late failure",
+            memory_id=str(memory.id), expected_started_at=started_at, error_code="OLD",
         )
         memory.refresh_from_db()
         self.assertEqual(memory.status, TripMemoryVideoStatus.RENDERING)
@@ -559,26 +571,43 @@ class TripMemoryVideoTaskTests(TestCase):
         memory.refresh_from_db()
         self.assertEqual(memory.status, TripMemoryVideoStatus.FAILED)
         self.assertEqual(memory.render_error_code, "MEMORY_RENDER_STALE")
-        self.assertIn("stale", memory.render_error_message.lower())
+        self.assertEqual(memory.render_error_message, "The video took too long to finish. Try again later.")
         self.assertIsNotNone(memory.render_finished_at)
 
-    @patch(
-        "memories.memory_video_services.render_memory_video",
-        side_effect=subprocess.TimeoutExpired(cmd=["ffmpeg"], timeout=540),
-    )
-    def test_render_task_marks_failed_when_ffmpeg_times_out(self, render_memory_video):
+    @patch("memories.memory_video_rendering.subprocess.run")
+    def test_render_failures_keep_worker_details_out_of_messages_and_logs(self, run):
         from memories.tasks import render_trip_memory_video_task
 
         photos = self._photos(2)
-        memory = self._memory(photos)
+        command = ["ffmpeg", "-i", "private-input"]
+        for failure in (
+            subprocess.CalledProcessError(1, command, stderr="private-diagnostic"),
+            subprocess.TimeoutExpired(command, 540, stderr=b"private-diagnostic"),
+            RuntimeError("private-diagnostic"),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+                memory = self._memory(photos)
+                run.reset_mock()
+                run.side_effect = failure
+                with self.assertLogs("memories", level="ERROR") as captured:
+                    render_trip_memory_video_task(str(memory.id))
 
-        render_trip_memory_video_task(str(memory.id))
+                run.assert_called_once()
+                memory.refresh_from_db()
+                self.assertEqual(memory.status, TripMemoryVideoStatus.FAILED)
+                self.assertEqual(memory.render_error_code, "MEMORY_RENDER_FAILED")
+                self.assertEqual(memory.render_error_message, "We couldn't create the video. Try again later.")
+                self.assertNotIn("private-", "\n".join(captured.output))
 
-        render_memory_video.assert_called_once()
-        memory.refresh_from_db()
-        self.assertEqual(memory.status, TripMemoryVideoStatus.FAILED)
-        self.assertEqual(memory.render_error_code, "MEMORY_RENDER_FAILED")
-        self.assertIn("timed out", memory.render_error_message.lower())
+    @patch("memories.memory_video_services._mark_memory_render_failed", side_effect=RuntimeError("write failed"))
+    @patch("memories.memory_video_services.render_memory_video", side_effect=subprocess.CalledProcessError(1, ["ffmpeg"]))
+    def test_failure_write_error_does_not_chain_the_render_command(self, render, mark_failed):
+        from memories.tasks import render_trip_memory_video_task
+
+        memory = self._memory(self._photos(2))
+        with self.assertLogs("memories", level="ERROR"), self.assertRaises(RuntimeError) as raised:
+            render_trip_memory_video_task(str(memory.id))
+        self.assertIsNone(raised.exception.__context__)
 
     def test_render_task_marks_failed_when_source_photo_file_is_missing(self):
         from memories.tasks import render_trip_memory_video_task
@@ -591,7 +620,10 @@ class TripMemoryVideoTaskTests(TestCase):
         memory.refresh_from_db()
         self.assertEqual(memory.status, TripMemoryVideoStatus.FAILED)
         self.assertEqual(memory.render_error_code, "MEMORY_SOURCE_UNAVAILABLE")
-        self.assertIn("source photo", memory.render_error_message.lower())
+        self.assertEqual(
+            memory.render_error_message,
+            "A photo or music track is unavailable. Try again later or choose different photos.",
+        )
         self.assertIsNotNone(memory.render_finished_at)
 
     @patch("memories.memory_video_services.render_memory_video")
@@ -720,12 +752,11 @@ class MemoryVideoRenderingHelperTests(TestCase):
         # Every ffmpeg call is silenced and bounded by the configured timeout.
         for call in run.call_args_list:
             self.assertEqual(call.kwargs["stdout"], subprocess.DEVNULL)
-            self.assertEqual(call.kwargs["stderr"], subprocess.PIPE)
-            self.assertTrue(call.kwargs["text"])
+            self.assertEqual(call.kwargs["stderr"], subprocess.DEVNULL)
             self.assertEqual(call.kwargs["timeout"], 540)
 
     @patch("memories.memory_video_rendering.subprocess.run")
-    def test_ffmpeg_failure_logs_stderr_excerpt(self, run):
+    def test_ffmpeg_failure_logs_only_exit_code_and_reraises(self, run):
         from memories.memory_video_rendering import _run_ffmpeg
 
         run.side_effect = subprocess.CalledProcessError(
@@ -738,7 +769,8 @@ class MemoryVideoRenderingHelperTests(TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 _run_ffmpeg(["ffmpeg", "-bad-filter"], timeout=5)
 
-        self.assertIn("bad filtergraph", "\n".join(captured.output))
+        self.assertIn("exit code 1", captured.output[0])
+        self.assertNotIn("bad filtergraph", "\n".join(captured.output))
 
     @patch("memories.memory_video_rendering.resolve_music_asset_path", return_value=None)
     @patch("memories.memory_video_rendering.subprocess.run")

@@ -14,7 +14,10 @@ from django.utils import timezone
 # Keep the existing service imports for Celery, recovery and health checks.
 from memories.memory_video_jobs import (
     MEMORY_RENDER_ENQUEUE_FAILED as MEMORY_RENDER_ENQUEUE_FAILED,
+    MEMORY_RENDER_FAILED,
     MEMORY_RENDER_STALE as MEMORY_RENDER_STALE,
+    MEMORY_SOURCE_UNAVAILABLE,
+    MEMORY_STORAGE_ERROR,
     MemoryVideoRenderActiveError as MemoryVideoRenderActiveError,
     _claim_memory_for_render,
     _mark_memory_render_failed,
@@ -55,9 +58,6 @@ from trips.services import TripTerminalError
 logger = logging.getLogger(__name__)
 
 
-MEMORY_RENDER_FAILED = "MEMORY_RENDER_FAILED"
-MEMORY_SOURCE_UNAVAILABLE = "MEMORY_SOURCE_UNAVAILABLE"
-MEMORY_STORAGE_ERROR = "MEMORY_STORAGE_ERROR"
 MEMORY_RENDER_TRIP_LIMIT_REACHED = "MEMORY_RENDER_TRIP_LIMIT_REACHED"
 
 
@@ -509,32 +509,15 @@ def render_trip_memory_video(memory_id: str) -> None:
                 duration_seconds=render_result.duration_seconds,
             )
             render_log_status = TripMemoryVideoStatus.READY
-    except (MemoryVideoRenderSourceError, MemoryVideoAudioSourceUnavailable) as exc:
+        return
+    except (MemoryVideoRenderSourceError, MemoryVideoAudioSourceUnavailable):
         render_log_status = MEMORY_SOURCE_UNAVAILABLE
-        _mark_memory_render_failed(
-            memory_id=memory_id,
-            error_code=MEMORY_SOURCE_UNAVAILABLE,
-            message=str(exc) or "A source asset is unavailable.",
-            expected_started_at=expected_started_at,
-        )
-    except MemoryVideoRenderStorageError as exc:
+    except MemoryVideoRenderStorageError:
         render_log_status = MEMORY_STORAGE_ERROR
-        logger.exception("Memory video storage failed for %s", memory_id)
-        _mark_memory_render_failed(
-            memory_id=memory_id,
-            error_code=MEMORY_STORAGE_ERROR,
-            message=str(exc) or "Rendered memory video could not be stored.",
-            expected_started_at=expected_started_at,
-        )
-    except Exception as exc:
+        logger.error("Memory video storage failed for %s", memory_id)
+    except Exception:
         render_log_status = MEMORY_RENDER_FAILED
-        logger.exception("Memory video render failed for %s", memory_id)
-        _mark_memory_render_failed(
-            memory_id=memory_id,
-            error_code=MEMORY_RENDER_FAILED,
-            message=str(exc) or "Memory video render failed.",
-            expected_started_at=expected_started_at,
-        )
+        logger.error("Memory video render failed for %s", memory_id)
     finally:
         elapsed_seconds = time.monotonic() - started_monotonic
         logger.info(
@@ -544,6 +527,13 @@ def render_trip_memory_video(memory_id: str) -> None:
             photo_count,
             elapsed_seconds,
         )
+
+    # A failed database write must not chain the original worker exception.
+    _mark_memory_render_failed(
+        memory_id=memory_id,
+        error_code=render_log_status,
+        expected_started_at=expected_started_at,
+    )
 
 
 def update_trip_memory_video(*, trip_id, memory_id, actor, title: str) -> TripMemoryVideo:
