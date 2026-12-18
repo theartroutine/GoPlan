@@ -182,3 +182,31 @@ it("does not offer a poll again when its save lands after a lookup", async () =>
   expect(await screen.findByText("New poll")).toBeVisible();
   expect(screen.queryByText("Resume poll")).toBeNull();
 });
+
+it("keeps a started poll through a retried read and a conflict that closes the form", async () => {
+  const visit = (shown: boolean) => (
+    <TripDraftsProvider>{shown && <PollPanel tripId="one" terminal={false} />}</TripDraftsProvider>
+  );
+  const view = render(visit(true));
+  fireEvent.click(await screen.findByText("New poll"));
+  fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Which trail?" } });
+  vi.mocked(listPolls).mockRejectedValueOnce(new Error("Offline"));
+  fireEvent(window, new Event("online"));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  // Leave while the retried read is still loading.
+  view.rerender(visit(false));
+  view.rerender(visit(true));
+  fireEvent.click(await screen.findByText("Resume poll"));
+  expect(screen.getByLabelText("Question")).toHaveValue("Which trail?");
+
+  fireEvent.change(screen.getByLabelText("Choice 1"), { target: { value: "River" } });
+  fireEvent.change(screen.getByLabelText("Choice 2"), { target: { value: "Hill" } });
+  vi.mocked(createPoll).mockRejectedValueOnce({ response: { status: 409, data: { detail: "Refresh polls." } } });
+  fireEvent.click(button("Create poll"));
+  expect(await screen.findByText("Refresh polls.")).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(button("Retry"));
+  fireEvent.click(await screen.findByText("Resume poll"));
+  expect(screen.getByLabelText("Question")).toHaveValue("Which trail?");
+  expect(screen.getByLabelText("Choice 2")).toHaveValue("Hill");
+});

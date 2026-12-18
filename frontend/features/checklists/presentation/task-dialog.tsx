@@ -70,12 +70,11 @@ function TaskOwner({ members, value, change, disabled }: {
 export function TaskEditor({ editor, members, initialOwner, draft, setDraft, saving, stale, retry, error, close, discard, save, restoreFocus }: Props) {
   const task = editor.kind === "create" ? null : editor.task;
   const [fields, setFields] = useState(() => (!task && draft) || {
-    title: task?.title ?? "", assignee: task ? task.assignee_id ?? "" : initialOwner ?? "", requestId: requestId(),
+    title: task?.title ?? "", assignee: task ? task.assignee_id ?? "" : initialOwner ?? "",
+    owner: initialOwner ?? "", requestId: requestId(),
   });
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  // Compare with the default owner when this editor opened, not the current filter.
-  const [defaultOwner] = useState(initialOwner ?? "");
-  const dirty = (next: TaskDraft) => !!next.title.trim() || next.assignee !== defaultOwner;
+  const dirty = (next: TaskDraft) => !!next.title.trim() || next.assignee !== next.owner;
   function update(next: TaskDraft) {
     setFields(next);
     // An unsent task survives Escape and a lookup in another trip tab.

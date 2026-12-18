@@ -44,8 +44,7 @@ export function PollForm({ busy, error, onRetry, onCancel, onCreate }: Props) {
   const [invalid, setInvalid] = useState("");
   const { requestId: id, question: text, choices: fields } = draft;
   const dirty = started(draft);
-  // A poll being sent is not kept, so one created after a lookup is not offered again.
-  const finish = useKeptDraft("poll", dirty && !busy ? draft : null);
+  const finish = useKeptDraft("poll", dirty ? draft : null);
 
   function update(next: Partial<PollDraftFields>) {
     setDraft({ ...draft, ...next });

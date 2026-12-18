@@ -228,3 +228,16 @@ it("keeps an unsent task on Escape and asks before Cancel discards it", async ()
   expect(screen.getByLabelText("Task name")).toHaveValue("");
   expect(changeChecklist).not.toHaveBeenCalled();
 });
+
+it("asks before discarding a resumed owner choice after the filter changes", async () => {
+  vi.mocked(getChecklist).mockResolvedValue(list);
+  render(<TripDraftsProvider><ChecklistPanel tripId="trip" terminal={false} /></TripDraftsProvider>);
+  fireEvent.click(await screen.findByText("Add task"));
+  assign("Lee");
+  fireEvent.keyDown(screen.getByLabelText("Task name"), { key: "Escape" });
+  fireEvent.click(await screen.findByRole("button", { name: "Mine" }));
+  fireEvent.click(await screen.findByText("Resume task"));
+  expect(button("Assigned to")).toHaveAccessibleDescription("Lee");
+  fireEvent.click(button("Cancel"));
+  expect(screen.getByRole("alertdialog", { name: "Discard changes?" })).toBeVisible();
+});

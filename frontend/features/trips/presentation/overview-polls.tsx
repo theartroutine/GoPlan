@@ -17,7 +17,7 @@ import { FormErrorBanner } from "@/shared/ui/form-error-banner";
 type Props = { tripId: string; terminal: boolean };
 
 export function PollPanel({ tripId, terminal }: Props) {
-  const { data, busy, error, feedback, load, save, creating, toggleForm, hasDraft } = usePolls(tripId);
+  const { data, busy, error, feedback, load, save, creating, toggleForm, forgetDraft, hasDraft } = usePolls(tripId);
   const writable = data?.can_vote && !terminal;
   const manage = writable && data?.can_manage;
   return (
@@ -57,7 +57,11 @@ export function PollPanel({ tripId, terminal }: Props) {
         <PollForm busy={!!busy} error={error} onCancel={() => toggleForm(false)}
           onRetry={data ? undefined : load}
           onCreate={async (draft) => {
-            if (await save(() => createPoll(tripId, draft), "Poll created.")) toggleForm(false, true);
+            const created = () => createPoll(tripId, draft).then((result) => {
+              forgetDraft(draft.request_id);
+              return result;
+            });
+            if (await save(created, "Poll created.")) toggleForm(false);
           }} />
       )}
     </div>

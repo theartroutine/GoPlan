@@ -33,10 +33,15 @@ export function usePolls(tripId: string) {
     return saved;
   }
 
-  function toggleForm(open: boolean, dropDraft = false) {
+  function toggleForm(open: boolean) {
     setCreating(open);
-    if (dropDraft) drafts.set("poll", null);
     if (panel.data) panel.setError("");
+  }
+
+  // A created poll is never offered again, even if its response lands after a
+  // lookup. A newer draft with another request ID stays.
+  function forgetDraft(requestId: string) {
+    if (drafts.get("poll")?.requestId === requestId) drafts.set("poll", null);
   }
 
   function load() {
@@ -46,6 +51,7 @@ export function usePolls(tripId: string) {
 
   const error = panel.readError ? "Could not load polls." : panel.error;
   return {
-    data: panel.data, busy: panel.busy, error, feedback, load, save, creating, toggleForm, hasDraft: drafts.has("poll"),
+    data: panel.data, busy: panel.busy, error, feedback, load, save, creating, toggleForm, forgetDraft,
+    hasDraft: drafts.has("poll"),
   };
 }

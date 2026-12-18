@@ -8,7 +8,8 @@ import type { SplitDraft } from "@/features/trips/domain/expense-split";
 import type { ExpenseDetailResponse } from "@/features/trips/domain/expenses-types";
 import type { TripMemberItem } from "@/features/trips/domain/types";
 
-export type TaskDraft = { title: string; assignee: string; requestId: string };
+// `owner` is the default assignee when the task was started, for the Cancel prompt.
+export type TaskDraft = { title: string; assignee: string; owner: string; requestId: string };
 export type PollDraftFields = { requestId: string; question: string; choices: { key: number; label: string }[] };
 export type ProposalDraft = {
   requestId: string; currencyCode: string; title: string; total: string; notes: string;
