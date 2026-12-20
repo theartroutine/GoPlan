@@ -18,21 +18,20 @@ _DEFAULT = [
     Preset("Evening", "19:00", "22:00"),
 ]
 
+_MEALS = [
+    Preset("Breakfast", "07:00", "08:30"),
+    Preset("Lunch", "11:30", "13:00"),
+    Preset("Dinner", "18:30", "20:30"),
+]
+
 _BY_SYSTEM_TYPE: dict[str, list[Preset]] = {
     "SIGHTSEEING": [
         Preset("Morning", "08:00", "11:00"),
         Preset("Afternoon", "14:00", "17:00"),
     ],
-    "FOOD": [
-        Preset("Breakfast", "07:00", "08:30"),
-        Preset("Lunch", "11:30", "13:00"),
-        Preset("Dinner", "18:30", "20:30"),
-    ],
-    "DINING": [
-        Preset("Breakfast", "07:00", "08:30"),
-        Preset("Lunch", "11:30", "13:00"),
-        Preset("Dinner", "18:30", "20:30"),
-    ],
+    "FOOD": _MEALS,
+    # Legacy alias for FOOD that older drafts may still carry.
+    "DINING": _MEALS,
     "NIGHTLIFE": [
         Preset("Evening", "19:00", "22:00"),
         Preset("Late", "22:00", "23:59"),

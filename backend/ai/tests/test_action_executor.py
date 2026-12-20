@@ -1238,6 +1238,52 @@ class ActionExecutorTests(TestCase):
         self.assertEqual(confirmed.payload["data"]["system_type"], TimelineSystemType.FOOD)
         self.assertEqual(confirmed.payload["data"]["assignee_scope"], "EVERYONE")
 
+    def test_confirm_timeline_activity_create_maps_remaining_legacy_aliases(self):
+        section = self.trip.timeline_sections.order_by("section_date").first()
+        for legacy_type, canonical_type in (
+            ("TRANSPORT", TimelineSystemType.TRANSPORTATION),
+            ("NIGHTLIFE", TimelineSystemType.OTHER),
+        ):
+            with self.subTest(system_type=legacy_type):
+                draft = AIActionDraft.objects.create(
+                    trip=self.trip,
+                    interaction=self.interaction,
+                    response_message=self.response,
+                    requested_by=self.captain,
+                    action_type="timeline.activity.create",
+                    status=AIActionDraftStatus.READY,
+                    required_confirmation=AI_CONFIRMATION_CAPTAIN,
+                    payload={
+                        "section_id": str(section.id),
+                        "data": {
+                            "title": f"Legacy {legacy_type}",
+                            "time_mode": "ANCHOR",
+                            "start_time": "2026-04-20T09:05:30+07:00",
+                            "system_type": legacy_type,
+                            "reminder_offsets_minutes": [],
+                        },
+                    },
+                    preview={"title": f"Legacy {legacy_type}"},
+                    missing_fields=[],
+                    preconditions={},
+                    expires_at=timezone.now() + timedelta(hours=24),
+                )
+
+                confirmed = confirm_action_draft(
+                    draft_id=draft.id,
+                    trip_id=self.trip.id,
+                    actor=self.captain,
+                )
+
+                self.assertEqual(confirmed.status, AIActionDraftStatus.CONFIRMED)
+                data = confirmed.payload["data"]
+                self.assertEqual(data["system_type"], canonical_type)
+                self.assertEqual(data["time_mode"], TimelineActivityTimeMode.AT_TIME)
+                self.assertEqual(data["start_time"], "09:05:30")
+                activity = TimelineActivity.objects.get(title=f"Legacy {legacy_type}")
+                self.assertEqual(activity.system_type, canonical_type)
+                self.assertEqual(activity.time_mode, TimelineActivityTimeMode.AT_TIME)
+
     def test_confirm_timeline_activity_create_accepts_structured_location_data(self):
         section = self.trip.timeline_sections.order_by("section_date").first()
         draft = AIActionDraft.objects.create(
