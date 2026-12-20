@@ -80,7 +80,7 @@ class BoundedContextTests(TestCase):
             for e in expenses
         ])
 
-    def measured_bundle(self):
+    def measured_bundle(self, actor=None):
         counts = Counter()
 
         def record(sender, **kwargs):
@@ -89,7 +89,7 @@ class BoundedContextTests(TestCase):
         post_init.connect(record)
         try:
             with CaptureQueriesContext(connection) as queries:
-                bundle = build_agent_context_bundle(trip=self.trip, actor=self.member)
+                bundle = build_agent_context_bundle(trip=self.trip, actor=actor or self.member)
         finally:
             post_init.disconnect(record)
         return bundle, counts, len(queries)
@@ -174,3 +174,43 @@ class BoundedContextTests(TestCase):
                 })
         with self.assertRaises(TripNotFoundError):
             build_agent_context_bundle(trip=self.trip, actor=self.former)
+
+    def test_expense_context_matches_dashboard_at_every_limit(self):
+        self.add_rows(self.days[0], 0, 4)
+        exact, member_held, former_paid, missing = self.trip.expenses.order_by("created_at", "id")
+        ExpenseContribution.objects.create(expense=exact, user=self.captain, amount=25, updated_by=self.captain)
+        # A member collector holds this bill's surplus.
+        Expense.objects.filter(pk=member_held.pk).update(collector=self.member)
+        ExpenseContribution.objects.create(expense=member_held, user=self.captain, amount=60, updated_by=self.captain)
+        # A former participant's snapshot and payment still count.
+        ExpenseParticipant.objects.filter(expense=former_paid, user=self.member).update(user=self.former)
+        ExpenseContribution.objects.filter(expense=former_paid).update(user=self.former)
+        ExpenseContribution.objects.create(expense=former_paid, user=self.captain, amount=60, updated_by=self.captain)
+        TripSettlement.objects.create(trip=self.trip, status=SettlementStatus.FINALIZED)
+        # Newest first: the exact reverse of the (created_at, id) unpacking above.
+        rows = [missing.id, former_paid.id, member_held.id, exact.id]
+        for limit in (0, 1, 2, 80):
+            for actor in (self.member, self.captain):
+                with self.subTest(limit=limit, actor=actor.id), override_settings(GOPLAN_AI_CONTEXT_EXPENSE_LIMIT=limit):
+                    bundle, counts, _ = self.measured_bundle(actor)
+                    full = build_expense_dashboard(trip_id=self.trip.id, actor=actor)
+                    full["expenses"] = expense_rows(list_dashboard_expenses(self.trip)[:limit])
+                    dashboard = serialize_dashboard_response(full, request_user=actor)
+                    dashboard.pop("budget_estimate")
+                    self.assertEqual(bundle.context["expenses"], dashboard)
+                    included = [str(pk) for pk in rows[:limit]]
+                    self.assertEqual(list(bundle.target_versions["expense"]), included)
+                    self.assertEqual(bundle.context["coverage"]["expenses"], {
+                        "included": len(included), "total": 4, "summary_scope": "trip",
+                    })
+                    self.assertEqual(counts[Expense], len(included))
+                    self.assertEqual(counts[ExpenseParticipant], 0)
+                    self.assertEqual(counts[ExpenseContribution], 0)
+        self.assertEqual(dashboard["summary"], {
+            "total_amount": "400", "paid_amount": "445", "missing_amount": "25", "surplus_amount": "70",
+        })
+        self.assertEqual(dashboard["member_balances"], {
+            str(self.captain.id): {"balance": "-30"},
+            str(self.member.id): {"balance": "-5"},
+            str(self.former.id): {"balance": "10"},
+        })
