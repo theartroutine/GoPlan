@@ -32,6 +32,7 @@ from ai.models import (
     AIInteraction,
     AIInteractionStatus,
 )
+from ai.tests.lock_recording import record_row_locks
 from ai.views import (
     AIActionDraftCancelAPIView,
     AIActionDraftConfirmAPIView,
@@ -702,44 +703,12 @@ class AIActionDraftChangeSequenceTests(TestCase):
             response_message=self.response_message,
             user=self.user,
         )
-        lock_order = []
-        trip_select_for_update = Trip.objects.select_for_update
-        membership_select_for_update = TripMember.objects.select_for_update
-        draft_select_for_update = AIActionDraft.objects.select_for_update
-        message_select_for_update = ChatMessage.objects.select_for_update
-
-        def record_lock(name, select_for_update):
-            def recorder(*args, **kwargs):
-                lock_order.append(name)
-                return select_for_update(*args, **kwargs)
-
-            return recorder
-
-        with (
-            patch.object(
-                Trip.objects,
-                "select_for_update",
-                side_effect=record_lock("trip", trip_select_for_update),
-            ),
-            patch.object(
-                TripMember.objects,
-                "select_for_update",
-                side_effect=record_lock(
-                    "membership",
-                    membership_select_for_update,
-                ),
-            ),
-            patch.object(
-                AIActionDraft.objects,
-                "select_for_update",
-                side_effect=record_lock("draft", draft_select_for_update),
-            ),
-            patch.object(
-                ChatMessage.objects,
-                "select_for_update",
-                side_effect=record_lock("message", message_select_for_update),
-            ),
-        ):
+        with record_row_locks(
+            trip=Trip.objects,
+            membership=TripMember.objects,
+            draft=AIActionDraft.objects,
+            message=ChatMessage.objects,
+        ) as lock_order:
             confirm_action_draft(
                 draft_id=draft.id,
                 trip_id=self.trip.id,
@@ -1069,30 +1038,10 @@ class TimelineTripLockOrderTests(TestCase):
             section_date="2026-06-01",
             label="Day 1",
         )
-        lock_order = []
-        trip_select_for_update = Trip.objects.select_for_update
-        membership_select_for_update = TripMember.objects.select_for_update
-
-        def record_trip_lock(*args, **kwargs):
-            lock_order.append("trip")
-            return trip_select_for_update(*args, **kwargs)
-
-        def record_membership_lock(*args, **kwargs):
-            lock_order.append("membership")
-            return membership_select_for_update(*args, **kwargs)
-
-        with (
-            patch.object(
-                Trip.objects,
-                "select_for_update",
-                side_effect=record_trip_lock,
-            ),
-            patch.object(
-                TripMember.objects,
-                "select_for_update",
-                side_effect=record_membership_lock,
-            ),
-        ):
+        with record_row_locks(
+            trip=Trip.objects,
+            membership=TripMember.objects,
+        ) as lock_order:
             create_timeline_activity(
                 trip.id,
                 section.id,
@@ -1243,30 +1192,10 @@ class ExpenseTripLockOrderTests(TestCase):
             "ELO001",
         )
         trip = _create_trip(user=user)
-        lock_order = []
-        trip_select_for_update = Trip.objects.select_for_update
-        membership_select_for_update = TripMember.objects.select_for_update
-
-        def record_trip_lock(*args, **kwargs):
-            lock_order.append("trip")
-            return trip_select_for_update(*args, **kwargs)
-
-        def record_membership_lock(*args, **kwargs):
-            lock_order.append("membership")
-            return membership_select_for_update(*args, **kwargs)
-
-        with (
-            patch.object(
-                Trip.objects,
-                "select_for_update",
-                side_effect=record_trip_lock,
-            ),
-            patch.object(
-                TripMember.objects,
-                "select_for_update",
-                side_effect=record_membership_lock,
-            ),
-        ):
+        with record_row_locks(
+            trip=Trip.objects,
+            membership=TripMember.objects,
+        ) as lock_order:
             create_expense(
                 trip_id=trip.id,
                 actor=user,
