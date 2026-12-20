@@ -138,7 +138,9 @@ class ParticipantSelectionTests(APITestCase):
         self.assertEqual(saved.status_code, 200)
         self.assertEqual(list(expense.participants.values_list("pk", flat=True)), original)
         self.assertEqual([p["share_amount"] for p in saved.data["participants"]], ["6", "5"])
-        self.assertEqual(edit(participant_ids=self.ids[:3]).status_code, 400)
+        # A saved former participant may stay, but another former member cannot join.
+        self.trip.memberships.filter(user=self.users[4]).update(status=MemberStatus.LEFT)
+        self.assertEqual(edit(participant_ids=[self.ids[2], self.ids[4], self.ids[1]]).status_code, 400)
         self.assertEqual(edit(participant_ids=[self.ids[2]]).status_code, 409)
         set_contribution(trip_id=self.trip.id, expense_id=expense.id, actor=self.captain,
                          target_user_id=self.ids[2], amount=Decimal("10"))
