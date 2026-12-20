@@ -1,17 +1,13 @@
 """Trip-scoped reads for the limited agent context."""
 
-from decimal import Decimal
-
-from django.db.models import (
-    Case, Count, F, OuterRef, Prefetch, Q, Subquery, Sum, Value, When, Window,
-    prefetch_related_objects,
-)
-from django.db.models.functions import Coalesce, RowNumber
+from django.db.models import Case, Count, Prefetch, Q, Value, When, Window, prefetch_related_objects
+from django.db.models.functions import RowNumber
 
 from ai.agent.itinerary_priority import requested_dates
-from expenses.models import ExpenseContribution, ExpenseParticipant
-from expenses.services import _active_settlement, _get_member_trip
-from trips.models import TimelineActivityReminder, TripRole
+from expenses.services import (
+    expense_dashboard_summary, expense_rows, get_expense_dashboard_access, list_dashboard_expenses,
+)
+from trips.models import TimelineActivityReminder
 
 
 def read_context_timeline(*, trip, limit, prompt, today):
@@ -56,79 +52,13 @@ def read_context_timeline(*, trip, limit, prompt, today):
     return sections, list(trip.timeline_custom_types.order_by("name", "created_at"))
 
 
-def _participant_balances(trip):
-    # Both snapshots and contributions are unique per (expense, user).
-    # Joining them on expense alone would multiply shares by the payer count.
-    contribution = ExpenseContribution.objects.filter(
-        expense_id=OuterRef("expense_id"), user_id=OuterRef("user_id"),
-    ).order_by().values("amount")
-    balances = (
-        ExpenseParticipant.objects.filter(expense__trip=trip)
-        .values("user_id")
-        .annotate(personal=Sum(Coalesce(Subquery(contribution), Decimal(0)) - F("share_amount")))
-    )
-    return {
-        str(row["user_id"]): {
-            "personal_balance": row["personal"], "balance": row["personal"], "surplus_held": Decimal(0),
-        }
-        for row in balances
-    }
-
-
 def read_context_dashboard(*, trip_id, actor, limit):
-    trip, membership = _get_member_trip(trip_id, actor)
-    balances = _participant_balances(trip)
-    expenses = trip.expenses.annotate(paid=Sum("contributions__amount", default=0))
-    # Bound the collector join before grouping contributions for display.
-    order = ("-created_at", "-id")
-    selected = trip.expenses.order_by(*order).values("id")[:limit]
-    details = list(
-        expenses.filter(pk__in=selected).select_related("collector")
-        .only(
-            "trip_id", "title", "description", "total_amount", "currency_code", "split_mode", "updated_at", "locked_at",
-            "collector__display_name", "collector__identify_name", "collector__identify_code",
-        )
-        .order_by(*order)
-    )
-    summary = {key: Decimal(0) for key in ("total_amount", "paid_amount", "surplus_amount", "missing_amount")}
+    """The expense dashboard summary with the newest `limit` list rows.
 
-    def accumulate(total, paid, collector_id):
-        surplus = max(paid - total, Decimal(0))
-        missing = max(total - paid, Decimal(0))
-        summary["total_amount"] += total
-        summary["paid_amount"] += paid
-        summary["surplus_amount"] += surplus
-        summary["missing_amount"] += missing
-        if surplus:
-            collector = balances.setdefault(str(collector_id), {
-                "personal_balance": Decimal(0), "balance": Decimal(0), "surplus_held": Decimal(0),
-            })
-            collector["balance"] -= surplus
-            collector["surplus_held"] += surplus
-        return {"paid_amount": paid, "surplus_amount": surplus, "missing_amount": missing}
-
-    rows = [
-        {"expense": e, "financials": accumulate(e.total_amount, e.paid, e.collector_id)}
-        for e in details
-    ]
-    # Missing amounts and collector surpluses must be computed per bill before
-    # summing. Stream only the three required values for the rest of the trip.
-    remaining = (
-        expenses.exclude(pk__in=[e.pk for e in details])
-        .order_by().values_list("total_amount", "paid", "collector_id")
-    )
-    expense_count = len(rows)
-    for values in remaining.iterator(chunk_size=256):
-        expense_count += 1
-        accumulate(*values)
-
-    return {
-        "trip": trip,
-        "currency_code": trip.currency_code,
-        "settlement": _active_settlement(trip, prefetch_transfers=True),
-        "permissions": {"can_manage_expenses": membership.role == TripRole.CAPTAIN},
-        "summary": summary,
-        "expenses": rows,
-        "expense_count": expense_count,
-        "member_balances": balances,
-    }
+    Totals, balances and settlement come from the same read as the dashboard,
+    so the agent and the expenses tab always agree.
+    """
+    trip, membership = get_expense_dashboard_access(trip_id=trip_id, actor=actor)
+    dashboard = expense_dashboard_summary(trip, membership)
+    dashboard["expenses"] = expense_rows(list_dashboard_expenses(trip)[:limit])
+    return dashboard
