@@ -1578,9 +1578,6 @@ class PasswordChangeThrottleTests(APITestCase):
 class LoginThrottleTestCase(AuthAPITestMixin, APITestCase):
     """Helpers for login throttle tests; defines no tests of its own."""
 
-    def setUp(self) -> None:
-        _throttle_cache.clear()
-
     def post_two_logins_with_one_per_hour_limit(
         self, *, first_email="a@email.com", first_headers=None, second_headers=None
     ):
