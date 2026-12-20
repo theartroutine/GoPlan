@@ -38,7 +38,6 @@ from expenses.services import (
     SettlementAlreadyFinalizedError,
     SettlementNotFinalizedError,
     SettlementTransferActivityError,
-    SettlementUnderfundedError,
     TransferNotFoundError,
     build_expense_detail,
     build_expense_report,
@@ -57,24 +56,10 @@ from expenses.services import (
     set_contribution,
     update_expense,
 )
+from shared.service_errors import ServiceErrorMixin, respond
 from trips.services import NotTripMemberError, TripNotFoundError, TripPermissionError, TripTerminalError
 
 EXPENSE_PERMISSIONS = [permissions.IsAuthenticated, IsProfileCompleted]
-
-
-def _service_error_response(exc, *, status_code: int, error_code: str | None = None):
-    return Response(
-        {"detail": str(exc), "error_code": error_code or exc.error_code},
-        status=status_code,
-    )
-
-
-def _permission_error_response(exc):
-    return _service_error_response(
-        exc,
-        status_code=status.HTTP_403_FORBIDDEN,
-        error_code="NOT_CAPTAIN",
-    )
 
 
 def _trip_not_visible_response():
@@ -82,6 +67,50 @@ def _trip_not_visible_response():
         {"detail": "Trip not found.", "error_code": TripNotFoundError.error_code},
         status=status.HTTP_404_NOT_FOUND,
     )
+
+
+def _hide_trip(exc):
+    # The generic body does not reveal whether the trip exists.
+    return _trip_not_visible_response()
+
+
+NOT_FOUND = respond(status.HTTP_404_NOT_FOUND)
+FORBIDDEN = respond(status.HTTP_403_FORBIDDEN)
+NOT_CAPTAIN = respond(status.HTTP_403_FORBIDDEN, error_code="NOT_CAPTAIN")
+CONFLICT = respond(status.HTTP_409_CONFLICT)
+BAD_REQUEST = respond(status.HTTP_400_BAD_REQUEST)
+
+TRIP_ACCESS_ERRORS = (
+    (TripNotFoundError, NOT_FOUND),
+    (NotTripMemberError, _hide_trip),
+)
+EXPENSE_ACCESS_ERRORS = (
+    ((TripNotFoundError, ExpenseNotFoundError), NOT_FOUND),
+    (NotTripMemberError, _hide_trip),
+)
+# Creating an expense reports a missing collector as 400; editing reports it as 409.
+CREATE_EXPENSE_ERRORS = (
+    *TRIP_ACCESS_ERRORS,
+    (TripPermissionError, NOT_CAPTAIN),
+    ((TripTerminalError, SettlementAlreadyFinalizedError, ParticipantConflictError), CONFLICT),
+    (ExpenseServiceError, BAD_REQUEST),
+)
+UPDATE_EXPENSE_ERRORS = (
+    *EXPENSE_ACCESS_ERRORS,
+    (TripPermissionError, NOT_CAPTAIN),
+    ((ExpenseLockedError, TripTerminalError, CollectorNotParticipantError, ParticipantConflictError), CONFLICT),
+    (ExpenseServiceError, BAD_REQUEST),
+)
+DELETE_EXPENSE_ERRORS = (
+    *EXPENSE_ACCESS_ERRORS,
+    (TripPermissionError, NOT_CAPTAIN),
+    ((ExpenseLockedError, TripTerminalError, ParticipantConflictError), CONFLICT),
+    (ExpenseServiceError, BAD_REQUEST),
+)
+
+
+class ExpenseAPIView(ServiceErrorMixin, APIView):
+    permission_classes = EXPENSE_PERMISSIONS
 
 
 class ExpenseListPagination(CursorPagination):
@@ -101,22 +130,19 @@ def _etag_matches(request, etag: str) -> bool:
     return "*" in tags or etag in {tag.removeprefix("W/") for tag in tags}
 
 
-class ExpenseListCreateAPIView(ReadWriteThrottleScopeMixin, APIView):
-    permission_classes = EXPENSE_PERMISSIONS
+class ExpenseListCreateAPIView(ReadWriteThrottleScopeMixin, ExpenseAPIView):
     read_throttle_scope = "expenses_list"
     write_throttle_scope = "expenses_create"
+
+    def get_service_errors(self):
+        return CREATE_EXPENSE_ERRORS if self.request.method == "POST" else TRIP_ACCESS_ERRORS
 
     def get(self, request, trip_id):
         query = ExpenseDashboardQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         filter_name = query.validated_data["filter"]
         search = query.validated_data["q"].strip()
-        try:
-            trip, membership = get_expense_dashboard_access(trip_id=trip_id, actor=request.user)
-        except TripNotFoundError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_visible_response()
+        trip, membership = get_expense_dashboard_access(trip_id=trip_id, actor=request.user)
 
         variant = (
             filter_name,
@@ -152,60 +178,43 @@ class ExpenseListCreateAPIView(ReadWriteThrottleScopeMixin, APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        try:
-            expense = create_expense(
-                trip_id=trip_id,
-                actor=request.user,
-                **data,
-            )
-        except TripNotFoundError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_visible_response()
-        except TripPermissionError as exc:
-            return _permission_error_response(exc)
-        except TripTerminalError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except (SettlementAlreadyFinalizedError, ParticipantConflictError) as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except ExpenseServiceError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_400_BAD_REQUEST)
-
+        expense = create_expense(
+            trip_id=trip_id,
+            actor=request.user,
+            **data,
+        )
         return Response(ExpenseResponseSerializer(expense).data, status=status.HTTP_201_CREATED)
 
 
-class ExpenseReportAPIView(APIView):
-    permission_classes = EXPENSE_PERMISSIONS
+class ExpenseReportAPIView(ExpenseAPIView):
     throttle_scope = "expense_report"
+    service_errors = ((TripNotFoundError, _hide_trip),)
 
     def get(self, request, trip_id):
-        try:
-            report = build_expense_report(trip_id=trip_id, actor=request.user)
-        except TripNotFoundError:
-            return _trip_not_visible_response()
+        report = build_expense_report(trip_id=trip_id, actor=request.user)
         return Response(
             serialize_report_response(report, request_user=request.user),
             headers={"Cache-Control": "private, no-store"},
         )
 
 
-class ExpenseDetailAPIView(ReadWriteThrottleScopeMixin, APIView):
-    permission_classes = EXPENSE_PERMISSIONS
+class ExpenseDetailAPIView(ReadWriteThrottleScopeMixin, ExpenseAPIView):
     read_throttle_scope = "expenses_detail"
     write_throttle_scope = "expenses_change"
 
-    def get(self, request, trip_id, expense_id):
-        try:
-            detail = build_expense_detail(
-                trip_id=trip_id,
-                expense_id=expense_id,
-                actor=request.user,
-            )
-        except (TripNotFoundError, ExpenseNotFoundError) as exc:
-            return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_visible_response()
+    def get_service_errors(self):
+        if self.request.method == "PATCH":
+            return UPDATE_EXPENSE_ERRORS
+        if self.request.method == "DELETE":
+            return DELETE_EXPENSE_ERRORS
+        return EXPENSE_ACCESS_ERRORS
 
+    def get(self, request, trip_id, expense_id):
+        detail = build_expense_detail(
+            trip_id=trip_id,
+            expense_id=expense_id,
+            actor=request.user,
+        )
         return Response(serialize_expense_detail_response(detail))
 
     def patch(self, request, trip_id, expense_id):
@@ -213,30 +222,18 @@ class ExpenseDetailAPIView(ReadWriteThrottleScopeMixin, APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        try:
-            update_expense(
-                trip_id=trip_id,
-                expense_id=expense_id,
-                actor=request.user,
-                **data,
-                update_collector="collector_id" in data,
-            )
-            detail = build_expense_detail(
-                trip_id=trip_id,
-                expense_id=expense_id,
-                actor=request.user,
-            )
-        except (TripNotFoundError, ExpenseNotFoundError) as exc:
-            return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_visible_response()
-        except TripPermissionError as exc:
-            return _permission_error_response(exc)
-        except (ExpenseLockedError, TripTerminalError, CollectorNotParticipantError, ParticipantConflictError) as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except ExpenseServiceError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_400_BAD_REQUEST)
-
+        update_expense(
+            trip_id=trip_id,
+            expense_id=expense_id,
+            actor=request.user,
+            **data,
+            update_collector="collector_id" in data,
+        )
+        detail = build_expense_detail(
+            trip_id=trip_id,
+            expense_id=expense_id,
+            actor=request.user,
+        )
         return Response(serialize_expense_detail_response(detail))
 
     def delete(self, request, trip_id, expense_id):
@@ -244,104 +241,67 @@ class ExpenseDetailAPIView(ReadWriteThrottleScopeMixin, APIView):
         serializer = DeleteExpenseSerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)
 
-        try:
-            delete_expense(
-                trip_id=trip_id,
-                expense_id=expense_id,
-                actor=request.user,
-                **serializer.validated_data,
-            )
-        except (TripNotFoundError, ExpenseNotFoundError) as exc:
-            return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_visible_response()
-        except TripPermissionError as exc:
-            return _permission_error_response(exc)
-        except (ExpenseLockedError, TripTerminalError, ParticipantConflictError) as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except ExpenseServiceError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_400_BAD_REQUEST)
-
+        delete_expense(
+            trip_id=trip_id,
+            expense_id=expense_id,
+            actor=request.user,
+            **serializer.validated_data,
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class ExpenseContributionAPIView(APIView):
-    permission_classes = EXPENSE_PERMISSIONS
+class ExpenseContributionAPIView(ExpenseAPIView):
     throttle_scope = "expenses_contributions"
+    service_errors = (
+        *EXPENSE_ACCESS_ERRORS,
+        (TripPermissionError, NOT_CAPTAIN),
+        (
+            (ExpenseLockedError, TripTerminalError, ParticipantConflictError, ContributionUserNotParticipantError),
+            CONFLICT,
+        ),
+        (ExpenseServiceError, BAD_REQUEST),
+    )
 
     def patch(self, request, trip_id, expense_id, user_id):
         serializer = SetContributionSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
 
-        try:
-            contribution = set_contribution(
-                trip_id=trip_id,
-                expense_id=expense_id,
-                target_user_id=user_id,
-                actor=request.user,
-                **serializer.validated_data,
-            )
-        except (ExpenseNotFoundError, TripNotFoundError) as exc:
-            return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_visible_response()
-        except TripPermissionError as exc:
-            return _permission_error_response(exc)
-        except (ExpenseLockedError, TripTerminalError, ParticipantConflictError) as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except ContributionUserNotParticipantError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except ExpenseServiceError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_400_BAD_REQUEST)
-
+        contribution = set_contribution(
+            trip_id=trip_id,
+            expense_id=expense_id,
+            target_user_id=user_id,
+            actor=request.user,
+            **serializer.validated_data,
+        )
         return Response(ContributionResponseSerializer(contribution).data)
 
 
-class SettlementFinalizeAPIView(APIView):
-    permission_classes = EXPENSE_PERMISSIONS
+class SettlementFinalizeAPIView(ExpenseAPIView):
     throttle_scope = "settlement_finalize"
+    service_errors = (
+        *TRIP_ACCESS_ERRORS,
+        (TripPermissionError, NOT_CAPTAIN),
+        # Every expense error, including an already finalized or underfunded settlement.
+        ((TripTerminalError, ExpenseServiceError), CONFLICT),
+    )
 
     def post(self, request, trip_id):
         serializer = FinalizeSettlementSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            settlement = finalize_settlement(trip_id=trip_id, actor=request.user, **serializer.validated_data)
-        except TripNotFoundError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_visible_response()
-        except TripPermissionError as exc:
-            return _permission_error_response(exc)
-        except TripTerminalError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except SettlementAlreadyFinalizedError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except SettlementUnderfundedError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except ExpenseServiceError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-
+        settlement = finalize_settlement(trip_id=trip_id, actor=request.user, **serializer.validated_data)
         return Response(TripSettlementSerializer(settlement).data)
 
 
-class SettlementReopenAPIView(APIView):
-    permission_classes = EXPENSE_PERMISSIONS
+class SettlementReopenAPIView(ExpenseAPIView):
     throttle_scope = "settlement_reopen"
+    service_errors = (
+        *TRIP_ACCESS_ERRORS,
+        (TripPermissionError, NOT_CAPTAIN),
+        ((TripTerminalError, SettlementNotFinalizedError, SettlementTransferActivityError), CONFLICT),
+    )
 
     def post(self, request, trip_id):
-        try:
-            settlement = reopen_settlement(trip_id=trip_id, actor=request.user)
-        except TripNotFoundError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_visible_response()
-        except TripPermissionError as exc:
-            return _permission_error_response(exc)
-        except TripTerminalError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-        except (SettlementNotFinalizedError, SettlementTransferActivityError) as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-
+        settlement = reopen_settlement(trip_id=trip_id, actor=request.user)
         return Response(TripSettlementSerializer(settlement).data)
 
 
@@ -360,47 +320,37 @@ class MyPaymentsAPIView(APIView):
         return paginator.get_paginated_response(MyPaymentSerializer(page, many=True).data)
 
 
-class SettlementTransferSentAPIView(APIView):
-    permission_classes = EXPENSE_PERMISSIONS
+class SettlementTransferSentAPIView(ExpenseAPIView):
     throttle_scope = "settlement_transfer_action"
+    service_errors = (
+        ((TripNotFoundError, TransferNotFoundError), NOT_FOUND),
+        (NotTripMemberError, _hide_trip),
+        (NotTransferPayerError, FORBIDDEN),
+        (ExpenseServiceError, CONFLICT),
+    )
 
     def post(self, request, trip_id, transfer_id):
-        try:
-            transfer = mark_transfer_sent(
-                trip_id=trip_id,
-                transfer_id=transfer_id,
-                actor=request.user,
-            )
-        except (TripNotFoundError, TransferNotFoundError) as exc:
-            return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_visible_response()
-        except NotTransferPayerError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_403_FORBIDDEN)
-        except ExpenseServiceError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-
+        transfer = mark_transfer_sent(
+            trip_id=trip_id,
+            transfer_id=transfer_id,
+            actor=request.user,
+        )
         return Response(SettlementTransferSerializer(transfer).data)
 
 
-class SettlementTransferReceivedAPIView(APIView):
-    permission_classes = EXPENSE_PERMISSIONS
+class SettlementTransferReceivedAPIView(ExpenseAPIView):
     throttle_scope = "settlement_transfer_action"
+    service_errors = (
+        ((TripNotFoundError, TransferNotFoundError), NOT_FOUND),
+        (NotTripMemberError, _hide_trip),
+        (NotTransferRecipientError, FORBIDDEN),
+        (ExpenseServiceError, CONFLICT),
+    )
 
     def post(self, request, trip_id, transfer_id):
-        try:
-            transfer = confirm_transfer_received(
-                trip_id=trip_id,
-                transfer_id=transfer_id,
-                actor=request.user,
-            )
-        except (TripNotFoundError, TransferNotFoundError) as exc:
-            return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_visible_response()
-        except NotTransferRecipientError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_403_FORBIDDEN)
-        except ExpenseServiceError as exc:
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
-
+        transfer = confirm_transfer_received(
+            trip_id=trip_id,
+            transfer_id=transfer_id,
+            actor=request.user,
+        )
         return Response(SettlementTransferSerializer(transfer).data)

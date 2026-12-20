@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 
 from accounts.permissions import IsProfileCompleted
 from accounts.throttling import ReadWriteThrottleScopeMixin
+from shared.service_errors import ServiceErrorMixin, respond
 from trips.models import MemberStatus, TripRole, TripStatus
 from trips.serializers import (
     CompleteTripSerializer,
@@ -128,6 +129,59 @@ def _trip_not_found_response():
         {"detail": "Trip not found.", "error_code": TripNotFoundError.error_code},
         status=status.HTTP_404_NOT_FOUND,
     )
+
+
+def _hide_trip(exc):
+    # The generic body does not reveal whether the trip exists.
+    return _trip_not_found_response()
+
+
+NOT_FOUND = respond(status.HTTP_404_NOT_FOUND)
+FORBIDDEN = respond(status.HTTP_403_FORBIDDEN)
+CONFLICT = respond(status.HTTP_409_CONFLICT)
+BAD_REQUEST = respond(status.HTTP_400_BAD_REQUEST)
+
+# Rows for views that load the trip with get_trip_detail.
+TRIP_ACCESS_ERRORS = (
+    (TripNotFoundError, NOT_FOUND),
+    (NotTripMemberError, _hide_trip),
+)
+TRIP_STATUS_ERRORS = (
+    (TripNotFoundError, NOT_FOUND),
+    (TripPermissionError, FORBIDDEN),
+    (StatusTransitionError, CONFLICT),
+)
+INVITATION_ANSWER_ERRORS = (
+    (TripNotFoundError, NOT_FOUND),
+    (TripPermissionError, FORBIDDEN),
+    (InvitationError, CONFLICT),
+)
+TIMELINE_ERRORS = (
+    (TripNotFoundError, NOT_FOUND),
+    (NotTripMemberError, _hide_trip),
+    (TripPermissionError, FORBIDDEN),
+    (
+        (TimelineSectionNotFoundError, TimelineActivityNotFoundError, TimelineCustomTypeNotFoundError),
+        NOT_FOUND,
+    ),
+    (
+        (
+            # Includes TripTerminalError.
+            StatusTransitionError,
+            TimelineSectionNotEmptyError,
+            TimelineSectionDateConflictError,
+            TimelineCustomTypeInUseError,
+            TimelineCustomTypeDuplicateError,
+            RequestAlreadyProcessedError,
+        ),
+        CONFLICT,
+    ),
+    ((TimelineInvalidAssigneeError, TimelineInvalidCustomTypeError), BAD_REQUEST),
+)
+
+
+class TripAPIView(ServiceErrorMixin, APIView):
+    permission_classes = TRIP_PERMISSIONS
 
 
 class DashboardActionAPIView(APIView):
@@ -332,35 +386,27 @@ class TripInvitationsAPIView(APIView):
         )
 
 
-class CancelTripInvitationAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class CancelTripInvitationAPIView(TripAPIView):
     throttle_scope = "trips_cancel_invitation"
+    service_errors = (
+        (TripNotFoundError, NOT_FOUND),
+        (TripPermissionError, FORBIDDEN),
+        ((InvitationError, StatusTransitionError), CONFLICT),
+    )
 
     def post(self, request, trip_id, invitation_id):
-        try:
-            invitation = cancel_trip_invitation(
-                trip_id=trip_id, invitation_id=invitation_id, actor=request.user,
-            )
-        except TripNotFoundError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
-        except TripPermissionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_403_FORBIDDEN)
-        except (InvitationError, StatusTransitionError) as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
+        invitation = cancel_trip_invitation(
+            trip_id=trip_id, invitation_id=invitation_id, actor=request.user,
+        )
         return Response({"invitation": TripInvitationSerializer(invitation).data}, status=status.HTTP_200_OK)
 
 
-class InvitableFriendsAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class InvitableFriendsAPIView(TripAPIView):
     throttle_scope = "trips_invitable_friends"
+    service_errors = TRIP_ACCESS_ERRORS
 
     def get(self, request, trip_id):
-        try:
-            trip, membership = get_trip_detail(trip_id, request.user)
-        except TripNotFoundError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_found_response()
+        trip, membership = get_trip_detail(trip_id, request.user)
         if membership.role != TripRole.CAPTAIN:
             return Response(
                 {"detail": "Only the captain can view invitable friends.", "error_code": "NOT_CAPTAIN"},
@@ -374,147 +420,97 @@ class InvitableFriendsAPIView(APIView):
         return Response({"users": data})
 
 
-class AcceptInvitationAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class AcceptInvitationAPIView(TripAPIView):
     throttle_scope = "trips_accept_invitation"
+    service_errors = INVITATION_ANSWER_ERRORS
 
     def post(self, request, inv_id):
-        try:
-            membership = accept_invitation(invitation_id=inv_id, actor=request.user)
-        except TripNotFoundError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
-        except TripPermissionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_403_FORBIDDEN)
-        except InvitationError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
+        membership = accept_invitation(invitation_id=inv_id, actor=request.user)
         return Response({"membership_id": str(membership.id)}, status=status.HTTP_200_OK)
 
 
-class DeclineInvitationAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class DeclineInvitationAPIView(TripAPIView):
     throttle_scope = "trips_decline_invitation"
+    service_errors = INVITATION_ANSWER_ERRORS
 
     def post(self, request, inv_id):
-        try:
-            invitation = decline_invitation(invitation_id=inv_id, actor=request.user)
-        except TripNotFoundError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
-        except TripPermissionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_403_FORBIDDEN)
-        except InvitationError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
+        invitation = decline_invitation(invitation_id=inv_id, actor=request.user)
         return Response({"invitation_id": str(invitation.id)}, status=status.HTTP_200_OK)
 
 
-class StartTripAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class StartTripAPIView(TripAPIView):
     throttle_scope = "trips_start"
+    service_errors = TRIP_STATUS_ERRORS
 
     def post(self, request, trip_id):
         serializer = RetryKeySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            trip = start_trip(trip_id=trip_id, actor=request.user, **serializer.validated_data)
-        except TripNotFoundError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
-        except TripPermissionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_403_FORBIDDEN)
-        except StatusTransitionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
+        trip = start_trip(trip_id=trip_id, actor=request.user, **serializer.validated_data)
         return Response({"status": trip.status}, status=status.HTTP_200_OK)
 
 
-class TripAttentionAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class TripAttentionAPIView(TripAPIView):
     throttle_scope = "trips_attention"
+    service_errors = ((TripNotFoundError, _hide_trip),)
 
     def get(self, request, trip_id):
-        try:
-            counts = get_trip_attention(trip_id, request.user)
-        except TripNotFoundError:
-            return _trip_not_found_response()
+        counts = get_trip_attention(trip_id, request.user)
         return Response(counts, headers={"Cache-Control": "private, no-store"})
 
 
-class TripCloseOutAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class TripCloseOutAPIView(TripAPIView):
     throttle_scope = "trips_close_out"
+    service_errors = (
+        (TripNotFoundError, _hide_trip),
+        (TripPermissionError, FORBIDDEN),
+        (StatusTransitionError, CONFLICT),
+    )
 
     def get(self, request, trip_id):
-        try:
-            review = get_trip_close_out(trip_id, request.user)
-        except TripNotFoundError:
-            return _trip_not_found_response()
-        except TripPermissionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_403_FORBIDDEN)
-        except StatusTransitionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
+        review = get_trip_close_out(trip_id, request.user)
         return Response(serialize_close_out(review), headers={"Cache-Control": "private, no-store"})
 
 
-class CompleteTripAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class CompleteTripAPIView(TripAPIView):
     throttle_scope = "trips_complete"
+    service_errors = TRIP_STATUS_ERRORS
 
     def post(self, request, trip_id):
         serializer = CompleteTripSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            trip = complete_trip(trip_id=trip_id, actor=request.user, **serializer.validated_data)
-        except TripNotFoundError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
-        except TripPermissionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_403_FORBIDDEN)
-        except StatusTransitionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
+        trip = complete_trip(trip_id=trip_id, actor=request.user, **serializer.validated_data)
         return Response({"status": trip.status}, status=status.HTTP_200_OK)
 
 
-class CancelTripAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class CancelTripAPIView(TripAPIView):
     throttle_scope = "trips_cancel"
+    service_errors = TRIP_STATUS_ERRORS
 
     def post(self, request, trip_id):
-        try:
-            trip = cancel_trip(trip_id=trip_id, actor=request.user)
-        except TripNotFoundError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
-        except TripPermissionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_403_FORBIDDEN)
-        except StatusTransitionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
+        trip = cancel_trip(trip_id=trip_id, actor=request.user)
         return Response({"status": trip.status}, status=status.HTTP_200_OK)
 
 
-class RemoveMemberAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class RemoveMemberAPIView(TripAPIView):
     throttle_scope = "trips_remove_member"
+    service_errors = (
+        ((TripNotFoundError, MemberNotFoundError), NOT_FOUND),
+        (TripPermissionError, FORBIDDEN),
+        (CannotRemoveSelfError, BAD_REQUEST),
+        (StatusTransitionError, CONFLICT),
+    )
 
     def delete(self, request, trip_id, user_id):
-        try:
-            remove_member(trip_id=trip_id, target_user_id=user_id, actor=request.user)
-        except (TripNotFoundError, MemberNotFoundError) as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
-        except TripPermissionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_403_FORBIDDEN)
-        except CannotRemoveSelfError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_400_BAD_REQUEST)
-        except StatusTransitionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
+        remove_member(trip_id=trip_id, target_user_id=user_id, actor=request.user)
         return Response({}, status=status.HTTP_200_OK)
 
 
-class TripTimelineAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class TripTimelineAPIView(TripAPIView):
     throttle_scope = "trips_timeline_detail"
+    service_errors = TRIP_ACCESS_ERRORS
 
     def get(self, request, trip_id):
-        try:
-            trip, my_membership = get_trip_detail(trip_id, request.user)
-        except TripNotFoundError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_found_response()
+        trip, my_membership = get_trip_detail(trip_id, request.user)
 
         sections, custom_types = get_trip_timeline(trip)
         is_captain = my_membership.role == TripRole.CAPTAIN
@@ -530,110 +526,60 @@ class TripTimelineAPIView(APIView):
         return Response(payload, status=status.HTTP_200_OK)
 
 
-class TransferCaptaincyAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class TransferCaptaincyAPIView(TripAPIView):
     throttle_scope = "trips_transfer_captaincy"
+    service_errors = (
+        (TripNotFoundError, _hide_trip),
+        (TripPermissionError, FORBIDDEN),
+        ((TripTerminalError, CaptaincyChangedError), CONFLICT),
+    )
 
     def post(self, request, trip_id):
         serializer = TransferCaptaincySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            captain = transfer_captaincy(trip_id, request.user, **serializer.validated_data)
-        except TripNotFoundError:
-            return _trip_not_found_response()
-        except TripPermissionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_403_FORBIDDEN)
-        except (TripTerminalError, CaptaincyChangedError) as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
+        captain = transfer_captaincy(trip_id, request.user, **serializer.validated_data)
         return Response(
             {"captain_membership_id": str(captain.pk)},
             headers={"Cache-Control": "private, no-store"},
         )
 
 
-class LeaveTripAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class LeaveTripAPIView(TripAPIView):
     throttle_scope = "trips_leave"
+    service_errors = (
+        (TripNotFoundError, NOT_FOUND),
+        (NotTripMemberError, _hide_trip),
+        (CaptainCannotLeaveError, BAD_REQUEST),
+        (StatusTransitionError, CONFLICT),
+    )
 
     def post(self, request, trip_id):
-        try:
-            leave_trip(trip_id=trip_id, actor=request.user)
-        except TripNotFoundError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_404_NOT_FOUND)
-        except NotTripMemberError:
-            return _trip_not_found_response()
-        except CaptainCannotLeaveError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_400_BAD_REQUEST)
-        except StatusTransitionError as exc:
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=status.HTTP_409_CONFLICT)
+        leave_trip(trip_id=trip_id, actor=request.user)
         return Response({}, status=status.HTTP_200_OK)
 
 
 # -------- Timeline mutation views (Phase 2) --------
 
-def _err(detail, code, http_status):
-    return Response({"detail": detail, "error_code": code}, status=http_status)
+class TimelineMutationAPIView(TripAPIView):
+    service_errors = TIMELINE_ERRORS
 
 
-def _handle_common(exc):
-    """Map common service errors to a Response. Returns None if exc not handled."""
-    if isinstance(exc, TripNotFoundError):
-        return _err(str(exc), exc.error_code, status.HTTP_404_NOT_FOUND)
-    if isinstance(exc, NotTripMemberError):
-        return _err("Trip not found.", TripNotFoundError.error_code, status.HTTP_404_NOT_FOUND)
-    if isinstance(exc, TripPermissionError):
-        return _err(str(exc), exc.error_code, status.HTTP_403_FORBIDDEN)
-    if isinstance(exc, TripTerminalError):
-        return _err(str(exc), exc.error_code, status.HTTP_409_CONFLICT)
-    if isinstance(exc, TimelineSectionNotFoundError):
-        return _err(str(exc), exc.error_code, status.HTTP_404_NOT_FOUND)
-    if isinstance(exc, TimelineActivityNotFoundError):
-        return _err(str(exc), exc.error_code, status.HTTP_404_NOT_FOUND)
-    if isinstance(exc, TimelineCustomTypeNotFoundError):
-        return _err(str(exc), exc.error_code, status.HTTP_404_NOT_FOUND)
-    if isinstance(exc, TimelineSectionNotEmptyError):
-        return _err(str(exc), exc.error_code, status.HTTP_409_CONFLICT)
-    if isinstance(exc, TimelineSectionDateConflictError):
-        return _err(str(exc), exc.error_code, status.HTTP_409_CONFLICT)
-    if isinstance(exc, TimelineCustomTypeInUseError):
-        return _err(str(exc), exc.error_code, status.HTTP_409_CONFLICT)
-    if isinstance(exc, TimelineCustomTypeDuplicateError):
-        return _err(str(exc), exc.error_code, status.HTTP_409_CONFLICT)
-    if isinstance(exc, TimelineInvalidAssigneeError):
-        return _err(str(exc), exc.error_code, status.HTTP_400_BAD_REQUEST)
-    if isinstance(exc, TimelineInvalidCustomTypeError):
-        return _err(str(exc), exc.error_code, status.HTTP_400_BAD_REQUEST)
-    if isinstance(exc, StatusTransitionError):
-        return _err(str(exc), exc.error_code, status.HTTP_409_CONFLICT)
-    if isinstance(exc, RequestAlreadyProcessedError):
-        return _err(str(exc), exc.error_code, status.HTTP_409_CONFLICT)
-    return None
-
-
-class TimelineSectionListCreateAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class TimelineSectionListCreateAPIView(TimelineMutationAPIView):
     throttle_scope = "trips_timeline_sections"
 
     def post(self, request, trip_id):
         serializer = CreateSpecialSectionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            trip, section = create_timeline_day(
-                trip_id=trip_id,
-                actor=request.user,
-                section_date=serializer.validated_data["section_date"],
-                label=serializer.validated_data["label"],
-            )
-        except Exception as exc:
-            mapped = _handle_common(exc)
-            if mapped is not None:
-                return mapped
-            raise
+        trip, section = create_timeline_day(
+            trip_id=trip_id,
+            actor=request.user,
+            section_date=serializer.validated_data["section_date"],
+            label=serializer.validated_data["label"],
+        )
         return Response({"section": serialize_section(section, trip=trip)}, status=status.HTTP_201_CREATED)
 
 
-class TimelineSectionDetailAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class TimelineSectionDetailAPIView(TimelineMutationAPIView):
     throttle_scope = "trips_timeline_section_detail"
 
     def patch(self, request, trip_id, section_id):
@@ -644,30 +590,17 @@ class TimelineSectionDetailAPIView(APIView):
             kwargs["label"] = serializer.validated_data["label"]
         if "section_date" in serializer.validated_data:
             kwargs["section_date"] = serializer.validated_data["section_date"]
-        try:
-            trip, section = patch_section(
-                trip_id=trip_id, section_id=section_id, actor=request.user, **kwargs
-            )
-        except Exception as exc:
-            mapped = _handle_common(exc)
-            if mapped is not None:
-                return mapped
-            raise
+        trip, section = patch_section(
+            trip_id=trip_id, section_id=section_id, actor=request.user, **kwargs
+        )
         return Response({"section": serialize_section(section, trip=trip)})
 
     def delete(self, request, trip_id, section_id):
-        try:
-            delete_section(trip_id=trip_id, section_id=section_id, actor=request.user)
-        except Exception as exc:
-            mapped = _handle_common(exc)
-            if mapped is not None:
-                return mapped
-            raise
+        delete_section(trip_id=trip_id, section_id=section_id, actor=request.user)
         return Response({}, status=status.HTTP_200_OK)
 
 
-class TimelineActivityListCreateAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class TimelineActivityListCreateAPIView(TimelineMutationAPIView):
     throttle_scope = "trips_timeline_activities"
 
     def post(self, request, trip_id, section_id):
@@ -675,19 +608,13 @@ class TimelineActivityListCreateAPIView(APIView):
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
         request_id = data.pop("request_id", None)
-        try:
-            activity = create_timeline_activity(
-                trip_id=trip_id,
-                section_id=section_id,
-                actor=request.user,
-                data=data,
-                request_id=request_id,
-            )
-        except Exception as exc:
-            mapped = _handle_common(exc)
-            if mapped is not None:
-                return mapped
-            raise
+        activity = create_timeline_activity(
+            trip_id=trip_id,
+            section_id=section_id,
+            actor=request.user,
+            data=data,
+            request_id=request_id,
+        )
         return Response(
             {
                 "activity": serialize_activity(
@@ -701,25 +628,18 @@ class TimelineActivityListCreateAPIView(APIView):
         )
 
 
-class TimelineActivityDetailAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class TimelineActivityDetailAPIView(TimelineMutationAPIView):
     throttle_scope = "trips_timeline_activity_detail"
 
     def patch(self, request, trip_id, activity_id):
         serializer = PatchTimelineActivitySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            activity = patch_timeline_activity(
-                trip_id=trip_id,
-                activity_id=activity_id,
-                actor=request.user,
-                data=serializer.validated_data,
-            )
-        except Exception as exc:
-            mapped = _handle_common(exc)
-            if mapped is not None:
-                return mapped
-            raise
+        activity = patch_timeline_activity(
+            trip_id=trip_id,
+            activity_id=activity_id,
+            actor=request.user,
+            data=serializer.validated_data,
+        )
         return Response(
             {
                 "activity": serialize_activity(
@@ -732,101 +652,72 @@ class TimelineActivityDetailAPIView(APIView):
         )
 
     def delete(self, request, trip_id, activity_id):
-        try:
-            delete_timeline_activity(
-                trip_id=trip_id, activity_id=activity_id, actor=request.user
-            )
-        except Exception as exc:
-            mapped = _handle_common(exc)
-            if mapped is not None:
-                return mapped
-            raise
+        delete_timeline_activity(
+            trip_id=trip_id, activity_id=activity_id, actor=request.user
+        )
         return Response({}, status=status.HTTP_200_OK)
 
 
-class TimelineActivityStatusAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class TimelineActivityStatusAPIView(TimelineMutationAPIView):
     throttle_scope = "trips_timeline_activity_status"
 
     def post(self, request, trip_id, activity_id):
         serializer = UpdateTimelineActivityStatusSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            activity = update_timeline_activity_status(
-                trip_id=trip_id,
-                activity_id=activity_id,
-                actor=request.user,
-                status=serializer.validated_data["status"],
-            )
-        except Exception as exc:
-            mapped = _handle_common(exc)
-            if mapped is not None:
-                return mapped
-            raise
+        activity = update_timeline_activity_status(
+            trip_id=trip_id,
+            activity_id=activity_id,
+            actor=request.user,
+            status=serializer.validated_data["status"],
+        )
         return Response(
             {"activity_id": str(activity.id), "status": activity.status},
             status=status.HTTP_200_OK,
         )
 
 
-class TimelineCustomTypeListCreateAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class TimelineCustomTypeListCreateAPIView(TimelineMutationAPIView):
     throttle_scope = "trips_timeline_custom_types"
 
     def post(self, request, trip_id):
         serializer = CreateCustomTypeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            ct = create_custom_type(
-                trip_id=trip_id,
-                actor=request.user,
-                name=serializer.validated_data["name"],
-                color_token=serializer.validated_data.get("color_token", "slate"),
-                icon_key=serializer.validated_data.get("icon_key", "tag"),
-            )
-        except Exception as exc:
-            mapped = _handle_common(exc)
-            if mapped is not None:
-                return mapped
-            raise
+        ct = create_custom_type(
+            trip_id=trip_id,
+            actor=request.user,
+            name=serializer.validated_data["name"],
+            color_token=serializer.validated_data.get("color_token", "slate"),
+            icon_key=serializer.validated_data.get("icon_key", "tag"),
+        )
         return Response({"custom_type": serialize_custom_type(ct)}, status=status.HTTP_201_CREATED)
 
 
-class TimelineCustomTypeDetailAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class TimelineCustomTypeDetailAPIView(TimelineMutationAPIView):
     throttle_scope = "trips_timeline_custom_type_detail"
 
     def patch(self, request, trip_id, type_id):
         serializer = PatchCustomTypeSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            ct = patch_custom_type(
-                trip_id=trip_id,
-                type_id=type_id,
-                actor=request.user,
-                data=serializer.validated_data,
-            )
-        except Exception as exc:
-            mapped = _handle_common(exc)
-            if mapped is not None:
-                return mapped
-            raise
+        ct = patch_custom_type(
+            trip_id=trip_id,
+            type_id=type_id,
+            actor=request.user,
+            data=serializer.validated_data,
+        )
         return Response({"custom_type": serialize_custom_type(ct)})
 
     def delete(self, request, trip_id, type_id):
-        try:
-            delete_custom_type(trip_id=trip_id, type_id=type_id, actor=request.user)
-        except Exception as exc:
-            mapped = _handle_common(exc)
-            if mapped is not None:
-                return mapped
-            raise
+        delete_custom_type(trip_id=trip_id, type_id=type_id, actor=request.user)
         return Response({}, status=status.HTTP_200_OK)
 
 
-class TripInviteLinkAPIView(APIView):
-    permission_classes = TRIP_PERMISSIONS
+class TripInviteLinkAPIView(TripAPIView):
     throttle_scope = "trips_manage_link"
+    service_errors = (
+        (TripNotFoundError, _hide_trip),
+        (TripPermissionError, FORBIDDEN),
+        ((TripTerminalError, LinkChanged), CONFLICT),
+    )
 
     def get(self, request, trip_id):
         return self._manage(request, trip_id)
@@ -837,13 +728,7 @@ class TripInviteLinkAPIView(APIView):
         return self._manage(request, trip_id, **serializer.validated_data)
 
     def _manage(self, request, trip_id, **options):
-        try:
-            result = manage_invite_link(trip_id, request.user, **options)
-        except TripNotFoundError:
-            return _trip_not_found_response()
-        except (TripPermissionError, TripTerminalError, LinkChanged) as exc:
-            code = 403 if isinstance(exc, TripPermissionError) else 409
-            return Response({"detail": str(exc), "error_code": exc.error_code}, status=code)
+        result = manage_invite_link(trip_id, request.user, **options)
         return Response(result, headers={"Cache-Control": "private, no-store"})
 
 

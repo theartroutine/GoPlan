@@ -7,7 +7,8 @@ from accounts.throttling import ReadWriteThrottleScopeMixin
 from expenses.proposal_serializers import DecideProposalSerializer, ProposalSerializer, SubmitProposalSerializer
 from expenses.proposals import ProposalConflict, ProposalNotFound, decide_proposal, list_proposals, submit_proposal
 from expenses.services import ExpenseServiceError, SettlementAlreadyFinalizedError
-from expenses.views import EXPENSE_PERMISSIONS, _service_error_response
+from expenses.views import EXPENSE_PERMISSIONS
+from shared.service_errors import error_response
 from trips.services import TripNotFoundError, TripPermissionError, TripTerminalError
 
 
@@ -16,13 +17,13 @@ class ProposalView(APIView):
 
     def handle_exception(self, exc):
         if isinstance(exc, (TripNotFoundError, ProposalNotFound)):
-            return _service_error_response(exc, status_code=status.HTTP_404_NOT_FOUND)
+            return error_response(exc, status.HTTP_404_NOT_FOUND)
         if isinstance(exc, TripPermissionError):
-            return _service_error_response(exc, status_code=status.HTTP_403_FORBIDDEN)
+            return error_response(exc, status.HTTP_403_FORBIDDEN)
         if isinstance(exc, (TripTerminalError, SettlementAlreadyFinalizedError, ProposalConflict)):
-            return _service_error_response(exc, status_code=status.HTTP_409_CONFLICT)
+            return error_response(exc, status.HTTP_409_CONFLICT)
         if isinstance(exc, ExpenseServiceError):
-            return _service_error_response(exc, status_code=status.HTTP_400_BAD_REQUEST)
+            return error_response(exc, status.HTTP_400_BAD_REQUEST)
         return super().handle_exception(exc)
 
 
