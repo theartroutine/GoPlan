@@ -184,6 +184,7 @@ describe("TimelineTab", () => {
     render(<TimelineTab />);
 
     expect(await screen.findByText("Timeline is not ready yet")).not.toBeNull();
+    expect(screen.queryByRole("separator")).toBeNull();
   });
 
   it("shows full activity details in All days while respecting timeline and status permissions", async () => {
