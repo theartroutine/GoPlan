@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from functools import partial
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -9,7 +10,6 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 from rest_framework.throttling import ScopedRateThrottle
 
-from accounts.tokens import AccessToken
 from chat.models import ChatMessage, MessageReaction
 from chat.services import (
     ChatDeleteForbiddenError,
@@ -19,8 +19,8 @@ from chat.services import (
     hide_messages_for_user,
     list_chat_messages,
 )
-from test_helpers import create_completed_user
-from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
+from test_helpers import auth_headers as _auth, create_completed_user, create_trip_with_captain
+from trips.models import MemberStatus, TripMember, TripRole, TripStatus
 from trips.services import TripNotFoundError, TripTerminalError
 
 TEST_CHANNEL_LAYERS = {
@@ -30,26 +30,7 @@ TEST_CHANNEL_LAYERS = {
 }
 
 
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
-
-
-def _make_trip(captain, *, status=TripStatus.PLANNING):
-    trip = Trip.objects.create(
-        created_by=captain,
-        name="Delete Chat Trip",
-        destination="Da Nang",
-        start_date="2026-06-01",
-        end_date="2026-06-05",
-        status=status,
-    )
-    TripMember.objects.create(
-        trip=trip,
-        user=captain,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    )
-    return trip
+_make_trip = partial(create_trip_with_captain, name="Delete Chat Trip")
 
 
 def _add_member(trip, user):

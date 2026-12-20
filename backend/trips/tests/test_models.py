@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+from functools import partial
+
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
-from test_helpers import create_completed_user
+from test_helpers import create_bare_trip, create_completed_user
 from trips.models import (
     InvitationStatus,
     MemberStatus,
-    Trip,
     TripInvitation,
     TripMember,
     TripRole,
@@ -15,17 +16,7 @@ from trips.models import (
 )
 
 
-def _make_trip(created_by, **kwargs):
-    defaults = {
-        "name": "Test Trip",
-        "destination": "Đà Lạt",
-        "start_date": "2026-06-01",
-        "end_date": "2026-06-05",
-        "currency_code": "VND",
-        "status": TripStatus.PLANNING,
-    }
-    defaults.update(kwargs)
-    return Trip.objects.create(created_by=created_by, **defaults)
+_make_trip = partial(create_bare_trip, destination="Đà Lạt")
 
 
 class TripModelTests(TestCase):

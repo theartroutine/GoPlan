@@ -1,23 +1,15 @@
 from datetime import date
 from decimal import Decimal
+from functools import partial
 from unittest.mock import patch
 
 from rest_framework.test import APITestCase
-from accounts.tokens import AccessToken
-from test_helpers import create_completed_user
+from test_helpers import auth_headers as _auth, create_completed_user, create_trip_with_captain
 from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
 from trips.services import TimelineSectionDateConflictError, TripTerminalError, update_trip
 
 
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
-
-
-def _make_trip(captain):
-    trip = Trip.objects.create(created_by=captain, name="Old Name", destination="Old Dest",
-                               start_date="2026-06-01", end_date="2026-06-05", status=TripStatus.PLANNING)
-    TripMember.objects.create(trip=trip, user=captain, role=TripRole.CAPTAIN, status=MemberStatus.ACTIVE)
-    return trip
+_make_trip = partial(create_trip_with_captain, name="Old Name", destination="Old Dest")
 
 
 class UpdateTripTests(APITestCase):

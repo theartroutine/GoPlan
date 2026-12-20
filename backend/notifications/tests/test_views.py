@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 import uuid
+from functools import partial
 
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts.tokens import AccessToken
 from notifications.models import Notification, NotificationType
-from test_helpers import create_completed_user, create_verified_user
+from test_helpers import create_bare_trip, create_completed_user, create_verified_user
 from trips.models import (
     InvitationStatus,
     MemberStatus,
-    Trip,
     TripInvitation,
     TripMember,
     TripRole,
@@ -40,15 +40,7 @@ def _auth_header(user):
     return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
 
 
-def _make_trip(captain, *, status=TripStatus.PLANNING, name="Test Trip"):
-    return Trip.objects.create(
-        created_by=captain,
-        name=name,
-        destination="Da Nang",
-        start_date="2026-05-01",
-        end_date="2026-05-05",
-        status=status,
-    )
+_make_trip = partial(create_bare_trip, start_date="2026-05-01", end_date="2026-05-05")
 
 
 def _trip_invitation_payload(trip, invitation_id):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from unittest.mock import patch
 
 from django.test import TransactionTestCase, override_settings
@@ -18,8 +19,8 @@ from notifications.services import (
     resolve_trip_invitation_statuses,
     validate_notification_payload,
 )
-from test_helpers import create_verified_user
-from trips.models import InvitationStatus, Trip, TripInvitation
+from test_helpers import create_bare_trip, create_verified_user
+from trips.models import InvitationStatus, TripInvitation
 
 TEST_CHANNEL_LAYERS = {
     "default": {
@@ -28,14 +29,7 @@ TEST_CHANNEL_LAYERS = {
 }
 
 
-def _make_trip(inviter):
-    return Trip.objects.create(
-        created_by=inviter,
-        name="Da Nang",
-        destination="Da Nang",
-        start_date="2026-05-01",
-        end_date="2026-05-05",
-    )
+_make_trip = partial(create_bare_trip, name="Da Nang", start_date="2026-05-01", end_date="2026-05-05")
 
 
 def _trip_invitation_payload(trip, invitation_id):

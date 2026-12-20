@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from tempfile import TemporaryDirectory
 
 from django.core.files.base import ContentFile
@@ -11,26 +12,10 @@ from memories.models import (
     TripMemoryVideoSourceMode,
     TripMemoryVideoStatus,
 )
-from test_helpers import create_completed_user
-from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
+from test_helpers import create_completed_user, create_trip_with_captain
 
 
-def _make_trip(captain, *, name="Public Memory Trip") -> Trip:
-    trip = Trip.objects.create(
-        created_by=captain,
-        name=name,
-        destination="Da Nang",
-        start_date="2026-06-01",
-        end_date="2026-06-05",
-        status=TripStatus.PLANNING,
-    )
-    TripMember.objects.create(
-        trip=trip,
-        user=captain,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    )
-    return trip
+_make_trip = partial(create_trip_with_captain, name="Public Memory Trip")
 
 
 def _public_memory_url(slug: str) -> str:

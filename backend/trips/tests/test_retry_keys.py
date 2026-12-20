@@ -13,9 +13,8 @@ from django.db import connections
 from django.test import TransactionTestCase
 from rest_framework.test import APIClient, APITestCase
 
-from accounts.tokens import AccessToken
 from friends.models import Friendship
-from test_helpers import create_completed_user
+from test_helpers import auth_headers as _auth, create_completed_user
 from trips.models import (
     InvitationStatus,
     TimelineActivity,
@@ -31,10 +30,6 @@ from trips.services import lifecycle
 from trips.tests.timeline_helpers import make_trip_with_timeline
 
 User = get_user_model()
-
-
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
 
 
 def _trip_payload(**overrides):

@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import uuid
 import zipfile
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -16,32 +17,12 @@ from PIL import Image as PILImage
 from rest_framework.test import APITestCase
 from rest_framework.throttling import ScopedRateThrottle
 
-from accounts.tokens import AccessToken
 from memories.models import TripPhoto
-from test_helpers import create_completed_user
+from test_helpers import auth_headers as _auth, create_completed_user, create_trip_with_captain
 from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
 
 
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
-
-
-def _make_trip(captain, *, status=TripStatus.PLANNING) -> Trip:
-    trip = Trip.objects.create(
-        created_by=captain,
-        name="Photo API Trip",
-        destination="Da Nang",
-        start_date="2026-06-01",
-        end_date="2026-06-05",
-        status=status,
-    )
-    TripMember.objects.create(
-        trip=trip,
-        user=captain,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    )
-    return trip
+_make_trip = partial(create_trip_with_captain, name="Photo API Trip")
 
 
 def _add_member(trip: Trip, user, *, role=TripRole.MEMBER) -> TripMember:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -40,26 +41,11 @@ from ai.services import (
 )
 from ai.tasks import _handle_failure, run_goplan_ai_interaction
 from chat.models import ChatMessage
-from test_helpers import create_completed_user
-from trips.models import MemberStatus, Trip, TripMember, TripRole
+from test_helpers import create_completed_user, create_trip_with_captain
 from trips.services.errors import TripTerminalError
 
 
-def _make_trip(user):
-    trip = Trip.objects.create(
-        created_by=user,
-        name="AI Task Trip",
-        destination="Da Nang",
-        start_date="2026-06-01",
-        end_date="2026-06-05",
-    )
-    TripMember.objects.create(
-        trip=trip,
-        user=user,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    )
-    return trip
+_make_trip = partial(create_trip_with_captain, name="AI Task Trip")
 
 
 def _make_interaction():

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from io import BytesIO
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
@@ -9,39 +10,19 @@ from django.core.files.base import ContentFile
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
-from accounts.tokens import AccessToken
 from memories.memory_video_streaming import range_streaming_response
 from memories.models import (
     TripMemoryVideo,
     TripMemoryVideoSourceMode,
     TripMemoryVideoStatus,
 )
-from test_helpers import create_completed_user
-from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
+from test_helpers import auth_headers as _auth, create_completed_user, create_trip_with_captain
+from trips.models import MemberStatus, Trip, TripMember, TripRole
 
 MUSIC_KEY = "life-of-riley"
 
 
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
-
-
-def _make_trip(captain, *, name="Memory Streaming Trip") -> Trip:
-    trip = Trip.objects.create(
-        created_by=captain,
-        name=name,
-        destination="Da Nang",
-        start_date="2026-06-01",
-        end_date="2026-06-05",
-        status=TripStatus.PLANNING,
-    )
-    TripMember.objects.create(
-        trip=trip,
-        user=captain,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    )
-    return trip
+_make_trip = partial(create_trip_with_captain, name="Memory Streaming Trip")
 
 
 def _add_member(trip: Trip, user, *, role=TripRole.MEMBER) -> TripMember:

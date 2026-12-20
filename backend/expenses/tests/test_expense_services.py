@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
+from functools import partial
 
 from django.test import TestCase
 from django.utils import timezone
@@ -32,22 +33,12 @@ from expenses.services import (
     set_contribution,
     update_expense,
 )
-from test_helpers import create_completed_user
-from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
+from test_helpers import create_bare_trip, create_completed_user
+from trips.models import MemberStatus, TripMember, TripRole
 from trips.services import TripCurrencyLockedError, TripNotFoundError, TripPermissionError, update_trip
 
 
-def _make_trip(created_by, **kwargs):
-    defaults = {
-        "name": "Expense Trip",
-        "destination": "Da Lat",
-        "start_date": "2026-06-01",
-        "end_date": "2026-06-05",
-        "currency_code": "VND",
-        "status": TripStatus.PLANNING,
-    }
-    defaults.update(kwargs)
-    return Trip.objects.create(created_by=created_by, **defaults)
+_make_trip = partial(create_bare_trip, name="Expense Trip", destination="Da Lat")
 
 
 class ExpenseCreationServiceTests(TestCase):
