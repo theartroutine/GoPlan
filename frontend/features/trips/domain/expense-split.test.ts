@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { initialSplit, previewShares, previewSplit } from "./expense-split";
+import { buildExpenseDetailResponse, buildExpenseParticipantContribution } from "@/features/trips/presentation/expenses-test-helpers";
+
+import { expenseSelection, initialSplit, previewShares, previewSplit } from "./expense-split";
+import type { TripMemberItem } from "./types";
 
 describe("custom share preview in snapshot order", () => {
   const ids = ["c", "a", "b"];
@@ -64,5 +67,44 @@ describe("Phase 4 acceptance amounts", () => {
     expect([...result.shares.values()]).toEqual(["2.50", "3.76", "3.75"]);
     const cents = [...result.shares.values()].reduce((sum, value) => sum + Math.round(Number(value) * 100), 0);
     expect(cents).toBe(1001);
+  });
+});
+
+describe("editing a group with saved former participants", () => {
+  const member = (id: string, role: TripMemberItem["role"] = "MEMBER"): TripMemberItem => ({
+    membership_id: `m-${id}`, role, joined_at: "2026-05-01T00:00:00Z",
+    user: { id, display_name: id, identify_tag: null, avatar_url: null },
+  });
+  // Active roster in join order; B paid and left, D left without paying. B still collects.
+  const roster = [member("a", "CAPTAIN"), member("c")];
+  const expense = buildExpenseDetailResponse({
+    total_amount: "70001",
+    collector: { id: "b", display_name: "b", identify_tag: null },
+    // The saved order differs from the canonical order on purpose.
+    participants: ["b", "a", "d"].map((user_id) => buildExpenseParticipantContribution({
+      user_id, display_name: user_id, contributed_amount: user_id === "b" ? "35000" : "0",
+    })),
+  });
+  const select = (...ids: string[]) => expenseSelection(roster, expense, new Set(ids), "b");
+
+  it("keeps the saved order when the group is unchanged", () => {
+    expect(select("d", "b", "a")).toMatchObject({ changed: false, ids: ["b", "a", "d"], error: null });
+  });
+
+  it("places retained former members after active members, as the server does", () => {
+    const added = select("a", "b", "c", "d");
+    expect(added).toMatchObject({ changed: true, ids: ["a", "c", "b", "d"], error: null });
+    // The extra unit goes to the first active member, not the former collector.
+    expect([...previewSplit("70001", "VND", added.ids, initialSplit()).shares]).toEqual([
+      ["a", "17501"], ["c", "17500"], ["b", "17500"], ["d", "17500"],
+    ]);
+    expect(select("a", "b", "c")).toMatchObject({ ids: ["a", "c", "b"], error: null });
+  });
+
+  it("still keeps the payer and the collector", () => {
+    expect(select("a", "c", "d").error).toBe("Keep b in the split or correct their contribution first.");
+    expect(expenseSelection(roster, expense, new Set(["a", "b", "c"]), "a").error).toBeNull();
+    expect(expenseSelection(roster, expense, new Set(["a", "b"]), "c").error)
+      .toBe("Include the collector in the split or choose another collector.");
   });
 });

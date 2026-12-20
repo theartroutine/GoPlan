@@ -101,7 +101,10 @@ export function expenseSelection(
   const original = saved.map((row) => row.user_id);
   const departed = saved.filter((row) => !active.has(row.user_id));
   const changed = !expense || original.length !== selected.size || original.some((id) => !selected.has(id));
-  const ids = changed ? activeIds.filter((id) => selected.has(id)) : original;
+  // A changed group lists active members, then kept former members in saved order.
+  const ids = changed
+    ? [...activeIds, ...departed.map((row) => row.user_id)].filter((id) => selected.has(id))
+    : original;
   const removedPayer = saved.find((row) =>
     !selected.has(row.user_id) && /[1-9]/.test(row.contributed_amount),
   );
@@ -111,8 +114,6 @@ export function expenseSelection(
     error = "Select at least one participant.";
   } else if (removedPayer) {
     error = `Keep ${removedPayer.display_name} in the split or correct their contribution first.`;
-  } else if (changed && departed.some((row) => selected.has(row.user_id))) {
-    error = "To change the split, deselect former members or keep the original group.";
   } else if (!selected.has(collectorId)) {
     error = "Include the collector in the split or choose another collector.";
   }

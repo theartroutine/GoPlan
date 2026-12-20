@@ -951,13 +951,20 @@ def build_expense_detail(*, trip_id, expense_id, actor) -> dict[str, object]:
 _OMITTED = object()
 
 
-def _selected_members(trip, participant_ids, *, check_participant_order=False, participant_membership_ids=None):
+def _selected_members(
+    trip, participant_ids, *, check_participant_order=False, participant_membership_ids=None, retained=None,
+):
     # The trip lock serializes this read with joining, leaving and removal.
     members = list(
         TripMember.objects.select_related("user")
         .filter(trip=trip, status=MemberStatus.ACTIVE)
         .order_by("joined_at", "id")
     )
+    if retained:
+        # An edit may keep saved former participants. They follow the active
+        # members in saved order; anyone else must still be active.
+        active = {member.user_id for member in members}
+        members += [row for user_id, row in retained.items() if user_id not in active]
     if participant_ids is _OMITTED:
         if participant_membership_ids is not None:
             raise ExpenseServiceError("Select the reviewed participants.")
@@ -1182,7 +1189,9 @@ def update_expense(
     members = None
     selected = saved.keys()
     if participant_ids is not _OMITTED:
-        members = _selected_members(trip, participant_ids, check_participant_order=check_participant_order)
+        members = _selected_members(
+            trip, participant_ids, check_participant_order=check_participant_order, retained=saved,
+        )
         selected = {member.user_id for member in members}
     if expense.collector_id not in selected:
         raise CollectorNotParticipantError("Select the collector as a participant or choose another collector.")
