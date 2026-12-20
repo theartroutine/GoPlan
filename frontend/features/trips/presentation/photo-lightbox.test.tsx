@@ -147,8 +147,7 @@ describe("PhotoLightbox", () => {
     ["onRequestDelete", "delete", "Delete photo uploaded by Minh"],
     ["onRequestDownload", "download", "Download photo uploaded by Minh"],
   ] as const)("calls %s when the %s button is clicked", (callback, _action, buttonName) => {
-    const handler = vi.fn();
-    renderLightbox({ [callback]: handler });
+    const { props } = renderLightbox();
 
     const dialog = screen.getByRole("dialog", { name: "Photo detail" });
     const stage = dialog.querySelector("[data-photo-lightbox-stage]");
@@ -157,7 +156,7 @@ describe("PhotoLightbox", () => {
     }
     fireEvent.mouseEnter(stage);
     fireEvent.click(screen.getByRole("button", { name: buttonName }));
-    expect(handler).toHaveBeenCalledWith(PHOTO);
+    expect(props[callback]).toHaveBeenCalledWith(PHOTO);
   });
 
   it("shows the download button even when the photo cannot be deleted", () => {
