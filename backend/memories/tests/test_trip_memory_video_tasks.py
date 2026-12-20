@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -29,28 +30,13 @@ from memories.models import (
     TripMemoryVideoStatus,
     TripPhoto,
 )
-from test_helpers import create_completed_user
-from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
+from test_helpers import create_completed_user, create_trip_with_captain
+from trips.models import Trip
 
 MUSIC_KEY = "life-of-riley"
 
 
-def _make_trip(captain, *, name="Memory Render Trip") -> Trip:
-    trip = Trip.objects.create(
-        created_by=captain,
-        name=name,
-        destination="Da Nang",
-        start_date="2026-06-01",
-        end_date="2026-06-05",
-        status=TripStatus.PLANNING,
-    )
-    TripMember.objects.create(
-        trip=trip,
-        user=captain,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    )
-    return trip
+_make_trip = partial(create_trip_with_captain, name="Memory Render Trip")
 
 
 def _make_photo(

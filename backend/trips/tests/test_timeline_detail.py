@@ -4,8 +4,7 @@ from datetime import date
 
 from rest_framework.test import APITestCase
 
-from accounts.tokens import AccessToken
-from test_helpers import create_completed_user
+from test_helpers import auth_headers as _auth, create_completed_user
 from trips.models import (
     MemberStatus,
     TimelineActivityTimeMode,
@@ -14,10 +13,6 @@ from trips.models import (
 )
 from trips.models import TimelineSection
 from trips.tests.timeline_helpers import make_timeline_activity, make_trip_with_timeline
-
-
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
 
 
 class TimelineDetailTests(APITestCase):

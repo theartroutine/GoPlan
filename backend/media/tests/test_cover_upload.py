@@ -7,14 +7,9 @@ from django.test import override_settings
 from rest_framework.test import APITestCase
 from PIL import Image
 
-from accounts.tokens import AccessToken
-from test_helpers import create_completed_user
+from test_helpers import auth_headers as _auth, create_completed_user
 
 UPLOAD_URL = "/api/media/trip-covers"
-
-
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
 
 
 def _fake_image(

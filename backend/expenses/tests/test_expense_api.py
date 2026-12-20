@@ -1,33 +1,19 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from functools import partial
 from urllib.parse import urlencode
 from uuid import uuid4
 
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from accounts.tokens import AccessToken
 from expenses.models import Expense, ExpenseContribution, ExpenseLedgerEntry, ExpenseLedgerEventType
-from test_helpers import create_completed_user
-from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
+from test_helpers import auth_headers as _auth, create_bare_trip, create_completed_user
+from trips.models import MemberStatus, TripMember, TripRole, TripStatus
 
 
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
-
-
-def _make_trip(created_by, **kwargs):
-    defaults = {
-        "name": "Expense API Trip",
-        "destination": "Da Lat",
-        "start_date": "2026-06-01",
-        "end_date": "2026-06-05",
-        "currency_code": "VND",
-        "status": TripStatus.PLANNING,
-    }
-    defaults.update(kwargs)
-    return Trip.objects.create(created_by=created_by, **defaults)
+_make_trip = partial(create_bare_trip, name="Expense API Trip", destination="Da Lat")
 
 
 class ExpenseAPITests(APITestCase):

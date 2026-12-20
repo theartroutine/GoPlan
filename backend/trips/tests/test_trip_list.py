@@ -1,33 +1,17 @@
 from __future__ import annotations
 
+from functools import partial
 from urllib.parse import urlsplit
 
 from rest_framework.test import APITestCase
 
-from accounts.tokens import AccessToken
-from test_helpers import create_completed_user
+from test_helpers import auth_headers as _auth, create_completed_user, create_trip_with_captain
 from trips.models import MemberStatus, Trip, TripInvitation, TripMember, TripRole, TripStatus
 
 LIST_URL = "/api/trips/"
 
 
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
-
-
-def _make_trip_with_captain(captain, **kwargs):
-    defaults = {
-        "name": "Test Trip",
-        "destination": "Đà Lạt",
-        "start_date": "2026-06-01",
-        "end_date": "2026-06-05",
-        "currency_code": "VND",
-        "status": TripStatus.PLANNING,
-    }
-    defaults.update(kwargs)
-    trip = Trip.objects.create(created_by=captain, **defaults)
-    TripMember.objects.create(trip=trip, user=captain, role=TripRole.CAPTAIN, status=MemberStatus.ACTIVE)
-    return trip
+_make_trip_with_captain = partial(create_trip_with_captain, destination="Đà Lạt")
 
 
 class TripListTests(APITestCase):

@@ -1,32 +1,18 @@
 from __future__ import annotations
 
+from functools import partial
 from unittest.mock import patch
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
 
-from test_helpers import create_completed_user
-from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
+from test_helpers import create_completed_user, create_trip_with_captain
+from trips.models import MemberStatus, TripMember, TripRole
 from trips.services import leave_trip, remove_member
 
 
-def _make_trip(captain):
-    trip = Trip.objects.create(
-        created_by=captain,
-        name="Hook Trip",
-        destination="Da Nang",
-        start_date="2026-06-01",
-        end_date="2026-06-05",
-        status=TripStatus.PLANNING,
-    )
-    TripMember.objects.create(
-        trip=trip,
-        user=captain,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    )
-    return trip
+_make_trip = partial(create_trip_with_captain, name="Hook Trip")
 
 
 def _add_member(trip, user):

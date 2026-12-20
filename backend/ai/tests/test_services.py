@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from functools import partial
 from uuid import uuid4
 
 from django.test import TestCase
@@ -15,25 +16,10 @@ from ai.services import (
     recover_stale_ai_interactions,
 )
 from chat.models import ChatMessage
-from test_helpers import create_completed_user
-from trips.models import MemberStatus, Trip, TripMember, TripRole
+from test_helpers import create_completed_user, create_trip_with_captain
 
 
-def _make_trip(user):
-    trip = Trip.objects.create(
-        created_by=user,
-        name="AI Service Trip",
-        destination="Da Nang",
-        start_date="2026-06-01",
-        end_date="2026-06-05",
-    )
-    TripMember.objects.create(
-        trip=trip,
-        user=user,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    )
-    return trip
+_make_trip = partial(create_trip_with_captain, name="AI Service Trip")
 
 
 def _make_prompt_message(*, trip, user):

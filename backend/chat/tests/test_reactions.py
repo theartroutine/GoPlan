@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from functools import partial
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -9,7 +10,6 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 from rest_framework.throttling import ScopedRateThrottle
 
-from accounts.tokens import AccessToken
 from chat.models import (
     ALLOWED_REACTION_EMOJIS,
     ChatMessage,
@@ -27,31 +27,18 @@ from chat.services import (
     remove_reaction,
     _push_reaction_update,
 )
-from test_helpers import create_completed_user
-from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
+from test_helpers import auth_headers as _auth, create_completed_user, create_trip_with_captain
+from trips.models import MemberStatus, TripMember, TripRole, TripStatus
 from trips.services import TripNotFoundError, TripTerminalError
 
 
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
-
-
-def _make_trip(captain, *, status=TripStatus.PLANNING):
-    trip = Trip.objects.create(
-        created_by=captain,
-        name="Reaction Test Trip",
-        destination="Hoi An",
-        start_date="2026-07-01",
-        end_date="2026-07-05",
-        status=status,
-    )
-    TripMember.objects.create(
-        trip=trip,
-        user=captain,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    )
-    return trip
+_make_trip = partial(
+    create_trip_with_captain,
+    name="Reaction Test Trip",
+    destination="Hoi An",
+    start_date="2026-07-01",
+    end_date="2026-07-05",
+)
 
 
 def _add_member(trip, user):

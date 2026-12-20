@@ -8,7 +8,6 @@ from django.db.models import Prefetch
 from django.test import TestCase
 from rest_framework.test import APITestCase
 
-from accounts.tokens import AccessToken
 from expenses.models import Expense, ExpenseContribution, ExpenseParticipant, SettlementTransfer, SplitMode
 from expenses.services import (
     _expense_financials,
@@ -19,12 +18,8 @@ from expenses.services import (
     mark_transfer_sent,
     set_contribution,
 )
-from test_helpers import create_completed_user
+from test_helpers import auth_headers as _auth, create_completed_user
 from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
-
-
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
 
 
 def _legacy_dashboard(trip):

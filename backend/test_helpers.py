@@ -3,7 +3,17 @@ from __future__ import annotations
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
+from accounts.tokens import AccessToken
+from trips.models import MemberStatus, Trip, TripMember, TripRole
+
 User = get_user_model()
+
+TRIP_DEFAULTS = {
+    "name": "Test Trip",
+    "destination": "Da Nang",
+    "start_date": "2026-06-01",
+    "end_date": "2026-06-05",
+}
 
 
 def create_verified_user(email="user@example.com", password="testpass123!", **extra_fields):
@@ -43,3 +53,19 @@ def create_completed_user(
 
     user.save()
     return user
+
+
+def auth_headers(user):
+    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
+
+
+def create_bare_trip(created_by, **fields):
+    """Create a trip row without any membership."""
+    return Trip.objects.create(created_by=created_by, **{**TRIP_DEFAULTS, **fields})
+
+
+def create_trip_with_captain(captain, **fields):
+    """Create a trip whose creator is its single active captain."""
+    trip = create_bare_trip(captain, **fields)
+    TripMember.objects.create(trip=trip, user=captain, role=TripRole.CAPTAIN, status=MemberStatus.ACTIVE)
+    return trip

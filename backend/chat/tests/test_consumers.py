@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import timedelta
+from functools import partial
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
@@ -19,7 +20,7 @@ from django.utils import timezone
 from realtime.consumers import RealtimeConsumer
 from realtime.middleware import WebSocketAuthMiddleware
 from realtime.services import issue_ws_ticket
-from test_helpers import create_completed_user, create_verified_user
+from test_helpers import create_completed_user, create_trip_with_captain, create_verified_user
 from ai.action_types import AI_CONFIRMATION_CAPTAIN
 from ai.models import (
     AIActionDraft,
@@ -62,23 +63,7 @@ def _create_verified_incomplete_user(email):
     return create_verified_user(email=email)
 
 
-@database_sync_to_async
-def _make_trip(captain):
-    trip = Trip.objects.create(
-        created_by=captain,
-        name="Consumer Trip",
-        destination="Da Nang",
-        start_date="2026-06-01",
-        end_date="2026-06-05",
-        status=TripStatus.PLANNING,
-    )
-    TripMember.objects.create(
-        trip=trip,
-        user=captain,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    )
-    return trip
+_make_trip = database_sync_to_async(partial(create_trip_with_captain, name="Consumer Trip"))
 
 
 @database_sync_to_async

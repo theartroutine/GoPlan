@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -7,17 +8,12 @@ from django.core.cache import cache as throttle_cache
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.test import APITestCase
 
-from accounts.tokens import AccessToken
 from friends.models import Friendship
 from notifications.models import Notification, NotificationType
-from test_helpers import create_completed_user
+from test_helpers import auth_headers as _auth, create_completed_user, create_trip_with_captain
 from trips.models import InvitationStatus, MemberStatus, Trip, TripInvitation, TripMember, TripRole, TripStatus
 
 User = get_user_model()
-
-
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
 
 
 def _make_friendship(u1, u2):
@@ -25,17 +21,7 @@ def _make_friendship(u1, u2):
     return Friendship.objects.create(user_low=low, user_high=high)
 
 
-def _make_trip(captain):
-    trip = Trip.objects.create(
-        created_by=captain,
-        name="T",
-        destination="D",
-        start_date="2026-06-01",
-        end_date="2026-06-05",
-        status=TripStatus.PLANNING,
-    )
-    TripMember.objects.create(trip=trip, user=captain, role=TripRole.CAPTAIN, status=MemberStatus.ACTIVE)
-    return trip
+_make_trip = partial(create_trip_with_captain, name="T", destination="D")
 
 
 def _invite_url(trip_id):

@@ -5,8 +5,7 @@ from uuid import uuid4
 
 from rest_framework.test import APITestCase
 
-from accounts.tokens import AccessToken
-from test_helpers import create_completed_user
+from test_helpers import auth_headers as _auth, create_completed_user
 from trips.models import (
     TimelineActivityAssigneeScope,
     TimelineActivityStatus,
@@ -15,10 +14,6 @@ from trips.models import (
     TripStatus,
 )
 from trips.tests.timeline_helpers import make_timeline_activity, make_trip_with_timeline
-
-
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
 
 
 class TimelineStatusTests(APITestCase):

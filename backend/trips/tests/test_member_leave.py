@@ -1,26 +1,16 @@
 from datetime import date
+from functools import partial
 
 from rest_framework.test import APITestCase
-from accounts.tokens import AccessToken
-from test_helpers import create_completed_user
+from test_helpers import auth_headers as _auth, create_completed_user, create_trip_with_captain
 from trips.models import (
     MemberStatus, TimelineActivityAssigneeScope, TimelineSection,
-    Trip, TripMember, TripRole, TripStatus,
+    TripMember, TripRole, TripStatus,
 )
 from trips.tests.timeline_helpers import make_timeline_activity
 
 
-def _auth(user):
-    return {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(user)}"}
-
-
-def _make_trip(captain, status=TripStatus.PLANNING):
-    trip = Trip.objects.create(
-        created_by=captain, name="T", destination="D",
-        start_date="2026-06-01", end_date="2026-06-05", status=status,
-    )
-    TripMember.objects.create(trip=trip, user=captain, role=TripRole.CAPTAIN, status=MemberStatus.ACTIVE)
-    return trip
+_make_trip = partial(create_trip_with_captain, name="T", destination="D")
 
 
 def _add_member(trip, user):

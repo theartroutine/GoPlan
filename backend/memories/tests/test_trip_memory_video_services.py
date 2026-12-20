@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -28,29 +29,14 @@ from memories.models import (
     TripMemoryVideoStatus,
     TripPhoto,
 )
-from test_helpers import create_completed_user
+from test_helpers import create_completed_user, create_trip_with_captain
 from trips.models import MemberStatus, Trip, TripMember, TripRole, TripStatus
 from trips.services import TripNotFoundError, TripTerminalError
 
 MUSIC_KEY = "life-of-riley"
 
 
-def _make_trip(captain, *, status=TripStatus.PLANNING, name="Memory Trip") -> Trip:
-    trip = Trip.objects.create(
-        created_by=captain,
-        name=name,
-        destination="Da Nang",
-        start_date="2026-06-01",
-        end_date="2026-06-05",
-        status=status,
-    )
-    TripMember.objects.create(
-        trip=trip,
-        user=captain,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    )
-    return trip
+_make_trip = partial(create_trip_with_captain, name="Memory Trip")
 
 
 def _add_member(trip: Trip, user, *, role=TripRole.MEMBER) -> TripMember:

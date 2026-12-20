@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 from decimal import Decimal
+from functools import partial
 from queue import Queue
 from unittest.mock import AsyncMock, patch
 
@@ -13,8 +14,8 @@ from expenses.services import create_expense, finalize_settlement, reopen_settle
 from friends.models import Friendship
 from notifications.models import Notification
 from notifications.services import create_notification
-from test_helpers import create_completed_user
-from trips.models import InvitationStatus, MemberStatus, Trip, TripInvitation, TripMember, TripRole, TripStatus
+from test_helpers import create_completed_user, create_trip_with_captain
+from trips.models import InvitationStatus, MemberStatus, Trip, TripInvitation, TripMember, TripStatus
 from trips.services import (
     InviteError,
     InvitationError,
@@ -33,22 +34,7 @@ def _make_friendship(user_a, user_b):
     return Friendship.objects.create(user_low=low, user_high=high)
 
 
-def _make_trip(captain, *, status=TripStatus.PLANNING):
-    trip = Trip.objects.create(
-        created_by=captain,
-        name="T",
-        destination="D",
-        start_date="2026-06-01",
-        end_date="2026-06-05",
-        status=status,
-    )
-    TripMember.objects.create(
-        trip=trip,
-        user=captain,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    )
-    return trip
+_make_trip = partial(create_trip_with_captain, name="T", destination="D")
 
 
 def _make_invitation(trip, captain, invitee):
