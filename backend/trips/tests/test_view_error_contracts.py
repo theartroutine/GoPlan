@@ -1,22 +1,12 @@
-"""Pin the exact error response each trip endpoint returns for each service error.
-
-Each case replaces one service call in ``trips.views`` with a stub that raises,
-then checks the status and the whole JSON body. Errors a view does not map must
-still reach Django unchanged, so the test client re-raises them.
-"""
+"""Pin the exact error response each trip endpoint returns for each service error."""
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
-from contextlib import ExitStack
 from types import SimpleNamespace
-from unittest.mock import patch
 
-from django.core.cache import cache
 from rest_framework.test import APITestCase
-from rest_framework.throttling import ScopedRateThrottle
 
-from test_helpers import create_completed_user
+from service_error_contracts import MESSAGE, ServiceErrorContractMixin, hidden, not_captain, own
 from trips.models import TripRole, TripStatus
 from trips.services import (
     AlreadyActiveTripMemberError,
@@ -52,9 +42,6 @@ from trips.services import (
     TripTerminalError,
 )
 
-MESSAGE = "Synthetic service message."
-HIDDEN_TRIP = {"detail": "Trip not found.", "error_code": "TRIP_NOT_FOUND"}
-
 REQUEST_SERIALIZERS = (
     "CompleteTripSerializer",
     "CreateCustomTypeSerializer",
@@ -72,29 +59,6 @@ REQUEST_SERIALIZERS = (
     "UpdateTripSerializer",
     "UseInviteLinkSerializer",
 )
-
-
-class ValidInput:
-    """Stands in for a request serializer so every case reaches its service call."""
-
-    def __init__(self, *args, **kwargs):
-        self.validated_data = defaultdict(lambda: None)
-        self.errors = {}
-
-    def is_valid(self, raise_exception=False):
-        return True
-
-
-def own(error, status):
-    return error, status, {"detail": str(error), "error_code": error.error_code}
-
-
-def hidden(error):
-    return error, 404, HIDDEN_TRIP
-
-
-def not_captain(error):
-    return error, 403, {"detail": str(error), "error_code": "NOT_CAPTAIN"}
 
 
 TRIP_ID = uuid.uuid4()
@@ -259,59 +223,21 @@ CAPTAIN_CASES = (
 )
 
 
-class TripViewErrorContractTests(APITestCase):
-    def setUp(self):
-        cache.clear()
-        self.addCleanup(cache.clear)
-        suffix = uuid.uuid4().hex[:8]
-        self.user = create_completed_user(f"errors-{suffix}@example.com", f"errors{suffix}", "ERR001")
-        self.client.force_authenticate(self.user)
-        stack = ExitStack()
-        self.addCleanup(stack.close)
-        for name in REQUEST_SERIALIZERS:
-            stack.enter_context(patch(f"trips.views.{name}", ValidInput))
-
-    def send(self, method, path):
-        # Each request gets a fresh throttle budget; throttling has its own test.
-        cache.clear()
-        return getattr(self.client, method)(path, {}, format="json")
-
-    def check(self, cases, **extra_patches):
-        for method, path, target, rows, unmapped in cases:
-            for error, status, body in rows:
-                with self.subTest(method=method, path=path, error=type(error).__name__):
-                    with patch(f"trips.views.{target}", side_effect=error), self.patched(extra_patches):
-                        response = self.send(method, path)
-                    self.assertEqual(response.status_code, status)
-                    self.assertEqual(response.json(), body)
-            for error in unmapped:
-                with self.subTest(method=method, path=path, unmapped=type(error).__name__):
-                    with patch(f"trips.views.{target}", side_effect=error), self.patched(extra_patches):
-                        with self.assertRaises(type(error)), self.assertLogs("goplan.http", "ERROR"):
-                            self.send(method, path)
-
-    def patched(self, extra_patches):
-        stack = ExitStack()
-        for target, value in extra_patches.items():
-            stack.enter_context(patch(f"trips.views.{target}", return_value=value))
-        return stack
+class TripViewErrorContractTests(ServiceErrorContractMixin, APITestCase):
+    views_module = "trips.views"
+    request_serializers = REQUEST_SERIALIZERS
 
     def test_service_errors_map_to_the_same_response_on_every_endpoint(self):
-        self.check(CASES)
+        self.check_cases(CASES)
 
     def test_captain_calls_keep_their_own_mappings_after_the_access_check(self):
         loaded = (SimpleNamespace(status=TripStatus.PLANNING), SimpleNamespace(role=TripRole.CAPTAIN))
-        self.check(CAPTAIN_CASES, get_trip_detail=loaded)
+        self.check_cases(CAPTAIN_CASES, get_trip_detail=loaded)
 
     def test_throttled_action_still_returns_retry_after(self):
-        rates = {**ScopedRateThrottle.THROTTLE_RATES, "trips_start": "1/hour", "trips_timeline_sections": "1/hour"}
-        with patch.object(ScopedRateThrottle, "THROTTLE_RATES", rates), \
-                patch("trips.views.start_trip", return_value=SimpleNamespace(status=TripStatus.ONGOING)), \
-                patch("trips.views.create_timeline_day", side_effect=TripNotFoundError(MESSAGE)):
+        with self.limit_scopes("trips_start", "trips_timeline_sections"), \
+                self.patch_view("start_trip", return_value=SimpleNamespace(status=TripStatus.ONGOING)), \
+                self.patch_view("create_timeline_day", side_effect=TripNotFoundError(MESSAGE)):
             for path, first_status in ((f"{TRIP}/start", 200), (f"{TRIP}/timeline/sections", 404)):
                 with self.subTest(path=path):
-                    self.assertEqual(self.client.post(path, {}, format="json").status_code, first_status)
-                    response = self.client.post(path, {}, format="json")
-                    self.assertEqual(response.status_code, 429)
-                    self.assertEqual(set(response.json()), {"detail"})
-                    self.assertGreater(int(response["Retry-After"]), 0)
+                    self.assert_second_post_throttled(path, first_status)

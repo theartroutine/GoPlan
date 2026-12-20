@@ -1,20 +1,10 @@
-"""Pin the exact error response each expense endpoint returns for each service error.
-
-Each case replaces one service call in ``expenses.views`` with a stub that
-raises, then checks the status and the whole JSON body. Errors a view does not
-map must still reach Django unchanged, so the test client re-raises them.
-"""
+"""Pin the exact error response each expense endpoint returns for each service error."""
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
-from contextlib import ExitStack
 from types import SimpleNamespace
-from unittest.mock import patch
 
-from django.core.cache import cache
 from rest_framework.test import APITestCase
-from rest_framework.throttling import ScopedRateThrottle
 
 from expenses.services import (
     CollectorNotParticipantError,
@@ -33,7 +23,7 @@ from expenses.services import (
     TransferNotFoundError,
     TransferNotSentError,
 )
-from test_helpers import create_completed_user
+from service_error_contracts import MESSAGE, ServiceErrorContractMixin, hidden, not_captain, own
 from trips.services import (
     InvitationNotFoundError,
     NotTripCaptainError,
@@ -44,9 +34,6 @@ from trips.services import (
     TripTerminalError,
 )
 
-MESSAGE = "Synthetic service message."
-HIDDEN_TRIP = {"detail": "Trip not found.", "error_code": "TRIP_NOT_FOUND"}
-
 REQUEST_SERIALIZERS = (
     "CreateExpenseSerializer",
     "DeleteExpenseSerializer",
@@ -54,29 +41,6 @@ REQUEST_SERIALIZERS = (
     "SetContributionSerializer",
     "UpdateExpenseSerializer",
 )
-
-
-class ValidInput:
-    """Stands in for a request serializer so every case reaches its service call."""
-
-    def __init__(self, *args, **kwargs):
-        self.validated_data = defaultdict(lambda: None)
-        self.errors = {}
-
-    def is_valid(self, raise_exception=False):
-        return True
-
-
-def own(error, status):
-    return error, status, {"detail": str(error), "error_code": error.error_code}
-
-
-def hidden(error):
-    return error, 404, HIDDEN_TRIP
-
-
-def not_captain(error):
-    return error, 403, {"detail": str(error), "error_code": "NOT_CAPTAIN"}
 
 
 TRIP = f"/api/trips/{uuid.uuid4()}"
@@ -190,36 +154,12 @@ CASES = (
 )
 
 
-class ExpenseViewErrorContractTests(APITestCase):
-    def setUp(self):
-        cache.clear()
-        self.addCleanup(cache.clear)
-        suffix = uuid.uuid4().hex[:8]
-        self.user = create_completed_user(f"expense-errors-{suffix}@example.com", f"experr{suffix}", "ERR002")
-        self.client.force_authenticate(self.user)
-        stack = ExitStack()
-        self.addCleanup(stack.close)
-        for name in REQUEST_SERIALIZERS:
-            stack.enter_context(patch(f"expenses.views.{name}", ValidInput))
-
-    def send(self, method, path):
-        # Each request gets a fresh throttle budget; throttling has its own test.
-        cache.clear()
-        return getattr(self.client, method)(path, {}, format="json")
+class ExpenseViewErrorContractTests(ServiceErrorContractMixin, APITestCase):
+    views_module = "expenses.views"
+    request_serializers = REQUEST_SERIALIZERS
 
     def test_service_errors_map_to_the_same_response_on_every_endpoint(self):
-        for method, path, target, rows, unmapped in CASES:
-            for error, status, body in rows:
-                with self.subTest(method=method, path=path, error=type(error).__name__):
-                    with patch(f"expenses.views.{target}", side_effect=error):
-                        response = self.send(method, path)
-                    self.assertEqual(response.status_code, status)
-                    self.assertEqual(response.json(), body)
-            for error in unmapped:
-                with self.subTest(method=method, path=path, unmapped=type(error).__name__):
-                    with patch(f"expenses.views.{target}", side_effect=error):
-                        with self.assertRaises(type(error)), self.assertLogs("goplan.http", "ERROR"):
-                            self.send(method, path)
+        self.check_cases(CASES)
 
     def test_errors_after_the_update_keep_the_update_mapping(self):
         # PATCH reloads the detail inside the same guarded block as the update.
@@ -230,30 +170,24 @@ class ExpenseViewErrorContractTests(APITestCase):
         )
         for error, status, body in rows:
             with self.subTest(error=type(error).__name__):
-                with patch("expenses.views.update_expense"), \
-                        patch("expenses.views.build_expense_detail", side_effect=error):
+                with self.patch_view("update_expense"), \
+                        self.patch_view("build_expense_detail", side_effect=error):
                     response = self.send("patch", EXPENSE)
                 self.assertEqual(response.status_code, status)
                 self.assertEqual(response.json(), body)
 
     def test_throttled_expense_write_still_returns_retry_after(self):
-        rates = {**ScopedRateThrottle.THROTTLE_RATES, "settlement_reopen": "1/hour"}
-        with patch.object(ScopedRateThrottle, "THROTTLE_RATES", rates), \
-                patch("expenses.views.reopen_settlement", side_effect=TripNotFoundError(MESSAGE)):
-            path = f"{TRIP}/settlement/reopen"
-            self.assertEqual(self.client.post(path, {}, format="json").status_code, 404)
-            response = self.client.post(path, {}, format="json")
-        self.assertEqual(response.status_code, 429)
-        self.assertEqual(set(response.json()), {"detail"})
-        self.assertGreater(int(response["Retry-After"]), 0)
+        with self.limit_scopes("settlement_reopen"), \
+                self.patch_view("reopen_settlement", side_effect=TripNotFoundError(MESSAGE)):
+            self.assert_second_post_throttled(f"{TRIP}/settlement/reopen", 404)
 
     def test_dashboard_invalid_cursor_keeps_its_local_body(self):
         # The dashboard GET maps its own pagination error inside the view.
         trip = SimpleNamespace(pk=uuid.uuid4())
         membership = SimpleNamespace()
-        with patch("expenses.views.get_expense_dashboard_access", return_value=(trip, membership)), \
-                patch("expenses.views.expense_dashboard_etag", return_value='"synthetic"'), \
-                patch("expenses.views.list_dashboard_expenses", return_value=[]):
+        with self.patch_view("get_expense_dashboard_access", return_value=(trip, membership)), \
+                self.patch_view("expense_dashboard_etag", return_value='"synthetic"'), \
+                self.patch_view("list_dashboard_expenses", return_value=[]):
             response = self.client.get(f"{TRIP}/expenses", {"cursor": "not-a-cursor"})
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"detail": "Invalid cursor.", "error_code": "INVALID_CURSOR"})

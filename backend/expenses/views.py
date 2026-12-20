@@ -62,13 +62,6 @@ from trips.services import NotTripMemberError, TripNotFoundError, TripPermission
 EXPENSE_PERMISSIONS = [permissions.IsAuthenticated, IsProfileCompleted]
 
 
-def _service_error_response(exc, *, status_code: int, error_code: str | None = None):
-    return Response(
-        {"detail": str(exc), "error_code": error_code or exc.error_code},
-        status=status_code,
-    )
-
-
 def _trip_not_visible_response():
     return Response(
         {"detail": "Trip not found.", "error_code": TripNotFoundError.error_code},
