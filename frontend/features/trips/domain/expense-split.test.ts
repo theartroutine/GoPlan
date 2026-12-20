@@ -80,14 +80,15 @@ describe("editing a group with saved former participants", () => {
   const expense = buildExpenseDetailResponse({
     total_amount: "70001",
     collector: { id: "b", display_name: "b", identify_tag: null },
-    participants: ["a", "b", "d"].map((user_id) => buildExpenseParticipantContribution({
+    // The saved order differs from the canonical order on purpose.
+    participants: ["b", "a", "d"].map((user_id) => buildExpenseParticipantContribution({
       user_id, display_name: user_id, contributed_amount: user_id === "b" ? "35000" : "0",
     })),
   });
   const select = (...ids: string[]) => expenseSelection(roster, expense, new Set(ids), "b");
 
   it("keeps the saved order when the group is unchanged", () => {
-    expect(select("d", "b", "a")).toMatchObject({ changed: false, ids: ["a", "b", "d"], error: null });
+    expect(select("d", "b", "a")).toMatchObject({ changed: false, ids: ["b", "a", "d"], error: null });
   });
 
   it("places retained former members after active members, as the server does", () => {

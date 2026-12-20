@@ -67,7 +67,9 @@ class DepartedParticipantEditTests(APITestCase):
         self.assertEqual(dropped.status_code, 200, dropped.data)
         self.assertEqual([p["share_amount"] for p in dropped.data["participants"]], ["23334", "23334", "23333"])
         self.assertEqual(self.edit([self.a, self.c, self.b, self.d]).status_code, 400)
-        self.assertEqual(self.edit([self.a, self.c]).status_code, 409)
+        dropped_payer = self.edit([self.a, self.c], collector_id=self.a)
+        self.assertEqual(dropped_payer.status_code, 409)
+        self.assertTrue(dropped_payer.data["detail"].startswith("Keep participants who have contributed"))
         self.assertEqual([p["user_id"] for p in self.detail()["participants"]], [self.a, self.c, self.b])
 
     def test_custom_shares_can_include_the_retained_former_member(self):
@@ -79,13 +81,18 @@ class DepartedParticipantEditTests(APITestCase):
 
     def test_rejected_edits_leave_the_saved_group_untouched(self):
         before = self.detail()
-        for ids, status in [
-            ([self.a, self.b, self.c, self.d], 409),  # Former members follow the active ones.
-            ([self.a, self.c, self.d], 409),  # The payer must stay.
-            ([self.a, self.c, self.b, self.d, self.e], 400),  # A former member outside the saved group.
+        for ids, extra, status, detail in [
+            # Former members follow the active ones.
+            ([self.a, self.b, self.c, self.d], {}, 409, "The group changed"),
+            # The payer must stay, even with an active collector.
+            ([self.a, self.c, self.d], {"collector_id": self.a}, 409, "Keep participants who have contributed"),
+            # A former member outside the saved group.
+            ([self.a, self.c, self.b, self.d, self.e], {}, 400, "Select only active trip members"),
         ]:
             with self.subTest(ids=ids):
-                self.assertEqual(self.edit(ids).status_code, status)
+                response = self.edit(ids, **extra)
+                self.assertEqual(response.status_code, status)
+                self.assertTrue(response.data["detail"].startswith(detail), response.data)
         self.assertEqual(self.detail(), before)
         # A former member cannot become the collector.
         self.assertEqual(self.edit([self.a, self.c, self.b, self.d], collector_id=self.d).status_code, 400)
