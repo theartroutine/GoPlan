@@ -247,7 +247,7 @@ class ExpenseViewErrorContractTests(APITestCase):
         self.assertEqual(set(response.json()), {"detail"})
         self.assertGreater(int(response["Retry-After"]), 0)
 
-    def test_dashboard_reads_keep_cache_headers_and_invalid_cursor_body(self):
+    def test_dashboard_invalid_cursor_keeps_its_local_body(self):
         # The dashboard GET maps its own pagination error inside the view.
         trip = SimpleNamespace(pk=uuid.uuid4())
         membership = SimpleNamespace()
