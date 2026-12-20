@@ -3,15 +3,13 @@
 import { useRef, useState } from "react";
 import { Upload } from "lucide-react";
 
-import {
-  bffUploadTripCover,
-  extractBffErrorDetail,
-} from "@/features/trips/infrastructure/trips-api";
+import { bffUploadTripCover } from "@/features/trips/infrastructure/trips-api";
 import {
   IMAGE_INPUT_ACCEPT,
   preprocessImageFile,
 } from "@/shared/lib/image-preprocess";
 import { TripCoverImage } from "@/features/trips/presentation/trip-cover-image";
+import { extractAxiosErrorDetail } from "@/shared/http/api-errors";
 import { Button } from "@/shared/ui/button";
 
 // Mirrors backend TRIP_COVER_MAX_EDGE / TRIP_COVER_MAX_BYTES.
@@ -49,7 +47,7 @@ export function CoverImagePicker({ coverUrl, onChange }: Props) {
       onChange(url);
     } catch (error) {
       setUploadError(
-        extractBffErrorDetail(
+        extractAxiosErrorDetail(
           error,
           "Failed to upload. Try a different image (JPEG, PNG, WebP, or HEIC).",
         ),

@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { bffChangePassword } from "@/features/account/infrastructure/account-api";
 import { useAuth } from "@/features/auth/application/auth-context";
-import { extractDetail } from "@/features/account/application/_extract-detail";
+import { extractAxiosErrorDetail } from "@/shared/http/api-errors";
 import type { ChangePasswordPayload } from "@/features/account/domain/types";
 
 export function useChangePassword() {
@@ -20,7 +20,7 @@ export function useChangePassword() {
       loginSuccess(user, access_token);
       return true;
     } catch (e: unknown) {
-      setError(extractDetail(e, "Could not change password."));
+      setError(extractAxiosErrorDetail(e, "Could not change password."));
       return false;
     } finally {
       setSubmitting(false);
