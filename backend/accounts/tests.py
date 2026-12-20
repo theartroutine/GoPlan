@@ -25,7 +25,13 @@ from test_helpers import (
 User = get_user_model()
 
 
-class AuthAPITestCase(APITestCase):
+class AuthAPITestMixin:
+    """URLs and user helpers shared by auth API test classes.
+
+    Kept free of test methods so classes that need only the helpers do not
+    re-run every auth API test.
+    """
+
     register_url = "/api/auth/register"
     login_url = "/api/auth/login"
     verify_email_url = "/api/auth/verify-email"
@@ -84,6 +90,8 @@ class AuthAPITestCase(APITestCase):
         self.assertEqual(response.data["detail"], "Invalid or expired reset link.")
         self.assertEqual(response.data["error_code"], "INVALID_OR_EXPIRED_TOKEN")
 
+
+class AuthAPITestCase(AuthAPITestMixin, APITestCase):
     # -------- Register --------
 
     @patch("accounts.serializers.send_verification_email")
@@ -320,13 +328,18 @@ class AuthAPITestCase(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data["error_code"], "INVALID_OR_EXPIRED_TOKEN")
 
-    def test_verify_email_invalid_token(self):
-        response = self.client.post(
-            self.verify_email_url, {"token": "garbage-token", "password": "StrongPass#2026"}, format="json"
+    def test_verify_email_rejects_invalid_or_missing_token(self):
+        cases = (
+            ("invalid token", {"token": "garbage-token", "password": "StrongPass#2026"}),
+            ("missing token", {}),
         )
+        for label, payload in cases:
+            with self.subTest(label):
+                cache.clear()
+                response = self.client.post(self.verify_email_url, payload, format="json")
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data["error_code"], "INVALID_OR_EXPIRED_TOKEN")
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["error_code"], "INVALID_OR_EXPIRED_TOKEN")
 
     def test_verify_email_token_is_single_use(self):
         user = User.objects.create_user(email="owner@example.com", password="StrongPass#2026")
@@ -342,12 +355,6 @@ class AuthAPITestCase(APITestCase):
         self.assertTrue(
             EmailVerificationToken.objects.filter(user=user, used_at__isnull=False).exists()
         )
-
-    def test_verify_email_missing_token(self):
-        response = self.client.post(self.verify_email_url, {}, format="json")
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data["error_code"], "INVALID_OR_EXPIRED_TOKEN")
 
     def test_verify_email_requires_password(self):
         user = User.objects.create_user(email="owner@example.com", password="StrongPass#2026")
@@ -531,103 +538,76 @@ class AuthAPITestCase(APITestCase):
         self.assertEqual(user.display_name, "Quang Minh")
         self.assertIsNotNone(user.profile_completed_at)
 
-    def test_profile_setup_rejects_invalid_identify_name(self):
-        user = self.create_verified_user(email="owner@example.com", password="StrongPass#2026")
-        tokens = self.issue_tokens_for_user(user)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
-
-        response = self.client.post(
-            self.profile_setup_url,
-            {"first_name": "Quang", "last_name": "Minh", "identify_name": "quang_123"},
-            format="json",
+    def test_profile_setup_rejects_invalid_names(self):
+        cases = (
+            (
+                "identify name with underscore and digits",
+                {"first_name": "Quang", "last_name": "Minh", "identify_name": "quang_123"},
+                "INVALID_IDENTIFY_NAME",
+                None,
+            ),
+            (
+                "first name with digits",
+                {"first_name": "Quang123", "last_name": "Minh", "identify_name": "quangminh"},
+                "INVALID_FIRST_NAME",
+                "First name contains invalid characters.",
+            ),
+            (
+                "first name with spaces",
+                {"first_name": "Quang Minh", "last_name": "Pham", "identify_name": "quangminh"},
+                "INVALID_FIRST_NAME",
+                "First name must be a single word (no spaces).",
+            ),
+            (
+                "last name with spaces",
+                {"first_name": "Quang", "last_name": "Minh Quang", "identify_name": "quangminh"},
+                "INVALID_LAST_NAME",
+                "Last name must be a single word (no spaces).",
+            ),
         )
+        for index, (label, payload, error_code, detail) in enumerate(cases):
+            with self.subTest(label):
+                cache.clear()
+                user = self.create_verified_user(
+                    email=f"setup-reject-{index}@example.com", password="StrongPass#2026"
+                )
+                tokens = self.issue_tokens_for_user(user)
+                self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data["error_code"], "INVALID_IDENTIFY_NAME")
-        self.assertIn("detail", response.data)
+                response = self.client.post(self.profile_setup_url, payload, format="json")
 
-    def test_profile_setup_rejects_invalid_human_name(self):
-        user = self.create_verified_user(email="owner@example.com", password="StrongPass#2026")
-        tokens = self.issue_tokens_for_user(user)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["error_code"], error_code)
+                self.assertIn("detail", response.data)
+                if detail is not None:
+                    self.assertEqual(response.data["detail"], detail)
 
-        response = self.client.post(
-            self.profile_setup_url,
-            {"first_name": "Quang123", "last_name": "Minh", "identify_name": "quangminh"},
-            format="json",
+    def test_profile_setup_accepts_hyphenated_and_apostrophe_names(self):
+        cases = (
+            (
+                "hyphenated first name",
+                {"first_name": "Jean-Pierre", "last_name": "Dupont", "identify_name": "jeanpierre"},
+                "Jean-Pierre Dupont",
+            ),
+            (
+                "apostrophe in first name",
+                {"first_name": "O'Brien", "last_name": "Smith", "identify_name": "obrien"},
+                "O'Brien Smith",
+            ),
         )
+        for index, (label, payload, display_name) in enumerate(cases):
+            with self.subTest(label):
+                cache.clear()
+                user = self.create_verified_user(
+                    email=f"setup-accept-{index}@example.com", password="StrongPass#2026"
+                )
+                tokens = self.issue_tokens_for_user(user)
+                self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data["error_code"], "INVALID_FIRST_NAME")
-        self.assertEqual(
-            response.data["detail"],
-            "First name contains invalid characters.",
-        )
-        self.assertIn("detail", response.data)
+                response = self.client.post(self.profile_setup_url, payload, format="json")
 
-    def test_profile_setup_rejects_first_name_with_spaces(self):
-        user = self.create_verified_user(email="owner@example.com", password="StrongPass#2026")
-        tokens = self.issue_tokens_for_user(user)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
-
-        response = self.client.post(
-            self.profile_setup_url,
-            {"first_name": "Quang Minh", "last_name": "Pham", "identify_name": "quangminh"},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data["error_code"], "INVALID_FIRST_NAME")
-        self.assertEqual(
-            response.data["detail"],
-            "First name must be a single word (no spaces).",
-        )
-
-    def test_profile_setup_rejects_last_name_with_spaces(self):
-        user = self.create_verified_user(email="owner@example.com", password="StrongPass#2026")
-        tokens = self.issue_tokens_for_user(user)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
-
-        response = self.client.post(
-            self.profile_setup_url,
-            {"first_name": "Quang", "last_name": "Minh Quang", "identify_name": "quangminh"},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data["error_code"], "INVALID_LAST_NAME")
-        self.assertEqual(
-            response.data["detail"],
-            "Last name must be a single word (no spaces).",
-        )
-
-    def test_profile_setup_accepts_hyphenated_name(self):
-        user = self.create_verified_user(email="owner@example.com", password="StrongPass#2026")
-        tokens = self.issue_tokens_for_user(user)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
-
-        response = self.client.post(
-            self.profile_setup_url,
-            {"first_name": "Jean-Pierre", "last_name": "Dupont", "identify_name": "jeanpierre"},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["user"]["display_name"], "Jean-Pierre Dupont")
-
-    def test_profile_setup_accepts_apostrophe_name(self):
-        user = self.create_verified_user(email="owner@example.com", password="StrongPass#2026")
-        tokens = self.issue_tokens_for_user(user)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
-
-        response = self.client.post(
-            self.profile_setup_url,
-            {"first_name": "O'Brien", "last_name": "Smith", "identify_name": "obrien"},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["user"]["display_name"], "O'Brien Smith")
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual(response.data["user"]["display_name"], display_name)
 
     def test_profile_setup_rejects_when_already_completed(self):
         user = self.create_completed_user(email="owner@example.com", password="StrongPass#2026")
@@ -757,41 +737,37 @@ class AuthAPITestCase(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
         self.assertEqual(response.data["error_code"], "PROFILE_SETUP_REQUIRED")
 
-    def test_profile_name_update_rejects_name_with_spaces(self):
-        user = self.create_completed_user(email="owner@example.com", password="StrongPass#2026")
-        tokens = self.issue_tokens_for_user(user)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
-
-        response = self.client.patch(
-            self.profile_name_url,
-            {"first_name": "Pham Quang", "last_name": "Minh"},
-            format="json",
+    def test_profile_name_update_rejects_invalid_names(self):
+        cases = (
+            (
+                "first name with spaces",
+                {"first_name": "Pham Quang", "last_name": "Minh"},
+                "INVALID_FIRST_NAME",
+                "First name must be a single word (no spaces).",
+            ),
+            (
+                "last name with digits",
+                {"first_name": "Pham", "last_name": "Quang123"},
+                "INVALID_LAST_NAME",
+                "Last name contains invalid characters.",
+            ),
         )
+        for index, (label, payload, error_code, detail) in enumerate(cases):
+            with self.subTest(label):
+                cache.clear()
+                user = self.create_completed_user(
+                    email=f"name-reject-{index}@example.com",
+                    password="StrongPass#2026",
+                    identify_code=f"NAME0{index}",
+                )
+                tokens = self.issue_tokens_for_user(user)
+                self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data["error_code"], "INVALID_FIRST_NAME")
-        self.assertEqual(
-            response.data["detail"],
-            "First name must be a single word (no spaces).",
-        )
+                response = self.client.patch(self.profile_name_url, payload, format="json")
 
-    def test_profile_name_update_rejects_invalid_last_name_with_error_code(self):
-        user = self.create_completed_user(email="owner@example.com", password="StrongPass#2026")
-        tokens = self.issue_tokens_for_user(user)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens['access']}")
-
-        response = self.client.patch(
-            self.profile_name_url,
-            {"first_name": "Pham", "last_name": "Quang123"},
-            format="json",
-        )
-
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data["error_code"], "INVALID_LAST_NAME")
-        self.assertEqual(
-            response.data["detail"],
-            "Last name contains invalid characters.",
-        )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["error_code"], error_code)
+                self.assertEqual(response.data["detail"], detail)
 
     # -------- Refresh --------
 
@@ -1208,20 +1184,7 @@ class AvatarServiceTests(TestCase):
         with PILImage.open(result.avatar.path) as saved:
             self.assertEqual(dict(saved.getexif()), {})
 
-    def test_update_avatar_rejects_oversize_bytes(self):
-        big_content = b"\xff\xd8\xff" + b"A" * (MAX_AVATAR_BYTES + 1)
-        upload = SimpleUploadedFile("big.jpg", big_content, content_type="image/jpeg")
-        with self.assertRaises(AvatarValidationError) as ctx:
-            update_avatar(self.user, upload)
-        self.assertEqual(ctx.exception.error_code, "AVATAR_TOO_LARGE")
-
-    def test_update_avatar_rejects_invalid_format_by_magic_bytes(self):
-        upload = SimpleUploadedFile("evil.jpg", b"not-an-image-at-all", content_type="image/jpeg")
-        with self.assertRaises(AvatarValidationError) as ctx:
-            update_avatar(self.user, upload)
-        self.assertEqual(ctx.exception.error_code, "AVATAR_INVALID_FORMAT")
-
-    def test_update_avatar_rejects_corrupt_png_with_valid_magic_bytes(self):
+    def test_update_avatar_rejects_invalid_uploads(self):
         corrupt_png = (
             b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00 \x00\x00\x00 "
             b"\x08\x02\x00\x00\x00\xfc\x18\xed\xa3\x00\x00\x00.IDATx\x9c"
@@ -1229,18 +1192,42 @@ class AvatarServiceTests(TestCase):
             b"\tbl\xbag@\x92$IIIIIIIIII\x92\xa4\x0e\x01n8\x02\x01\xe6"
             b"\x00}H\x00\x00\x00\x00IEND\xaeB`\x82"
         )
-        upload = SimpleUploadedFile("broken.png", corrupt_png, content_type="image/png")
+        cases = (
+            (
+                "oversize bytes",
+                lambda: SimpleUploadedFile(
+                    "big.jpg",
+                    b"\xff\xd8\xff" + b"A" * (MAX_AVATAR_BYTES + 1),
+                    content_type="image/jpeg",
+                ),
+                "AVATAR_TOO_LARGE",
+            ),
+            (
+                "invalid format by magic bytes",
+                lambda: SimpleUploadedFile(
+                    "evil.jpg", b"not-an-image-at-all", content_type="image/jpeg"
+                ),
+                "AVATAR_INVALID_FORMAT",
+            ),
+            (
+                "corrupt PNG with valid magic bytes",
+                lambda: SimpleUploadedFile("broken.png", corrupt_png, content_type="image/png"),
+                "AVATAR_INVALID_FORMAT",
+            ),
+            (
+                "oversize dimensions",
+                lambda: _make_image_upload(format="PNG", size=(2000, 2000)),
+                "AVATAR_DIMENSIONS_TOO_LARGE",
+            ),
+        )
+        for label, make_upload, error_code in cases:
+            with self.subTest(label):
+                with self.assertRaises(AvatarValidationError) as ctx:
+                    update_avatar(self.user, make_upload())
 
-        with self.assertRaises(AvatarValidationError) as ctx:
-            update_avatar(self.user, upload)
-
-        self.assertEqual(ctx.exception.error_code, "AVATAR_INVALID_FORMAT")
-
-    def test_update_avatar_rejects_oversize_dimensions(self):
-        upload = _make_image_upload(format="PNG", size=(2000, 2000))
-        with self.assertRaises(AvatarValidationError) as ctx:
-            update_avatar(self.user, upload)
-        self.assertEqual(ctx.exception.error_code, "AVATAR_DIMENSIONS_TOO_LARGE")
+                self.assertEqual(ctx.exception.error_code, error_code)
+                self.user.refresh_from_db()
+                self.assertFalse(bool(self.user.avatar))
 
     def test_update_avatar_replaces_old_file(self):
         first = _make_image_upload(format="JPEG")
@@ -1330,22 +1317,22 @@ class ChangePasswordServiceTests(TestCase):
         self.assertTrue(access and isinstance(access, str))
         self.assertTrue(refresh and isinstance(refresh, str))
 
-    def test_change_password_rejects_wrong_current(self):
-        with self.assertRaises(PasswordChangeError) as ctx:
-            change_password_with_current(self.user, "WrongCurrent!", "BrandNewPw456!")
-        self.assertEqual(ctx.exception.error_code, "INVALID_CURRENT_PASSWORD")
+    def test_change_password_rejects_invalid_requests(self):
+        cases = (
+            ("wrong current password", "WrongCurrent!", "BrandNewPw456!", "INVALID_CURRENT_PASSWORD"),
+            ("same as current", self.current_password, self.current_password, "SAME_PASSWORD"),
+            ("weak new password", self.current_password, "12345678", "WEAK_PASSWORD"),
+        )
+        before_version = self.user.auth_version
+        for label, current_password, new_password, error_code in cases:
+            with self.subTest(label):
+                with self.assertRaises(PasswordChangeError) as ctx:
+                    change_password_with_current(self.user, current_password, new_password)
 
-    def test_change_password_rejects_same_as_current(self):
-        with self.assertRaises(PasswordChangeError) as ctx:
-            change_password_with_current(
-                self.user, self.current_password, self.current_password
-            )
-        self.assertEqual(ctx.exception.error_code, "SAME_PASSWORD")
-
-    def test_change_password_rejects_weak(self):
-        with self.assertRaises(PasswordChangeError) as ctx:
-            change_password_with_current(self.user, self.current_password, "12345678")
-        self.assertEqual(ctx.exception.error_code, "WEAK_PASSWORD")
+                self.assertEqual(ctx.exception.error_code, error_code)
+                self.user.refresh_from_db()
+                self.assertTrue(self.user.check_password(self.current_password))
+                self.assertEqual(self.user.auth_version, before_version)
 
     def test_change_password_issued_tokens_carry_new_auth_version(self):
         _, access, _ = change_password_with_current(
@@ -1492,30 +1479,25 @@ class ChangePasswordAPITests(APITestCase):
         self.assertIn("access", response.data["tokens"])
         self.assertIn("refresh", response.data["tokens"])
 
-    def test_post_wrong_current_returns_INVALID_CURRENT_PASSWORD(self):
-        response = self.client.post(
-            self.URL,
-            {"current_password": "Wrong!", "new_password": "BrandNewPw456!"},
-            format="json",
+    def test_post_rejects_invalid_requests_with_error_code(self):
+        cases = (
+            ("wrong current password", "Wrong!", "BrandNewPw456!", "INVALID_CURRENT_PASSWORD"),
+            ("same as current", self.current, self.current, "SAME_PASSWORD"),
+            ("weak new password", self.current, "12345678", "WEAK_PASSWORD"),
         )
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data["error_code"], "INVALID_CURRENT_PASSWORD")
+        for label, current_password, new_password, error_code in cases:
+            with self.subTest(label):
+                cache.clear()
+                response = self.client.post(
+                    self.URL,
+                    {"current_password": current_password, "new_password": new_password},
+                    format="json",
+                )
 
-    def test_post_same_password_returns_SAME_PASSWORD(self):
-        response = self.client.post(
-            self.URL,
-            {"current_password": self.current, "new_password": self.current},
-            format="json",
-        )
-        self.assertEqual(response.data["error_code"], "SAME_PASSWORD")
-
-    def test_post_weak_password_returns_WEAK_PASSWORD(self):
-        response = self.client.post(
-            self.URL,
-            {"current_password": self.current, "new_password": "12345678"},
-            format="json",
-        )
-        self.assertEqual(response.data["error_code"], "WEAK_PASSWORD")
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["error_code"], error_code)
+                self.user.refresh_from_db()
+                self.assertTrue(self.user.check_password(self.current))
 
     def test_post_requires_authentication(self):
         self.client.force_authenticate(user=None)
@@ -1593,30 +1575,47 @@ class PasswordChangeThrottleTests(APITestCase):
             self.assertEqual(response.status_code, 429)
 
 
-class DevThrottleBypassTests(AuthAPITestCase):
-    def setUp(self) -> None:
-        _throttle_cache.clear()
+class LoginThrottleTestCase(AuthAPITestMixin, APITestCase):
+    """Helpers for login throttle tests; defines no tests of its own."""
 
-    @override_settings(
-        DEBUG=True,
-        DEV_THROTTLE_BYPASS_ENABLED=True,
-        DEV_THROTTLE_BYPASS_EMAILS=("a@email.com",),
-    )
-    def test_debug_bypass_does_not_trust_login_email_field(self):
+    def post_two_logins_with_one_per_hour_limit(
+        self, *, first_email="a@email.com", first_headers=None, second_headers=None
+    ):
+        """Create a@email.com, then post two logins while auth_login allows one per hour."""
         self.create_verified_user(email="a@email.com", password="StrongPass#2026")
         rates = {**DevBypassScopedRateThrottle.THROTTLE_RATES, "auth_login": "1/hour"}
 
         with patch.object(DevBypassScopedRateThrottle, "THROTTLE_RATES", rates):
             first = self.client.post(
                 self.login_url,
-                {"email": "A@Email.com", "password": "StrongPass#2026"},
+                {"email": first_email, "password": "StrongPass#2026"},
                 format="json",
+                **(first_headers or {}),
             )
             second = self.client.post(
                 self.login_url,
                 {"email": "a@email.com", "password": "StrongPass#2026"},
                 format="json",
+                **(second_headers or {}),
             )
+        return first, second
+
+    @staticmethod
+    def forwarded_client_ip_headers(client_ip: str, proxy_secret: str) -> dict:
+        return {
+            "HTTP_X_GOPLAN_CLIENT_IP": client_ip,
+            "HTTP_X_GOPLAN_INTERNAL_PROXY_SECRET": proxy_secret,
+        }
+
+
+class DevThrottleBypassTests(LoginThrottleTestCase):
+    @override_settings(
+        DEBUG=True,
+        DEV_THROTTLE_BYPASS_ENABLED=True,
+        DEV_THROTTLE_BYPASS_EMAILS=("a@email.com",),
+    )
+    def test_debug_bypass_does_not_trust_login_email_field(self):
+        first, second = self.post_two_logins_with_one_per_hour_limit(first_email="A@Email.com")
 
         self.assertEqual(first.status_code, status.HTTP_200_OK)
         self.assertEqual(second.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
@@ -1627,40 +1626,14 @@ class DevThrottleBypassTests(AuthAPITestCase):
         DEV_THROTTLE_BYPASS_EMAILS=("a@email.com",),
     )
     def test_debug_bypass_requires_explicit_enabled_flag(self):
-        self.create_verified_user(email="a@email.com", password="StrongPass#2026")
-        rates = {**DevBypassScopedRateThrottle.THROTTLE_RATES, "auth_login": "1/hour"}
-
-        with patch.object(DevBypassScopedRateThrottle, "THROTTLE_RATES", rates):
-            first = self.client.post(
-                self.login_url,
-                {"email": "a@email.com", "password": "StrongPass#2026"},
-                format="json",
-            )
-            second = self.client.post(
-                self.login_url,
-                {"email": "a@email.com", "password": "StrongPass#2026"},
-                format="json",
-            )
+        first, second = self.post_two_logins_with_one_per_hour_limit()
 
         self.assertEqual(first.status_code, status.HTTP_200_OK)
         self.assertEqual(second.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
     @override_settings(DEBUG=False, DEV_THROTTLE_BYPASS_EMAILS=("a@email.com",))
     def test_bypass_is_disabled_when_debug_is_false(self):
-        self.create_verified_user(email="a@email.com", password="StrongPass#2026")
-        rates = {**DevBypassScopedRateThrottle.THROTTLE_RATES, "auth_login": "1/hour"}
-
-        with patch.object(DevBypassScopedRateThrottle, "THROTTLE_RATES", rates):
-            first = self.client.post(
-                self.login_url,
-                {"email": "a@email.com", "password": "StrongPass#2026"},
-                format="json",
-            )
-            second = self.client.post(
-                self.login_url,
-                {"email": "a@email.com", "password": "StrongPass#2026"},
-                format="json",
-            )
+        first, second = self.post_two_logins_with_one_per_hour_limit()
 
         self.assertEqual(first.status_code, status.HTTP_200_OK)
         self.assertEqual(second.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
@@ -1683,33 +1656,16 @@ class DevThrottleBypassTests(AuthAPITestCase):
         self.assertEqual(second.status_code, status.HTTP_200_OK)
 
 
-class TrustedClientIPThrottleTests(AuthAPITestCase):
-    def setUp(self) -> None:
-        _throttle_cache.clear()
-
+class TrustedClientIPThrottleTests(LoginThrottleTestCase):
     @override_settings(
         DEBUG=False,
         GOPLAN_INTERNAL_PROXY_SECRET="test-proxy-secret",
     )
     def test_trusted_forwarded_client_ip_separates_scoped_throttle_buckets(self):
-        self.create_verified_user(email="a@email.com", password="StrongPass#2026")
-        rates = {**DevBypassScopedRateThrottle.THROTTLE_RATES, "auth_login": "1/hour"}
-
-        with patch.object(DevBypassScopedRateThrottle, "THROTTLE_RATES", rates):
-            first = self.client.post(
-                self.login_url,
-                {"email": "a@email.com", "password": "StrongPass#2026"},
-                format="json",
-                HTTP_X_GOPLAN_CLIENT_IP="203.0.113.17",
-                HTTP_X_GOPLAN_INTERNAL_PROXY_SECRET="test-proxy-secret",
-            )
-            second = self.client.post(
-                self.login_url,
-                {"email": "a@email.com", "password": "StrongPass#2026"},
-                format="json",
-                HTTP_X_GOPLAN_CLIENT_IP="198.51.100.24",
-                HTTP_X_GOPLAN_INTERNAL_PROXY_SECRET="test-proxy-secret",
-            )
+        first, second = self.post_two_logins_with_one_per_hour_limit(
+            first_headers=self.forwarded_client_ip_headers("203.0.113.17", "test-proxy-secret"),
+            second_headers=self.forwarded_client_ip_headers("198.51.100.24", "test-proxy-secret"),
+        )
 
         self.assertEqual(first.status_code, status.HTTP_200_OK)
         self.assertEqual(second.status_code, status.HTTP_200_OK)
@@ -1719,24 +1675,10 @@ class TrustedClientIPThrottleTests(AuthAPITestCase):
         GOPLAN_INTERNAL_PROXY_SECRET="test-proxy-secret",
     )
     def test_untrusted_forwarded_client_ip_does_not_affect_throttle_identity(self):
-        self.create_verified_user(email="a@email.com", password="StrongPass#2026")
-        rates = {**DevBypassScopedRateThrottle.THROTTLE_RATES, "auth_login": "1/hour"}
-
-        with patch.object(DevBypassScopedRateThrottle, "THROTTLE_RATES", rates):
-            first = self.client.post(
-                self.login_url,
-                {"email": "a@email.com", "password": "StrongPass#2026"},
-                format="json",
-                HTTP_X_GOPLAN_CLIENT_IP="203.0.113.17",
-                HTTP_X_GOPLAN_INTERNAL_PROXY_SECRET="wrong-secret",
-            )
-            second = self.client.post(
-                self.login_url,
-                {"email": "a@email.com", "password": "StrongPass#2026"},
-                format="json",
-                HTTP_X_GOPLAN_CLIENT_IP="198.51.100.24",
-                HTTP_X_GOPLAN_INTERNAL_PROXY_SECRET="wrong-secret",
-            )
+        first, second = self.post_two_logins_with_one_per_hour_limit(
+            first_headers=self.forwarded_client_ip_headers("203.0.113.17", "wrong-secret"),
+            second_headers=self.forwarded_client_ip_headers("198.51.100.24", "wrong-secret"),
+        )
 
         self.assertEqual(first.status_code, status.HTTP_200_OK)
         self.assertEqual(second.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
@@ -1746,24 +1688,10 @@ class TrustedClientIPThrottleTests(AuthAPITestCase):
         GOPLAN_INTERNAL_PROXY_SECRET="test-proxy-secret",
     )
     def test_invalid_forwarded_client_ip_does_not_affect_throttle_identity(self):
-        self.create_verified_user(email="a@email.com", password="StrongPass#2026")
-        rates = {**DevBypassScopedRateThrottle.THROTTLE_RATES, "auth_login": "1/hour"}
-
-        with patch.object(DevBypassScopedRateThrottle, "THROTTLE_RATES", rates):
-            first = self.client.post(
-                self.login_url,
-                {"email": "a@email.com", "password": "StrongPass#2026"},
-                format="json",
-                HTTP_X_GOPLAN_CLIENT_IP="not-an-ip",
-                HTTP_X_GOPLAN_INTERNAL_PROXY_SECRET="test-proxy-secret",
-            )
-            second = self.client.post(
-                self.login_url,
-                {"email": "a@email.com", "password": "StrongPass#2026"},
-                format="json",
-                HTTP_X_GOPLAN_CLIENT_IP="also-not-an-ip",
-                HTTP_X_GOPLAN_INTERNAL_PROXY_SECRET="test-proxy-secret",
-            )
+        first, second = self.post_two_logins_with_one_per_hour_limit(
+            first_headers=self.forwarded_client_ip_headers("not-an-ip", "test-proxy-secret"),
+            second_headers=self.forwarded_client_ip_headers("also-not-an-ip", "test-proxy-secret"),
+        )
 
         self.assertEqual(first.status_code, status.HTTP_200_OK)
         self.assertEqual(second.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
