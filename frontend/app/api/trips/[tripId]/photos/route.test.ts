@@ -178,34 +178,15 @@ describe("BFF /api/trips/[tripId]/photos", () => {
     expect(protectedUpstreamMock.protectedUpstreamCall).not.toHaveBeenCalled();
   });
 
-  it("rejects oversized multipart bodies from Content-Length before parsing form data", async () => {
+  it.each([
+    ["oversized multipart bodies from Content-Length before parsing form data", 202 * 1024 * 1024],
+    ["multipart bodies above the backend 50 MiB total upload limit", 52 * 1024 * 1024],
+  ])("rejects %s", async (_case, contentLength) => {
     const { POST } = await import("@/app/api/trips/[tripId]/photos/route");
     const request = buildPostRequestWithHeaders(
       new Headers({
         Authorization: "Bearer access-token",
-          "Content-Length": String(202 * 1024 * 1024),
-      }),
-    );
-
-    const response = await POST(request as never, {
-      params: Promise.resolve({ tripId: TRIP_ID }),
-    });
-
-    expect(request.formData).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
-    expect(response.status).toBe(413);
-    await expect(response.json()).resolves.toEqual({
-      detail: "Upload body is too large. Upload at most 50 MiB of photos at a time.",
-      error_code: "UPLOAD_TOO_LARGE",
-    });
-  });
-
-  it("rejects multipart bodies above the backend 50 MiB total upload limit", async () => {
-    const { POST } = await import("@/app/api/trips/[tripId]/photos/route");
-    const request = buildPostRequestWithHeaders(
-      new Headers({
-        Authorization: "Bearer access-token",
-        "Content-Length": String(52 * 1024 * 1024),
+        "Content-Length": String(contentLength),
       }),
     );
 
@@ -296,27 +277,18 @@ describe("BFF /api/trips/[tripId]/photos", () => {
     });
   });
 
-  it("rejects SVG and unsupported files before forwarding", async () => {
+  it.each([
+    ["SVG and unsupported files before forwarding", "<svg/>", "bad.svg", "image/svg+xml"],
+    [
+      "raw HEIC as a generic unsupported type (UI converts HEIC before upload)",
+      "heic",
+      "photo.heic",
+      "image/heic",
+    ],
+  ])("rejects %s", async (_case, contents, fileName, type) => {
     const { POST } = await import("@/app/api/trips/[tripId]/photos/route");
     const formData = new FormData();
-    formData.append("files", new File(["<svg/>"], "bad.svg", { type: "image/svg+xml" }));
-
-    const response = await POST(buildPostRequest(formData) as never, {
-      params: Promise.resolve({ tripId: TRIP_ID }),
-    });
-
-    expect(response.status).toBe(415);
-    expect(fetch).not.toHaveBeenCalled();
-    await expect(response.json()).resolves.toEqual({
-      detail: "Unsupported image format. Use JPEG, PNG, or WebP.",
-      error_code: "UNSUPPORTED_IMAGE_TYPE",
-    });
-  });
-
-  it("rejects raw HEIC as a generic unsupported type (UI converts HEIC before upload)", async () => {
-    const { POST } = await import("@/app/api/trips/[tripId]/photos/route");
-    const formData = new FormData();
-    formData.append("files", new File(["heic"], "photo.heic", { type: "image/heic" }));
+    formData.append("files", new File([contents], fileName, { type }));
 
     const response = await POST(buildPostRequest(formData) as never, {
       params: Promise.resolve({ tripId: TRIP_ID }),

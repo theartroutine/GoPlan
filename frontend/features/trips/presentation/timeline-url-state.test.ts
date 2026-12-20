@@ -46,24 +46,14 @@ describe("timeline URL state", () => {
     ).toEqual({ dayId: "day-2", replacementHref: null });
   });
 
-  it("replaces invalid day params with Overview", () => {
+  it.each([
+    ["invalid", "day=missing&foo=bar"],
+    ["empty", "day=&foo=bar"],
+  ])("replaces %s day params with Overview", (_kind, search) => {
     expect(
       resolveTimelineUrlState({
         pathname: "/trips/trip-1/timeline",
-        search: "day=missing&foo=bar",
-        sectionIds,
-      }),
-    ).toEqual({
-      dayId: null,
-      replacementHref: "/trips/trip-1/timeline?foo=bar",
-    });
-  });
-
-  it("replaces empty day params with Overview", () => {
-    expect(
-      resolveTimelineUrlState({
-        pathname: "/trips/trip-1/timeline",
-        search: "day=&foo=bar",
+        search,
         sectionIds,
       }),
     ).toEqual({
