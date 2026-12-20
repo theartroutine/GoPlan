@@ -1,5 +1,6 @@
 import axios from "axios";
 
+import { extractApiErrorDetail } from "@/shared/http/api-errors";
 import { bff } from "@/shared/http/bff-client";
 
 export type LocationSuggestion = {
@@ -30,16 +31,10 @@ export class LocationSearchError extends Error {
   }
 }
 
-function extractErrorDetail(data: unknown): string | null {
-  if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
-  const detail = (data as { detail?: unknown }).detail;
-  return typeof detail === "string" && detail.length > 0 ? detail : null;
-}
-
 function toLocationSearchError(error: unknown, fallback: string): LocationSearchError {
   if (axios.isAxiosError(error)) {
     return new LocationSearchError(
-      extractErrorDetail(error.response?.data) ?? fallback,
+      extractApiErrorDetail(error.response?.data) ?? fallback,
       { status: error.response?.status },
     );
   }

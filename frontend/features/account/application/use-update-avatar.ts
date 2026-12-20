@@ -7,7 +7,7 @@ import {
   bffUpdateAvatar,
 } from "@/features/account/infrastructure/account-api";
 import { useAuth } from "@/features/auth/application/auth-context";
-import { extractDetail } from "@/features/account/application/_extract-detail";
+import { extractAxiosErrorDetail } from "@/shared/http/api-errors";
 
 export function useUpdateAvatar() {
   const { profileUpdateSuccess } = useAuth();
@@ -22,7 +22,7 @@ export function useUpdateAvatar() {
       profileUpdateSuccess(user);
       return true;
     } catch (e: unknown) {
-      setError(extractDetail(e, "Could not upload avatar."));
+      setError(extractAxiosErrorDetail(e, "Could not upload avatar."));
       return false;
     } finally {
       setUploading(false);
@@ -37,7 +37,7 @@ export function useUpdateAvatar() {
       profileUpdateSuccess(user);
       return true;
     } catch (e: unknown) {
-      setError(extractDetail(e, "Could not remove avatar."));
+      setError(extractAxiosErrorDetail(e, "Could not remove avatar."));
       return false;
     } finally {
       setUploading(false);

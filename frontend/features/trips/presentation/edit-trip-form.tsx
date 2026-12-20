@@ -15,10 +15,7 @@ import {
   TRIP_DESCRIPTION_MAX_LENGTH,
 } from "@/features/trips/domain/trip-description";
 import type { TripDetail, UpdateTripPayload } from "@/features/trips/domain/types";
-import {
-  bffUpdateTrip,
-  extractBffErrorDetail,
-} from "@/features/trips/infrastructure/trips-api";
+import { bffUpdateTrip } from "@/features/trips/infrastructure/trips-api";
 import { BudgetEstimateInput } from "@/features/trips/presentation/budget-estimate-input";
 import { CoverImagePicker } from "@/features/trips/presentation/cover-image-picker";
 import { CurrencySelect } from "@/features/trips/presentation/currency-select";
@@ -26,6 +23,7 @@ import type { DestinationPickerValue } from "@/features/trips/presentation/desti
 import { DestinationPicker } from "@/features/trips/presentation/destination-picker";
 import { TripDescriptionField } from "@/features/trips/presentation/trip-description-field";
 import { TimezonePicker } from "@/features/trips/presentation/timezone-picker";
+import { extractAxiosErrorDetail } from "@/shared/http/api-errors";
 import { Button } from "@/shared/ui/button";
 import { DatePicker } from "@/shared/ui/date-picker";
 import { Input } from "@/shared/ui/input";
@@ -169,7 +167,7 @@ export function EditTripForm({
         return;
       }
       setError(
-        extractBffErrorDetail(
+        extractAxiosErrorDetail(
           err,
           "Failed to update trip. Please check your inputs and try again.",
         ),

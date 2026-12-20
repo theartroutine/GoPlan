@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const routerPush = vi.hoisted(() => vi.fn());
 const tripsApiMock = vi.hoisted(() => ({
   bffUpdateTrip: vi.fn(),
-  extractBffErrorDetail: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -70,9 +69,11 @@ describe("EditTripForm", () => {
   it("keeps unsaved edits when only the currency is locked", async () => {
     tripsApiMock.bffUpdateTrip.mockRejectedValueOnce({
       isAxiosError: true,
-      response: { status: 409, data: { error_code: "TRIP_CURRENCY_LOCKED" } },
+      response: {
+        status: 409,
+        data: { error_code: "TRIP_CURRENCY_LOCKED", detail: "Currency is locked." },
+      },
     });
-    tripsApiMock.extractBffErrorDetail.mockReturnValueOnce("Currency is locked.");
     const refresh = renderTrip();
     const name = screen.getByLabelText(/trip name/i);
     fireEvent.change(name, { target: { value: "New trip name" } });

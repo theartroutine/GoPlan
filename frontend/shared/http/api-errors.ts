@@ -1,3 +1,5 @@
+import axios from "axios";
+
 type ApiErrorResponse = {
   status?: unknown;
   data?: unknown;
@@ -32,6 +34,22 @@ export function getApiErrorCode(error: unknown): string | null {
   if (!isRecord(data)) return null;
   const code = data.error_code;
   return typeof code === "string" && code.trim() ? code : null;
+}
+
+/**
+ * Returns `detail` only when it is a non-empty string. Unlike
+ * `extractApiErrorMessage`, whitespace is kept and field errors are ignored.
+ */
+export function extractApiErrorDetail(data: unknown): string | null {
+  if (!isRecord(data)) return null;
+  const detail = data.detail;
+  return typeof detail === "string" && detail.length > 0 ? detail : null;
+}
+
+/** Reads `detail` from an Axios error response. Other errors use the fallback. */
+export function extractAxiosErrorDetail(error: unknown, fallback: string): string {
+  if (!axios.isAxiosError(error)) return fallback;
+  return extractApiErrorDetail(error.response?.data) ?? fallback;
 }
 
 export function extractApiErrorMessage(data: unknown): string | null {

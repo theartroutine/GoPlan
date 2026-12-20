@@ -22,7 +22,6 @@ import type {
   TripStatus,
   UpdateTripPayload,
 } from "@/features/trips/domain/types";
-import axios from "axios";
 
 import { clearOfflineTrip } from "@/shared/offline/session";
 import { bff } from "@/shared/http/bff-client";
@@ -242,14 +241,6 @@ export async function bffDeleteTimelineCustomType(
   typeId: string,
 ): Promise<void> {
   await bff.delete(`/api/trips/${tripId}/timeline/custom-types/${typeId}`);
-}
-
-export function extractBffErrorDetail(error: unknown, fallback: string): string {
-  if (axios.isAxiosError(error)) {
-    const detail: unknown = error.response?.data?.detail;
-    if (typeof detail === "string" && detail.length > 0) return detail;
-  }
-  return fallback;
 }
 
 export async function bffUploadTripCover(file: File): Promise<string> {

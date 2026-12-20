@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { bffUpdateProfile } from "@/features/account/infrastructure/account-api";
 import { useAuth } from "@/features/auth/application/auth-context";
-import { extractDetail } from "@/features/account/application/_extract-detail";
+import { extractAxiosErrorDetail } from "@/shared/http/api-errors";
 import type { UpdateProfilePayload } from "@/features/account/domain/types";
 
 export function useUpdateProfile() {
@@ -20,7 +20,7 @@ export function useUpdateProfile() {
       profileUpdateSuccess(user);
       return true;
     } catch (e: unknown) {
-      setError(extractDetail(e, "Could not update profile."));
+      setError(extractAxiosErrorDetail(e, "Could not update profile."));
       return false;
     } finally {
       setLoading(false);
