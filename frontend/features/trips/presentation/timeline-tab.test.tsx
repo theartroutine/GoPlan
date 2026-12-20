@@ -83,6 +83,25 @@ describe("TimelineTab", () => {
     expect(tripsApiMock.bffGetTimeline).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["before the first day", "2026-05-31T05:00:00Z"],
+    ["after the last day", "2026-06-03T05:00:00Z"],
+  ])("shows no overview Now marker when today is %s", async (_case, now) => {
+    vi.useFakeTimers({ now: new Date(now) });
+    tripsApiMock.bffGetTimeline.mockResolvedValueOnce(buildTimelineResponse({
+      trip_timezone: "Asia/Ho_Chi_Minh",
+      sections: [
+        buildTimelineSection(),
+        buildTimelineSection({ id: "sec_2", section_date: "2026-06-02", label: "Day 2" }),
+      ],
+    }));
+
+    render(<TimelineTab />);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByRole("region", { name: "Day 2" })).toBeVisible();
+    expect(screen.queryByRole("separator")).toBeNull();
+  });
+
   it("allows only assigned status actions and removes them on a read-only refresh", async () => {
     mockUseSearchParams("day=sec_1");
     const assigned = buildTimelineActivity({
@@ -165,6 +184,7 @@ describe("TimelineTab", () => {
     render(<TimelineTab />);
 
     expect(await screen.findByText("Timeline is not ready yet")).not.toBeNull();
+    expect(screen.queryByRole("separator")).toBeNull();
   });
 
   it("shows full activity details in All days while respecting timeline and status permissions", async () => {

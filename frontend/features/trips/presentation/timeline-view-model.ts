@@ -64,58 +64,6 @@ export function groupActivitiesForDay(activities: TimelineActivity[]): {
   };
 }
 
-export function limitActivityGroup<T>(
-  items: T[],
-  expanded: boolean,
-  initialLimit = 5,
-): { visible: T[]; hiddenCount: number } {
-  if (expanded) {
-    return {
-      visible: items,
-      hiddenCount: 0,
-    };
-  }
-
-  const visibleLimit = Math.max(0, initialLimit);
-
-  return {
-    visible: items.slice(0, visibleLimit),
-    hiddenCount: Math.max(0, items.length - visibleLimit),
-  };
-}
-
-export function getDefaultFocusedSectionId(
-  sections: TimelineSection[],
-  timeZone: string,
-  now = new Date(),
-): string | null {
-  if (sections.length === 0) return null;
-
-  const sortedSections = sortSections(sections);
-  const today = localDateParts(timeZone, now).date;
-  const todaySection = chooseSectionForDate(sortedSections, today);
-  if (todaySection !== null) return todaySection.id;
-
-  const inRangeSections = sortedSections.filter((section) => section.is_in_trip_range);
-  if (inRangeSections.length > 0) {
-    const firstInRange = inRangeSections[0];
-    const lastInRange = inRangeSections[inRangeSections.length - 1];
-
-    if (today < firstInRange.section_date) return firstInRange.id;
-    if (today > lastInRange.section_date) return lastInRange.id;
-
-    return firstInRange.id;
-  }
-
-  const firstSection = sortedSections[0];
-  if (today < firstSection.section_date) return firstSection.id;
-
-  const lastSection = sortedSections[sortedSections.length - 1];
-  if (today > lastSection.section_date) return lastSection.id;
-
-  return firstSection.id;
-}
-
 export function getNowMarkerPlacement(
   scheduledActivities: TimelineActivity[],
   timeZone: string,
@@ -209,18 +157,6 @@ export function localDateParts(timeZone: string, now: Date): LocalDateParts {
   };
 }
 
-function sortSections(sections: TimelineSection[]): TimelineSection[] {
-  return [...sections].sort((left, right) => {
-    const dateComparison = left.section_date.localeCompare(right.section_date);
-    if (dateComparison !== 0) return dateComparison;
-
-    const positionComparison = left.position - right.position;
-    if (positionComparison !== 0) return positionComparison;
-
-    return left.label.localeCompare(right.label);
-  });
-}
-
 function sortPositionThenTitle(activities: TimelineActivity[]): TimelineActivity[] {
   return [...activities].sort((left, right) => {
     const positionComparison = left.position - right.position;
@@ -243,15 +179,6 @@ function sortScheduledActivities(activities: TimelineActivity[]): TimelineActivi
     // Positions can repeat after a deletion. Match Dashboard regardless of device locale.
     return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
   });
-}
-
-function chooseSectionForDate(sections: TimelineSection[], sectionDate: string): TimelineSection | null {
-  return sections.find((section) => section.section_date === sectionDate) ?? null;
-}
-
-export function findNowDividerIndex(sections: TimelineSection[], today: string): number | null {
-  const index = sections.findIndex((section) => section.section_date === today);
-  return index >= 0 ? index : null;
 }
 
 export function getActiveActivityIds(activities: TimelineActivity[], minutes: number): Set<string> {
