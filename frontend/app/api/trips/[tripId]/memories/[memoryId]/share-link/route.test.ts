@@ -23,48 +23,26 @@ describe("BFF /api/trips/[tripId]/memories/[memoryId]/share-link", () => {
     vi.resetAllMocks();
   });
 
-  it("forwards POST enable share link", async () => {
-    const { POST } = await import(
+  it.each([
+    ["POST", "enable", { share: { enabled: true, url: "https://goplan.test/m/share" } }],
+    ["DELETE", "disable", { share: { enabled: false, url: null } }],
+  ] as const)("forwards %s %s share link", async (method, _action, data) => {
+    const route = await import(
       "@/app/api/trips/[tripId]/memories/[memoryId]/share-link/route"
     );
-    const data = { share: { enabled: true, url: "https://goplan.test/m/share" } };
     protectedUpstreamMock.protectedUpstreamCall.mockResolvedValue({
       ok: true,
       data,
       status: 200,
     });
 
-    const response = await POST(REQUEST as never, {
+    const response = await route[method](REQUEST as never, {
       params: Promise.resolve({ tripId: "trip 1", memoryId: "memory 1" }),
     });
 
     expect(protectedUpstreamMock.protectedUpstreamCall).toHaveBeenCalledWith({
       path: "/api/trips/trip%201/memories/memory%201/share-link",
-      method: "POST",
-      authorization: "Bearer access-token",
-    });
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual(data);
-  });
-
-  it("forwards DELETE disable share link", async () => {
-    const { DELETE } = await import(
-      "@/app/api/trips/[tripId]/memories/[memoryId]/share-link/route"
-    );
-    const data = { share: { enabled: false, url: null } };
-    protectedUpstreamMock.protectedUpstreamCall.mockResolvedValue({
-      ok: true,
-      data,
-      status: 200,
-    });
-
-    const response = await DELETE(REQUEST as never, {
-      params: Promise.resolve({ tripId: "trip 1", memoryId: "memory 1" }),
-    });
-
-    expect(protectedUpstreamMock.protectedUpstreamCall).toHaveBeenCalledWith({
-      path: "/api/trips/trip%201/memories/memory%201/share-link",
-      method: "DELETE",
+      method,
       authorization: "Bearer access-token",
     });
     expect(response.status).toBe(200);

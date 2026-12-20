@@ -14,26 +14,21 @@ describe("here-location-guard", () => {
     delete process.env.HERE_LOCATION_SEARCH_CACHE_MAX_ENTRIES;
   });
 
-  it("disables HERE search when the feature flag is off", () => {
+  it.each([
+    ["when the feature flag is off", { enabledFlag: "false", nodeEnv: "development", detail: "disabled" }],
+    [
+      "in production even when the feature flag is on",
+      { enabledFlag: "true", nodeEnv: "production", detail: "production" },
+    ],
+  ])("disables HERE search %s", (_case, { enabledFlag, nodeEnv, detail }) => {
     const availability = getHereLocationSearchAvailability({
-      ENABLE_HERE_LOCATION_SEARCH: "false",
+      ENABLE_HERE_LOCATION_SEARCH: enabledFlag,
       HERE_API_KEY: "demo-key",
-      NODE_ENV: "development",
+      NODE_ENV: nodeEnv,
     });
 
     expect(availability.enabled).toBe(false);
-    expect(availability.detail).toContain("disabled");
-  });
-
-  it("disables HERE search in production even when the feature flag is on", () => {
-    const availability = getHereLocationSearchAvailability({
-      ENABLE_HERE_LOCATION_SEARCH: "true",
-      HERE_API_KEY: "demo-key",
-      NODE_ENV: "production",
-    });
-
-    expect(availability.enabled).toBe(false);
-    expect(availability.detail).toContain("production");
+    expect(availability.detail).toContain(detail);
   });
 
   it("blocks requests after the local minute budget is exhausted", () => {

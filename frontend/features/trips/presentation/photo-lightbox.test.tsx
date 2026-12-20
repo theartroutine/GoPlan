@@ -143,9 +143,12 @@ describe("PhotoLightbox", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("calls onRequestDelete when the delete button is clicked", () => {
-    const onRequestDelete = vi.fn();
-    renderLightbox({ onRequestDelete });
+  it.each([
+    ["onRequestDelete", "delete", "Delete photo uploaded by Minh"],
+    ["onRequestDownload", "download", "Download photo uploaded by Minh"],
+  ] as const)("calls %s when the %s button is clicked", (callback, _action, buttonName) => {
+    const handler = vi.fn();
+    renderLightbox({ [callback]: handler });
 
     const dialog = screen.getByRole("dialog", { name: "Photo detail" });
     const stage = dialog.querySelector("[data-photo-lightbox-stage]");
@@ -153,22 +156,8 @@ describe("PhotoLightbox", () => {
       throw new Error("Photo lightbox stage was not rendered.");
     }
     fireEvent.mouseEnter(stage);
-    fireEvent.click(screen.getByRole("button", { name: "Delete photo uploaded by Minh" }));
-    expect(onRequestDelete).toHaveBeenCalledWith(PHOTO);
-  });
-
-  it("calls onRequestDownload when the download button is clicked", () => {
-    const onRequestDownload = vi.fn();
-    renderLightbox({ onRequestDownload });
-
-    const dialog = screen.getByRole("dialog", { name: "Photo detail" });
-    const stage = dialog.querySelector("[data-photo-lightbox-stage]");
-    if (!(stage instanceof HTMLElement)) {
-      throw new Error("Photo lightbox stage was not rendered.");
-    }
-    fireEvent.mouseEnter(stage);
-    fireEvent.click(screen.getByRole("button", { name: "Download photo uploaded by Minh" }));
-    expect(onRequestDownload).toHaveBeenCalledWith(PHOTO);
+    fireEvent.click(screen.getByRole("button", { name: buttonName }));
+    expect(handler).toHaveBeenCalledWith(PHOTO);
   });
 
   it("shows the download button even when the photo cannot be deleted", () => {

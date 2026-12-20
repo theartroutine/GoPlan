@@ -88,49 +88,39 @@ beforeEach(() => {
 });
 
 describe("NotificationDropdown", () => {
-  it("records an accepted status only after the invitation mutation succeeds", async () => {
-    const mutation = deferredMutation();
-    tripsApiMock.bffAcceptInvitation.mockReturnValue(mutation.promise);
+  it.each([
+    [
+      "an accepted",
+      { button: "Accept", mutationName: "bffAcceptInvitation", status: "ACCEPTED", refreshCalls: 1 },
+    ],
+    [
+      "a declined",
+      { button: "Decline", mutationName: "bffDeclineInvitation", status: "DECLINED", refreshCalls: 0 },
+    ],
+  ] as const)(
+    "records %s status only after the invitation mutation succeeds",
+    async (_case, { button, mutationName, status, refreshCalls }) => {
+      const mutation = deferredMutation();
+      tripsApiMock[mutationName].mockReturnValue(mutation.promise);
 
-    render(<NotificationDropdown />);
-    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+      render(<NotificationDropdown />);
+      fireEvent.click(screen.getByRole("button", { name: button }));
 
-    expect(confirmTripInvitationStatusMock).not.toHaveBeenCalled();
-    expect(markReadMock).not.toHaveBeenCalled();
+      expect(confirmTripInvitationStatusMock).not.toHaveBeenCalled();
+      expect(markReadMock).not.toHaveBeenCalled();
 
-    mutation.resolve();
+      mutation.resolve();
 
-    await waitFor(() => {
-      expect(confirmTripInvitationStatusMock).toHaveBeenCalledWith(
-        "notification-1",
-        "ACCEPTED",
-      );
-    });
-    expect(markReadMock).toHaveBeenCalledWith("notification-1");
-    expect(routerMock.refresh).toHaveBeenCalledTimes(1);
-  });
-
-  it("records a declined status only after the invitation mutation succeeds", async () => {
-    const mutation = deferredMutation();
-    tripsApiMock.bffDeclineInvitation.mockReturnValue(mutation.promise);
-
-    render(<NotificationDropdown />);
-    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
-
-    expect(confirmTripInvitationStatusMock).not.toHaveBeenCalled();
-    expect(markReadMock).not.toHaveBeenCalled();
-
-    mutation.resolve();
-
-    await waitFor(() => {
-      expect(confirmTripInvitationStatusMock).toHaveBeenCalledWith(
-        "notification-1",
-        "DECLINED",
-      );
-    });
-    expect(markReadMock).toHaveBeenCalledWith("notification-1");
-    expect(routerMock.refresh).not.toHaveBeenCalled();
-  });
+      await waitFor(() => {
+        expect(confirmTripInvitationStatusMock).toHaveBeenCalledWith(
+          "notification-1",
+          status,
+        );
+      });
+      expect(markReadMock).toHaveBeenCalledWith("notification-1");
+      expect(routerMock.refresh).toHaveBeenCalledTimes(refreshCalls);
+    },
+  );
 
   it("does not record a terminal status when the invitation mutation fails", async () => {
     tripsApiMock.bffAcceptInvitation.mockRejectedValue(
