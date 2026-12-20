@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown, Pencil, Plus, RefreshCw, Trash2, UserRound } from "lucide-react";
+import { Check, Pencil, Plus, RefreshCw, Trash2, UserRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { canComplete, taskOwnerLabels } from "@/features/checklists/domain/checklist";
@@ -152,29 +152,5 @@ export function ChecklistPanel({ tripId, terminal, myTasks = false }: { tripId: 
         </ul>
       </>}
     </div>
-  );
-}
-
-export function TripChecklist({ tripId, blocked, terminal = false, initiallyOpen = false, myTasks = false }: {
-  tripId: string;
-  blocked: boolean;
-  terminal?: boolean;
-  initiallyOpen?: boolean;
-  myTasks?: boolean;
-}) {
-  const [open, setOpen] = useState(initiallyOpen);
-  return (
-    <section aria-label="Trip checklist" className={open && !blocked ? "min-w-0 basis-full" : "min-w-0"}>
-      <Button variant="ghost" className="group min-h-11 justify-start gap-2 px-1" aria-expanded={open && !blocked}
-        disabled={blocked} onClick={() => setOpen(!open)}>
-        <ChevronDown aria-hidden className="group-aria-expanded:rotate-180 motion-safe:transition-transform" />
-        Trip checklist
-      </Button>
-      {open && !blocked && (
-        <div className="rounded-lg bg-background px-3 py-3 sm:px-4">
-          <ChecklistPanel key={tripId} tripId={tripId} terminal={terminal} myTasks={myTasks} />
-        </div>
-      )}
-    </section>
   );
 }

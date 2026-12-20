@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { Checklist } from "@/features/checklists/domain/checklist";
 import { changeChecklist, getChecklist } from "@/features/checklists/infrastructure/checklist-api";
 import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
-import { ChecklistPanel, TripChecklist } from "./trip-checklist";
+import { ChecklistPanel } from "./trip-checklist";
 import { TripDraftsProvider } from "@/features/trips/presentation/trip-drafts";
 
 vi.mock("@/features/checklists/infrastructure/checklist-api", () => ({
@@ -52,29 +52,11 @@ it("offers an unsent task on return only after a fresh authorized read", async (
   expect(changeChecklist).not.toHaveBeenCalled();
 });
 
-it("loads on demand only after preview and ignores late data from a previous trip", async () => {
-  const pending = Promise.withResolvers<Checklist>();
-  vi.mocked(getChecklist).mockReturnValueOnce(pending.promise).mockResolvedValueOnce({ ...list, tasks: [] });
-  const { rerender } = render(<TripChecklist tripId="one" blocked />);
-  expect(button("Trip checklist")).toBeDisabled();
-  rerender(<TripChecklist tripId="one" blocked={false} />);
-  expect(getChecklist).not.toHaveBeenCalled();
-  fireEvent.click(button("Trip checklist"));
-  await waitFor(() => expect(getChecklist).toHaveBeenCalledTimes(1));
-  expect(screen.getByRole("status")).toHaveTextContent("Loading checklist...");
-  rerender(<TripChecklist tripId="two" blocked={false} />);
-  expect(await screen.findByText("No tasks yet.")).toBeVisible();
-  expect(vi.mocked(getChecklist).mock.calls[0][1]?.aborted).toBe(true);
-  await act(async () => pending.resolve(list));
-  expect(screen.queryByText("Book ferry")).toBeNull();
-});
-
 it("keeps a draft and its request id through a lost response and blocks duplicate submission", async () => {
   const pending = Promise.withResolvers<Checklist>();
   vi.mocked(getChecklist).mockResolvedValue({ ...list, tasks: [] });
   vi.mocked(changeChecklist).mockReturnValueOnce(pending.promise).mockResolvedValueOnce(list);
-  render(<TripChecklist tripId="trip" blocked={false} />);
-  fireEvent.click(button("Trip checklist"));
+  render(<ChecklistPanel tripId="trip" terminal={false} />);
   fireEvent.click(await screen.findByText("Add task"));
   fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Book ferry" } });
   assign("Lee");
@@ -116,8 +98,7 @@ it("refreshes after denial and removes stale editor and completion controls", as
     ...list, can_manage: false, tasks: [{ ...list.tasks[0], assignee_id: null }],
   }).mockResolvedValueOnce({ ...list, can_manage: false, writable: false });
   vi.mocked(changeChecklist).mockRejectedValueOnce({ response: { status: 403, data: { detail: "Role changed" } } });
-  render(<TripChecklist tripId="trip" blocked={false} />);
-  fireEvent.click(button("Trip checklist"));
+  render(<ChecklistPanel tripId="trip" terminal={false} />);
   fireEvent.click(await screen.findByRole("button", { name: "Edit task: Book ferry" }));
   fireEvent.click(button("Save task"));
   expect(await screen.findByText("Unassigned", { selector: "span" })).toBeVisible();
@@ -132,8 +113,7 @@ it("refreshes after denial and removes stale editor and completion controls", as
 
 it("revokes private data on a failed access check", async () => {
   vi.mocked(getChecklist).mockResolvedValueOnce(list).mockRejectedValueOnce({ response: { status: 404 } });
-  render(<TripPreviewProvider><TripChecklist tripId="trip" blocked={false} /></TripPreviewProvider>);
-  fireEvent.click(button("Trip checklist"));
+  render(<TripPreviewProvider><ChecklistPanel tripId="trip" terminal={false} /></TripPreviewProvider>);
   await screen.findByText("Book ferry");
   fireEvent.click(button("Refresh checklist"));
   expect(await screen.findByText(/Trip access lost/)).toBeVisible();
@@ -145,15 +125,14 @@ it("distinguishes owners with the same display name", async () => {
     ...list,
     members: [{ id: "me", name: "Lee", tag: "lee#123456" }, { id: "other", name: "Lee", tag: "lee#654321" }],
   });
-  render(<TripChecklist tripId="trip" blocked={false} />);
-  fireEvent.click(button("Trip checklist"));
+  render(<ChecklistPanel tripId="trip" terminal={false} />);
   expect(await screen.findByText("Lee (lee#123456) (you)")).toBeVisible();
 });
 
 it("keeps an unsent task across a temporary refresh failure and requires a fresh assignee", async () => {
   vi.mocked(getChecklist).mockResolvedValueOnce(list).mockRejectedValueOnce(new Error("Offline"))
     .mockResolvedValueOnce({ ...list, members: [] });
-  render(<TripChecklist tripId="trip" blocked={false} initiallyOpen />);
+  render(<ChecklistPanel tripId="trip" terminal={false} />);
   fireEvent.click(await screen.findByText("Add task"));
   fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Book train" } });
   assign("Lee");
