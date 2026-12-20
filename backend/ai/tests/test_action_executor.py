@@ -30,6 +30,7 @@ from ai.models import (
     AIInteraction,
     AIInteractionStatus,
 )
+from ai.tests.lock_recording import record_row_locks
 from chat.models import ChatMessage, ChatMessageSenderKind
 from expenses.models import Expense, ExpenseContribution
 from expenses.services import (
@@ -846,30 +847,10 @@ class ActionExecutorTests(TestCase):
             },
             expires_at=timezone.now() + timedelta(hours=24),
         )
-        lock_order = []
-        trip_select_for_update = Trip.objects.select_for_update
-        expense_select_for_update = Expense.objects.select_for_update
-
-        def record_trip_lock(*args, **kwargs):
-            lock_order.append("trip")
-            return trip_select_for_update(*args, **kwargs)
-
-        def record_expense_lock(*args, **kwargs):
-            lock_order.append("expense")
-            return expense_select_for_update(*args, **kwargs)
-
-        with (
-            patch.object(
-                Trip.objects,
-                "select_for_update",
-                side_effect=record_trip_lock,
-            ),
-            patch.object(
-                Expense.objects,
-                "select_for_update",
-                side_effect=record_expense_lock,
-            ),
-        ):
+        with record_row_locks(
+            trip=Trip.objects,
+            expense=Expense.objects,
+        ) as lock_order:
             confirm_action_draft(
                 draft_id=draft.id,
                 trip_id=self.trip.id,
