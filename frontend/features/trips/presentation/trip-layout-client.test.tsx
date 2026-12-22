@@ -90,14 +90,14 @@ function requests() {
     path: string;
     signal: AbortSignal;
     respond: (data: unknown) => void;
-    fail: (status: number, retryAfter?: string) => void;
+    fail: (status: number, retryAfter?: string, data?: unknown) => void;
   }[] = [];
   mocks.get.mockImplementation((path: string, { signal }: { signal: AbortSignal }) =>
     new Promise((resolve, reject) => {
       pending.push({
         path, signal,
         respond: (data) => resolve({ data }),
-        fail: (status, retryAfter) => reject({ response: { status, headers: { "retry-after": retryAfter } } }),
+        fail: (status, retryAfter, data) => reject({ response: { status, data, headers: { "retry-after": retryAfter } } }),
       });
     }),
   );
@@ -555,6 +555,24 @@ describe("authenticated trip entry", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("cannot reopen a denied trip from the retry shown after a temporary sign-in failure", async () => {
+    const pending = requests();
+    render(page("timeline"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => pending[0].respond(detail));
+    await act(async () => pending[1].fail(401, undefined, { code: "refresh_auth_soft_failed" }));
+    expect(screen.getByText("Could not verify trip access.")).toBeVisible();
+    await act(async () => emit("trip.denied", { trip_id: "one" }));
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(pending).toHaveLength(3);
+    await act(async () => pending[2].fail(404));
+    expect(screen.getByText(/not a member/)).toBeVisible();
+    // Nothing is left to hide, so a repeated denial does not reload the page.
+    await act(async () => emit("trip.denied", { trip_id: "one" }));
+    expect(pending).toHaveLength(3);
+    expect(screen.getByText(/not a member/)).toBeVisible();
   });
 
   it("rechecks removal during entry without reviving the earlier successful requests", async () => {

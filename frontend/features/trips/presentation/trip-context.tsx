@@ -52,6 +52,8 @@ export function TripProvider({
   // calls for one more read. A denial discards the response.
   const opening = useRef(false);
   const recheck = useRef(false);
+  // Private detail that a page hidden by a temporary error could show again.
+  const held = useRef(false);
   const latestRead = useRef(0);
   const shownRead = useRef(0);
   const [arrivedRead, setArrivedRead] = useState(0);
@@ -71,6 +73,7 @@ export function TripProvider({
     const id = ++latestRead.current;
     if (!background) {
       opening.current = true;
+      held.current = false;
       setLoading(true);
       setError(null);
       setData(null);
@@ -82,6 +85,7 @@ export function TripProvider({
         setData(result);
         setError(null);
         opening.current = true;
+        held.current = true;
         setArrivedRead(id);
       }
     } catch (err: unknown) {
@@ -89,7 +93,10 @@ export function TripProvider({
       opening.current = false;
       initialTab.clear();
       const status = (err as { response?: { status?: number } })?.response?.status;
-      if (status === 401 || status === 403 || status === 404) setData(null);
+      if (status === 401 || status === 403 || status === 404) {
+        held.current = false;
+        setData(null);
+      }
       if (status === 403 || status === 404) setNotFound(true);
       else setError("Failed to load trip.");
     } finally {
@@ -179,8 +186,9 @@ export function TripProvider({
   }, () => {
     denied.current = true;
     tabs.current?.loseAccess();
-    // A success that started before the denial must not bring the trip back.
-    if (opening.current) {
+    // A success that started before the denial must not bring the trip back,
+    // whether it is still arriving or hidden behind a retry.
+    if (opening.current || (held.current && !tabs.current)) {
       void refresh();
       return;
     }
