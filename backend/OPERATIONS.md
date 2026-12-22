@@ -40,8 +40,10 @@ Read the fields even if the command exits successfully.
   for repeated errors or missing cycles. The dev scheduler runs reminder, AI
   and render recovery commands then sleeps 60 seconds. Once an hour it also
   prunes expired WebSocket tickets and refresh token records. AI recovery
-  fails a prompt that no worker claimed within ten minutes. The scheduler's
-  status cannot be inferred from HTTP probes or worker replies.
+  fails a prompt that no worker claimed within ten minutes. The worker and AI
+  recovery both stop at `GOPLAN_AI_MAX_ATTEMPTS` total runs (4 by default), so
+  give them the same value. The scheduler's status cannot be inferred from HTTP
+  probes or worker replies.
 
 Filter backend JSON logs on `message=http_request`. Group by route and method,
 track 4xx and 5xx separately, and compare `duration_ms` percentiles over time.

@@ -4,6 +4,7 @@ import logging
 
 from billiard.exceptions import SoftTimeLimitExceeded
 from celery import shared_task
+from django.conf import settings
 
 from ai.agent.runner import run_goplan_ai_agent
 from ai.deepseek import DeepSeekProviderError
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 # -------- Retry Policy --------
 
+# Retries after the first run. GOPLAN_AI_MAX_ATTEMPTS also caps the total runs.
 _RETRY_POLICY: dict[str, tuple[int, str]] = {
     AIInteractionErrorCode.PROVIDER_UNAVAILABLE: (3, "exp:5,20,60"),
     AIInteractionErrorCode.TIMEOUT: (3, "exp:5,20,60"),
@@ -47,11 +49,14 @@ def _handle_failure(task, *, interaction: AIInteraction, error_code: str) -> Non
     """
     if error_code in _RETRY_POLICY:
         max_retries, schedule = _RETRY_POLICY[error_code]
-        if task.request.retries >= max_retries:
+        # Count claims, as recovery does. task.request.retries also counts lock
+        # waits and starts again at zero when recovery republishes the prompt.
+        retries = interaction.attempt_count - 1
+        if retries >= max_retries or interaction.attempt_count >= settings.GOPLAN_AI_MAX_ATTEMPTS:
             finish_interaction_failure(interaction=interaction, error_code=error_code)
             return
 
-        countdown = _retry_countdown(schedule, task.request.retries)
+        countdown = _retry_countdown(schedule, retries)
         if not release_interaction_for_retry(
             interaction=interaction,
             error_code=error_code,
@@ -63,7 +68,7 @@ def _handle_failure(task, *, interaction: AIInteraction, error_code: str) -> Non
         task.retry(
             exc=DeepSeekProviderError(error_code),
             countdown=countdown,
-            max_retries=max_retries,
+            max_retries=task.request.retries + 1,  # The budget was checked above.
         )
         # Unreachable, but guards against future throw=False changes.
         return  # pragma: no cover
@@ -76,7 +81,7 @@ def _handle_failure(task, *, interaction: AIInteraction, error_code: str) -> Non
 @shared_task(bind=True)
 def run_goplan_ai_interaction(self, interaction_id: str) -> None:
     try:
-        interaction = claim_interaction_for_run(interaction_id)
+        interaction = claim_interaction_for_run(interaction_id, task_id=self.request.id or "")
     except InteractionAlreadyRunningError as exc:
         raise self.retry(exc=exc, countdown=10, max_retries=12)
 

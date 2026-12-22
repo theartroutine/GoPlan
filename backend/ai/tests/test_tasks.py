@@ -291,7 +291,7 @@ class GoPlanAITaskTests(TestCase):
         interaction = _make_interaction()
         AIInteraction.objects.filter(pk=interaction.pk).update(
             status=AIInteractionStatus.RUNNING,
-            attempt_count=3,
+            attempt_count=4,
             lock_expires_at=timezone.now() - timedelta(seconds=1),
         )
 
@@ -365,7 +365,7 @@ class GoPlanAITaskTests(TestCase):
             payload={"title": "Dinner", "total_amount": "100000", "collector_id": str(interaction.requested_by_id)},
         )
         AIInteraction.objects.filter(pk=interaction.pk).update(
-            status=AIInteractionStatus.RUNNING, attempt_count=3,
+            status=AIInteractionStatus.RUNNING, attempt_count=4,
             lock_expires_at=timezone.now() - timedelta(seconds=1),
         )
 
@@ -508,6 +508,7 @@ class RetryPolicyTests(TestCase):
         mock_finish.assert_not_called()
 
     def test_retryable_failure_keeps_lock_until_scheduled_retry(self):
+        self.interaction = claim_interaction_for_run(self.interaction.pk)
         task = SimpleNamespace(
             request=SimpleNamespace(retries=0),
             retry=Mock(side_effect=DeepSeekProviderError(AIInteractionErrorCode.PROVIDER_UNAVAILABLE)),
@@ -554,8 +555,10 @@ class RetryPolicyTests(TestCase):
         mock_finish.assert_not_called()
 
     def test_exhausted_retryable_error_finishes_with_original_error_code(self):
+        self.interaction.attempt_count = 2
+        self.interaction.save(update_fields=["attempt_count"])
         task = SimpleNamespace(
-            request=SimpleNamespace(retries=1),
+            request=SimpleNamespace(retries=0),
             retry=Mock(side_effect=AssertionError("retry should not be called")),
         )
 

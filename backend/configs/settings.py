@@ -524,7 +524,8 @@ if GOPLAN_AI_REASONING_EFFORT is not None:
         raise ImproperlyConfigured("GOPLAN_AI_REASONING_EFFORT must be low, high or max.")
 
 GOPLAN_AI_LOCK_TTL_SECONDS = int(os.environ.get("GOPLAN_AI_LOCK_TTL_SECONDS", "120"))
-GOPLAN_AI_MAX_ATTEMPTS = int(os.environ.get("GOPLAN_AI_MAX_ATTEMPTS", "3"))
+# Total runs per prompt, including the first. Shorter per-error retry limits still apply.
+GOPLAN_AI_MAX_ATTEMPTS = int(os.environ.get("GOPLAN_AI_MAX_ATTEMPTS", "4"))
 # Fail a prompt no worker has claimed in this long instead of republishing it
 # every lock interval while the AI worker is down.
 GOPLAN_AI_UNCLAIMED_MAX_AGE_SECONDS = 10 * 60

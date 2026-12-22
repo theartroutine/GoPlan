@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -9,10 +10,11 @@ from ai.chat_changes import (
     lock_trip_for_ai_chat_change,
     schedule_chat_message_push,
 )
-from ai.models import AIActionDraft, AIInteraction, AIInteractionStatus
+from ai.models import AIActionDraft, AIInteraction, AIInteractionErrorCode, AIInteractionStatus
 from ai.services import (
     ACTIVE_AI_STATUSES,
     AI_LOCK_TTL,
+    RETRY_BACKOFF,
     has_active_ai_interaction,
     message_for_error_code,
 )
@@ -61,6 +63,11 @@ def _prompt_withdrawn(interaction) -> bool:
     )
 
 
+def _clear_backoff(interaction) -> None:
+    if interaction.celery_task_id == RETRY_BACKOFF:
+        interaction.celery_task_id = ""
+
+
 def _finish_withdrawn(interaction, *, now) -> None:
     """Close a withdrawn request without a reply. The caller holds both locks.
 
@@ -71,8 +78,9 @@ def _finish_withdrawn(interaction, *, now) -> None:
     interaction.error_code = None
     interaction.completed_at = now
     interaction.lock_expires_at = now
+    _clear_backoff(interaction)
     interaction.save(
-        update_fields=["status", "error_code", "completed_at", "lock_expires_at", "updated_at"]
+        update_fields=["status", "error_code", "completed_at", "lock_expires_at", "celery_task_id", "updated_at"]
     )
 
 
@@ -120,8 +128,7 @@ def abandoned_run_is_failure(interaction) -> bool:
         return not _closed_or_withdrawn(locked, claim=interaction, now=now)
 
 
-def claim_interaction_for_run(interaction_id):
-    now = timezone.now()
+def claim_interaction_for_run(interaction_id, *, task_id: str = ""):
     trip_id = (
         AIInteraction.objects.filter(pk=interaction_id)
         .values_list("trip_id", flat=True)
@@ -143,6 +150,8 @@ def claim_interaction_for_run(interaction_id):
         except AIInteraction.DoesNotExist:
             return None
 
+        # Read the clock after both locks are held, so the lease starts now.
+        now = timezone.now()
         if interaction.response_message_id is not None:
             return None
         if interaction.status in (
@@ -153,9 +162,10 @@ def claim_interaction_for_run(interaction_id):
         if close_if_withdrawn(interaction, now=now):
             # Withdrawn work never starts typing or a provider call.
             return None
-        if (
+        # A queued job also has a live lease, but it can start at once.
+        if interaction.lock_expires_at > now and (
             interaction.status == AIInteractionStatus.RUNNING
-            and interaction.lock_expires_at > now
+            or interaction.celery_task_id == RETRY_BACKOFF
         ):
             raise InteractionAlreadyRunningError()
         if has_active_ai_interaction(
@@ -164,11 +174,20 @@ def claim_interaction_for_run(interaction_id):
             exclude_interaction_id=interaction.id,
         ):
             raise InteractionAlreadyRunningError()
+        if interaction.attempt_count >= settings.GOPLAN_AI_MAX_ATTEMPTS:
+            # The last run crashed. Close the prompt the way recovery would.
+            finish_interaction_failure(
+                interaction=interaction,
+                error_code=interaction.error_code or AIInteractionErrorCode.TASK_ERROR,
+                recovering=True,
+            )
+            return None
 
         interaction.status = AIInteractionStatus.RUNNING
         interaction.started_at = interaction.started_at or now
         interaction.last_attempted_at = now
         interaction.attempt_count += 1
+        interaction.celery_task_id = task_id
         interaction.lock_expires_at = now + AI_LOCK_TTL
         interaction.save(
             update_fields=[
@@ -176,6 +195,7 @@ def claim_interaction_for_run(interaction_id):
                 "started_at",
                 "last_attempted_at",
                 "attempt_count",
+                "celery_task_id",
                 "lock_expires_at",
                 "updated_at",
             ]
@@ -249,20 +269,22 @@ def release_interaction_for_retry(
     retry_after_seconds: int,
 ) -> bool:
     """Return False when there is nothing left to retry."""
-    now = timezone.now()
     with transaction.atomic():
         locked_trip = lock_trip_for_ai_chat_change(trip_id=interaction.trip_id)
         claim = interaction
         interaction = AIInteraction.objects.select_for_update().get(pk=interaction.pk, trip=locked_trip)
+        now = timezone.now()
         if _closed_or_withdrawn(interaction, claim=claim, now=now):
             return False
         interaction.status = AIInteractionStatus.PENDING
         interaction.error_code = error_code
+        interaction.celery_task_id = RETRY_BACKOFF
         interaction.lock_expires_at = now + timedelta(seconds=retry_after_seconds)
         interaction.save(
             update_fields=[
                 "status",
                 "error_code",
+                "celery_task_id",
                 "lock_expires_at",
                 "updated_at",
             ]
@@ -273,7 +295,7 @@ def release_interaction_for_retry(
 def finish_interaction_failure(*, interaction, error_code: str, recovering: bool = False) -> ChatMessage | None:
     """Post the public error reply, or return None when the request was withdrawn or closed.
 
-    Stale recovery sets recovering=True while it holds both locks on an expired row.
+    Set recovering=True only while holding both locks on a row no worker owns.
     """
     now = timezone.now()
     with transaction.atomic():
@@ -305,6 +327,7 @@ def finish_interaction_failure(*, interaction, error_code: str, recovering: bool
         interaction.error_code = error_code
         interaction.completed_at = now
         interaction.lock_expires_at = now
+        _clear_backoff(interaction)
         interaction.save()
         schedule_chat_message_push(message)
     return message

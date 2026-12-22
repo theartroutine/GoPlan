@@ -73,7 +73,7 @@ class AIReservationServiceTests(TestCase):
             prompt="hello",
             status=AIInteractionStatus.PENDING,
             error_code=AIInteractionErrorCode.PROVIDER_UNAVAILABLE,
-            attempt_count=3,
+            attempt_count=4,
             lock_expires_at=timezone.now() - timedelta(seconds=1),
         )
 
