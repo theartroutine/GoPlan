@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import type { ChatMessage } from "@/features/chat/domain/types";
 
@@ -23,7 +23,9 @@ type FailedSends = Map<string, { message: ChatMessage; retrying: boolean }>;
 const Outbox = createContext<ReturnType<typeof useFailedSends> | null>(null);
 
 function useFailedSends() {
-  return useState<FailedSends>(() => new Map());
+  const [failed, setFailed] = useState<FailedSends>(() => new Map());
+  // The provider also renders for each draft change. Keep the room out of those renders.
+  return useMemo(() => [failed, setFailed] as const, [failed]);
 }
 
 export function useChatOutbox() {
