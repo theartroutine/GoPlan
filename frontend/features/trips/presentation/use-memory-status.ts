@@ -25,6 +25,7 @@ const CHECK_FAILED = "Could not check this video. Try again.";
 type PollState = {
   firstSeenAt: number;
   lastPolledAt: number;
+  status: TripMemoryVideo["status"];
   updatedAt: string;
   /** Checks left from the last return to the tab or network. They ignore the cutoff. */
   returnAttempts: number;
@@ -37,7 +38,7 @@ export type MemoryStatusCheck = {
   message: string | null;
 };
 
-type StalledMemory = MemoryStatusCheck & { updatedAt: string };
+type StalledMemory = MemoryStatusCheck & { status: TripMemoryVideo["status"] };
 
 export function isMemoryInProgress(memory: TripMemoryVideo): boolean {
   return memory.status === "queued" || memory.status === "rendering";
@@ -50,6 +51,12 @@ function newerMemory(
 ): TripMemoryVideo {
   if (!incoming) return current;
   return Date.parse(incoming.updated_at) < Date.parse(current.updated_at) ? current : incoming;
+}
+
+// Rows left out of a response are removed, so check the whole response first.
+function isRequestedRow(memory: TripMemoryVideo | undefined, tripId: string, ids: string[]): boolean {
+  return memory !== undefined && ids.includes(memory.id) && memory.trip_id === tripId &&
+    typeof memory.title === "string" && Number.isFinite(Date.parse(memory.updated_at));
 }
 
 function isExpired(state: PollState, now: number): boolean {
@@ -95,12 +102,11 @@ export function useMemoryStatus(
     const previous = pollStatesRef.current;
     pollStatesRef.current = new Map(memories.filter(isMemoryInProgress).map((memory) => {
       const existing = previous.get(memory.id);
-      return [memory.id, existing?.updatedAt === memory.updated_at ? existing : {
-        firstSeenAt: now,
-        lastPolledAt: now,
-        updatedAt: memory.updated_at,
-        returnAttempts: 0,
-      }];
+      // Moving from queued to rendering is progress and starts a new round. A rename is not.
+      const round = existing?.status === memory.status
+        ? existing
+        : { firstSeenAt: now, lastPolledAt: now, returnAttempts: 0 };
+      return [memory.id, { ...round, status: memory.status, updatedAt: memory.updated_at }];
     }));
   }, [memories]);
 
@@ -110,11 +116,14 @@ export function useMemoryStatus(
     const requested = requestedRef.current;
     let controller: AbortController | null = null;
 
-    function updateStalled(ids: string[], check: MemoryStatusCheck, versions: Map<string, string>) {
+    function updateStalled(ids: string[], check: MemoryStatusCheck, asked: Map<string, PollState>) {
       if (ids.length === 0) return;
       setStalled((current) => {
         const next = new Map(current);
-        for (const id of ids) next.set(id, { ...check, updatedAt: versions.get(id) ?? "" });
+        for (const id of ids) {
+          const state = asked.get(id);
+          if (state) next.set(id, { ...check, status: state.status });
+        }
         return next;
       });
     }
@@ -124,11 +133,11 @@ export function useMemoryStatus(
       const now = Date.now();
       const expired = [...pollStatesRef.current].filter(([, state]) => isExpired(state, now));
       setStalled((current) => {
-        const missing = expired.filter(([id, state]) => current.get(id)?.updatedAt !== state.updatedAt);
+        const missing = expired.filter(([id, state]) => current.get(id)?.status !== state.status);
         if (missing.length === 0) return current;
         const next = new Map(current);
-        for (const [id, { updatedAt }] of missing) {
-          next.set(id, { checking: false, message: null, updatedAt });
+        for (const [id, { status }] of missing) {
+          next.set(id, { checking: false, message: null, status });
         }
         return next;
       });
@@ -138,14 +147,14 @@ export function useMemoryStatus(
       if (controller) return;
       const now = Date.now();
       const states = pollStatesRef.current;
-      const versions = new Map([...states].map(([id, state]) => [id, state.updatedAt]));
+      const asked = new Map(states);
       // A video can finish or disappear while its check waits for another request.
       for (const id of requested) if (!states.has(id)) requested.delete(id);
       const manual = [...requested];
       const pauseMs = pausedUntilRef.current - now;
       if (pauseMs > 0) {
         requested.clear();
-        updateStalled(manual, { checking: false, message: throttledMessage(pauseMs) }, versions);
+        updateStalled(manual, { checking: false, message: throttledMessage(pauseMs) }, asked);
       }
       const automatic = pauseMs <= 0 && !document.hidden && navigator.onLine;
       const due = automatic
@@ -179,8 +188,7 @@ export function useMemoryStatus(
       try {
         const { results } = await bffListTripMemoryStatuses(tripId, ids, { signal: request.signal });
         if (request.signal.aborted) return;
-        // Only a response to this request can say that a video is gone.
-        if (!Array.isArray(results) || !results.every((memory) => ids.includes(memory?.id))) {
+        if (!Array.isArray(results) || !results.every((memory) => isRequestedRow(memory, tripId, ids))) {
           throw new Error("Unexpected memory status response");
         }
         for (const id of ids) {
@@ -192,7 +200,7 @@ export function useMemoryStatus(
         const deleted = new Set(ids.filter((id) => !updates.has(id)));
         setMemories((current) =>
           current
-            .filter((memory) => !deleted.has(memory.id) || memory.updated_at !== versions.get(memory.id))
+            .filter((memory) => !deleted.has(memory.id) || memory.updated_at !== asked.get(memory.id)?.updatedAt)
             .map((memory) => newerMemory(memory, updates.get(memory.id))),
         );
       } catch (error) {
@@ -205,7 +213,7 @@ export function useMemoryStatus(
         message = throttled ? throttledMessage(waitMs) : CHECK_FAILED;
       }
       controller = null;
-      updateStalled(ids.filter((id) => manual.includes(id)), { checking: false, message }, versions);
+      updateStalled(ids.filter((id) => manual.includes(id)), { checking: false, message }, asked);
       offerManualCheck();
       if (requested.size > 0) void poll();
     }
@@ -235,7 +243,7 @@ export function useMemoryStatus(
   function checkStatus(memory: TripMemoryVideo) {
     if (stalled.get(memory.id)?.checking) return;
     setStalled((current) => new Map(current).set(memory.id, {
-      checking: true, message: null, updatedAt: memory.updated_at,
+      checking: true, message: null, status: memory.status,
     }));
     requestedRef.current.add(memory.id);
     pollRef.current();
@@ -244,8 +252,7 @@ export function useMemoryStatus(
   /** Null while automatic checks still cover the video. */
   function statusCheckFor(memory: TripMemoryVideo): MemoryStatusCheck | null {
     const check = stalled.get(memory.id);
-    // A newer row starts a new round of automatic checks.
-    return check && isMemoryInProgress(memory) && check.updatedAt === memory.updated_at ? check : null;
+    return check && isMemoryInProgress(memory) && check.status === memory.status ? check : null;
   }
 
   return { checkStatus, statusCheckFor };

@@ -33,6 +33,7 @@ vi.mock("@/features/trips/presentation/trip-context", () => ({
 }));
 
 import { MemoriesTab } from "@/features/trips/presentation/memories-tab";
+import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 
 // Radix DropdownMenu needs pointer capture helpers in jsdom to open.
 beforeAll(() => {
@@ -373,7 +374,7 @@ describe("MemoriesTab", () => {
     }
     async function openTab(rows: TripMemoryVideo[] = [memory({ status: "rendering" })]) {
       memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({ results: rows, nextCursor: null });
-      const view = render(<MemoriesTab />);
+      const view = render(<TripPreviewProvider><MemoriesTab /></TripPreviewProvider>);
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       return view;
     }
@@ -476,6 +477,24 @@ describe("MemoriesTab", () => {
       expect(checks()).toHaveLength(refused + 1);
     });
 
+    it("restarts automatic checks when rendering starts, not when the title changes", async () => {
+      await openTab([memory({ status: "queued" })]);
+      const answer = (row: Partial<TripMemoryVideo>) => memoriesApiMock.bffListTripMemoryStatuses
+        .mockResolvedValue({ results: [memory({ updated_at: "2026-05-24T02:00:00Z", ...row })] });
+      answer({ status: "queued", title: "Renamed elsewhere" });
+      await advance(31 * MINUTE);
+      const stopped = checks().length;
+      expect(stopped).toBe(58);
+      expect(screen.getByRole("button", { name: "Check status" })).toBeVisible();
+
+      answer({ status: "rendering", updated_at: "2026-05-24T03:00:00Z" });
+      await press("Check status");
+      expect(screen.queryByRole("button", { name: "Check status" })).toBeNull();
+      await advance(31 * MINUTE);
+      expect(checks()).toHaveLength(stopped + 1 + 58);
+      expect(screen.getByRole("button", { name: "Check status" })).toBeVisible();
+    });
+
     it("checks every video in batches of ten, longest wait first", async () => {
       const ids = Array.from({ length: 12 }, (_, index) => `video_${index}`);
       await openTab(ids.map((id) => memory({ id, status: "queued" })));
@@ -511,13 +530,17 @@ describe("MemoriesTab", () => {
     it.each([
       ["no list", {}],
       ["a row without an ID", { results: [{}] }],
+      ["an incomplete row", { results: [{ id: "memory_1" }] }],
       ["a video nobody asked for", { results: [memory({ id: "other" })] }],
     ])("ignores a response with %s", async (_label, response) => {
-      await openTab();
+      const rows = ["memory_1", "memory_2"].map((id) => memory({ id, status: "rendering" }));
+      await openTab(rows);
       memoriesApiMock.bffListTripMemoryStatuses.mockResolvedValueOnce(response);
       await advance(15_000);
-      expect(checks()).toHaveLength(1);
-      expect(screen.getByTestId("memory-card-memory_1")).toHaveAttribute("aria-busy", "true");
+      expect(checks()).toEqual([["memory_1", "memory_2"]]);
+      for (const { id } of rows) {
+        expect(screen.getByTestId(`memory-card-${id}`)).toHaveAttribute("aria-busy", "true");
+      }
       expect(screen.queryByTestId("memory-card-other")).toBeNull();
     });
 
