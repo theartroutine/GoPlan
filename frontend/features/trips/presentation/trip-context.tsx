@@ -11,7 +11,6 @@ import { bffGetTrip } from "@/features/trips/infrastructure/trips-api";
 type MountedTabs = {
   invalidate: (domain: TripInvalidation) => void;
   joined: () => void;
-  loseAccess: () => void;
 };
 
 type TripContextValue = {
@@ -21,6 +20,7 @@ type TripContextValue = {
   loading: boolean;
   error: string | null;
   notFound: boolean;
+  accessLost: boolean;
   invalidateTrip: () => void;
   attachTabs: (tabs: MountedTabs) => () => void;
   syncBudget: (estimate: string | null, currency: string) => void;
@@ -49,11 +49,9 @@ export function TripProvider({
   const active = useRef<AbortController | null>(null);
   // Set from the start of a foreground read, and from any response, until the page
   // showing it can receive events. A change or the first acknowledgement in between
-  // calls for one more read. A denial discards the response.
+  // calls for one more read.
   const opening = useRef(false);
   const recheck = useRef(false);
-  // Private detail that a page hidden by a temporary error could show again.
-  const held = useRef(false);
   const latestRead = useRef(0);
   const shownRead = useRef(0);
   const [arrivedRead, setArrivedRead] = useState(0);
@@ -61,6 +59,9 @@ export function TripProvider({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
+  // React applies this together with any result still waiting to be shown. A denial
+  // aborts the current read, so only a read that starts after it can clear this.
+  const [accessLost, setAccessLost] = useState(false);
 
   const load = useCallback(async (background = false) => {
     if (queued.current) clearTimeout(queued.current);
@@ -73,7 +74,6 @@ export function TripProvider({
     const id = ++latestRead.current;
     if (!background) {
       opening.current = true;
-      held.current = false;
       setLoading(true);
       setError(null);
       setData(null);
@@ -84,8 +84,8 @@ export function TripProvider({
       if (!signal.aborted) {
         setData(result);
         setError(null);
+        setAccessLost(false);
         opening.current = true;
-        held.current = true;
         setArrivedRead(id);
       }
     } catch (err: unknown) {
@@ -93,10 +93,7 @@ export function TripProvider({
       opening.current = false;
       initialTab.clear();
       const status = (err as { response?: { status?: number } })?.response?.status;
-      if (status === 401 || status === 403 || status === 404) {
-        held.current = false;
-        setData(null);
-      }
+      if (status === 401 || status === 403 || status === 404) setData(null);
       if (status === 403 || status === 404) setNotFound(true);
       else setError("Failed to load trip.");
     } finally {
@@ -185,16 +182,12 @@ export function TripProvider({
     tabs.current?.invalidate(domain);
   }, () => {
     denied.current = true;
-    tabs.current?.loseAccess();
-    // A success that started before the denial must not bring the trip back,
-    // whether it is still arriving or hidden behind a retry.
-    if (opening.current || (held.current && !tabs.current)) {
-      void refresh();
-      return;
-    }
+    setAccessLost(true);
     if (queued.current) clearTimeout(queued.current);
     queued.current = null;
     active.current?.abort();
+    // Entry has nothing to show yet, so ask the server again.
+    if (opening.current) void refresh();
   }, () => {
     initialTab.joined();
     if (opening.current || !tabs.current) recheck.current = true;
@@ -226,7 +219,10 @@ export function TripProvider({
 
   return (
     <TripContext.Provider
-      value={{ initialTab, tripId, data, loading, error, notFound, refresh, invalidateTrip, attachTabs, syncBudget }}
+      value={{
+        initialTab, tripId, data: accessLost ? null : data, loading, error, notFound, accessLost, refresh,
+        invalidateTrip, attachTabs, syncBudget,
+      }}
     >
       {children}
     </TripContext.Provider>

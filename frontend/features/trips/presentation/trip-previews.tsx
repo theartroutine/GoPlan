@@ -36,6 +36,10 @@ export function useTripWriteAccessCheck() {
   };
 }
 
+export function TripAccessLost() {
+  return <p role="alert" className="p-6 text-center">Trip access lost. Reload to try again.</p>;
+}
+
 // The authenticated layout owns this instance. A fresh list must authorize
 // each tab's items before their previews can mount and reuse a Blob.
 export function TripPreviewProvider({ children, onRoleDenied }: {
@@ -77,7 +81,7 @@ export function TripPreviewProvider({ children, onRoleDenied }: {
     );
   }
   if (accessError === "denied") {
-    return <p role="alert" className="p-6 text-center">Trip access lost. Reload to try again.</p>;
+    return <TripAccessLost />;
   }
   return (
     <AccessLostContext.Provider value={loseAccess}>

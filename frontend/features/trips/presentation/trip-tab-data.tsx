@@ -89,7 +89,6 @@ export function TripTabDataProvider({ children }: { children: ReactNode }) {
         reads.report.joined();
         notify("all");
       },
-      loseAccess,
     });
   }, [attachTabs, invalidateTrip, listeners, loseAccess, reads]);
 

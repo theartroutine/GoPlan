@@ -71,8 +71,10 @@ function DraftProbe() {
   return <button type="button" onClick={start}>{drafts.has("poll") ? "Resume poll" : "New poll"}</button>;
 }
 
-function RoleProbe({ onRender }: { onRender: (role?: string) => void }) {
-  onRender(useTripContext().data?.my_membership.role);
+function RoleProbe({ onRender, captainCode }: { onRender: (role?: string) => void; captainCode?: Promise<string> }) {
+  const role = useTripContext().data?.my_membership.role;
+  if (role === "CAPTAIN" && captainCode) use(captainCode);
+  onRender(role);
   return <p>Private page</p>;
 }
 
@@ -565,29 +567,46 @@ describe("authenticated trip entry", () => {
     await act(async () => pending[1].fail(401, undefined, { code: "refresh_auth_soft_failed" }));
     expect(screen.getByText("Could not verify trip access.")).toBeVisible();
     await act(async () => emit("trip.denied", { trip_id: "one" }));
+    expect(screen.getByText(/Trip access lost/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    expect(pending).toHaveLength(3);
-    await act(async () => pending[2].fail(404));
-    expect(screen.getByText(/not a member/)).toBeVisible();
-    // Nothing is left to hide, so a repeated denial does not reload the page.
-    await act(async () => emit("trip.denied", { trip_id: "one" }));
-    expect(pending).toHaveLength(3);
-    expect(screen.getByText(/not a member/)).toBeVisible();
   });
 
-  it("keeps a denied trip closed when a temporary sign-in failure lands after the denial", async () => {
+  it("keeps a lost trip closed when a temporary sign-in failure lands afterwards", async () => {
     const pending = requests();
     render(page("timeline"));
     await waitFor(() => expect(pending).toHaveLength(2));
-    await act(async () => pending[0].respond(detail));
+    await act(async () => pending[0].respond({ ...detail, my_membership: { role: "MEMBER", status: "ACTIVE" } }));
     await act(async () => {
-      emit("trip.denied", { trip_id: "one" });
-      // Deliver the failure before React unmounts the tab that reports it.
+      pending.findLast((r) => r.path.endsWith("/attention"))!.fail(404);
+      // Deliver both failures before React unmounts the tab that reports the second.
       pending[1].fail(401, undefined, { code: "refresh_auth_soft_failed" });
       await new Promise((resolve) => setTimeout(resolve));
     });
     expect(screen.getByText(/Trip access lost/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("never mounts an older role change that was still loading when a later read failed", async () => {
+    const pending = requests();
+    const mounted = vi.fn();
+    const code = Promise.withResolvers<string>();
+    const promoted = { ...detail, my_membership: { role: "CAPTAIN" } };
+    mocks.path = "/trips/one/members";
+    render(<Suspense><TripLayoutClient tripId="one"><RoleProbe onRender={mounted} captainCode={code.promise} /></TripLayoutClient></Suspense>);
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => pending[0].respond(detail));
+    const reconnect = () => act(async () => {
+      setSocketStatus("connecting");
+      setSocketStatus("connected");
+    });
+    await reconnect();
+    await act(async () => pending[1].respond(promoted));
+    await reconnect();
+    await act(async () => pending[2].fail(429));
+    await act(async () => emit("trip.denied", { trip_id: "one" }));
+    await act(async () => code.resolve(""));
+    expect(mounted.mock.calls.flat()).not.toContain("CAPTAIN");
+    expect(screen.queryByText("Private page")).toBeNull();
   });
 
   it("rechecks removal during entry without reviving the earlier successful requests", async () => {
