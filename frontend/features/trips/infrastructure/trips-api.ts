@@ -243,7 +243,7 @@ export async function bffDeleteTimelineCustomType(
   await bff.delete(`/api/trips/${tripId}/timeline/custom-types/${typeId}`);
 }
 
-export async function bffUploadTripCover(file: File): Promise<string> {
+export async function bffUploadTripCover(file: File, signal?: AbortSignal): Promise<string> {
   const formData = new FormData();
   formData.append("file", file);
   // Use bff.postForm so axios sets Content-Type: multipart/form-data, overriding
@@ -252,6 +252,7 @@ export async function bffUploadTripCover(file: File): Promise<string> {
   // Using bff also ensures the rolling X-Access-Token response header is captured.
   const res = await bff.postForm<{ url: string }>("/api/trips/cover-upload", formData, {
     timeout: LONG_TRANSFER_TIMEOUT_MS,
+    signal,
   });
   return res.data.url;
 }

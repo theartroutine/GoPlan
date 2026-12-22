@@ -32,6 +32,11 @@ type Props = {
    * Useful for parent forms that need the text even without a committed selection.
    */
   onRawInputChange?: (text: string) => void;
+  /**
+   * True while the details of a selected suggestion are loading. Searching for
+   * suggestions never counts, and typing over the selection ends it.
+   */
+  onSelectionPendingChange?: (pending: boolean) => void;
   required?: boolean;
   errorId?: string;
 };
@@ -41,6 +46,7 @@ export function DestinationPicker({
   initialValue = "",
   onChange,
   onRawInputChange,
+  onSelectionPendingChange,
   required,
   errorId,
 }: Props) {
@@ -161,6 +167,7 @@ export function DestinationPicker({
       lookupAbortRef.current = null;
       lookupRequestIdRef.current += 1;
       setIsLoading(false);
+      onSelectionPendingChange?.(false);
       setDetailsUnavailable(false);
       setInputValue(text);
       onRawInputChange?.(text);
@@ -169,7 +176,7 @@ export function DestinationPicker({
         onChange(null);
       }
     },
-    [isCommitted, onChange, onRawInputChange],
+    [isCommitted, onChange, onRawInputChange, onSelectionPendingChange],
   );
 
   const handleSelect = useCallback(
@@ -191,6 +198,7 @@ export function DestinationPicker({
       const lookupRequestId = lookupRequestIdRef.current + 1;
       lookupRequestIdRef.current = lookupRequestId;
       setIsLoading(true);
+      onSelectionPendingChange?.(true);
       setDetailsUnavailable(false);
 
       try {
@@ -231,10 +239,11 @@ export function DestinationPicker({
 
         if (lookupRequestId === lookupRequestIdRef.current) {
           setIsLoading(false);
+          onSelectionPendingChange?.(false);
         }
       }
     },
-    [onChange, onRawInputChange],
+    [onChange, onRawInputChange, onSelectionPendingChange],
   );
 
   const handleKeyDown = useCallback(

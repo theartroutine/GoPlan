@@ -40,14 +40,18 @@ export function CreateTripForm() {
   const [missing, setMissing] = useState<"dates" | "destination" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // A chosen cover or destination that is still loading. Submitting now would drop
+  // it, and its late result would turn a retry of this trip into a new request.
+  const [coverPending, setCoverPending] = useState(false);
+  const [destinationPending, setDestinationPending] = useState(false);
+  const choicePending = coverPending || destinationPending;
 
   // -------- Destination State --------
   const [pickerValue, setPickerValue] = useState<DestinationPickerValue | null>(null);
   const [rawDestination, setRawDestination] = useState("");
 
   // -------- Cover Image State --------
-  const [coverPreviewUrl, setCoverPreviewUrl] = useState<string>("");
-  const [permanentCoverUrl, setPermanentCoverUrl] = useState<string | null>(null);
+  const [newCoverUrl, setNewCoverUrl] = useState("");
 
   /**
    * Called when the user commits a selection from the dropdown.
@@ -56,16 +60,6 @@ export function CreateTripForm() {
   const handlePickerChange = useCallback((value: DestinationPickerValue | null) => {
     setPickerValue(value);
   }, []);
-
-  /**
-   * Called by CoverImagePicker when the user uploads a custom image.
-   * CoverImagePicker already calls bffUploadTripCover internally,
-   * so the URL received here is always a permanent /media/... URL.
-   */
-  function handleCoverChange(url: string) {
-    setCoverPreviewUrl(url);
-    setPermanentCoverUrl(url);
-  }
 
   function handleCurrencyChange(nextCurrencyCode: string) {
     setCurrencyCode(nextCurrencyCode);
@@ -76,6 +70,7 @@ export function CreateTripForm() {
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (loading || choicePending) return;
     setError(null);
     setMissing(null);
 
@@ -117,7 +112,7 @@ export function CreateTripForm() {
         destination_lng:          pickerValue.destination_lng,
         destination_country_code: pickerValue.destination_country_code,
       }),
-      cover_image_url: permanentCoverUrl ?? "",
+      cover_image_url: newCoverUrl,
       timezone,
     };
 
@@ -135,7 +130,6 @@ export function CreateTripForm() {
   }
 
   const endMinDate = startDate ? new Date(startDate + "T00:00:00") : undefined;
-  const isSubmitDisabled = loading;
   const missingDates = missing === "dates" && (!startDate || !endDate);
   const missingDestination = missing === "destination" && !(pickerValue?.destination ?? rawDestination).trim();
 
@@ -152,6 +146,7 @@ export function CreateTripForm() {
           errorId={missingDestination ? "destination-error" : undefined}
           onChange={handlePickerChange}
           onRawInputChange={setRawDestination}
+          onSelectionPendingChange={setDestinationPending}
         />
         {missingDestination && (
           <p id="destination-error" role="alert" className="text-sm text-destructive">Please enter a destination.</p>
@@ -211,15 +206,18 @@ export function CreateTripForm() {
           />
         </div>
       </div>
-      <CoverImagePicker coverUrl={coverPreviewUrl} onChange={handleCoverChange} />
+      <CoverImagePicker coverUrl={newCoverUrl} onChange={setNewCoverUrl} onPendingChange={setCoverPending} />
       <TripDescriptionField />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-wrap gap-3 border-t pt-5 sm:justify-end">
         <Button asChild variant="outline" className="min-h-11 flex-1 sm:flex-none">
           <Link href="/">Cancel</Link>
         </Button>
-        <Button type="submit" className="min-h-11 flex-1 sm:flex-none" disabled={isSubmitDisabled}>
-          {loading ? "Creating…" : "Create trip"}
+        <Button type="submit" className="min-h-11 flex-1 sm:flex-none" disabled={loading || choicePending}>
+          {loading ? "Creating…"
+            : coverPending ? "Waiting for cover…"
+            : destinationPending ? "Checking destination…"
+            : "Create trip"}
         </Button>
       </div>
     </form>
