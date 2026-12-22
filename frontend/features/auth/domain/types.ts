@@ -24,13 +24,24 @@ export type BffRegisterResponse = {
 
 export type FieldErrors = Record<string, string[]>;
 
+export type SessionRetry = {
+  /** Epoch milliseconds. Nothing may check the session again before this. */
+  at: number;
+  /** False once only the person can start the next check. */
+  automatic: boolean;
+};
+
 export type AuthState = {
   user: AuthUser | null;
-  status: "idle" | "loading" | "authenticated" | "unauthenticated" | "pending_profile";
+  /** "waiting": the session could not be checked yet. It is neither confirmed nor over. */
+  status: "idle" | "loading" | "waiting" | "authenticated" | "unauthenticated" | "pending_profile";
+  /** Set only while waiting. */
+  retry: SessionRetry | null;
 };
 
 export type AuthAction =
   | { type: "AUTH_LOADING" }
+  | { type: "AUTH_WAITING"; retry: SessionRetry }
   | { type: "AUTH_SUCCESS"; user: AuthUser }
   | { type: "AUTH_PENDING_PROFILE"; user: AuthUser }
   | { type: "AUTH_PROFILE_COMPLETED"; user: AuthUser }

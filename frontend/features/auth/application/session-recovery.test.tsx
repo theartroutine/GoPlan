@@ -1,0 +1,234 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { AxiosError, AxiosHeaders } from "axios";
+import { useLayoutEffect } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { AuthProvider, useAuth } from "@/features/auth/application/auth-context";
+import type { AuthUser, BffAuthResponse } from "@/features/auth/domain/types";
+import { bffMe } from "@/features/auth/infrastructure/auth-api";
+import { onAuthMessage } from "@/features/auth/infrastructure/auth-channel";
+import { tokenManager } from "@/features/auth/infrastructure/token-manager";
+import { AuthGuard } from "@/features/auth/presentation/auth-guard";
+import { PublicAuthGuard } from "@/features/auth/presentation/public-auth-guard";
+import { disablePush } from "@/features/notifications/application/web-push";
+
+const replace = vi.hoisted(() => vi.fn());
+const router = vi.hoisted(() => ({ replace }));
+vi.mock("next/navigation", () => ({ useRouter: () => router }));
+vi.mock("@/features/notifications/application/web-push", () => ({
+  disablePush: vi.fn(async () => {}),
+  syncPush: vi.fn(async () => {}),
+}));
+vi.mock("@/features/auth/infrastructure/auth-api", () => ({ bffLogout: vi.fn(), bffMe: vi.fn() }));
+vi.mock("@/features/auth/infrastructure/auth-channel", () => ({
+  broadcastLogout: vi.fn(),
+  broadcastProfileCompleted: vi.fn(),
+  onAuthMessage: vi.fn(() => () => undefined),
+}));
+
+const user: AuthUser = {
+  id: "one", first_name: "Lan", last_name: "Tran", email: "lan@example.test", display_name: "Lan",
+  identify_name: null, identify_code: null, identify_tag: null, avatar_url: null,
+  email_verified: true, is_profile_completed: true, requires_profile_setup: false,
+};
+const session: BffAuthResponse = { user, access_token: "synthetic" };
+
+let start: number;
+let calls: number[];
+
+function failure(status: number | null, retryAfter?: string, code?: string) {
+  const config = { headers: new AxiosHeaders() };
+  if (status === null) return new AxiosError("Network Error", "ERR_NETWORK", config);
+  return new AxiosError("Refused", "ERR_BAD_REQUEST", config, null, {
+    status, statusText: "", config, data: { code },
+    headers: retryAfter === undefined ? {} : { "retry-after": retryAfter },
+  });
+}
+
+/** Answer checks in order, repeating the last answer. */
+function answer(...results: (Error | BffAuthResponse | Promise<BffAuthResponse>)[]) {
+  vi.mocked(bffMe).mockImplementation(async () => {
+    calls.push(Date.now() - start);
+    const result = results.length > 1 ? results.shift() : results[0];
+    if (!result || result instanceof Error) throw result;
+    return result;
+  });
+}
+
+const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const otherTab = (type: "logout" | "profile_completed" | "email_verified") => act(async () => {
+  for (const [listener] of vi.mocked(onAuthMessage).mock.calls) listener({ type });
+});
+
+let auth: ReturnType<typeof useAuth>;
+function Probe() {
+  const value = useAuth();
+  useLayoutEffect(() => { auth = value; }, [value]);
+  return null;
+}
+function open(guarded = <AuthGuard><h1>My Trips</h1></AuthGuard>) {
+  return render(<AuthProvider><Probe />{guarded}</AuthProvider>);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0);
+  start = Date.now();
+  calls = [];
+  tokenManager.clear();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});
+
+it("waits for Retry-After, then opens the page without a trip through sign-in", async () => {
+  answer(failure(429, "30"), session);
+  open();
+  await advance(1_000);
+  expect(screen.getByText(/Next check in 29 seconds/)).toBeVisible();
+  expect(screen.queryByText("My Trips")).toBeNull();
+
+  fireEvent.focus(window);
+  fireEvent(window, new Event("online"));
+  fireEvent(document, new Event("visibilitychange"));
+  await otherTab("email_verified");
+  act(() => auth.retrySession());
+  await advance(28_999);
+  expect(calls).toEqual([0]);
+
+  await advance(1);
+  expect(calls).toEqual([0, 30_000]);
+  expect(screen.getByText("My Trips")).toBeVisible();
+  expect(tokenManager.get()).toBe("synthetic");
+  expect(replace).not.toHaveBeenCalled();
+  expect(disablePush).not.toHaveBeenCalled();
+});
+
+it.each([undefined, "soon", "-5"])("backs off and then stops when Retry-After is %s", async (header) => {
+  answer(failure(429, header));
+  open();
+  await advance(10 * 60_000);
+  expect(calls).toEqual([0, 5_000, 20_000, 60_000]);
+  expect(auth.status).toBe("waiting");
+  expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", "/login");
+
+  answer(session);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await advance(0);
+  expect(calls).toHaveLength(5);
+  expect(screen.getByText("My Trips")).toBeVisible();
+});
+
+it("holds the manual retry until the last deadline", async () => {
+  answer(failure(429, "30"));
+  open();
+  await advance(90_000);
+  expect(calls).toEqual([0, 30_000, 60_000, 90_000]);
+  const retry = screen.getByRole("button", { name: "Try again" });
+  expect(retry).toBeDisabled();
+  act(() => auth.retrySession());
+  await advance(29_000);
+  expect(calls).toHaveLength(4);
+  await advance(1_000);
+  expect(retry).toBeEnabled();
+});
+
+it("honors an HTTP date and leaves a very long wait to the person", async () => {
+  vi.setSystemTime(new Date("2028-01-01T00:00:00Z"));
+  start = Date.now();
+  answer(failure(503, "Sat, 01 Jan 2028 00:00:20 GMT"), failure(429, "3600"));
+  open();
+  await advance(20_000);
+  expect(calls).toEqual([0, 20_000]);
+  expect(screen.getByText(/You can try again in 60 minutes/)).toBeVisible();
+  await advance(3_600_000);
+  expect(calls).toHaveLength(2);
+});
+
+it.each([503, null])("retries quickly, then waits, when the server fails with %s", async (status) => {
+  answer(failure(status), failure(status), failure(status), session);
+  open();
+  await advance(1_000);
+  expect(calls).toEqual([0, 150, 550]);
+  expect(auth.status).toBe("waiting");
+  await advance(5_000);
+  expect(screen.getByText("My Trips")).toBeVisible();
+});
+
+it.each([
+  ["session_expired", [0]],
+  ["refresh_auth_soft_failed", [0, 150, 550]],
+])("ends the session after %s", async (code, expected) => {
+  answer(failure(401, undefined, code));
+  open();
+  await advance(60_000);
+  expect(calls).toEqual(expected);
+  expect(replace).toHaveBeenCalledExactlyOnceWith("/login");
+});
+
+it("ends the session when the check after a wait is refused", async () => {
+  answer(failure(429, "30"), failure(401, undefined, "session_expired"));
+  open();
+  await advance(60_000);
+  expect(calls).toEqual([0, 30_000]);
+  expect(auth.status).toBe("unauthenticated");
+});
+
+it("sends an unfinished profile to setup after a wait", async () => {
+  answer(failure(429, "30"), { ...session, user: { ...user, requires_profile_setup: true } });
+  open();
+  await advance(30_000);
+  expect(replace).toHaveBeenCalledExactlyOnceWith("/setup-profile");
+});
+
+it.each([
+  ["signing out in another tab", () => otherTab("logout"), "unauthenticated"],
+  ["signing out here", () => act(() => auth.logout()), "unauthenticated"],
+  ["signing in", () => act(async () => auth.loginSuccess({ ...user, id: "two" }, "new")), "authenticated"],
+])("cancels the pending check after %s", async (_, change, status) => {
+  answer(failure(429, "30"), session);
+  open();
+  await advance(1_000);
+  await change();
+  await advance(60_000);
+  expect(calls).toEqual([0]);
+  expect(auth.status).toBe(status);
+  if (status === "authenticated") expect(auth.user?.id).toBe("two");
+});
+
+it("ignores a response that arrives after signing out in another tab", async () => {
+  let finish!: (value: BffAuthResponse) => void;
+  answer(failure(429, "30"), new Promise((resolve) => { finish = resolve; }));
+  open();
+  await advance(30_000);
+  expect(screen.getByText(/Checking your sign-in again/)).toBeVisible();
+  await otherTab("logout");
+  await act(async () => finish(session));
+  expect(auth.status).toBe("unauthenticated");
+  expect(tokenManager.get()).toBeNull();
+});
+
+it("stops checking after unmount", async () => {
+  answer(failure(429, "30"), session);
+  const { unmount } = open();
+  await advance(1_000);
+  unmount();
+  await advance(60_000);
+  expect(calls).toEqual([0]);
+});
+
+it("keeps a public form usable, with its text, while checks continue", async () => {
+  answer(failure(429, "30"));
+  open(<PublicAuthGuard><input aria-label="Email" /></PublicAuthGuard>);
+  await advance(1_000);
+  const email = screen.getByLabelText("Email");
+  fireEvent.change(email, { target: { value: "lan@" } });
+  await advance(120_000);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await advance(1_000);
+  expect(calls).toHaveLength(5);
+  expect(screen.getByLabelText("Email")).toBe(email);
+  expect(email).toHaveValue("lan@");
+});

@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 import { useAuth } from "@/features/auth/application/auth-context";
+import { SessionWaitPage } from "@/features/auth/presentation/session-wait";
 import { FullPageSpinner } from "@/shared/ui/full-page-spinner";
 
 export function PendingProfileGuard({ children }: { children: ReactNode }) {
@@ -21,6 +22,10 @@ export function PendingProfileGuard({ children }: { children: ReactNode }) {
 
   if (status === "idle" || status === "loading") {
     return <FullPageSpinner />;
+  }
+
+  if (status === "waiting") {
+    return <SessionWaitPage />;
   }
 
   if (status !== "pending_profile") {

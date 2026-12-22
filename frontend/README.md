@@ -24,6 +24,10 @@ Open `http://localhost:3000`. In the local templates, `NEXT_PUBLIC_APP_BASE_URL`
 - [Location search](app/api/location-search/) optionally calls HERE from the server. Plain-text destinations work with search disabled.
 - The optional `GOPLAN_INTERNAL_PROXY_SECRET` must match Django when forwarding a trusted client IP for throttling. It belongs only on the two servers.
 
+### Session check at page load
+
+[AuthProvider](features/auth/application/auth-context.tsx) calls `GET /api/auth/me` once per page load. Only a confirmed refusal ends the session. After a 429, a 5xx or a network failure the status becomes `waiting`, protected pages stay unmounted and the [retry plan](features/auth/application/session-retry.ts) sets the next check. It never runs before a valid `Retry-After`. Automatic waits are limited, then the person decides. Three requests that never settle still end in the signed-out state. Handle `waiting` wherever a screen reads the auth status.
+
 ## Realtime and trip reads
 
 The [WebSocket manager](features/realtime/infrastructure/ws-manager.ts) requests a short-lived ticket using `POST /api/realtime/ws-ticket` through the BFF. The separate `POST /api/realtime/ws-ticket/refresh` can issue a new ticket for recovery. Both are throttled. Refreshing a ticket also requires a completed profile.

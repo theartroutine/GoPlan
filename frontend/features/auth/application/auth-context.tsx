@@ -7,11 +7,13 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
   type ReactNode,
 } from "react";
 import axios from "axios";
 
-import type { AuthAction, AuthState, AuthUser } from "@/features/auth/domain/types";
+import type { AuthAction, AuthState, AuthUser, BffAuthResponse, SessionRetry } from "@/features/auth/domain/types";
+import { planRetry, retryAfterMs } from "@/features/auth/application/session-retry";
 import { bindOfflineAccount, clearOfflineAccount } from "@/shared/offline/session";
 import { disablePush, syncPush } from "@/features/notifications/application/web-push";
 import { tokenManager } from "@/features/auth/infrastructure/token-manager";
@@ -25,6 +27,7 @@ import {
 const initialState: AuthState = {
   user: null,
   status: "idle",
+  retry: null,
 };
 
 const BOOTSTRAP_REQUEST_TIMEOUT_MS = 4_000;
@@ -38,13 +41,21 @@ class AuthBootstrapTimeoutError extends Error {
   }
 }
 
-function sleep(ms: number): Promise<void> {
+/** Resolves after `ms`, or as soon as the signal aborts. */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    setTimeout(resolve, ms);
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+    signal?.addEventListener("abort", done);
+    if (signal?.aborted) done();
   });
 }
 
-function isRetryableBootstrapError(error: unknown): boolean {
+function isQuickRetryError(error: unknown): boolean {
   if (!axios.isAxiosError(error)) {
     return true;
   }
@@ -63,14 +74,15 @@ function isRetryableBootstrapError(error: unknown): boolean {
     return false;
   }
 
-  return status === 429 || status >= 500;
+  // A throttle or a named deadline needs a real wait, never a quick retry.
+  return status >= 500 && retryAfterMs(error) === null;
 }
 
 function resolveAuthStatus(user: AuthUser): "authenticated" | "pending_profile" {
   return user.requires_profile_setup ? "pending_profile" : "authenticated";
 }
 
-function bffMeWithTimeout(parentSignal: AbortSignal): Promise<Awaited<ReturnType<typeof bffMe>>> {
+function bffMeWithTimeout(parentSignal: AbortSignal): Promise<BffAuthResponse> {
   return new Promise((resolve, reject) => {
     if (parentSignal.aborted) {
       reject(parentSignal.reason);
@@ -111,18 +123,31 @@ function bffMeWithTimeout(parentSignal: AbortSignal): Promise<Awaited<ReturnType
   });
 }
 
+async function loadSession(signal: AbortSignal): Promise<BffAuthResponse> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await bffMeWithTimeout(signal);
+    } catch (error) {
+      if (attempt >= BOOTSTRAP_RETRY_DELAYS_MS.length || !isQuickRetryError(error)) throw error;
+      await sleep(BOOTSTRAP_RETRY_DELAYS_MS[attempt], signal);
+    }
+  }
+}
+
 function authReducer(state: AuthState, action: AuthAction): AuthState {
   switch (action.type) {
     case "AUTH_LOADING":
-      return { ...state, status: "loading" };
+      return { ...state, status: "loading", retry: null };
+    case "AUTH_WAITING":
+      return { user: null, status: "waiting", retry: action.retry };
     case "AUTH_SUCCESS":
-      return { user: action.user, status: "authenticated" };
+      return { user: action.user, status: "authenticated", retry: null };
     case "AUTH_PENDING_PROFILE":
-      return { user: action.user, status: "pending_profile" };
+      return { user: action.user, status: "pending_profile", retry: null };
     case "AUTH_PROFILE_COMPLETED":
-      return { user: action.user, status: "authenticated" };
+      return { user: action.user, status: "authenticated", retry: null };
     case "AUTH_LOGOUT":
-      return { user: null, status: "unauthenticated" };
+      return { user: null, status: "unauthenticated", retry: null };
   }
 }
 
@@ -130,6 +155,8 @@ type AuthContextValue = AuthState & {
   loginSuccess: (user: AuthUser, accessToken: string) => void;
   profileUpdateSuccess: (user: AuthUser) => void;
   logout: () => Promise<void>;
+  /** Check the session again. Does nothing before the current deadline. */
+  retrySession: () => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -137,56 +164,78 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(authReducer, initialState);
 
+  const workRef = useRef<AbortController | null>(null);
+  /** Set while a session check is unresolved. `retry` is null until its first wait. */
+  const checkRef = useRef<{ retry: SessionRetry | null } | null>(null);
+
+  /** Drop every pending session check so a late response cannot apply. */
+  const cancelChecks = useCallback(() => {
+    workRef.current?.abort();
+    workRef.current = new AbortController();
+    checkRef.current = null;
+    return workRef.current.signal;
+  }, []);
+
+  const applySession = useCallback(({ user, access_token }: BffAuthResponse) => {
+    tokenManager.set(access_token);
+    dispatch({
+      type: resolveAuthStatus(user) === "pending_profile" ? "AUTH_PENDING_PROFILE" : "AUTH_SUCCESS",
+      user,
+    });
+  }, []);
+
+  const checkSession = useCallback(async () => {
+    const signal = cancelChecks();
+    checkRef.current = { retry: null };
+
+    for (let waits = 0; ; waits += 1) {
+      try {
+        const data = await loadSession(signal);
+        if (signal.aborted) return;
+        checkRef.current = null;
+        applySession(data);
+        return;
+      } catch (error) {
+        if (signal.aborted) return;
+        const retry = planRetry(error, waits);
+        if (!retry) {
+          checkRef.current = null;
+          tokenManager.clear();
+          dispatch({ type: "AUTH_LOGOUT" });
+          return;
+        }
+        checkRef.current = { retry };
+        dispatch({ type: "AUTH_WAITING", retry });
+        if (!retry.automatic) return;
+        await sleep(retry.at - Date.now(), signal);
+        if (signal.aborted) return;
+      }
+    }
+  }, [applySession, cancelChecks]);
+
+  const retrySession = useCallback(() => {
+    const current = checkRef.current?.retry;
+    if (!current || current.automatic || Date.now() < current.at) return;
+    void checkSession();
+    // Keep the waiting view, and any form beside it, mounted during the check.
+    const retry = { at: Date.now(), automatic: true };
+    checkRef.current = { retry };
+    dispatch({ type: "AUTH_WAITING", retry });
+  }, [checkSession]);
+
   // Bootstrap session on mount
   useEffect(() => {
-    const controller = new AbortController();
-
-    async function bootstrap() {
-      dispatch({ type: "AUTH_LOADING" });
-
-      for (let attempt = 0; attempt <= BOOTSTRAP_RETRY_DELAYS_MS.length; attempt += 1) {
-        try {
-          const data = await bffMeWithTimeout(controller.signal);
-          if (controller.signal.aborted) return;
-          tokenManager.set(data.access_token);
-
-          const status = resolveAuthStatus(data.user);
-          if (status === "pending_profile") {
-            dispatch({ type: "AUTH_PENDING_PROFILE", user: data.user });
-          } else {
-            dispatch({ type: "AUTH_SUCCESS", user: data.user });
-          }
-          return;
-        } catch (error) {
-          if (controller.signal.aborted) return;
-
-          const shouldRetry =
-            attempt < BOOTSTRAP_RETRY_DELAYS_MS.length &&
-            isRetryableBootstrapError(error);
-
-          if (!shouldRetry) {
-            break;
-          }
-
-          await sleep(BOOTSTRAP_RETRY_DELAYS_MS[attempt]);
-          if (controller.signal.aborted) return;
-        }
-      }
-
-      tokenManager.clear();
-      dispatch({ type: "AUTH_LOGOUT" });
-    }
-
+    dispatch({ type: "AUTH_LOADING" });
     // A rejected request can itself hold the push lock. Queue local cleanup
     // without awaiting it or retrying a revoke with expired credentials.
     const expired = () => { void disablePush(false).catch(() => {}); };
     window.addEventListener("goplan:session-expired", expired);
-    void bootstrap();
+    void checkSession();
     return () => {
-      controller.abort();
+      workRef.current?.abort();
       window.removeEventListener("goplan:session-expired", expired);
     };
-  }, []);
+  }, [checkSession]);
 
   useEffect(() => {
     // A password change replaces the session even when the user ID stays the same.
@@ -202,52 +251,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Multi-tab sync
   useEffect(() => {
+    // Best effort. The person can still reload if this read fails.
+    function sync(apply: (data: BffAuthResponse) => void) {
+      // Another tab's news does not lift a server deadline.
+      if (checkRef.current?.retry) return retrySession();
+      const signal = workRef.current?.signal;
+      void bffMe(signal)
+        .then((data) => {
+          if (signal?.aborted) return;
+          // The session is confirmed, so the first check must not overrule it.
+          if (checkRef.current) cancelChecks();
+          apply(data);
+        })
+        .catch(() => {});
+    }
+
     return onAuthMessage((msg) => {
       if (msg.type === "logout") {
+        cancelChecks();
         tokenManager.clear();
         dispatch({ type: "AUTH_LOGOUT" });
       }
       if (msg.type === "profile_completed") {
         // Re-bootstrap to get fresh user data in other tabs
-        void bffMe()
-          .then((data) => {
-            tokenManager.set(data.access_token);
-            dispatch({ type: "AUTH_PROFILE_COMPLETED", user: data.user });
-          })
-          .catch(() => {
-            // Best-effort sync; user can reload manually
-          });
+        sync((data) => {
+          tokenManager.set(data.access_token);
+          dispatch({ type: "AUTH_PROFILE_COMPLETED", user: data.user });
+        });
       }
       if (msg.type === "email_verified") {
         // Re-bootstrap: refresh cookie is now available after verification
-        void bffMe()
-          .then((data) => {
-            tokenManager.set(data.access_token);
-            const authStatus = resolveAuthStatus(data.user);
-            if (authStatus === "pending_profile") {
-              dispatch({ type: "AUTH_PENDING_PROFILE", user: data.user });
-            } else {
-              dispatch({ type: "AUTH_SUCCESS", user: data.user });
-            }
-          })
-          .catch(() => {
-            // Best-effort; user can reload manually
-          });
+        sync(applySession);
       }
     });
-  }, []);
+  }, [applySession, cancelChecks, retrySession]);
 
   const loginSuccess = useCallback((user: AuthUser, accessToken: string) => {
+    cancelChecks();
     void bindOfflineAccount(user.id, true);
-    tokenManager.set(accessToken);
-
-    const status = resolveAuthStatus(user);
-    if (status === "pending_profile") {
-      dispatch({ type: "AUTH_PENDING_PROFILE", user });
-    } else {
-      dispatch({ type: "AUTH_SUCCESS", user });
-    }
-  }, []);
+    applySession({ user, access_token: accessToken });
+  }, [applySession, cancelChecks]);
 
   const profileUpdateSuccess = useCallback((user: AuthUser) => {
     dispatch({ type: "AUTH_PROFILE_COMPLETED", user });
@@ -255,6 +298,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    cancelChecks();
     // Start offline deletion immediately. Revoke push before dropping credentials,
     // but never let a stalled browser or provider hold the session open indefinitely.
     async function endSession() {
@@ -262,14 +306,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await bffLogout();
     }
     await Promise.allSettled([clearOfflineAccount(), endSession()]);
+    // Another tab may have asked for a read while sign-out was running.
+    cancelChecks();
     tokenManager.clear();
     dispatch({ type: "AUTH_LOGOUT" });
     broadcastLogout();
-  }, []);
+  }, [cancelChecks]);
 
   const value = useMemo(
-    () => ({ ...state, loginSuccess, profileUpdateSuccess, logout }),
-    [state, loginSuccess, profileUpdateSuccess, logout],
+    () => ({ ...state, loginSuccess, profileUpdateSuccess, logout, retrySession }),
+    [state, loginSuccess, profileUpdateSuccess, logout, retrySession],
   );
 
   return (
