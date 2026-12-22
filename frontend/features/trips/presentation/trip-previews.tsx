@@ -55,7 +55,8 @@ export function TripPreviewProvider({ children, onRoleDenied }: {
         const data = getApiErrorData(error);
         const temporary = status === 401 && data && typeof data === "object" &&
           "code" in data && data.code === "refresh_auth_soft_failed";
-        setAccessError(temporary ? "temporary" : "denied");
+        // A confirmed denial outlasts a temporary failure that arrives later.
+        setAccessError((current) => temporary && current !== "denied" ? "temporary" : "denied");
         return true;
       }
       return false;

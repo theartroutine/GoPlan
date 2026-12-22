@@ -575,6 +575,21 @@ describe("authenticated trip entry", () => {
     expect(screen.getByText(/not a member/)).toBeVisible();
   });
 
+  it("keeps a denied trip closed when a temporary sign-in failure lands after the denial", async () => {
+    const pending = requests();
+    render(page("timeline"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => pending[0].respond(detail));
+    await act(async () => {
+      emit("trip.denied", { trip_id: "one" });
+      // Deliver the failure before React unmounts the tab that reports it.
+      pending[1].fail(401, undefined, { code: "refresh_auth_soft_failed" });
+      await new Promise((resolve) => setTimeout(resolve));
+    });
+    expect(screen.getByText(/Trip access lost/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("rechecks removal during entry without reviving the earlier successful requests", async () => {
     const pending = requests();
     render(page("timeline"));
