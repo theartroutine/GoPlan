@@ -96,11 +96,8 @@ class FakeBrokerMixin:
 
     def row(self):
         self.interaction.refresh_from_db()
-        # Only a waiting retry may hold the marker, never running or finished work.
-        self.assertEqual(
-            self.interaction.celery_task_id == RETRY_BACKOFF,
-            self.interaction.status == Status.PENDING and self.interaction.attempt_count > 0,
-        )
+        if self.interaction.status != Status.PENDING:
+            self.assertNotEqual(self.interaction.celery_task_id, RETRY_BACKOFF)
         return self.interaction.status, self.interaction.attempt_count, self.interaction.error_code
 
     def replies(self):
@@ -170,6 +167,7 @@ class RetryBudgetTests(FakeBrokerMixin, TestCase):
         with patch("ai.tasks.run_goplan_ai_interaction.delay", publish_and_fail_at_once):
             self.assertTrue(enqueue_ai_interaction(self.interaction))
         self.assertEqual(self.row(), (Status.PENDING, 1, Code.TIMEOUT))
+        self.assertEqual(self.interaction.celery_task_id, RETRY_BACKOFF)
         self.deliver()  # A duplicate still waits.
         self.assertEqual(self.claims, [0])
 

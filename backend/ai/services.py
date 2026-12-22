@@ -100,8 +100,8 @@ def enqueue_ai_interaction(interaction) -> bool:
         logger.error("ai.enqueue.failed")
         return False
 
-    # A fast worker may already have failed the run and started its backoff.
-    AIInteraction.objects.filter(pk=interaction.pk).exclude(celery_task_id=RETRY_BACKOFF).update(
+    # A worker may already have claimed the row, or failed the run and started its backoff.
+    AIInteraction.objects.filter(pk=interaction.pk, celery_task_id="").update(
         celery_task_id=result.id,
     )
     return True
