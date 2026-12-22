@@ -196,7 +196,7 @@ class ChatConsumerTests(TransactionTestCase):
         # whose permissions depend on the viewer, reload the message.
         events = [
             ("chat_message_push", "chat.message", {"message": published["message"]}, 1),
-            ("chat_message_push", "chat.message", {"message": ai_published["message"]}, 6),
+            ("chat_message_push", "chat.message", {"message": ai_published["message"]}, 5),
             ("chat_reaction_update_push", "chat.reaction_update", {"message_id": str(message.id)}, 1),
             ("chat_message_deleted_push", "chat.message_deleted", {"message": {"id": str(message.id)}}, 1),
             ("chat_ai_typing_started_push", "chat.ai_typing_started", {}, 1),

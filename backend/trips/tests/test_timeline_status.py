@@ -3,16 +3,19 @@ from __future__ import annotations
 from datetime import date
 from uuid import uuid4
 
+from django.contrib.auth.models import AnonymousUser
 from rest_framework.test import APITestCase
 
 from test_helpers import auth_headers as _auth, create_completed_user
 from trips.models import (
+    MemberStatus,
     TimelineActivityAssigneeScope,
     TimelineActivityStatus,
     TimelineLocationMode,
     TimelineSection,
     TripStatus,
 )
+from trips.services import can_update_timeline_activity_status
 from trips.tests.timeline_helpers import make_timeline_activity, make_trip_with_timeline
 
 
@@ -303,3 +306,25 @@ class TimelineStatusTests(APITestCase):
         self.assertEqual(activities[str(everyone.id)]["assignee_scope"], "EVERYONE")
         self.assertIsNone(activities[str(everyone.id)]["assignee"])
         self.assertTrue(activities[str(everyone.id)]["capabilities"]["can_update_status"])
+
+    def test_status_rule_refuses_rows_that_do_not_belong_together(self):
+        other_trip = make_trip_with_timeline(captain=self.member, members=[self.captain])
+        activity = make_timeline_activity(
+            trip=self.trip, section=self.section, assignee_scope=TimelineActivityAssigneeScope.EVERYONE,
+        )
+        captain = self.trip.memberships.get(user=self.captain)
+        departed = self.trip.memberships.get(user=self.assignee)
+        departed.status = MemberStatus.LEFT
+        cases = {
+            "own captain row": (self.captain, captain, True),
+            "another member's row": (self.member, captain, False),
+            "captain of another trip": (self.member, other_trip.memberships.get(user=self.member), False),
+            "departed member": (self.assignee, departed, False),
+            "anonymous": (AnonymousUser(), captain, False),
+            "no membership": (self.outsider, None, False),
+        }
+        for name, (actor, membership, expected) in cases.items():
+            with self.subTest(name), self.assertNumQueries(0):
+                self.assertIs(can_update_timeline_activity_status(
+                    activity, membership=membership, actor=actor, status="IN_PROGRESS",
+                ), expected)

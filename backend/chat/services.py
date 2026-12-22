@@ -15,7 +15,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from accounts.services import resolve_avatar_url
-from ai.agent.drafts import build_action_draft_payload
+from ai.agent.drafts import build_action_draft_payloads
 from ai.services import (
     AIInvalidPromptError,
     create_pending_interaction,
@@ -249,10 +249,7 @@ def build_action_drafts_payload(message: ChatMessage, *, viewer=None) -> list[di
     else:
         drafts_iter = message.ai_action_drafts.all().order_by("created_at", "id")
 
-    return [
-        build_action_draft_payload(draft, viewer=viewer)
-        for draft in drafts_iter
-    ]
+    return build_action_draft_payloads(list(drafts_iter), viewer=viewer)
 
 
 def _fresh_reactions_payload(message_id) -> list[dict]:
@@ -278,8 +275,14 @@ def _can_viewer_delete_for_everyone(message: ChatMessage, viewer) -> bool:
     return timezone.now() <= _delete_for_everyone_until(message)
 
 
-def build_chat_message_payload(message: ChatMessage, *, viewer=None) -> dict:
+def build_chat_message_payload(
+    message: ChatMessage, *, viewer=None, action_drafts: list[dict] | None = None,
+) -> dict:
     is_deleted = message.deleted_for_everyone_at is not None
+    if is_deleted:
+        action_drafts = []
+    elif action_drafts is None:
+        action_drafts = build_action_drafts_payload(message, viewer=viewer)
     delete_for_everyone_until = (
         None if is_deleted else _delete_for_everyone_until(message)
     )
@@ -321,12 +324,31 @@ def build_chat_message_payload(message: ChatMessage, *, viewer=None) -> dict:
         ),
         "can_delete_for_everyone": _can_viewer_delete_for_everyone(message, viewer),
         "reactions": [] if is_deleted else build_reactions_payload(message),
-        "action_drafts": (
-            [] if is_deleted else build_action_drafts_payload(message, viewer=viewer)
-        ),
+        "action_drafts": action_drafts,
         "sender_kind": message.sender_kind,
         "ai_status": message.ai_status,
     }
+
+
+def _build_page_payloads(page: list[ChatMessage], *, viewer) -> list[dict]:
+    """Build one page of messages, reading what their drafts need together."""
+    drafts = [
+        draft
+        for message in page
+        if message.deleted_for_everyone_at is None
+        for draft in message.ai_action_drafts.all()
+    ]
+    by_message: dict = {}
+    for draft, payload in zip(
+        drafts, build_action_draft_payloads(drafts, viewer=viewer), strict=True,
+    ):
+        by_message.setdefault(draft.response_message_id, []).append(payload)
+    return [
+        build_chat_message_payload(
+            message, viewer=viewer, action_drafts=by_message.get(message.id, []),
+        )
+        for message in page
+    ]
 
 
 def personalize_chat_message_payload_for_viewer(message_payload: dict, viewer) -> dict:
@@ -648,9 +670,7 @@ def _history_page(trip: Trip, *, user, cursor: str | None, limit: int) -> dict:
     rows = list(queryset.order_by("-created_at", "-id")[: limit + 1])
     page = rows[:limit]
     return {
-        "results": [
-            build_chat_message_payload(message, viewer=user) for message in page
-        ],
+        "results": _build_page_payloads(page, viewer=user),
         "next_cursor": _encode_cursor(page[-1]) if len(rows) > limit and page else None,
     }
 
@@ -675,9 +695,7 @@ def _gap_fill_page(trip: Trip, *, user, since, limit: int) -> dict:
     )
     page = rows[:limit]
     return {
-        "results": [
-            build_chat_message_payload(message, viewer=user) for message in page
-        ],
+        "results": _build_page_payloads(page, viewer=user),
         "has_more": len(rows) > limit,
     }
 
@@ -711,9 +729,7 @@ def _updated_since_page(
     )
     page = rows[:limit]
     return {
-        "results": [
-            build_chat_message_payload(message, viewer=user) for message in page
-        ],
+        "results": _build_page_payloads(page, viewer=user),
         "has_more": len(rows) > limit,
     }
 
@@ -747,9 +763,7 @@ def _changed_since_page(
     )
     page = rows[:limit]
     return {
-        "results": [
-            build_chat_message_payload(message, viewer=user) for message in page
-        ],
+        "results": _build_page_payloads(page, viewer=user),
         "has_more": len(rows) > limit,
     }
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from realtime.trip_tabs import invalidate_trip_tab
@@ -14,12 +13,11 @@ from trips.models import (
     TripStatus,
 )
 
-from .access import _assert_not_terminal, _get_locked_trip, _get_visible_trip_membership
+from .access import _assert_not_terminal, _get_locked_trip
 from .errors import (
     NotTripMemberError,
     StatusTransitionError,
     TimelineActivityNotFoundError,
-    TripNotFoundError,
     TripPermissionError,
     TripServiceError,
 )
@@ -90,28 +88,23 @@ def _assert_activity_status_update_allowed(
 
 
 def can_update_timeline_activity_status(
+    activity: TimelineActivity | None,
     *,
-    trip_id,
-    activity_id,
+    membership: TripMember | None,
     actor,
     status: str,
 ) -> bool:
-    if actor is None or not getattr(actor, "is_authenticated", False):
+    """Apply the status rules to rows the caller has just read, without queries."""
+    if activity is None or membership is None or not status:
         return False
-    if not activity_id or not status:
+    # Refuse rows that do not belong together before the role is trusted.
+    if (
+        membership.status != MemberStatus.ACTIVE
+        or membership.user_id != getattr(actor, "id", None)
+        or membership.trip_id != activity.trip_id
+    ):
         return False
-
-    try:
-        trip, membership = _get_visible_trip_membership(trip_id, actor)
-    except TripNotFoundError:
-        return False
-
-    if trip.status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
-        return False
-
-    try:
-        activity = TimelineActivity.objects.get(pk=activity_id, trip=trip)
-    except (TimelineActivity.DoesNotExist, TypeError, ValueError, ValidationError):
+    if membership.trip.status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
         return False
 
     try:
