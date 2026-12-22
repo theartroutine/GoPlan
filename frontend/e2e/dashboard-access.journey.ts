@@ -52,6 +52,8 @@ test("My Trips drops a trip when its captain removes the traveler", async ({ pag
 
   await page.getByRole("searchbox").fill("Quay");
   await activate(button(page, "Search trips"));
+  // The filter links carry the search once it is in the URL.
+  await expect(page).toHaveURL(/\/\?q=Quay$/);
   await activate(page.getByRole("link", { name: "Planning", exact: true }));
   await expect(page).toHaveURL(/\/\?status=PLANNING&q=Quay$/);
   await expect(trips(page)).toHaveCount(20);
