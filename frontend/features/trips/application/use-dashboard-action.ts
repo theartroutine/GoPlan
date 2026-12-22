@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Notification } from "@/features/notifications/domain/types";
 import { useTripAccessEvents } from "@/features/trips/application/use-trip-access-events";
@@ -10,6 +10,7 @@ export function useDashboardAction(notifications: Notification[]) {
   const [action, setAction] = useState<DashboardAction | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const activeRead = useRef<AbortController | null>(null);
 
   function refresh() {
     setAction(null);
@@ -19,6 +20,8 @@ export function useDashboardAction(notifications: Notification[]) {
 
   // Retire a revoked preview at once and recheck without hiding other actions.
   useTripAccessEvents((event) => {
+    // Effect cleanup runs after a render, and a late response could land first.
+    activeRead.current?.abort();
     if (event.kind !== "connected") {
       setAction((current) => current && "trip_id" in current && current.trip_id === event.tripId ? null : current);
     }
@@ -36,6 +39,7 @@ export function useDashboardAction(notifications: Notification[]) {
 
   useEffect(() => {
     const controller = new AbortController();
+    activeRead.current = controller;
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout> | undefined;
 

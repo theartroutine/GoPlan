@@ -36,6 +36,7 @@ test("My Trips drops a trip when its captain removes the traveler", async ({ pag
     window.WebSocket = class extends WebSocket {
       constructor(url: string | URL, protocols?: string | string[]) {
         super(url, protocols);
+        this.addEventListener("open", () => document.body.setAttribute("data-socket", "open"));
         this.addEventListener("message", (event) => {
           if (!document.body?.hasAttribute("data-drop-removal")) return;
           if (JSON.parse(event.data).notification?.notification_type !== "TRIP_MEMBER_REMOVED") return;
@@ -46,9 +47,8 @@ test("My Trips drops a trip when its captain removes the traveler", async ({ pag
       }
     };
   });
-  const socket = page.waitForEvent("websocket", (ws) => ws.url().endsWith("/ws/realtime"));
   await signIn(page, "traveler");
-  await (await socket).waitForEvent("framereceived");
+  await expect(page.locator("body")).toHaveAttribute("data-socket", "open");
 
   await page.getByRole("searchbox").fill("Quay");
   await activate(button(page, "Search trips"));

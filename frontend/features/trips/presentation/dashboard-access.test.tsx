@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest";
 
 import { NotificationsProvider, useNotifications } from "@/features/notifications/application/notifications-context";
-import type { TripListItem, TripListResponse } from "@/features/trips/domain/types";
+import type { DashboardAction, TripListItem, TripListResponse } from "@/features/trips/domain/types";
 import { DashboardContent } from "./dashboard-content";
 
 const state = vi.hoisted(() => ({
@@ -55,11 +55,13 @@ const notice = (type: string, tripId: string) => ({
   created_at: "2026-05-01T00:00:00Z", payload: { trip_id: tripId, trip_name: `Trip ${tripId}` },
 });
 
-const receive = (type: string, tripId: string) => act(async () => {
+function emit(type: string, tripId: string) {
   for (const listener of [...state.notices]) {
     listener({ type: "notification", event: "created", notification: notice(type, tripId) });
   }
-});
+}
+
+const receive = (type: string, tripId: string) => act(async () => emit(type, tripId));
 
 const connect = () => act(async () => { for (const listener of [...state.statuses]) listener("connected"); });
 
@@ -109,6 +111,21 @@ it("drops a removed trip at once, discards its late page and keeps filters, page
   ]);
 });
 
+it("ignores reads that finish right behind the removal, before the next render", async () => {
+  const list = Promise.withResolvers<TripListResponse>();
+  const next = Promise.withResolvers<DashboardAction>();
+  state.list.mockReturnValueOnce(list.promise).mockReturnValue(new Promise(() => {}));
+  state.next.mockReturnValueOnce(next.promise).mockReturnValue(new Promise(() => {}));
+  render(dashboard());
+  await act(async () => {
+    emit("TRIP_MEMBER_REMOVED", "a");
+    list.resolve(page(["a"]));
+    next.resolve({ kind: "ongoing", trip_id: "a", trip_name: "Trip a", day_id: null });
+    await Promise.all([list.promise, next.promise]);
+  });
+  expect(screen.queryByText("Trip a")).toBeNull();
+});
+
 it("moves focus to the remaining action when the only trip is removed", async () => {
   state.query = "q=Trip";
   state.list.mockResolvedValueOnce(page(["a"])).mockResolvedValue(page([]));
@@ -135,7 +152,7 @@ it("shows a rejoined trip again and ignores its old notice in history", async ()
   // An authorized read after rejoining outranks the removal seen earlier.
   await connect();
   expect(row("a")).toBeVisible();
-  const action = screen.getByRole("link", { name: /Planning · 2026/ });
+  expect(screen.getByRole("link", { name: /Planning · 2026/ })).toBeVisible();
   view.unmount();
 
   state.next.mockReset().mockResolvedValueOnce({
@@ -143,7 +160,6 @@ it("shows a rejoined trip again and ignores its old notice in history", async ()
   }).mockReturnValue(new Promise(() => {}));
   render(dashboard());
   await screen.findByRole("link", { name: /Planning · 2026/ });
-  expect(action).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "History 0" }));
   await screen.findByRole("button", { name: "History 2" });
   expect(row("a")).toBeVisible();

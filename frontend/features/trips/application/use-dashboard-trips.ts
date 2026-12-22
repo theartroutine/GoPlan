@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useNotifications } from "@/features/notifications/application/notifications-context";
 import { getApiErrorStatus } from "@/shared/http/api-errors";
@@ -37,6 +37,7 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
   const [request, setRequest] = useState<{ cursor?: string; pages: number }>({ pages: 1 });
   const [refreshing, setRefreshing] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
+  const activeRead = useRef<AbortController | null>(null);
 
   function loadPage() {
     if (loading || unavailable) return;
@@ -49,12 +50,14 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
 
   function refresh() {
     if (unavailable) return;
+    // Abort now. Effect cleanup runs after a render, and a late page could land first.
+    activeRead.current?.abort();
     setRefreshing(true);
     setRequest(({ pages }) => ({ pages }));
   }
 
-  // Replacing the request aborts any read that began before the change, so a
-  // late page cannot restore a revoked trip. The next read is authoritative.
+  // Reads that began before the change are discarded, so a late page cannot
+  // restore a revoked trip. The next read is authoritative.
   useTripAccessEvents((event) => {
     if (event.kind === "removed") {
       setTrips((current) => current.filter((trip) => trip.id !== event.tripId));
@@ -73,6 +76,7 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
 
   useEffect(() => {
     const controller = new AbortController();
+    activeRead.current = controller;
     const { signal } = controller;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
