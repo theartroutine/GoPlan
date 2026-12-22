@@ -121,6 +121,14 @@ def _replay_created_trip(captain, request_id, digest) -> Trip | None:
 
 _UNSET = object()
 
+# Editable values clients show from the trip detail. The budget is read with the
+# expenses, so a budget-only edit does not need every trip read again.
+_DETAIL_FIELDS = (
+    "name", "destination", "destination_provider", "destination_provider_id",
+    "destination_lat", "destination_lng", "destination_country_code", "cover_image_url",
+    "start_date", "end_date", "description", "currency_code", "timezone",
+)
+
 
 def update_trip(trip, *, actor, name=_UNSET, destination=_UNSET,
                 destination_provider=_UNSET, destination_provider_id=_UNSET, destination_lat=_UNSET,
@@ -135,8 +143,8 @@ def update_trip(trip, *, actor, name=_UNSET, destination=_UNSET,
         trip = Trip.objects.select_for_update().get(pk=trip.pk)
         _assert_captain(trip, actor)
         _assert_not_terminal(trip)
-        old_timezone = trip.timezone
-        old_budget = (trip.budget_estimate, trip.currency_code)
+        before = {field: getattr(trip, field) for field in _DETAIL_FIELDS}
+        old_budget = trip.budget_estimate
 
         if name is not _UNSET:                       trip.name = name
         if destination is not _UNSET:                trip.destination = destination
@@ -167,14 +175,14 @@ def update_trip(trip, *, actor, name=_UNSET, destination=_UNSET,
         if timezone is not _UNSET:                   trip.timezone = timezone
         if budget_estimate is not _UNSET:            trip.budget_estimate = budget_estimate
 
-        timezone_changed = trip.timezone != old_timezone
-
         trip.save()
-        if (trip.budget_estimate, trip.currency_code) != old_budget:
-            invalidate_trip_tab(trip.id, "expenses")
-        if timezone_changed:
+        if trip.timezone != before["timezone"]:
             regenerate_unsent_trip_reminders(trip)
-            invalidate_trip_tab(trip.id, "timeline")
+        if any(getattr(trip, field) != value for field, value in before.items()):
+            # Clients also read the timeline and expenses again for this hint.
+            invalidate_trip_tab(trip.id, "trip")
+        elif trip.budget_estimate != old_budget:
+            invalidate_trip_tab(trip.id, "expenses")
     return trip
 
 

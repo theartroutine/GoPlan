@@ -53,11 +53,20 @@ test("only the confirmed successor can manage the trip, and the former captain c
   await expect(dialog).toContainText(/Casey Park .*will manage/);
   await expect(dialog).toContainText("lose captain controls immediately");
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-  // Another session edits the trip after this captain reviewed the recipient.
+  // Another session edits the trip after this captain reviewed the recipient. Hold the
+  // read its hint starts, so this confirmation still carries the reviewed version.
+  const held = Promise.withResolvers<void>();
+  await page.route(`**${api}`, async (route) => {
+    await held.promise;
+    await route.continue();
+  }, { times: 1 });
   expect((await page.request.patch(api, { headers: headers(0), data: { description: "New plans" } })).status()).toBe(200);
   const stale = page.waitForResponse((r) => r.url().endsWith("/transfer-captaincy"));
   await activate(confirm);
   expect((await stale).status()).toBe(409);
+  const reread = page.waitForResponse((r) => new URL(r.url()).pathname === api && r.ok());
+  held.resolve();
+  await reread;
   await expect(dialog).toBeHidden();
   await activate(trigger);
   await expect(confirm).toBeDisabled();

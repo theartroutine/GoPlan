@@ -14,6 +14,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/features/trips/infrastructure/trips-api", () => tripsApiMock);
 
+import type { TripDetail } from "@/features/trips/domain/types";
 import { EditTripForm } from "@/features/trips/presentation/edit-trip-form";
 
 describe("EditTripForm", () => {
@@ -82,6 +83,52 @@ describe("EditTripForm", () => {
     expect(name).toHaveValue("New trip name");
     expect(refresh).not.toHaveBeenCalled();
     expect(routerPush).not.toHaveBeenCalled();
+  });
+
+  describe("when another session saves while the form is open", () => {
+    const opened: TripDetail = {
+      id: "trip-1", name: "Summer Trip", destination: "Hue",
+      destination_provider: "here", destination_provider_id: "here:hue",
+      destination_lat: null, destination_lng: null, destination_country_code: "VN", cover_image_url: "",
+      start_date: "2026-06-01", end_date: "2026-06-05", description: "Old plans", status: "PLANNING",
+      currency_code: "VND", timezone: "Asia/Ho_Chi_Minh", budget_estimate: "1000.00",
+      cancelled_at: null, updated_at: "2026-04-20T00:00:00Z", created_at: "2026-04-20T00:00:00Z",
+    };
+    const newer: TripDetail = {
+      ...opened, name: "Autumn Trip", destination: "Hoi An", destination_provider_id: "here:hoian",
+      start_date: "2026-09-01", end_date: "2026-09-05", description: "New plans",
+      currency_code: "USD", timezone: "Asia/Tokyo", budget_estimate: "9000.00",
+    };
+    const save = () => fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+
+    it.each([
+      ["name", /trip name/i, "My title", { name: "My title" }],
+      ["description", /description/i, "My plans", { description: "My plans" }],
+    ])("sends only the edited %s", async (_field, label, value, payload) => {
+      tripsApiMock.bffUpdateTrip.mockResolvedValueOnce({ trip: { id: "trip-1" } });
+      const { rerender } = render(<EditTripForm trip={opened} />);
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+      rerender(<EditTripForm trip={newer} />);
+      save();
+      await waitFor(() => expect(tripsApiMock.bffUpdateTrip).toHaveBeenCalledExactlyOnceWith("trip-1", payload));
+    });
+
+    it("does not save an amount under a currency it was not entered in", async () => {
+      tripsApiMock.bffUpdateTrip.mockResolvedValueOnce({ trip: { id: "trip-1" } });
+      const { rerender } = render(<EditTripForm trip={opened} />);
+      fireEvent.change(screen.getByLabelText(/budget estimate/i), { target: { value: "5000000" } });
+      rerender(<EditTripForm trip={newer} />);
+      save();
+      expect(await screen.findByText(/this trip now uses USD/i)).toBeInTheDocument();
+      expect(tripsApiMock.bffUpdateTrip).not.toHaveBeenCalled();
+
+      fireEvent.change(screen.getByLabelText(/currency/i), { target: { value: "USD" } });
+      fireEvent.change(screen.getByLabelText(/budget estimate/i), { target: { value: "200" } });
+      save();
+      await waitFor(() => expect(tripsApiMock.bffUpdateTrip).toHaveBeenCalledExactlyOnceWith("trip-1", {
+        currency_code: "USD", budget_estimate: "200",
+      }));
+    });
   });
 
   it("blocks submission when destination is cleared", async () => {

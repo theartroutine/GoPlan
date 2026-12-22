@@ -20,7 +20,7 @@ from realtime.trip_tabs import trip_group
 from test_helpers import create_completed_user
 from trips.models import MemberStatus, TripMember, TripRole
 from trips.services import (
-    cancel_trip, complete_trip, start_trip,
+    TripDateRangeError, TripPermissionError, cancel_trip, complete_trip, start_trip,
     create_custom_type, create_timeline_activity, create_timeline_day, create_trip,
     delete_section, delete_timeline_activity, patch_section, patch_timeline_activity,
     update_timeline_activity_status, update_trip,
@@ -74,14 +74,54 @@ class TripTabSocketTests(TransactionTestCase):
         self.assertTrue(await socket.receive_nothing(timeout=0.1))
         await socket.disconnect()
 
-    async def test_budget_and_currency_changes_refresh_expenses_without_sending_amounts(self):
+    async def test_budget_changes_refresh_expenses_without_sending_amounts(self):
         socket = await self.subscribe()
-        for fields in [{"budget_estimate": Decimal("0")}, {"budget_estimate": None}, {"currency_code": "USD"}]:
-            await database_sync_to_async(update_trip)(self.trip, actor=self.captain, **fields)
+        for budget in [Decimal("0"), None]:
+            await self.edit(budget_estimate=budget)
             self.assertEqual(await socket.receive_json_from(), {
                 "type": "trip.invalidated", **self.key, "domain": "expenses",
             })
-        await database_sync_to_async(update_trip)(self.trip, actor=self.captain, name="Renamed")
+        self.assertTrue(await socket.receive_nothing(timeout=0.1))
+        await socket.disconnect()
+
+    @database_sync_to_async
+    def edit(self, *, actor=None, rollback=False, **fields):
+        with transaction.atomic():
+            update_trip(self.trip, actor=actor or self.captain, **fields)
+            transaction.set_rollback(rollback)
+
+    async def test_each_real_detail_edit_sends_one_trip_hint(self):
+        # The web client rereads detail, timeline and expenses for "trip", so an
+        # extra "expenses" or "timeline" hint would only repeat those reads.
+        socket = await self.subscribe()
+        later = date.today() + timedelta(days=4)
+        for fields in [
+            {"name": "Renamed"},
+            {"destination": "Hill", "destination_provider_id": "here:hill", "destination_lat": Decimal("16.047079")},
+            {"cover_image_url": "/media/trip-covers/hill.jpg"},
+            {"end_date": later},
+            {"description": "Private plans"},
+            {"timezone": "Asia/Tokyo"},
+            {"currency_code": "USD"},
+            {"name": "Again", "timezone": "UTC", "currency_code": "VND", "budget_estimate": Decimal("500")},
+        ]:
+            with self.subTest(fields=list(fields)):
+                await self.edit(rollback=True, **fields)
+                self.assertTrue(await socket.receive_nothing(timeout=0.1))
+                await self.edit(**fields)
+                self.assertEqual(await socket.receive_json_from(), {
+                    "type": "trip.invalidated", **self.key, "domain": "trip",
+                })
+                await self.edit(**fields)
+                self.assertTrue(await socket.receive_nothing(timeout=0.1))
+        await socket.disconnect()
+
+    async def test_rejected_detail_edits_send_no_hint(self):
+        socket = await self.subscribe()
+        with self.assertRaises(TripPermissionError):
+            await self.edit(actor=self.reader, name="Hijacked")
+        with self.assertRaises(TripDateRangeError):
+            await self.edit(name="Backwards", end_date=date.today() - timedelta(days=1))
         self.assertTrue(await socket.receive_nothing(timeout=0.1))
         await socket.disconnect()
 
