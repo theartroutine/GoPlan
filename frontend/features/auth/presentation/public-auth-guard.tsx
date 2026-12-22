@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 
 import { useAuth } from "@/features/auth/application/auth-context";
+import { SessionNotice } from "@/features/auth/presentation/session-wait";
 import { FullPageSpinner } from "@/shared/ui/full-page-spinner";
 
 export function PublicAuthGuard({ children }: { children: ReactNode }) {
@@ -27,5 +28,15 @@ export function PublicAuthGuard({ children }: { children: ReactNode }) {
     return null;
   }
 
-  return <>{children}</>;
+  // These pages never needed a session, so an unanswered check must not block them.
+  return (
+    <>
+      {status === "waiting" && (
+        <div className="px-4 pt-6">
+          <div className="mx-auto max-w-md rounded-lg border px-4 py-3"><SessionNotice /></div>
+        </div>
+      )}
+      {children}
+    </>
+  );
 }

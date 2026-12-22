@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { useAuth } from "@/features/auth/application/auth-context";
 import { LoginForm } from "@/features/auth/presentation/login-form";
+import { SessionNotice } from "@/features/auth/presentation/session-wait";
 import { SetupProfileForm } from "@/features/auth/presentation/setup-profile-form";
 import { acceptInvite, previewInvite, type InvitePreview } from "@/features/trips/infrastructure/invite-link-api";
 import { getApiErrorStatus } from "@/shared/http/api-errors";
@@ -35,9 +36,10 @@ export function JoinTrip() {
   if (!/^[0-9a-f]{32}:[A-Za-z0-9_-]{43}$/.test(credential)) {
     return <p role="alert">Reopen the original invitation link or scan the QR code again.</p>;
   }
-  if (status === "unauthenticated") {
+  if (status === "unauthenticated" || status === "waiting") {
     return (
       <>
+        <SessionNotice />
         <p className="text-sm">Sign in to review this invitation. You decide whether to join.</p>
         <LoginForm keepTab />
         <p className="text-sm text-muted-foreground">
