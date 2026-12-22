@@ -530,7 +530,7 @@ describe("MemoriesTab", () => {
     it.each([
       ["no list", {}],
       ["a row without an ID", { results: [{}] }],
-      ["an incomplete row", { results: [{ id: "memory_1" }] }],
+      ["an incomplete row", { results: [{ ...memory(), music: undefined }] }],
       ["a video nobody asked for", { results: [memory({ id: "other" })] }],
     ])("ignores a response with %s", async (_label, response) => {
       const rows = ["memory_1", "memory_2"].map((id) => memory({ id, status: "rendering" }));

@@ -56,7 +56,9 @@ function newerMemory(
 // Rows left out of a response are removed, so check the whole response first.
 function isRequestedRow(memory: TripMemoryVideo | undefined, tripId: string, ids: string[]): boolean {
   return memory !== undefined && ids.includes(memory.id) && memory.trip_id === tripId &&
-    typeof memory.title === "string" && Number.isFinite(Date.parse(memory.updated_at));
+    ["queued", "rendering", "ready", "failed"].includes(memory.status) &&
+    Number.isFinite(Date.parse(memory.updated_at)) && typeof memory.title === "string" &&
+    typeof memory.music?.title === "string" && typeof memory.share?.enabled === "boolean";
 }
 
 function isExpired(state: PollState, now: number): boolean {
