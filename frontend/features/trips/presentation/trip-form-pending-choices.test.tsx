@@ -148,6 +148,7 @@ describe.each([
     const processed = Promise.withResolvers<unknown>();
     preprocessImageFile.mockReturnValueOnce(processed.promise);
     open();
+    if (original) expect(cover()).toContain(original);
     await chooseCover();
 
     await trySubmit();
@@ -161,6 +162,7 @@ describe.each([
     expect(writes()).toHaveLength(0);
 
     await settle(() => uploads()[0].reply({ url: "/media/trip-covers/beach.webp" }));
+    expect(cover()).toContain("/media/trip-covers/beach.webp");
     expect(submitButton()).toHaveTextContent(idle);
     await submitOnce();
     expect(writes().map((item) => item.body.cover_image_url)).toEqual(["/media/trip-covers/beach.webp"]);
@@ -243,14 +245,6 @@ describe.each([
     await settle(() => processed.resolve({ ok: true, file: photo("beach.webp"), wasProcessed: true }));
     expect(uploads()).toHaveLength(0);
     expect(submitButton()).toBeEnabled();
-  });
-
-  it("previews the new cover over the original", async () => {
-    open();
-    if (original) expect(cover()).toContain(original);
-    await chooseCover();
-    await settle(() => uploads()[0].reply({ url: "/media/trip-covers/beach.webp" }));
-    expect(cover()).toContain("/media/trip-covers/beach.webp");
   });
 });
 
