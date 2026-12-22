@@ -201,7 +201,9 @@ class TripListQuerySerializer(serializers.Serializer):
 
 
 class TripListItemSerializer(serializers.ModelSerializer):
-    member_count = serializers.SerializerMethodField()
+    """Rows from get_user_trips, which supplies the count and the viewer's membership."""
+
+    member_count = serializers.IntegerField(source="active_member_count", read_only=True)
     my_role      = serializers.SerializerMethodField()
 
     class Meta:
@@ -213,19 +215,11 @@ class TripListItemSerializer(serializers.ModelSerializer):
             "member_count", "my_role",
         ]
 
-    def get_member_count(self, obj) -> int:
-        annotated = getattr(obj, "active_member_count", None)
-        if annotated is not None:
-            return annotated
-        # Fall back to the prefetch cache when the annotation is absent.
-        return len(obj.memberships.all())
-
     def get_my_role(self, obj) -> str | None:
         request_user = self.context.get("request_user")
         if request_user is None:
             return None
-        # Iterate prefetch cache instead of issuing a new filtered query per trip
-        for m in obj.memberships.all():
+        for m in obj.viewer_memberships:
             if m.user_id == request_user.pk:
                 return m.role
         return None
