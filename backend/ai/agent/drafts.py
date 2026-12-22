@@ -337,7 +337,7 @@ def _can_confirm(draft: AIActionDraft, reads: _DraftReads) -> bool:
     if required_confirmation == AI_CONFIRMATION_CAPTAIN:
         return reads.is_captain
     if required_confirmation == AI_CONFIRMATION_TIMELINE_ACTIVITY_STATUS:
-        return can_update_timeline_activity_status(
+        return reads.membership is not None and can_update_timeline_activity_status(
             reads.activities.get(_target_id(draft.payload.get("activity_id"))),
             membership=reads.membership,
             actor=reads.viewer,

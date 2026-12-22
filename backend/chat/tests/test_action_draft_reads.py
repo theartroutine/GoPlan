@@ -117,6 +117,12 @@ class ActionDraftReadTests(APITestCase):
             lambda: [self.draft(message, kind) for kind in KINDS * 3],
         )
 
+    def test_publishing_without_a_viewer_skips_permission_reads(self):
+        message, _ = self.message("expense", "status", "transfer")
+        # The drafts and the reactions. No viewer means no permission to look up.
+        with self.assertNumQueries(2):
+            build_chat_message_ws_payload(message)
+
     def test_each_viewer_gets_only_their_own_permissions(self):
         _, (expense, status, transfer, day, _member) = self.message(*KINDS)
         other, (their_status, their_transfer) = self.message("status", "transfer")
