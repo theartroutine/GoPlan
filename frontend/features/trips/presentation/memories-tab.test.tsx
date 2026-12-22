@@ -348,6 +348,193 @@ describe("MemoriesTab", () => {
     );
   });
 
+  describe("while a video is being made", () => {
+    const MINUTE = 60_000;
+    let hidden: boolean;
+    let online: boolean;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      hidden = false;
+      online = true;
+      vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+      vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+      memoriesApiMock.bffListTripMemoryStatuses.mockImplementation(async (_trip: string, ids: string[]) => ({
+        results: ids.map((id) => memory({ id, status: "rendering" })),
+      }));
+    });
+
+    const checks = () => memoriesApiMock.bffListTripMemoryStatuses.mock.calls.map(([, ids]) => ids);
+    // Commit after every tick, as a browser would.
+    async function advance(ms: number) {
+      for (let left = ms; left > 0; left -= 15_000) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(Math.min(left, 15_000)); });
+      }
+    }
+    async function openTab(rows: TripMemoryVideo[] = [memory({ status: "rendering" })]) {
+      memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({ results: rows, nextCursor: null });
+      const view = render(<MemoriesTab />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      return view;
+    }
+    async function setHidden(value: boolean) {
+      hidden = value;
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    }
+    async function setOnline(value: boolean) {
+      online = value;
+      await act(async () => { window.dispatchEvent(new Event(value ? "online" : "offline")); });
+    }
+    async function press(name: string) {
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name })); });
+    }
+    const failure = (status: number, headers = {}, data = {}) =>
+      ({ isAxiosError: true, response: { status, headers, data } });
+
+    it("sends nothing while hidden or offline and shows a late result on return", async () => {
+      await openTab();
+      await setHidden(true);
+      await advance(40 * MINUTE);
+      await setOnline(false);
+      await setHidden(false);
+      expect(checks()).toHaveLength(0);
+
+      memoriesApiMock.bffListTripMemoryStatuses.mockResolvedValue({
+        results: [memory({ updated_at: "2026-05-24T02:00:00Z" })],
+      });
+      await setOnline(true);
+      expect(screen.getByRole("button", { name: "Play Da Nang recap" })).toBeVisible();
+      await advance(5 * MINUTE);
+      expect(checks()).toHaveLength(1);
+    });
+
+    it("spaces out checks when the tab changes quickly and bounds failed ones", async () => {
+      await openTab();
+      await advance(40 * MINUTE);
+      const before = checks().length;
+      memoriesApiMock.bffListTripMemoryStatuses.mockRejectedValue(new Error("offline"));
+      for (let i = 0; i < 5; i += 1) {
+        await setHidden(true);
+        await setHidden(false);
+        await setOnline(true);
+      }
+      expect(checks().length - before).toBe(1);
+      // The last return still has its three attempts.
+      await advance(10 * MINUTE);
+      expect(checks().length - before).toBe(4);
+      expect(screen.getByRole("button", { name: "Check status" })).toBeVisible();
+    });
+
+    it("offers a manual check after the cutoff that only reads status", async () => {
+      await openTab();
+      await advance(31 * MINUTE);
+      const before = checks().length;
+      const card = screen.getByTestId("memory-card-memory_1");
+      expect(within(card).getByRole("status")).toHaveTextContent("This is taking longer than usual.");
+
+      await press("Check status");
+      expect(within(card).getByRole("status")).toHaveTextContent("Still being made.");
+      memoriesApiMock.bffListTripMemoryStatuses.mockRejectedValueOnce(new Error("offline"));
+      await press("Check status");
+      expect(within(card).getByRole("status")).toHaveTextContent("Could not check this video. Try again.");
+
+      let finish: (value: { results: TripMemoryVideo[] }) => void = () => {};
+      memoriesApiMock.bffListTripMemoryStatuses.mockReturnValueOnce(new Promise((done) => { finish = done; }));
+      screen.getByRole("button", { name: "Check status" }).focus();
+      await press("Check status");
+      const checking = screen.getByRole("button", { name: "Checking…" });
+      expect(checking).toHaveFocus();
+      await press("Checking…");
+      expect(checks().length - before).toBe(3);
+      await act(async () => {
+        finish({ results: [memory({ status: "failed", updated_at: "2026-05-24T02:00:00Z" })] });
+      });
+      expect(within(card).getByText("Render failed")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Check status" })).toBeNull();
+      expect(card).toHaveFocus();
+      expect(memoriesApiMock.bffCreateTripMemory).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["Retry-After", { "retry-after": "120" }, 120_000, "2 minutes"],
+      ["one minute without it", {}, 60_000, "1 minute"],
+    ])("waits out %s on a 429, even on return", async (_label, headers, waitMs, wait) => {
+      await openTab();
+      await advance(31 * MINUTE);
+      memoriesApiMock.bffListTripMemoryStatuses.mockRejectedValueOnce(failure(429, headers));
+      await press("Check status");
+      const refused = checks().length;
+      const status = within(screen.getByTestId("memory-card-memory_1")).getByRole("status");
+      expect(status).toHaveTextContent(`Too many requests. Try again in ${wait}.`);
+
+      await advance(waitMs - 15_000);
+      await setHidden(false);
+      await press("Check status");
+      expect(status).toHaveTextContent("Too many requests. Try again in 15 seconds.");
+      expect(checks()).toHaveLength(refused);
+      await advance(30_000);
+      expect(checks()).toHaveLength(refused + 1);
+    });
+
+    it("checks every video in batches of ten, longest wait first", async () => {
+      const ids = Array.from({ length: 12 }, (_, index) => `video_${index}`);
+      await openTab(ids.map((id) => memory({ id, status: "queued" })));
+      await advance(30_000);
+      expect(checks()[0]).toEqual(ids.slice(0, 10));
+      expect(checks()[1]).toHaveLength(10);
+      expect(checks()[1].slice(0, 2)).toEqual(ids.slice(10));
+    });
+
+    it("removes a deleted video but keeps an open rename draft locked", async () => {
+      await openTab();
+      openActions(screen.getByTestId("memory-card-memory_1"));
+      fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Rename" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      const dialog = screen.getByRole("dialog", { name: "Rename memory" });
+      const field = within(dialog).getByRole("textbox", { name: "Title" });
+      fireEvent.change(field, { target: { value: "Hoi An nights" } });
+
+      memoriesApiMock.bffListTripMemoryStatuses.mockRejectedValueOnce(
+        failure(401, {}, { code: "refresh_auth_soft_failed" }),
+      );
+      await advance(15_000);
+      expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
+
+      memoriesApiMock.bffListTripMemoryStatuses.mockResolvedValueOnce({ results: [] });
+      await advance(15_000);
+      expect(screen.queryByTestId("memory-card-memory_1")).toBeNull();
+      expect(field).toHaveValue("Hoi An nights");
+      expect(within(dialog).getByRole("alert")).toHaveTextContent("This memory video is no longer available.");
+      expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
+    it.each([
+      ["no list", {}],
+      ["a row without an ID", { results: [{}] }],
+      ["a video nobody asked for", { results: [memory({ id: "other" })] }],
+    ])("ignores a response with %s", async (_label, response) => {
+      await openTab();
+      memoriesApiMock.bffListTripMemoryStatuses.mockResolvedValueOnce(response);
+      await advance(15_000);
+      expect(checks()).toHaveLength(1);
+      expect(screen.getByTestId("memory-card-memory_1")).toHaveAttribute("aria-busy", "true");
+      expect(screen.queryByTestId("memory-card-other")).toBeNull();
+    });
+
+    it("cancels the check in flight on leaving", async () => {
+      const { unmount } = await openTab();
+      memoriesApiMock.bffListTripMemoryStatuses.mockReturnValue(new Promise(() => {}));
+      await advance(60_000);
+      expect(checks()).toHaveLength(1);
+      unmount();
+      const [, , { signal }] = memoriesApiMock.bffListTripMemoryStatuses.mock.calls[0];
+      expect(signal.aborted).toBe(true);
+      await setHidden(false);
+      await advance(60_000);
+      expect(checks()).toHaveLength(1);
+    });
+  });
+
   it("keeps visible memories when silent status polling fails", async () => {
     vi.useFakeTimers();
     memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({
