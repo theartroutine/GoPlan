@@ -29,6 +29,7 @@ vi.mock("@/features/trips/presentation/trip-context", () => ({
     error: null,
     notFound: false,
     refresh: vi.fn(),
+    attachTabs: () => () => {},
   }),
 }));
 

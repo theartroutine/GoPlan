@@ -4,7 +4,7 @@ import { bffGetTimeline } from "@/features/trips/infrastructure/trips-api";
 // One handoff per authenticated trip layout. The tab may mount before or after
 // its GET settles, but only after the independent detail check succeeds.
 function initialGet<T>(fetch: (signal?: AbortSignal) => Promise<T>) {
-  let pending: { controller: AbortController; result: Promise<T> } | null = null;
+  let pending: { controller: AbortController; result: Promise<T>; beforeJoin: boolean } | null = null;
 
   function clear() {
     pending?.controller.abort();
@@ -17,16 +17,22 @@ function initialGet<T>(fetch: (signal?: AbortSignal) => Promise<T>) {
     // Observe early failures even if access is denied and no tab ever mounts.
     // The original promise still delivers the failure to the tab's retry UI.
     void result.catch(() => {});
-    pending = { controller, result };
+    pending = { controller, result, beforeJoin: false };
   }
 
-  async function read(signal?: AbortSignal) {
+  // The trip subscription started after this GET, so it may have missed a change.
+  function joined() {
+    if (pending) pending.beforeJoin = true;
+  }
+
+  async function read(signal?: AbortSignal, recheck?: () => void) {
     // Let Strict Mode clean up its first effect before claiming the handoff.
     await Promise.resolve();
     signal?.throwIfAborted();
     const request = pending;
     if (!request) return fetch(signal);
     pending = null;
+    if (request.beforeJoin) recheck?.();
     const abort = () => request.controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
     try {
@@ -38,7 +44,7 @@ function initialGet<T>(fetch: (signal?: AbortSignal) => Promise<T>) {
     }
   }
 
-  return { start, read, clear };
+  return { start, read, clear, joined };
 }
 
 export function createInitialTripTab(tripId: string) {
@@ -50,5 +56,10 @@ export function createInitialTripTab(tripId: string) {
     expenses.clear();
     report.clear();
   }
-  return { timeline, expenses, report, clear };
+  function joined() {
+    timeline.joined();
+    expenses.joined();
+    report.joined();
+  }
+  return { timeline, expenses, report, clear, joined };
 }

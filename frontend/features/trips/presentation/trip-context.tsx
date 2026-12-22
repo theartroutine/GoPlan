@@ -4,8 +4,15 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import axios from "axios";
 import { usePathname } from "next/navigation";
 import { createInitialTripTab } from "@/features/trips/application/initial-trip-tab";
+import { subscribeTripTabs, type TripInvalidation } from "@/features/trips/application/trip-tab-sync";
 import type { TripDetailResponse } from "@/features/trips/domain/types";
 import { bffGetTrip } from "@/features/trips/infrastructure/trips-api";
+
+type MountedTabs = {
+  invalidate: (domain: TripInvalidation) => void;
+  joined: () => void;
+  loseAccess: () => void;
+};
 
 type TripContextValue = {
   initialTab: ReturnType<typeof createInitialTripTab>;
@@ -15,6 +22,7 @@ type TripContextValue = {
   error: string | null;
   notFound: boolean;
   invalidateTrip: () => void;
+  attachTabs: (tabs: MountedTabs) => () => void;
   syncBudget: (estimate: string | null, currency: string) => void;
   refresh: (options?: { background?: boolean }) => Promise<void>;
 };
@@ -39,6 +47,14 @@ export function TripProvider({
   const initialLoading = useRef(true);
   const queued = useRef<ReturnType<typeof setTimeout> | null>(null);
   const active = useRef<AbortController | null>(null);
+  // A foreground read replaces the whole page. It is still opening until the new
+  // page can receive events, which is later than the response. A change or the
+  // first acknowledgement in between calls for one more read once it can.
+  const opening = useRef(false);
+  const recheck = useRef(false);
+  const latestRead = useRef(0);
+  const shownRead = useRef(0);
+  const [arrivedRead, setArrivedRead] = useState(0);
   const [data, setData] = useState<TripDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +67,10 @@ export function TripProvider({
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;
+    recheck.current = false;
+    const id = ++latestRead.current;
     if (!background) {
+      opening.current = true;
       setLoading(true);
       setError(null);
       setData(null);
@@ -62,9 +81,11 @@ export function TripProvider({
       if (!signal.aborted) {
         setData(result);
         setError(null);
+        setArrivedRead(id);
       }
     } catch (err: unknown) {
       if (signal.aborted || axios.isCancel(err)) return;
+      opening.current = false;
       initialTab.clear();
       const status = (err as { response?: { status?: number } })?.response?.status;
       if (status === 401 || status === 403 || status === 404) setData(null);
@@ -77,6 +98,17 @@ export function TripProvider({
       }
     }
   }, [initialTab, tripId]);
+
+  const invalidateTrip = useCallback(() => {
+    if (opening.current) {
+      recheck.current = true;
+      return;
+    }
+    if (queued.current) return;
+    // The previous read may predate the commit. A manual refresh consumes this timer.
+    active.current?.abort();
+    queued.current = setTimeout(() => void load(true), 150);
+  }, [load]);
 
   // Defer dispatch until the Strict Mode setup/cleanup replay has finished.
   useEffect(() => {
@@ -114,12 +146,64 @@ export function TripProvider({
     await load(background);
   }, [initialTab, load]);
 
-  const invalidateTrip = useCallback(() => {
-    if (queued.current) return;
-    // The previous read may predate the commit. A manual refresh consumes this timer.
+  // Own the subscription beside the detail read, not inside the page it reveals.
+  // Reads that start after the acknowledgement have no gap to close, and a
+  // foreground refresh keeps the same subscription.
+  const tabs = useRef<MountedTabs | null>(null);
+  const denied = useRef(false);
+  const [subscription, setSubscription] = useState(0);
+  const settle = useCallback(() => {
+    if (!tabs.current || (opening.current && shownRead.current !== latestRead.current)) return;
+    opening.current = false;
+    if (recheck.current) {
+      recheck.current = false;
+      invalidateTrip();
+    }
+  }, [invalidateTrip]);
+  // Runs after the page's own effects. A page that mounts later settles in attachTabs.
+  useEffect(() => {
+    shownRead.current = arrivedRead;
+    settle();
+  }, [arrivedRead, settle]);
+
+  useEffect(() => subscribeTripTabs(tripId, (domain) => {
+    const shared = domain === "trip" || domain === "all";
+    if (shared || domain === "timeline") initialTab.timeline.clear();
+    if (shared || domain === "expenses") {
+      initialTab.expenses.clear();
+      initialTab.report.clear();
+    }
+    if (shared && (opening.current || !tabs.current)) recheck.current = true;
+    tabs.current?.invalidate(domain);
+  }, () => {
+    denied.current = true;
+    tabs.current?.loseAccess();
+    // A success that started before the denial must not bring the trip back.
+    if (opening.current) {
+      void refresh();
+      return;
+    }
+    if (queued.current) clearTimeout(queued.current);
+    queued.current = null;
     active.current?.abort();
-    queued.current = setTimeout(() => void load(true), 150);
-  }, [load]);
+  }, () => {
+    initialTab.joined();
+    if (opening.current || !tabs.current) recheck.current = true;
+    tabs.current?.joined();
+  }), [initialTab, refresh, subscription, tripId]);
+
+  const attachTabs = useCallback((mounted: MountedTabs) => {
+    tabs.current = mounted;
+    // The server dropped a denied subscription. A page that opens again needs a new one.
+    if (denied.current) {
+      denied.current = false;
+      setSubscription((current) => current + 1);
+    }
+    settle();
+    return () => {
+      if (tabs.current === mounted) tabs.current = null;
+    };
+  }, [settle]);
 
   // The edit form mounts from this layout after a live Overview update.
   const syncBudget = useCallback((estimate: string | null, currency: string) => {
@@ -133,7 +217,7 @@ export function TripProvider({
 
   return (
     <TripContext.Provider
-      value={{ initialTab, tripId, data, loading, error, notFound, refresh, invalidateTrip, syncBudget }}
+      value={{ initialTab, tripId, data, loading, error, notFound, refresh, invalidateTrip, attachTabs, syncBudget }}
     >
       {children}
     </TripContext.Provider>

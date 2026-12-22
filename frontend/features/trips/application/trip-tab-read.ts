@@ -28,7 +28,8 @@ export class TripTabRead<T> {
   private timer?: ReturnType<typeof setTimeout>;
 
   constructor(
-    private readonly read: (signal: AbortSignal) => Promise<T>,
+    // Call `recheck` when the result may predate the trip subscription.
+    private readonly read: (signal: AbortSignal, recheck: () => void) => Promise<T>,
     private readonly describeError: (error: unknown) => string | RetryWindow,
   ) {}
 
@@ -111,20 +112,24 @@ export class TripTabRead<T> {
     const controller = new AbortController();
     this.controller = controller;
     try {
-      const data = await this.read(controller.signal);
+      const data = await this.read(controller.signal, () => {
+        if (this.controller === controller) this.checkAfterRead = true;
+      });
       if (controller.signal.aborted) return;
-      if (this.checkAfterRead) {
-        this.checkAfterRead = false;
-        return this.load(background);
+      const recheck = this.checkAfterRead;
+      this.checkAfterRead = false;
+      if (!recheck) {
+        clearTimeout(this.timer);
+        this.cached = { data, expires: Date.now() + PREVIEW_TTL_MS };
+        this.timer = setTimeout(() => { this.cached = null; }, PREVIEW_TTL_MS);
       }
-      clearTimeout(this.timer);
-      this.cached = { data, expires: Date.now() + PREVIEW_TTL_MS };
-      this.timer = setTimeout(() => { this.cached = null; }, PREVIEW_TTL_MS);
       for (const listener of this.listeners) {
         if (background) listener.refreshing(true);
         listener.result({ data, loading: false, preview: false, error: null });
       }
-      return data;
+      // The server authorized this result, so show it. Do not cache it: a change
+      // before the subscription may be missing until the next read.
+      return recheck ? this.load(true) : data;
     } catch (error) {
       if (controller.signal.aborted) return;
       this.clear();

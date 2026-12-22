@@ -3,7 +3,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
 import { getApiErrorResponse } from "@/shared/http/api-errors";
-import { subscribeTripTabs } from "@/features/trips/application/trip-tab-sync";
 import { TripTabRead } from "@/features/trips/application/trip-tab-read";
 import type { ExpenseDashboardResponse, ExpenseReport } from "@/features/trips/domain/expenses-types";
 import type { TimelineResponse } from "@/features/trips/domain/types";
@@ -27,21 +26,21 @@ const Context = createContext<Reads | null>(null);
 
 // Mount inside the viewer/trip key and both membership and media access gates.
 export function TripTabDataProvider({ children }: { children: ReactNode }) {
-  const { tripId, initialTab, invalidateTrip } = useTripContext();
+  const { tripId, initialTab, invalidateTrip, attachTabs } = useTripContext();
   const [listeners] = useState(() => new Set<TripListener>());
   const loseAccess = useTripAccessLost();
   const checkAccess = useTripListAccessCheck();
   const [reads] = useState(() => {
     return {
       timeline: new TripTabRead(
-        (signal) => initialTab?.timeline.read(signal) ?? bffGetTimeline(tripId, signal),
+        (signal, recheck) => initialTab?.timeline.read(signal, recheck) ?? bffGetTimeline(tripId, signal),
         (error) => {
           checkAccess(error);
           return "Failed to load timeline.";
         },
       ),
       expenses: new TripTabRead(
-        (signal) => initialTab?.expenses.read(signal) ?? getExpensesDashboard(tripId, { signal }),
+        (signal, recheck) => initialTab?.expenses.read(signal, recheck) ?? getExpensesDashboard(tripId, { signal }),
         (error) => {
           checkAccess(error);
           const response = getApiErrorResponse(error);
@@ -59,7 +58,7 @@ export function TripTabDataProvider({ children }: { children: ReactNode }) {
         },
       ),
       report: new TripTabRead(
-        (signal) => initialTab?.report.read(signal) ?? getExpenseReport(tripId, signal),
+        (signal, recheck) => initialTab?.report.read(signal, recheck) ?? getExpenseReport(tripId, signal),
         (error) => {
           checkAccess(error);
           return "Could not load the expense report.";
@@ -74,26 +73,25 @@ export function TripTabDataProvider({ children }: { children: ReactNode }) {
       if (domain === "trip" || domain === "all") invalidateTrip();
       for (const listener of listeners) listener(domain);
     };
-    return subscribeTripTabs(tripId, (domain) => {
-      const shared = domain === "trip" || domain === "all";
-      if (shared || domain === "timeline") {
-        initialTab?.timeline.clear();
-        reads.timeline.invalidate();
-      }
-      if (shared || domain === "expenses") {
-        initialTab?.expenses.clear();
-        initialTab?.report.clear();
-        reads.expenses.invalidate();
-        reads.report.invalidate();
-      }
-      notify(domain);
-    }, loseAccess, () => {
-      reads.timeline.joined();
-      reads.expenses.joined();
-      reads.report.joined();
-      notify("all");
+    return attachTabs({
+      invalidate(domain) {
+        const shared = domain === "trip" || domain === "all";
+        if (shared || domain === "timeline") reads.timeline.invalidate();
+        if (shared || domain === "expenses") {
+          reads.expenses.invalidate();
+          reads.report.invalidate();
+        }
+        notify(domain);
+      },
+      joined() {
+        reads.timeline.joined();
+        reads.expenses.joined();
+        reads.report.joined();
+        notify("all");
+      },
+      loseAccess,
     });
-  }, [initialTab, invalidateTrip, listeners, loseAccess, reads, tripId]);
+  }, [attachTabs, invalidateTrip, listeners, loseAccess, reads]);
 
   useEffect(() => () => {
     reads.timeline.clear();

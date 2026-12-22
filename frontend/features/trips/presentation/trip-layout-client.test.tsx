@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { StrictMode, Suspense, use } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -44,6 +44,13 @@ function setSocketStatus(status: string) {
   for (const listener of mocks.listeners) listener(status);
 }
 
+// Deliver to the most recent listener. Strict Mode leaves an abandoned one behind.
+function emit(type: string, data: Record<string, unknown>) {
+  const listener = mocks.on.mock.calls.findLast(([event]) => event === type)?.[1];
+  if (!listener) throw Error(`Missing ${type} listener`);
+  listener({ type, ...data });
+}
+
 function page(tab: string, tripId = "one") {
   mocks.path = `/trips/${tripId}/${tab}`;
   return (
@@ -61,6 +68,11 @@ function DraftProbe() {
   const drafts = useTripDrafts();
   const start = () => drafts.set("poll", { requestId: "r", question: "Private question", choices: [] });
   return <button type="button" onClick={start}>{drafts.has("poll") ? "Resume poll" : "New poll"}</button>;
+}
+
+function HeldPage({ until }: { until?: Promise<string> }) {
+  if (until) use(until);
+  return <p>Private page</p>;
 }
 
 const detail = { trip: { status: "PLANNING" }, my_membership: { role: "MEMBER" }, members: [] };
@@ -356,12 +368,179 @@ describe("authenticated trip entry", () => {
     expect(pending[3].path).toBe("/api/trips/one/timeline");
   });
 
+  it("subscribes beside the detail read and repeats only what started before the acknowledgement", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = requests();
+      const view = render(page("timeline"));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(pending.map((r) => r.path)).toEqual(["/api/trips/one", "/api/trips/one/timeline"]);
+      expect(mocks.send.mock.calls).toEqual([[{ type: "trip.subscribe", trip_id: "one" }]]);
+      act(() => emit("trip.subscribed", { trip_id: "one" }));
+      expect(pending.every((r) => !r.signal.aborted)).toBe(true);
+      await act(async () => {
+        pending[1].respond(timeline);
+        pending[0].respond(detail);
+      });
+      // Show the authorized result without waiting for the second read.
+      expect(screen.getByText("Private day")).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(200));
+      expect(pending.slice(2).map((r) => r.path)).toEqual(["/api/trips/one/timeline", "/api/trips/one"]);
+      await act(async () => {
+        pending[2].respond(buildTimelineResponse({ sections: [buildTimelineSection({ label: "Changed day" })] }));
+        pending[3].respond(detail);
+      });
+      expect(screen.getByText("Changed day")).toBeVisible();
+
+      view.rerender(page("expenses"));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      await act(async () => pending[4].respond(expenses));
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(pending.filter((r) => r.path.endsWith("/expenses"))).toHaveLength(1);
+      expect(mocks.send).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps one subscription through a foreground refresh and reads each part once", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = requests();
+      render(page("timeline"));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      act(() => emit("trip.subscribed", { trip_id: "one" }));
+      await act(async () => pending.forEach((r) => r.respond(r.path.endsWith("one") ? detail : timeline)));
+      await act(async () => vi.advanceTimersByTimeAsync(200));
+      await act(async () => pending.slice(2).forEach((r) => r.respond(r.path.endsWith("one") ? detail : timeline)));
+      const settled = pending.length;
+
+      act(() => emit("trip.captain_changed", { trip_id: "one" }));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      await act(async () => pending[settled].respond({ ...detail, my_membership: { role: "CAPTAIN" } }));
+      await act(async () => pending[settled + 1].respond(timeline));
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(pending.slice(settled).map((r) => r.path)).toEqual(["/api/trips/one", "/api/trips/one/timeline"]);
+      expect(mocks.send.mock.calls).toEqual([[{ type: "trip.subscribe", trip_id: "one" }]]);
+
+      // A change that lands during a foreground read is read again, not dropped.
+      act(() => emit("trip.captain_changed", { trip_id: "one" }));
+      act(() => emit("trip.invalidated", { trip_id: "one", domain: "trip" }));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(pending[settled + 2].signal.aborted).toBe(false);
+      await act(async () => pending[settled + 2].respond(detail));
+      await act(async () => vi.advanceTimersByTimeAsync(200));
+      expect(pending.slice(settled + 2).filter((r) => r.path === "/api/trips/one")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not open the trip from a success that started before the subscription was denied", async () => {
+    const pending = requests();
+    render(page("timeline"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => pending[1].respond(timeline));
+    await act(async () => emit("trip.denied", { trip_id: "one" }));
+    expect(pending[0].signal.aborted).toBe(true);
+    expect(pending).toHaveLength(3);
+    await act(async () => pending[0].respond(detail));
+    expect(screen.queryByText("Private day")).toBeNull();
+    await act(async () => pending[2].fail(404));
+    expect(screen.getByText(/not a member/)).toBeVisible();
+    expect(pending).toHaveLength(3);
+  });
+
+  // The response has arrived, but React has not mounted the page that listens for events.
+  it.each([
+    ["trip.subscribed", {}],
+    ["trip.invalidated", { domain: "trip" }],
+  ])("reads detail again when %s arrives before the page mounts", async (type, data) => {
+    vi.useFakeTimers();
+    try {
+      const pending = requests();
+      render(page("members"));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      await act(async () => {
+        pending[0].respond(detail);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(screen.queryByRole("navigation", { name: "Trip" })).toBeNull();
+        emit(type, { trip_id: "one", ...data });
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(200));
+      expect(pending.filter((r) => r.path === "/api/trips/one")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])("asks the server again when denied before the page mounts (page still loading: %s)", async (suspended) => {
+    vi.useFakeTimers();
+    try {
+      const pending = requests();
+      const code = Promise.withResolvers<string>();
+      mocks.path = "/trips/one/members";
+      render(<Suspense><TripLayoutClient tripId="one"><HeldPage until={suspended ? code.promise : undefined} /></TripLayoutClient></Suspense>);
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      if (suspended) await act(async () => pending[0].respond(detail));
+      await act(async () => {
+        if (!suspended) pending[0].respond(detail);
+        await vi.advanceTimersByTimeAsync(0);
+        emit("trip.denied", { trip_id: "one" });
+      });
+      await act(async () => code.resolve(""));
+      await act(async () => vi.advanceTimersByTimeAsync(200));
+      expect(screen.queryByText("Private page")).toBeNull();
+      expect(pending).toHaveLength(2);
+      await act(async () => pending[1].fail(404));
+      expect(screen.getByText(/not a member/)).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("subscribes again when a denied traveler turns out to have rejoined", async () => {
+    const pending = requests();
+    render(page("members"));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await act(async () => emit("trip.denied", { trip_id: "one" }));
+    mocks.send.mockClear();
+    await act(async () => pending[1].respond(detail));
+    expect(mocks.send).toHaveBeenLastCalledWith({ type: "trip.subscribe", trip_id: "one" });
+    await act(async () => emit("trip.denied", { trip_id: "one" }));
+    expect(screen.getByText(/Trip access lost/)).toBeVisible();
+  });
+
+  it("keeps a denied trip closed when an older role change arrives late", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = requests();
+      render(page("timeline"));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      await act(async () => {
+        pending[0].respond(detail);
+        pending[1].respond(timeline);
+      });
+      act(() => emit("trip.invalidated", { trip_id: "one", domain: "trip" }));
+      await act(async () => vi.advanceTimersByTimeAsync(150));
+      const late = pending.findLast((r) => r.path === "/api/trips/one")!;
+      await act(async () => emit("trip.denied", { trip_id: "one" }));
+      expect(screen.getByText(/Trip access lost/)).toBeVisible();
+      expect(late.signal.aborted).toBe(true);
+      await act(async () => late.respond({ ...detail, my_membership: { role: "CAPTAIN" } }));
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(screen.getByText(/Trip access lost/)).toBeVisible();
+      expect(screen.queryByText("Private day")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rechecks removal during entry without reviving the earlier successful requests", async () => {
     const pending = requests();
     render(page("timeline"));
     await waitFor(() => expect(pending).toHaveLength(2));
-    const notify = mocks.on.mock.lastCall?.[1];
-    await act(async () => notify({
+    await act(async () => emit("notification", {
       event: "created",
       notification: { notification_type: "TRIP_MEMBER_REMOVED", payload: { trip_id: "one" } },
     }));
