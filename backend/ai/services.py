@@ -15,6 +15,10 @@ logger = logging.getLogger(__name__)
 AI_LOCK_TTL = timedelta(seconds=settings.GOPLAN_AI_LOCK_TTL_SECONDS)
 GENERIC_AI_ERROR_MESSAGE = "GoPlanAI can't respond right now. Please try again later."
 ACTIVE_AI_STATUSES = (AIInteractionStatus.PENDING, AIInteractionStatus.RUNNING)
+# Stored in celery_task_id only while a PENDING row waits for its retry time, so no
+# delivery claims it early. A queued job's row can be claimed at once. The next claim
+# writes the real job ID, and closing or republishing the row clears this value.
+RETRY_BACKOFF = "retry-backoff"
 
 _ERROR_MESSAGES = {
     "PROVIDER_UNAVAILABLE": "The AI service is temporarily unavailable. Please try again in a few minutes.",
@@ -96,7 +100,8 @@ def enqueue_ai_interaction(interaction) -> bool:
         logger.error("ai.enqueue.failed")
         return False
 
-    AIInteraction.objects.filter(pk=interaction.pk).update(
+    # A worker may already have claimed the row, or failed the run and started its backoff.
+    AIInteraction.objects.filter(pk=interaction.pk, celery_task_id="").update(
         celery_task_id=result.id,
     )
     return True
@@ -153,6 +158,8 @@ def recover_stale_ai_interactions(*, limit: int = 50) -> dict[str, int]:
             if interaction is None:
                 skipped += 1
                 continue
+            # Waiting for the locks takes time, and a worker may have renewed the lease.
+            now = timezone.now()
             if interaction.response_message_id is not None:
                 skipped += 1
                 continue
@@ -190,8 +197,9 @@ def recover_stale_ai_interactions(*, limit: int = 50) -> dict[str, int]:
             else:
                 interaction.status = AIInteractionStatus.PENDING
                 interaction.lock_expires_at = now + AI_LOCK_TTL
+                interaction.celery_task_id = ""  # The new job has no backoff to wait for.
                 interaction.save(
-                    update_fields=["status", "lock_expires_at", "updated_at"]
+                    update_fields=["status", "lock_expires_at", "celery_task_id", "updated_at"]
                 )
                 should_enqueue = True
 

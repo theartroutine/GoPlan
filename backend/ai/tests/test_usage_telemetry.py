@@ -61,8 +61,9 @@ class UsageTelemetryTests(TestCase):
         self.assertEqual(self.interaction.latency_ms, 125)
         self.assertIsNone(self.interaction.total_tokens)
         self.assertEqual(self.interaction.tool_calls_count, 0)
-        run_goplan_ai_interaction(task_id)
-        run_goplan_ai_interaction(task_id)
+        with patch("django.utils.timezone.now", return_value=self.interaction.lock_expires_at):
+            run_goplan_ai_interaction(task_id)
+            run_goplan_ai_interaction(task_id)
         self.interaction.refresh_from_db()
         self.assertEqual(self.interaction.status, "SUCCEEDED")
         self.assertEqual(self.interaction.attempt_count, 3)
