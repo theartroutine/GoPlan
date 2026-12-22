@@ -3,10 +3,14 @@ from __future__ import annotations
 from functools import partial
 from urllib.parse import urlsplit
 
+from django.db import connection
+from django.db.models.signals import post_init
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
 
 from test_helpers import auth_headers as _auth, create_completed_user, create_trip_with_captain
 from trips.models import MemberStatus, Trip, TripInvitation, TripMember, TripRole, TripStatus
+from trips.services import leave_trip, transfer_captaincy
 
 LIST_URL = "/api/trips/"
 
@@ -112,6 +116,59 @@ class TripListTests(APITestCase):
         data = self.client.get(LIST_URL, {"q": "Trip", "status": "PLANNING"}, **_auth(self.alice)).data
         self.assertEqual([row["id"] for row in data["results"]], [str(trip.id)])
         self.assertEqual(data["results"][0]["my_role"], TripRole.MEMBER)
+
+    def test_role_follows_the_current_membership(self):
+        trip = _make_trip_with_captain(self.alice)
+        TripMember.objects.create(trip=trip, user=self.bob, role=TripRole.MEMBER)
+
+        def transfer(sender, receiver):
+            trip.refresh_from_db()
+            active = trip.memberships.filter(status=MemberStatus.ACTIVE)
+            transfer_captaincy(
+                trip.id, sender,
+                captain_membership_id=active.get(user=sender).pk,
+                target_membership_id=active.get(user=receiver).pk,
+                trip_updated_at=trip.updated_at,
+            )
+
+        def listed(user):
+            rows = self.client.get(LIST_URL, **_auth(user)).data["results"]
+            return [(row["my_role"], row["member_count"]) for row in rows]
+
+        transfer(self.alice, self.bob)
+        self.assertEqual(listed(self.alice), [(TripRole.MEMBER, 2)])
+        self.assertEqual(listed(self.bob), [(TripRole.CAPTAIN, 2)])
+
+        leave_trip(trip.id, self.alice)
+        self.assertEqual(listed(self.alice), [])
+        self.assertEqual(listed(self.bob), [(TripRole.CAPTAIN, 1)])
+
+        # Rejoining adds a row. The old one stays LEFT as MEMBER.
+        TripMember.objects.create(trip=trip, user=self.alice, role=TripRole.MEMBER)
+        transfer(self.bob, self.alice)
+        self.assertEqual(listed(self.alice), [(TripRole.CAPTAIN, 2)])
+        self.assertEqual(listed(self.bob), [(TripRole.MEMBER, 2)])
+
+    def test_other_members_are_counted_without_being_loaded(self):
+        carol = create_completed_user("carol@example.com", "carol", "CAR001")
+        for i in range(3):
+            trip = _make_trip_with_captain(self.bob, name=f"Trip {i}")
+            for user in (self.alice, carol):
+                TripMember.objects.create(trip=trip, user=user, role=TripRole.MEMBER)
+        auth = _auth(self.alice)
+        loaded = []
+
+        def record(instance, **kwargs):
+            loaded.append(instance.user_id)
+
+        post_init.connect(record, sender=TripMember)
+        self.addCleanup(post_init.disconnect, record, sender=TripMember)
+        with CaptureQueriesContext(connection) as queries:
+            rows = self.client.get(LIST_URL, **auth).data["results"]
+        self.assertEqual([(row["my_role"], row["member_count"]) for row in rows], [(TripRole.MEMBER, 3)] * 3)
+        self.assertLessEqual(len(queries), 3)
+        self.assertLessEqual(len(loaded), 3)
+        self.assertLessEqual(set(loaded), {self.alice.pk})
 
     def test_invalid_status_is_rejected(self):
         response = self.client.get(LIST_URL, {"status": "UNKNOWN"}, **_auth(self.alice))
