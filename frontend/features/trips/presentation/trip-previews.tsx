@@ -36,6 +36,10 @@ export function useTripWriteAccessCheck() {
   };
 }
 
+export function TripAccessLost() {
+  return <p role="alert" className="p-6 text-center">Trip access lost. Reload to try again.</p>;
+}
+
 // The authenticated layout owns this instance. A fresh list must authorize
 // each tab's items before their previews can mount and reuse a Blob.
 export function TripPreviewProvider({ children, onRoleDenied }: {
@@ -55,7 +59,8 @@ export function TripPreviewProvider({ children, onRoleDenied }: {
         const data = getApiErrorData(error);
         const temporary = status === 401 && data && typeof data === "object" &&
           "code" in data && data.code === "refresh_auth_soft_failed";
-        setAccessError(temporary ? "temporary" : "denied");
+        // A confirmed denial outlasts a temporary failure that arrives later.
+        setAccessError((current) => temporary && current !== "denied" ? "temporary" : "denied");
         return true;
       }
       return false;
@@ -76,7 +81,7 @@ export function TripPreviewProvider({ children, onRoleDenied }: {
     );
   }
   if (accessError === "denied") {
-    return <p role="alert" className="p-6 text-center">Trip access lost. Reload to try again.</p>;
+    return <TripAccessLost />;
   }
   return (
     <AccessLostContext.Provider value={loseAccess}>

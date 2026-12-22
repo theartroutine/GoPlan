@@ -21,6 +21,8 @@ type Subscriber<T> = {
 export class TripTabRead<T> {
   private pause?: RetryWindow;
   private cached: { data: T; expires: number } | null = null;
+  // An open tab keeps showing its result after the preview for other visits expires.
+  private shown = false;
   private controller: AbortController | null = null;
   private checkAfterRead = false;
   private readonly listeners = new Set<Subscriber<T>>();
@@ -28,7 +30,8 @@ export class TripTabRead<T> {
   private timer?: ReturnType<typeof setTimeout>;
 
   constructor(
-    private readonly read: (signal: AbortSignal) => Promise<T>,
+    // Call `recheck` when the result may predate the trip subscription.
+    private readonly read: (signal: AbortSignal, recheck: () => void) => Promise<T>,
     private readonly describeError: (error: unknown) => string | RetryWindow,
   ) {}
 
@@ -71,6 +74,7 @@ export class TripTabRead<T> {
     clearTimeout(this.pending);
     this.pending = undefined;
     this.cached = null;
+    this.shown = false;
   }
 
   // The first subscription is not a write. Close the pre-subscription gap
@@ -80,7 +84,7 @@ export class TripTabRead<T> {
     if (!this.listeners.size) return this.clear();
     if (this.controller) {
       this.checkAfterRead = true;
-    } else if (this.cached) {
+    } else if (this.shown) {
       this.clear();
       void this.load(true);
     }
@@ -111,20 +115,25 @@ export class TripTabRead<T> {
     const controller = new AbortController();
     this.controller = controller;
     try {
-      const data = await this.read(controller.signal);
+      const data = await this.read(controller.signal, () => {
+        if (this.controller === controller) this.checkAfterRead = true;
+      });
       if (controller.signal.aborted) return;
-      if (this.checkAfterRead) {
-        this.checkAfterRead = false;
-        return this.load(background);
+      const recheck = this.checkAfterRead;
+      this.checkAfterRead = false;
+      if (!recheck) {
+        clearTimeout(this.timer);
+        this.cached = { data, expires: Date.now() + PREVIEW_TTL_MS };
+        this.timer = setTimeout(() => { this.cached = null; }, PREVIEW_TTL_MS);
       }
-      clearTimeout(this.timer);
-      this.cached = { data, expires: Date.now() + PREVIEW_TTL_MS };
-      this.timer = setTimeout(() => { this.cached = null; }, PREVIEW_TTL_MS);
+      this.shown = true;
       for (const listener of this.listeners) {
         if (background) listener.refreshing(true);
         listener.result({ data, loading: false, preview: false, error: null });
       }
-      return data;
+      // The server authorized this result, so show it. Do not cache it: a change
+      // before the subscription may be missing until the next read.
+      return recheck ? this.load(true) : data;
     } catch (error) {
       if (controller.signal.aborted) return;
       this.clear();

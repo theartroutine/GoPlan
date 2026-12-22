@@ -17,7 +17,7 @@ type WebSocketContextValue = {
 };
 
 const WebSocketContext = createContext<WebSocketContextValue | null>(null);
-const WS_AUTH_TRANSITION_DEBOUNCE_MS = 500;
+const WS_SIGN_OUT_DEBOUNCE_MS = 500;
 
 export function WebSocketProvider({ children }: { children: ReactNode }) {
   const { status: authStatus, user } = useAuth();
@@ -32,17 +32,21 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const transitionTimer = setTimeout(() => {
-      if (authStatus === "authenticated") {
-        wsManager.connect();
-        return;
-      }
+    if (authStatus === "authenticated") {
+      // Trip entry waits for this socket. Defer only past React's Strict Mode
+      // replay, because every connection spends a one-use, throttled ticket.
+      let current = true;
+      queueMicrotask(() => {
+        if (current) wsManager.connect();
+      });
+      return () => {
+        current = false;
+      };
+    }
 
-      wsManager.disconnect();
-    }, WS_AUTH_TRANSITION_DEBOUNCE_MS);
-
+    const signOutTimer = setTimeout(() => wsManager.disconnect(), WS_SIGN_OUT_DEBOUNCE_MS);
     return () => {
-      clearTimeout(transitionTimer);
+      clearTimeout(signOutTimer);
     };
   }, [authStatus, user?.id]);
 

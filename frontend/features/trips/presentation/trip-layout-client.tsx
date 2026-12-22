@@ -7,7 +7,7 @@ import { usePathname } from "next/navigation";
 import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 import { useAuth } from "@/features/auth/application/auth-context";
 import { TripTabDataProvider, TripTabRefreshError } from "@/features/trips/presentation/trip-tab-data";
-import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
+import { TripAccessLost, TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 import { TripDraftsProvider } from "@/features/trips/presentation/trip-drafts";
 import { Spinner } from "@/shared/ui/spinner";
 import { TripProvider, useTripContext } from "@/features/trips/presentation/trip-context";
@@ -22,7 +22,7 @@ import { OverviewActionStrip } from "./overview-action-strip";
 import { OverviewHero } from "@/features/trips/presentation/overview-hero";
 
 function TripShell({ children }: { children: React.ReactNode }) {
-  const { tripId, data, loading, error, notFound, refresh } = useTripContext();
+  const { tripId, data, loading, error, notFound, accessLost, refresh } = useTripContext();
 
   // Drop captain controls immediately. Other members can keep typing while
   // the roster refreshes. A role change remounts the private providers below.
@@ -62,6 +62,7 @@ function TripShell({ children }: { children: React.ReactNode }) {
       </main>
     );
   }
+  if (accessLost && !error) return <TripAccessLost />;
   if (!data) {
     return (
       <TripStatus>

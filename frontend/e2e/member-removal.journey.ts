@@ -6,6 +6,8 @@ const phrase = crypto.randomUUID();
 const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: true });
 
 async function activate(target: Locator) {
+  // Unlike tap, press does not wait for a control that is disabled during a refresh.
+  await expect(target).toBeEnabled();
   if (test.info().project.use.hasTouch) await target.tap();
   else await target.press("Enter");
 }
