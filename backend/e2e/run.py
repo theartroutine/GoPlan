@@ -88,6 +88,7 @@ def seed(projects):
     from e2e.chat_history import seed_chat_history
     from e2e.checklist import seed_checklist
     from e2e.close_out import seed_close_out
+    from e2e.dashboard_access import seed_dashboard_access
     from e2e.documents import seed_documents
     from e2e.draft_review import seed_draft_review
     from e2e.expense_ledger import seed_expense_ledger
@@ -120,6 +121,7 @@ def seed(projects):
         seed_chat_history(index, device)
         seed_checklist(index, device)
         seed_close_out(index, device)
+        seed_dashboard_access(index, device)
         seed_documents(index, device)
         seed_documents(index + 2, f"qr-{device}")
         seed_documents(index + 4, f"pdf-{device}")

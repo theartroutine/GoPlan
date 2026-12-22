@@ -10,11 +10,21 @@ const state = vi.hoisted(() => ({
   list: vi.fn(),
   next: vi.fn(),
   notifications: [] as { id: string; notification_type: string; payload: Record<string, string> }[],
+  notices: new Set<(message: Record<string, unknown>) => void>(),
 }));
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(state.query) }));
 vi.mock("@/features/auth/application/auth-context", () => ({ useAuth: () => ({ user: { id: state.viewer } }) }));
 vi.mock("@/features/notifications/application/notifications-context", () => ({ useNotifications: () => state }));
+vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({
+  wsManager: {
+    on: (_type: string, listener: (message: Record<string, unknown>) => void) => {
+      state.notices.add(listener);
+      return () => state.notices.delete(listener);
+    },
+    onStatusChange: () => () => {},
+  },
+}));
 vi.mock("@/features/trips/infrastructure/trips-api", () => ({
   bffListTrips: state.list,
   bffDashboardAction: state.next,
@@ -85,8 +95,13 @@ it("removes a revoked preview before the access check finishes", async () => {
     .mockReturnValueOnce(new Promise(() => {}));
   const view = render(<DashboardContent />);
   expect(await screen.findByRole("link", { name: /View timeline/ })).toHaveAttribute("href", "/trips/a/timeline");
-  state.notifications = [{ id: "removal", notification_type: "TRIP_MEMBER_REMOVED", payload: { trip_id: "a" } }];
-  view.rerender(<DashboardContent />);
+  const notification = { id: "removal", notification_type: "TRIP_MEMBER_REMOVED", payload: { trip_id: "a" } };
+  // The provider adds the same live notice to its list.
+  state.notifications = [notification];
+  await act(async () => {
+    for (const listener of state.notices) listener({ type: "notification", event: "created", notification });
+    view.rerender(<DashboardContent />);
+  });
   expect(screen.queryByText("Coast")).toBeNull();
   expect(state.next).toHaveBeenCalledTimes(2);
 });
