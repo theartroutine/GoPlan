@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Loader2, MapPin } from "lucide-react";
 
 import type { LocationSuggestion } from "@/features/trips/infrastructure/location-search-api";
@@ -50,6 +50,8 @@ export function DestinationPicker({
   const [showSuggestions, setShowSuggestions] = useState(false);
   const isOpen = showSuggestions && suggestions.length > 0;
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [detailsUnavailable, setDetailsUnavailable] = useState(false);
+  const noticeId = useId();
   // True when the current value should not trigger suggestions until the user edits it.
   const [isCommitted, setIsCommitted] = useState(() => initialValue.trim().length > 0);
 
@@ -159,6 +161,7 @@ export function DestinationPicker({
       lookupAbortRef.current = null;
       lookupRequestIdRef.current += 1;
       setIsLoading(false);
+      setDetailsUnavailable(false);
       setInputValue(text);
       onRawInputChange?.(text);
       if (isCommitted) {
@@ -188,6 +191,7 @@ export function DestinationPicker({
       const lookupRequestId = lookupRequestIdRef.current + 1;
       lookupRequestIdRef.current = lookupRequestId;
       setIsLoading(true);
+      setDetailsUnavailable(false);
 
       try {
         const details = await bffLookupLocation(suggestion.provider_id, controller.signal);
@@ -195,29 +199,31 @@ export function DestinationPicker({
           return;
         }
 
-        if (details) {
-          const resolvedDestination = details.destination || displayName;
-          onChange({
-            destination: resolvedDestination,
-            destination_provider: details.destination_provider,
-            destination_provider_id: details.destination_provider_id,
-            destination_lat: details.destination_lat,
-            destination_lng: details.destination_lng,
-            destination_country_code: details.destination_country_code,
-          });
-          setInputValue(resolvedDestination);
-          onRawInputChange?.(resolvedDestination);
-        } else {
-          onChange({
-            destination: displayName,
-            destination_provider: "here",
-            destination_provider_id: suggestion.provider_id,
-            destination_lat: null,
-            destination_lng: null,
-            destination_country_code: "",
-          });
-          onRawInputChange?.(displayName);
+        const resolvedDestination = details.destination || displayName;
+        onChange({
+          destination: resolvedDestination,
+          destination_provider: details.destination_provider,
+          destination_provider_id: details.destination_provider_id,
+          destination_lat: details.destination_lat,
+          destination_lng: details.destination_lng,
+          destination_country_code: details.destination_country_code,
+        });
+        setInputValue(resolvedDestination);
+        onRawInputChange?.(resolvedDestination);
+      } catch {
+        if (controller.signal.aborted || lookupRequestId !== lookupRequestIdRef.current) {
+          return;
         }
+
+        onChange({
+          destination: displayName,
+          destination_provider: "here",
+          destination_provider_id: suggestion.provider_id,
+          destination_lat: null,
+          destination_lng: null,
+          destination_country_code: "",
+        });
+        setDetailsUnavailable(true);
       } finally {
         if (lookupAbortRef.current === controller) {
           lookupAbortRef.current = null;
@@ -274,7 +280,7 @@ export function DestinationPicker({
           aria-autocomplete="list"
           aria-expanded={isOpen}
           aria-invalid={errorId ? true : undefined}
-          aria-describedby={errorId}
+          aria-describedby={errorId ?? (detailsUnavailable ? noticeId : undefined)}
           aria-controls={isOpen ? "destination-listbox" : undefined}
           aria-activedescendant={isOpen && activeIndex >= 0 ? `destination-option-${activeIndex}` : undefined}
           role="combobox"
@@ -320,6 +326,12 @@ export function DestinationPicker({
             </li>
           ))}
         </ul>
+      )}
+
+      {detailsUnavailable && (
+        <p id={noticeId} className="mt-1.5 text-xs text-muted-foreground" aria-live="polite">
+          Map position is unavailable. We kept the destination you chose.
+        </p>
       )}
     </div>
   );

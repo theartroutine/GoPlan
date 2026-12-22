@@ -31,7 +31,10 @@ export class LocationSearchError extends Error {
   }
 }
 
-function toLocationSearchError(error: unknown, fallback: string): LocationSearchError {
+/** A canceled request is not a failure, so it keeps its own error type. */
+function toLocationSearchError(error: unknown, fallback: string): unknown {
+  if (axios.isCancel(error)) return error;
+
   if (axios.isAxiosError(error)) {
     return new LocationSearchError(
       extractApiErrorDetail(error.response?.data) ?? fallback,
@@ -65,14 +68,14 @@ export async function bffSuggestLocations(
 export async function bffLookupLocation(
   providerId: string,
   signal?: AbortSignal,
-): Promise<ResolvedDestination | null> {
+): Promise<ResolvedDestination> {
   try {
     const res = await bff.get<ResolvedDestination>("/api/location-search/lookup", {
       params: { id: providerId },
       signal,
     });
     return res.data;
-  } catch {
-    return null;
+  } catch (error) {
+    throw toLocationSearchError(error, "Location details are unavailable.");
   }
 }

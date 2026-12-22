@@ -5,10 +5,10 @@ import {
   protectedUpstreamCall,
 } from "@/app/api/_lib/protected-upstream";
 import { normalizeCountryCode } from "@/app/api/location-search/_lib/country-codes";
+import { fetchHereJson } from "@/app/api/location-search/_lib/here-fetch";
 import {
   consumeHereLocationSearchSlot,
   getHereLocationSearchAvailability,
-  getHereLocationSearchFetchTimeoutMs,
   getHereLocationSearchLookupCacheTtlMs,
   readHereLocationSearchCache,
   writeHereLocationSearchCache,
@@ -42,23 +42,6 @@ function getAuthenticatedUserId(data: unknown): string | null {
   const user = asObject(payload?.user);
   const id = user?.id;
   return typeof id === "string" && id.length > 0 ? id : null;
-}
-
-async function fetchHere(url: URL): Promise<Response> {
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    getHereLocationSearchFetchTimeoutMs(),
-  );
-
-  try {
-    return await fetch(url.toString(), {
-      cache: "no-store",
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timeout);
-  }
 }
 
 export async function GET(request: NextRequest) {
@@ -137,8 +120,8 @@ export async function GET(request: NextRequest) {
   url.searchParams.set("politicalView", "VNM");
 
   try {
-    const res = await fetchHere(url);
-    if (!res.ok) {
+    const item = await fetchHereJson<HereLookupItem>(url, request.signal);
+    if (!item) {
       return buildProtectedResponse(
         { detail: "Location lookup failed." },
         authResult.refreshedAccessToken,
@@ -146,8 +129,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const item = (await res.json()) as HereLookupItem;
-    if (!item?.id) {
+    if (!item.id) {
       return buildProtectedResponse(
         { detail: "Location not found." },
         authResult.refreshedAccessToken,
