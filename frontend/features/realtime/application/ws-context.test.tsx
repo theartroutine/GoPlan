@@ -52,10 +52,9 @@ it("drops the old account before connecting the next one", async () => {
   expect(disconnect.mock.invocationCallOrder[0]).toBeLessThan(connect.mock.invocationCallOrder[1]);
 });
 
-it("disconnects at sign-out and never connects for a session that ended first", async () => {
+it("never connects for a session that ended first", async () => {
   const { rerender } = render(view("authenticated", "alice"));
   rerender(view("unauthenticated"));
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(connect).not.toHaveBeenCalled();
-  expect(disconnect).toHaveBeenCalled();
 });

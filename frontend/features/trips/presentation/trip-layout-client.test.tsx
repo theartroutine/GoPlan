@@ -7,6 +7,7 @@ import { TimelineTab } from "./timeline-tab";
 import { ExpensesTab } from "./expenses-tab";
 import { ExpenseReportPage } from "./expense-report-page";
 import { OverviewBudgetCard } from "./overview-budget-card";
+import { useTripContext } from "./trip-context";
 import { useTripDrafts } from "./trip-drafts";
 import { buildTimelineResponse, buildTimelineSection } from "./timeline-test-helpers";
 import { buildExpenseDashboardResponse } from "./expenses-test-helpers";
@@ -68,6 +69,11 @@ function DraftProbe() {
   const drafts = useTripDrafts();
   const start = () => drafts.set("poll", { requestId: "r", question: "Private question", choices: [] });
   return <button type="button" onClick={start}>{drafts.has("poll") ? "Resume poll" : "New poll"}</button>;
+}
+
+function RoleProbe({ onRender }: { onRender: (role?: string) => void }) {
+  onRender(useTripContext().data?.my_membership.role);
+  return <p>Private page</p>;
 }
 
 function HeldPage({ until }: { until?: Promise<string> }) {
@@ -511,26 +517,41 @@ describe("authenticated trip entry", () => {
     expect(screen.getByText(/Trip access lost/)).toBeVisible();
   });
 
-  it("keeps a denied trip closed when an older role change arrives late", async () => {
+  it.each(["before", "after"])("never mounts an older role change that arrives %s the denial", async (order) => {
     vi.useFakeTimers();
     try {
       const pending = requests();
-      render(page("timeline"));
+      const mounted = vi.fn();
+      mocks.path = "/trips/one/members";
+      render(<TripLayoutClient tripId="one"><RoleProbe onRender={mounted} /></TripLayoutClient>);
       await act(async () => vi.advanceTimersByTimeAsync(0));
-      await act(async () => {
-        pending[0].respond(detail);
-        pending[1].respond(timeline);
+      await act(async () => pending[0].respond(detail));
+      act(() => {
+        setSocketStatus("connecting");
+        setSocketStatus("connected");
       });
-      act(() => emit("trip.invalidated", { trip_id: "one", domain: "trip" }));
-      await act(async () => vi.advanceTimersByTimeAsync(150));
-      const late = pending.findLast((r) => r.path === "/api/trips/one")!;
-      await act(async () => emit("trip.denied", { trip_id: "one" }));
-      expect(screen.getByText(/Trip access lost/)).toBeVisible();
-      expect(late.signal.aborted).toBe(true);
-      await act(async () => late.respond({ ...detail, my_membership: { role: "CAPTAIN" } }));
-      await act(async () => vi.advanceTimersByTimeAsync(1000));
-      expect(screen.getByText(/Trip access lost/)).toBeVisible();
-      expect(screen.queryByText("Private day")).toBeNull();
+      const promoted = { ...detail, my_membership: { role: "CAPTAIN" } };
+      await act(async () => {
+        // React has not committed the new role yet when the denial arrives.
+        if (order === "before") {
+          pending[1].respond(promoted);
+          await vi.advanceTimersByTimeAsync(0);
+        }
+        emit("trip.denied", { trip_id: "one" });
+      });
+      if (order === "after") {
+        expect(pending[1].signal.aborted).toBe(true);
+        await act(async () => pending[1].respond(promoted));
+        await act(async () => vi.advanceTimersByTimeAsync(1000));
+        expect(screen.getByText(/Trip access lost/)).toBeVisible();
+      }
+      expect(mounted.mock.calls.flat()).not.toContain("CAPTAIN");
+      if (order === "before") {
+        // Only a read that started after the denial can open the trip again.
+        expect(pending).toHaveLength(3);
+        await act(async () => pending[2].respond(promoted));
+        expect(mounted).toHaveBeenLastCalledWith("CAPTAIN");
+      }
     } finally {
       vi.useRealTimers();
     }

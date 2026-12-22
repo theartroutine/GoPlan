@@ -47,9 +47,9 @@ export function TripProvider({
   const initialLoading = useRef(true);
   const queued = useRef<ReturnType<typeof setTimeout> | null>(null);
   const active = useRef<AbortController | null>(null);
-  // A foreground read replaces the whole page. It is still opening until the new
-  // page can receive events, which is later than the response. A change or the
-  // first acknowledgement in between calls for one more read once it can.
+  // Set from the start of a foreground read, and from any response, until the page
+  // showing it can receive events. A change or the first acknowledgement in between
+  // calls for one more read. A denial discards the response.
   const opening = useRef(false);
   const recheck = useRef(false);
   const latestRead = useRef(0);
@@ -81,6 +81,7 @@ export function TripProvider({
       if (!signal.aborted) {
         setData(result);
         setError(null);
+        opening.current = true;
         setArrivedRead(id);
       }
     } catch (err: unknown) {

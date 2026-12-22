@@ -21,6 +21,8 @@ type Subscriber<T> = {
 export class TripTabRead<T> {
   private pause?: RetryWindow;
   private cached: { data: T; expires: number } | null = null;
+  // An open tab keeps showing its result after the preview for other visits expires.
+  private shown = false;
   private controller: AbortController | null = null;
   private checkAfterRead = false;
   private readonly listeners = new Set<Subscriber<T>>();
@@ -72,6 +74,7 @@ export class TripTabRead<T> {
     clearTimeout(this.pending);
     this.pending = undefined;
     this.cached = null;
+    this.shown = false;
   }
 
   // The first subscription is not a write. Close the pre-subscription gap
@@ -81,7 +84,7 @@ export class TripTabRead<T> {
     if (!this.listeners.size) return this.clear();
     if (this.controller) {
       this.checkAfterRead = true;
-    } else if (this.cached) {
+    } else if (this.shown) {
       this.clear();
       void this.load(true);
     }
@@ -123,6 +126,7 @@ export class TripTabRead<T> {
         this.cached = { data, expires: Date.now() + PREVIEW_TTL_MS };
         this.timer = setTimeout(() => { this.cached = null; }, PREVIEW_TTL_MS);
       }
+      this.shown = true;
       for (const listener of this.listeners) {
         if (background) listener.refreshing(true);
         listener.result({ data, loading: false, preview: false, error: null });

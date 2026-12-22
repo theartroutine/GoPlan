@@ -126,6 +126,36 @@ describe("trip tab synchronization", () => {
     read.clear();
   });
 
+  it("rereads an open tab when the first join comes after its preview expired", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce("old").mockResolvedValue("new");
+    const read = new TripTabRead<string>(fetch, () => "retry");
+    const viewer = subscriber();
+    const leave = read.subscribe(viewer);
+    await vi.advanceTimersByTimeAsync(61_000);
+    read.joined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(viewer.result).toHaveBeenLastCalledWith(expect.objectContaining({ data: "new" }));
+    leave();
+    read.joined();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not let a late first join cut a Retry-After wait short", async () => {
+    const fetch = vi.fn().mockRejectedValueOnce(new Error("429")).mockResolvedValue("new");
+    const read = new TripTabRead<string>(fetch, () => ({ message: "wait", retryAt: Date.now() + 90_000 }));
+    const leave = read.subscribe(subscriber());
+    await vi.advanceTimersByTimeAsync(61_000);
+    read.joined();
+    await vi.advanceTimersByTimeAsync(28_000);
+    expect(fetch).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    leave();
+    read.clear();
+  });
+
   it("shares a single foreground read with Today without rejoining the socket", async () => {
     const send = vi.spyOn(wsManager, "send").mockReturnValue(true);
     const fetch = vi.fn().mockResolvedValue("itinerary");
