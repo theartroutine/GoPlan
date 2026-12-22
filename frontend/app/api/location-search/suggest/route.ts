@@ -4,10 +4,10 @@ import {
   buildProtectedResponse,
   protectedUpstreamCall,
 } from "@/app/api/_lib/protected-upstream";
+import { fetchHereJson } from "@/app/api/location-search/_lib/here-fetch";
 import {
   consumeHereLocationSearchSlot,
   getHereLocationSearchAvailability,
-  getHereLocationSearchFetchTimeoutMs,
   getHereLocationSearchSuggestCacheTtlMs,
   readHereLocationSearchCache,
   writeHereLocationSearchCache,
@@ -71,23 +71,6 @@ function getAuthenticatedUserId(data: unknown): string | null {
   const user = asObject(payload?.user);
   const id = user?.id;
   return typeof id === "string" && id.length > 0 ? id : null;
-}
-
-async function fetchHere(url: URL): Promise<Response> {
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    getHereLocationSearchFetchTimeoutMs(),
-  );
-
-  try {
-    return await fetch(url.toString(), {
-      cache: "no-store",
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timeout);
-  }
 }
 
 export async function GET(request: NextRequest) {
@@ -169,8 +152,8 @@ export async function GET(request: NextRequest) {
   url.searchParams.set("limit", "8");
 
   try {
-    const res = await fetchHere(url);
-    if (!res.ok) {
+    const data = await fetchHereJson<HereSuggestResponse>(url, request.signal);
+    if (!data) {
       return buildProtectedResponse(
         { detail: "Location service unavailable." },
         authResult.refreshedAccessToken,
@@ -178,7 +161,6 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const data = (await res.json()) as HereSuggestResponse;
     const suggestions = (data.items ?? [])
       .sort((left, right) => getResultTypeRank(left) - getResultTypeRank(right))
       .map((item) => ({

@@ -37,7 +37,7 @@ export function ActivityLocationField({
   const [isLoading, setIsLoading] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const [searchError, setSearchError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const activeOption = useRef<HTMLLIElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -89,7 +89,6 @@ export function ActivityLocationField({
       setIsOpen(false);
       setIsLoading(false);
       setActiveIndex(-1);
-      setSearchError(null);
       return;
     }
 
@@ -106,13 +105,13 @@ export function ActivityLocationField({
         setSuggestions(results);
         setIsOpen(results.length > 0);
         setActiveIndex(-1);
-        setSearchError(null);
+        setNotice(null);
       } catch {
         if (controller.signal.aborted || requestId !== suggestRequestIdRef.current) return;
         setSuggestions([]);
         setIsOpen(false);
         setActiveIndex(-1);
-        setSearchError("Location search is unavailable. You can still enter a place manually.");
+        setNotice("Location search is unavailable. You can still enter a place manually.");
       } finally {
         if (suggestAbortRef.current === controller) {
           suggestAbortRef.current = null;
@@ -135,7 +134,11 @@ export function ActivityLocationField({
       lookupRequestIdRef.current += 1;
       pendingSelectionQueryRef.current = "";
       skipInitialManualSuggestRef.current = false;
-      setSearchError(null);
+      // Choices for the old text must not stay selectable during the debounce.
+      setSuggestions([]);
+      setIsOpen(false);
+      setActiveIndex(-1);
+      setNotice(null);
       onChange({ label: event.target.value, place: null });
     },
     [onChange],
@@ -149,7 +152,7 @@ export function ActivityLocationField({
       suggestAbortRef.current?.abort();
       lookupAbortRef.current?.abort();
       pendingSelectionQueryRef.current = suggestion.title;
-      setSearchError(null);
+      setNotice(null);
       onChange({ label: suggestion.title, place: null });
 
       const controller = new AbortController();
@@ -164,18 +167,28 @@ export function ActivityLocationField({
         onChange({
           label: suggestion.title,
           place: {
-            provider: details?.destination_provider ?? suggestion.provider,
-            provider_id: details?.destination_provider_id ?? suggestion.provider_id,
+            provider: details.destination_provider,
+            provider_id: details.destination_provider_id,
             title: suggestion.title,
-            address: details?.destination ?? suggestion.subtitle,
-            lat: details?.destination_lat ?? null,
-            lng: details?.destination_lng ?? null,
+            address: details.destination,
+            lat: details.destination_lat,
+            lng: details.destination_lng,
           },
         });
       } catch {
         if (controller.signal.aborted || requestId !== lookupRequestIdRef.current) return;
-        pendingSelectionQueryRef.current = "";
-        setSearchError("Location search is unavailable. You can still enter a place manually.");
+        onChange({
+          label: suggestion.title,
+          place: {
+            provider: suggestion.provider,
+            provider_id: suggestion.provider_id,
+            title: suggestion.title,
+            address: suggestion.subtitle,
+            lat: null,
+            lng: null,
+          },
+        });
+        setNotice("Map position is unavailable. We kept the place you chose.");
       } finally {
         if (lookupAbortRef.current === controller) {
           lookupAbortRef.current = null;
@@ -232,6 +245,7 @@ export function ActivityLocationField({
           }
           aria-controls={isOpen ? listboxId : undefined}
           aria-expanded={isOpen}
+          aria-describedby={notice ? `${inputId}-notice` : undefined}
           role="combobox"
           className="pr-8"
         />
@@ -278,9 +292,9 @@ export function ActivityLocationField({
         </ul>
       ) : null}
 
-      {searchError ? (
-        <p className="text-xs text-muted-foreground" aria-live="polite">
-          {searchError}
+      {notice ? (
+        <p id={`${inputId}-notice`} className="text-xs text-muted-foreground" aria-live="polite">
+          {notice}
         </p>
       ) : null}
     </div>
