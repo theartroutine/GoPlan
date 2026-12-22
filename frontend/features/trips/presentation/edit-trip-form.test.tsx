@@ -14,7 +14,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/features/trips/infrastructure/trips-api", () => tripsApiMock);
 
-import type { TripDetail } from "@/features/trips/domain/types";
+import type { TripDetail, UpdateTripPayload } from "@/features/trips/domain/types";
 import { EditTripForm } from "@/features/trips/presentation/edit-trip-form";
 
 describe("EditTripForm", () => {
@@ -113,18 +113,59 @@ describe("EditTripForm", () => {
       await waitFor(() => expect(tripsApiMock.bffUpdateTrip).toHaveBeenCalledExactlyOnceWith("trip-1", payload));
     });
 
-    it.each([
-      // Dropping ".00" for a whole-unit currency is not an edit of the amount.
-      ["100.00", { currency_code: "VND" }],
-      ["12.50", { currency_code: "VND", budget_estimate: "12" }],
-    ])("sends a budget of %s USD with a VND switch only if the amount changes", async (budget, payload) => {
-      tripsApiMock.bffUpdateTrip.mockResolvedValueOnce({ trip: { id: "trip-1" } });
-      const usd = { ...opened, currency_code: "USD", budget_estimate: budget };
-      const { rerender } = render(<EditTripForm trip={usd} />);
-      fireEvent.change(screen.getByLabelText(/currency/i), { target: { value: "VND" } });
-      rerender(<EditTripForm trip={{ ...usd, budget_estimate: "9000.00" }} />);
-      save();
-      await waitFor(() => expect(tripsApiMock.bffUpdateTrip).toHaveBeenCalledExactlyOnceWith("trip-1", payload));
+    describe("switching only the currency from USD to VND", () => {
+      const usd = (budget: string | null): TripDetail => ({ ...opened, currency_code: "USD", budget_estimate: budget });
+      const currency = (value: string) =>
+        fireEvent.change(screen.getByLabelText(/currency/i), { target: { value } });
+      const budget = (value: string) =>
+        fireEvent.change(screen.getByLabelText(/budget estimate/i), { target: { value } });
+      const saves = (payload: UpdateTripPayload) =>
+        waitFor(() => expect(tripsApiMock.bffUpdateTrip).toHaveBeenCalledExactlyOnceWith("trip-1", payload));
+
+      beforeEach(() => tripsApiMock.bffUpdateTrip.mockResolvedValue({ trip: { id: "trip-1" } }));
+
+      it.each([
+        ["100.00", { currency_code: "VND" }],
+        // Django rejects a fractional budget in VND, so the shown amount must go too.
+        ["12.50", { currency_code: "VND", budget_estimate: "12" }],
+      ])("converts an unchanged budget of %s", async (amount, payload) => {
+        render(<EditTripForm trip={usd(amount)} />);
+        currency("VND");
+        save();
+        await saves(payload);
+      });
+
+      it("restores the original amount when the currency is switched back", () => {
+        render(<EditTripForm trip={usd("12.50")} />);
+        currency("VND");
+        currency("USD");
+        expect(screen.getByLabelText(/budget estimate/i)).toHaveValue("12.50");
+      });
+
+      // The last value is what the captain then enters after reviewing the newer budget.
+      it.each([
+        ["9000.00", "9000", "9000"],
+        ["9000.00", "0", "0"],
+        ["9000.00", "", null],
+      ])("asks for a decision when another session saved %s, then sends %j", async (newerBudget, entered, sent) => {
+        const { rerender } = render(<EditTripForm trip={usd("12.50")} />);
+        currency("VND");
+        rerender(<EditTripForm trip={usd(newerBudget)} />);
+        save();
+        expect(await screen.findByText(/changed the budget to 9,000 USD/i)).toBeInTheDocument();
+        expect(tripsApiMock.bffUpdateTrip).not.toHaveBeenCalled();
+        budget(entered);
+        save();
+        await saves({ currency_code: "VND", budget_estimate: sent });
+      });
+
+      it("leaves the budget alone when the other session already switched to VND", async () => {
+        const { rerender } = render(<EditTripForm trip={usd("12.50")} />);
+        currency("VND");
+        rerender(<EditTripForm trip={{ ...usd("9000.00"), currency_code: "VND" }} />);
+        save();
+        await saves({ currency_code: "VND" });
+      });
     });
 
     it("does not save an amount under a currency it was not entered in", async () => {

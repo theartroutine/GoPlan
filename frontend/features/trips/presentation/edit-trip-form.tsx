@@ -8,6 +8,7 @@ import { useCallback, useState } from "react";
 import {
   apiBudgetToInputValue,
   budgetInputToPayload,
+  formatTripMoneyAmount,
   normalizeBudgetInputForCurrencyChange,
 } from "@/features/trips/domain/money";
 import {
@@ -29,6 +30,10 @@ import { DatePicker } from "@/shared/ui/date-picker";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 
+function budgetAmount(value: string | null) {
+  return value ? Number(value) : null;
+}
+
 export function EditTripForm({
   trip,
   onRefresh,
@@ -45,7 +50,11 @@ export function EditTripForm({
   const [endDate, setEndDate] = useState<string>(opened.end_date);
   const [timezone, setTimezone] = useState<string>(opened.timezone);
   const [currencyCode, setCurrencyCode] = useState<string>(opened.currency_code);
-  const [budgetEstimate, setBudgetEstimate] = useState<string>(() => initialBudgetEstimate);
+  // null = "budget not typed": the field shows the opened amount in the chosen currency.
+  const [typedBudget, setTypedBudget] = useState<string | null>(null);
+  const budgetEstimate = typedBudget ?? (currencyCode === opened.currency_code
+    ? initialBudgetEstimate
+    : normalizeBudgetInputForCurrencyChange(initialBudgetEstimate, currencyCode));
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   // A chosen cover or destination that is still loading. Submitting now would drop it.
@@ -73,8 +82,8 @@ export function EditTripForm({
 
   function handleCurrencyChange(nextCurrencyCode: string) {
     setCurrencyCode(nextCurrencyCode);
-    setBudgetEstimate((currentBudgetEstimate) =>
-      normalizeBudgetInputForCurrencyChange(currentBudgetEstimate, nextCurrencyCode),
+    setTypedBudget((current) =>
+      current === null ? null : normalizeBudgetInputForCurrencyChange(current, nextCurrencyCode),
     );
   }
 
@@ -98,14 +107,21 @@ export function EditTripForm({
       return;
     }
 
-    // Compare amounts, not text: switching currency can only drop a trailing ".00".
-    const budgetChanged = !budgetEstimate || !initialBudgetEstimate
-      ? budgetEstimate !== initialBudgetEstimate
-      : Number(submittedBudgetEstimate) !== Number(initialBudgetEstimate);
-    if (budgetChanged && currencyCode === opened.currency_code && currencyCode !== trip.currency_code) {
+    const currencyChosen = currencyCode !== opened.currency_code;
+    const budgetEdited = typedBudget !== null && (currencyChosen || typedBudget !== initialBudgetEstimate);
+    // Saving would express the stored budget in a currency it does not use yet.
+    const converting = !budgetEdited && currencyChosen && currencyCode !== trip.currency_code;
+    if (budgetEdited && !currencyChosen && currencyCode !== trip.currency_code) {
       setError(`This trip now uses ${trip.currency_code}. Choose that currency and check the budget before saving.`);
       return;
     }
+    if (converting && budgetAmount(trip.budget_estimate) !== budgetAmount(opened.budget_estimate)) {
+      const newer = formatTripMoneyAmount(trip.budget_estimate, trip.currency_code);
+      setError(`Another session ${newer ? `changed the budget to ${newer} ${trip.currency_code}` : "removed the budget"}. Enter the budget in ${currencyCode} before saving.`);
+      return;
+    }
+    // A whole-unit currency drops the fraction, and Django rejects the stored one.
+    const fractionDropped = converting && budgetAmount(budgetEstimate) !== budgetAmount(initialBudgetEstimate);
 
     setLoading(true);
 
@@ -147,11 +163,11 @@ export function EditTripForm({
       payload.timezone = timezone;
     }
 
-    if (currencyCode !== opened.currency_code) {
+    if (currencyChosen) {
       payload.currency_code = currencyCode;
     }
 
-    if (budgetChanged) {
+    if (budgetEdited || fractionDropped) {
       payload.budget_estimate = submittedBudgetEstimate || null;
     }
 
@@ -246,7 +262,7 @@ export function EditTripForm({
             id="budget_estimate"
             value={budgetEstimate}
             currencyCode={currencyCode}
-            onChange={setBudgetEstimate}
+            onChange={setTypedBudget}
           />
         </div>
       </div>
