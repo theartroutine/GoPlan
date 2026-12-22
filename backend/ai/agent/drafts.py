@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from functools import cached_property
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import models, transaction
 from django.utils import timezone
 
 from ai.action_types import (
@@ -223,18 +224,82 @@ def _effective_draft_status(draft: AIActionDraft) -> str:
     return draft.status
 
 
-def _is_active_captain(*, trip_id, user) -> bool:
-    if user is None or not getattr(user, "is_authenticated", False):
-        return False
-    return TripMember.objects.filter(
-        trip_id=trip_id,
-        user=user,
-        role=TripRole.CAPTAIN,
-        status=MemberStatus.ACTIVE,
-    ).exists()
+def _target_id(value):
+    """Parse a stored target ID the way the ORM would, or return None."""
+    try:
+        return models.UUIDField().to_python(value)
+    except ValidationError:
+        return None
 
 
-def _can_confirm_transfer(draft: AIActionDraft, viewer) -> bool:
+class _DraftReads:
+    """Rows that the drafts of one trip need for one viewer in one read.
+
+    Each group of rows is queried on first use. Build a new instance for every
+    page, push or permission check, because roles and targets can change after.
+    """
+
+    def __init__(self, drafts, *, viewer):
+        self.drafts = drafts
+        self.trip_id = drafts[0].trip_id
+        self.viewer = viewer
+
+    @cached_property
+    def membership(self) -> TripMember | None:
+        if self.viewer is None or not getattr(self.viewer, "is_authenticated", False):
+            return None
+        return (
+            TripMember.objects
+            .select_related("trip")
+            .filter(trip_id=self.trip_id, user=self.viewer, status=MemberStatus.ACTIVE)
+            .first()
+        )
+
+    @property
+    def is_captain(self) -> bool:
+        return self.membership is not None and self.membership.role == TripRole.CAPTAIN
+
+    def _target_ids(self, field_name: str) -> set:
+        ids = {
+            _target_id(draft.payload.get(field_name))
+            for draft in self.drafts
+            if isinstance(draft.payload, dict)
+            and _effective_draft_status(draft) not in FINAL_DRAFT_STATUSES
+        }
+        return ids - {None}
+
+    @cached_property
+    def activities(self) -> dict:
+        return TimelineActivity.objects.filter(
+            trip_id=self.trip_id,
+        ).in_bulk(self._target_ids("activity_id"))
+
+    @cached_property
+    def transfers(self) -> dict:
+        return SettlementTransfer.objects.filter(
+            settlement__trip_id=self.trip_id,
+            settlement__status=SettlementStatus.FINALIZED,
+        ).in_bulk(self._target_ids("transfer_id"))
+
+    @cached_property
+    def section_options(self) -> list[dict]:
+        return _timeline_section_options(trip_id=self.trip_id)
+
+    @cached_property
+    def member_options(self) -> list[dict]:
+        return _active_member_options(trip_id=self.trip_id)
+
+    @cached_property
+    def transfer_options(self) -> list[dict]:
+        return _settlement_transfer_options(trip_id=self.trip_id)
+
+    @cached_property
+    def custom_type_options(self) -> list[dict]:
+        return _custom_type_options(trip_id=self.trip_id)
+
+
+def _can_confirm_transfer(draft: AIActionDraft, reads: _DraftReads) -> bool:
+    viewer = reads.viewer
     if viewer is None or not getattr(viewer, "is_authenticated", False):
         return False
 
@@ -243,20 +308,9 @@ def _can_confirm_transfer(draft: AIActionDraft, viewer) -> bool:
         transfer = {}
     transfer_obj = None
     transfer_id = draft.payload.get("transfer_id")
-    should_lookup_transfer = bool(transfer_id)
-    if should_lookup_transfer and transfer_id:
-        try:
-            transfer_obj = SettlementTransfer.objects.get(
-                pk=transfer_id,
-                settlement__trip_id=draft.trip_id,
-                settlement__status=SettlementStatus.FINALIZED,
-            )
-        except (
-            SettlementTransfer.DoesNotExist,
-            TypeError,
-            ValueError,
-            ValidationError,
-        ):
+    if transfer_id:
+        transfer_obj = reads.transfers.get(_target_id(transfer_id))
+        if transfer_obj is None:
             return False
         transfer = {
             "payer_id": str(transfer_obj.payer_id),
@@ -276,20 +330,24 @@ def _can_confirm_transfer(draft: AIActionDraft, viewer) -> bool:
     return False
 
 
-def can_confirm_action_draft(draft: AIActionDraft, *, viewer) -> bool:
+def _can_confirm(draft: AIActionDraft, reads: _DraftReads) -> bool:
     if _effective_draft_status(draft) != AIActionDraftStatus.READY:
         return False
     required_confirmation = _effective_required_confirmation(draft)
     if required_confirmation == AI_CONFIRMATION_CAPTAIN:
-        return _is_active_captain(trip_id=draft.trip_id, user=viewer)
+        return reads.is_captain
     if required_confirmation == AI_CONFIRMATION_TIMELINE_ACTIVITY_STATUS:
-        return can_update_timeline_activity_status(
-            trip_id=draft.trip_id,
-            activity_id=draft.payload.get("activity_id"),
-            actor=viewer,
+        return reads.membership is not None and can_update_timeline_activity_status(
+            reads.activities.get(_target_id(draft.payload.get("activity_id"))),
+            membership=reads.membership,
+            actor=reads.viewer,
             status=draft.payload.get("status"),
         )
-    return _can_confirm_transfer(draft, viewer)
+    return _can_confirm_transfer(draft, reads)
+
+
+def can_confirm_action_draft(draft: AIActionDraft, *, viewer) -> bool:
+    return _can_confirm(draft, _DraftReads([draft], viewer=viewer))
 
 
 STATIC_CHOICE_LABELS = {
@@ -401,7 +459,7 @@ def _custom_type_options(*, trip_id) -> list[dict]:
     ]
 
 
-def _enrich_missing_field(field: dict, *, draft: AIActionDraft) -> dict:
+def _enrich_missing_field(field: dict, *, draft: AIActionDraft, reads: _DraftReads) -> dict:
     enriched = dict(field)
     name = enriched.get("name")
     if name == "title" and draft.action_type in {AI_ACTION_EXPENSE_CREATE, AI_ACTION_EXPENSE_UPDATE}:
@@ -415,19 +473,19 @@ def _enrich_missing_field(field: dict, *, draft: AIActionDraft) -> dict:
         return enriched
     if name == "section_id":
         enriched["type"] = "select"
-        enriched["options"] = _timeline_section_options(trip_id=draft.trip_id)
+        enriched["options"] = reads.section_options
         return enriched
     if name in {"user_id", "collector_id", "payer_id", "assignee_user_id"}:
         enriched["type"] = "select"
-        enriched["options"] = _active_member_options(trip_id=draft.trip_id)
+        enriched["options"] = reads.member_options
         return enriched
     if name == "transfer_id":
         enriched["type"] = "select"
-        enriched["options"] = _settlement_transfer_options(trip_id=draft.trip_id)
+        enriched["options"] = reads.transfer_options
         return enriched
     if name == "custom_type_id":
         enriched["type"] = "select"
-        enriched["options"] = _custom_type_options(trip_id=draft.trip_id)
+        enriched["options"] = reads.custom_type_options
         return enriched
     if name in {"data", "place"}:
         enriched["type"] = "json"
@@ -435,7 +493,8 @@ def _enrich_missing_field(field: dict, *, draft: AIActionDraft) -> dict:
     return enriched
 
 
-def can_cancel_action_draft(draft: AIActionDraft, *, viewer) -> bool:
+def _can_cancel(draft: AIActionDraft, reads: _DraftReads) -> bool:
+    viewer = reads.viewer
     if _effective_draft_status(draft) in FINAL_DRAFT_STATUSES:
         return False
     if viewer is None or not getattr(viewer, "is_authenticated", False):
@@ -444,46 +503,31 @@ def can_cancel_action_draft(draft: AIActionDraft, *, viewer) -> bool:
         return True
     required_confirmation = _effective_required_confirmation(draft)
     if required_confirmation == AI_CONFIRMATION_CAPTAIN:
-        return _is_active_captain(trip_id=draft.trip_id, user=viewer)
-    return can_confirm_action_draft(draft, viewer=viewer)
+        return reads.is_captain
+    return _can_confirm(draft, reads)
 
 
-def _can_edit_timeline_status_draft(draft: AIActionDraft, viewer) -> bool:
-    if viewer is None or not getattr(viewer, "is_authenticated", False):
+def can_cancel_action_draft(draft: AIActionDraft, *, viewer) -> bool:
+    return _can_cancel(draft, _DraftReads([draft], viewer=viewer))
+
+
+def _can_edit_timeline_status_draft(draft: AIActionDraft, reads: _DraftReads) -> bool:
+    membership = reads.membership
+    if membership is None or membership.trip.status not in {TripStatus.PLANNING, TripStatus.ONGOING}:
         return False
-    activity_id = draft.payload.get("activity_id")
-    if not activity_id:
+    activity = reads.activities.get(_target_id(draft.payload.get("activity_id")))
+    if activity is None:
         return False
-    try:
-        activity = TimelineActivity.objects.select_related("trip").get(
-            pk=activity_id,
-            trip_id=draft.trip_id,
-            trip__status__in={TripStatus.PLANNING, TripStatus.ONGOING},
-        )
-    except (
-        TimelineActivity.DoesNotExist,
-        TypeError,
-        ValueError,
-        ValidationError,
-    ):
-        return False
-    if _is_active_captain(trip_id=draft.trip_id, user=viewer):
-        return True
-    if not TripMember.objects.filter(
-        trip_id=draft.trip_id,
-        user=viewer,
-        status=MemberStatus.ACTIVE,
-    ).exists():
-        return False
-    if activity.assignee_scope == TimelineActivityAssigneeScope.EVERYONE:
+    if reads.is_captain or activity.assignee_scope == TimelineActivityAssigneeScope.EVERYONE:
         return True
     return (
         activity.assignee_scope == TimelineActivityAssigneeScope.USER
-        and activity.assignee_user_id == viewer.id
+        and activity.assignee_user_id == reads.viewer.id
     )
 
 
-def can_edit_action_draft(draft: AIActionDraft, *, viewer) -> bool:
+def _can_edit(draft: AIActionDraft, reads: _DraftReads) -> bool:
+    viewer = reads.viewer
     if _effective_draft_status(draft) != AIActionDraftStatus.NEEDS_INFO:
         return False
     if viewer is None or not getattr(viewer, "is_authenticated", False):
@@ -492,26 +536,46 @@ def can_edit_action_draft(draft: AIActionDraft, *, viewer) -> bool:
         return True
     required_confirmation = _effective_required_confirmation(draft)
     if required_confirmation == AI_CONFIRMATION_CAPTAIN:
-        return _is_active_captain(trip_id=draft.trip_id, user=viewer)
+        return reads.is_captain
     if required_confirmation == AI_CONFIRMATION_TIMELINE_ACTIVITY_STATUS:
-        return _can_edit_timeline_status_draft(draft, viewer)
-    return _can_confirm_transfer(draft, viewer)
+        return _can_edit_timeline_status_draft(draft, reads)
+    return _can_confirm_transfer(draft, reads)
+
+
+def can_edit_action_draft(draft: AIActionDraft, *, viewer) -> bool:
+    return _can_edit(draft, _DraftReads([draft], viewer=viewer))
 
 
 def build_action_draft_payload(draft: AIActionDraft, *, viewer) -> dict:
+    return _build_payload(draft, _DraftReads([draft], viewer=viewer))
+
+
+def build_action_draft_payloads(drafts, *, viewer) -> list[dict]:
+    """Build payloads in the given order with one set of reads per trip."""
+    by_trip: dict = {}
+    for draft in drafts:
+        by_trip.setdefault(draft.trip_id, []).append(draft)
+    reads = {
+        trip_id: _DraftReads(trip_drafts, viewer=viewer)
+        for trip_id, trip_drafts in by_trip.items()
+    }
+    return [_build_payload(draft, reads[draft.trip_id]) for draft in drafts]
+
+
+def _build_payload(draft: AIActionDraft, reads: _DraftReads) -> dict:
     status = _effective_draft_status(draft)
-    can_confirm = can_confirm_action_draft(draft, viewer=viewer)
-    can_edit = can_edit_action_draft(draft, viewer=viewer)
+    can_confirm = _can_confirm(draft, reads)
+    can_edit = _can_edit(draft, reads)
     display = draft.display
     preview = draft.preview
     if draft.action_type == AI_ACTION_EXPENSE_CREATE and (can_confirm or can_edit):
         participants = reviewed_participants(draft)
         if not participants:
             preview = {**preview, "split_unavailable": True}
-        if not participants or can_confirm or _is_active_captain(trip_id=draft.trip_id, user=viewer):
+        if not participants or can_confirm or reads.is_captain:
             display = split_review_display(draft, participants)
     missing_fields = [
-        _enrich_missing_field(field, draft=draft)
+        _enrich_missing_field(field, draft=draft, reads=reads)
         for field in normalize_missing_fields(draft.missing_fields, strict=False)
     ]
     return {
@@ -520,7 +584,7 @@ def build_action_draft_payload(draft: AIActionDraft, *, viewer) -> dict:
         "status": status,
         "required_confirmation": _effective_required_confirmation(draft),
         "can_confirm": can_confirm,
-        "can_cancel": can_cancel_action_draft(draft, viewer=viewer),
+        "can_cancel": _can_cancel(draft, reads),
         "can_edit": can_edit,
         "display": display,
         "summary": draft.summary,
