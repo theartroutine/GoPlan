@@ -63,8 +63,10 @@ export function DashboardContent() {
 
 function TripResults({ status, query }: { status: TripStatus | null; query: string }) {
   const { trips, loading, error, unavailable, hasMore, loadPage } = useDashboardTrips(status, query);
+  const results = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
   const focusIndex = useRef<number | null>(null);
+  const focusedCard = useRef<{ card: Element; index: number } | null>(null);
 
   useEffect(() => {
     if (loading || focusIndex.current === null) return;
@@ -72,10 +74,27 @@ function TripResults({ status, query }: { status: TripStatus | null; query: stri
     focusIndex.current = null;
   }, [loading, trips]);
 
+  // React sends no blur for a removed card. Hand its focus to the neighbor, or
+  // to the remaining action once an emptied list settles.
+  useEffect(() => {
+    const focused = focusedCard.current;
+    if (!focused) return;
+    const cards = Array.from(grid.current?.querySelectorAll("a") ?? []);
+    if (focused.card.isConnected) {
+      focused.index = cards.findIndex((card) => card === focused.card);
+    } else if (document.activeElement !== document.body) {
+      focusedCard.current = null;
+    } else {
+      const target = cards[Math.min(focused.index, cards.length - 1)] ??
+        results.current?.querySelector<HTMLElement>("a, button");
+      target?.focus();
+    }
+  }, [loading, trips]);
+
   const empty = !loading && !error && trips.length === 0;
   if (empty && !status && !query) {
     return (
-      <div role="status" className="py-12 text-center">
+      <div ref={results} role="status" className="py-12 text-center">
         <p className="text-muted-foreground">No trips yet.</p>
         <Button asChild className="mt-4 min-h-11">
           <Link href="/trips/create">Create your first trip</Link>
@@ -85,7 +104,7 @@ function TripResults({ status, query }: { status: TripStatus | null; query: stri
   }
 
   return (
-    <>
+    <div ref={results}>
       {(status || query) && (
         <div className={empty ? "py-12 text-center" : undefined}>
           {empty && <p role="status" className="text-muted-foreground">No trips match your filters.</p>}
@@ -94,7 +113,15 @@ function TripResults({ status, query }: { status: TripStatus | null; query: stri
           </Button>
         </div>
       )}
-      <div ref={grid} className="divide-y">
+      <div
+        ref={grid}
+        className="divide-y"
+        onFocus={({ currentTarget, target }) => {
+          const index = Array.from(currentTarget.querySelectorAll("a")).findIndex((card) => card.contains(target));
+          focusedCard.current = { card: target, index };
+        }}
+        onBlur={() => { focusedCard.current = null; }}
+      >
         {trips.map((trip, index) => (
           <TripCard key={trip.id} trip={trip} eagerImage={index === 0} />
         ))}
@@ -131,6 +158,6 @@ function TripResults({ status, query }: { status: TripStatus | null; query: stri
           )}
         </div>
       )}
-    </>
+    </div>
   );
 }

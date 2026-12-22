@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useNotifications } from "@/features/notifications/application/notifications-context";
 import { getApiErrorStatus } from "@/shared/http/api-errors";
 import { readFailure } from "@/shared/http/read-failure";
+import { useTripAccessEvents } from "@/features/trips/application/use-trip-access-events";
 import type { TripListItem, TripStatus } from "@/features/trips/domain/types";
 import { bffListTrips } from "@/features/trips/infrastructure/trips-api";
 
@@ -31,44 +32,86 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
   const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [request, setRequest] = useState<{ cursor?: string } | null>(null);
+  // `pages` is how many the list holds once the request succeeds. Without a
+  // cursor the request reads them all from the start and replaces the rows.
+  const [request, setRequest] = useState<{ cursor?: string; pages: number }>({ pages: 1 });
+  const [refreshing, setRefreshing] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
+  const activeRead = useRef<AbortController | null>(null);
 
   function loadPage() {
     if (loading || unavailable) return;
     setLoading(true);
     setError(null);
-    setRequest({ cursor: next ?? undefined });
+    if (error) setRequest({ ...request });
+    // The cursor may predate a refresh in flight. Read one more page with it.
+    else setRequest({ cursor: refreshing ? undefined : next ?? undefined, pages: request.pages + 1 });
   }
+
+  function refresh() {
+    if (unavailable) return;
+    // Abort now. Effect cleanup runs after a render, and a late page could land first.
+    activeRead.current?.abort();
+    setRefreshing(true);
+    setRequest(({ pages }) => ({ pages }));
+  }
+
+  // Reads that began before the change are discarded, so a late page cannot
+  // restore a revoked trip. The next read is authoritative.
+  useTripAccessEvents((event) => {
+    if (event.kind === "removed") {
+      setTrips((current) => current.filter((trip) => trip.id !== event.tripId));
+    }
+    refresh();
+  });
+
+  const onReturn = useEffectEvent(() => {
+    if (!document.hidden) refresh();
+  });
+  useEffect(() => {
+    const listener = () => onReturn();
+    document.addEventListener("visibilitychange", listener);
+    return () => document.removeEventListener("visibilitychange", listener);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
+    activeRead.current = controller;
     const { signal } = controller;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
     async function loadTrips(attempt = 0) {
       try {
-        const data = await bffListTrips(
-          { ...request, q: q || undefined, status: status ?? undefined },
-          signal,
-        );
-        if (signal.aborted) return;
+        const rows: TripListItem[] = [];
+        let cursor = request.cursor;
+        let remaining = request.cursor ? 1 : request.pages;
+        do {
+          const data = await bffListTrips(
+            { cursor, q: q || undefined, status: status ?? undefined },
+            signal,
+          );
+          if (signal.aborted) return;
+          rows.push(...data.results);
+          cursor = data.next ?? undefined;
+          remaining -= 1;
+        } while (cursor && remaining > 0);
 
         setTrips((current) => {
-          const byId = new Map(current.map((trip) => [trip.id, trip]));
-          for (const trip of data.results) byId.set(trip.id, trip);
+          const byId = new Map(request.cursor ? current.map((trip) => [trip.id, trip]) : []);
+          for (const trip of rows) byId.set(trip.id, trip);
           return Array.from(byId.values());
         });
-        setNext(data.next);
+        setNext(cursor ?? null);
         setError(null);
         setLoading(false);
+        setRefreshing(false);
       } catch (error) {
         if (signal.aborted) return;
 
         const status = getApiErrorStatus(error);
         const reason = readFailure(error);
-        // Only the automatic first load gets bounded network recovery.
-        if (!request && attempt < RETRY_DELAYS_MS.length &&
+        // Reads from the start get bounded network recovery. Load more waits for a retry.
+        if (!request.cursor && attempt < RETRY_DELAYS_MS.length &&
           (status === null || status >= 500 || (status === 401 && reason === "temporary" && attempt === 0))) {
           retryTimer = setTimeout(() => {
             if (!signal.aborted) {
@@ -87,6 +130,7 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
           setError(status === 429 ? "Too many requests. Please wait before retrying." : LOAD_TRIPS_ERROR_MESSAGE);
         }
         setLoading(false);
+        setRefreshing(false);
       }
     }
 
@@ -100,5 +144,13 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
     };
   }, [request, q, status]);
 
-  return { trips, loading, error, unavailable, hasMore: Boolean(next), loadPage };
+  return {
+    trips,
+    // An emptied list is undecided until the refresh confirms it.
+    loading: loading || (refreshing && trips.length === 0),
+    error,
+    unavailable,
+    hasMore: Boolean(next),
+    loadPage,
+  };
 }

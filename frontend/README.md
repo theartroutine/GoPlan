@@ -32,6 +32,8 @@ The browser opens `/ws/realtime` directly on the ASGI origin and offers `goplan.
 
 The trip layout [subscribes](features/trips/application/trip-tab-sync.ts) even when Chat is closed. Each `trip.invalidated` event carries a trip ID and a domain. A trip change refreshes detail and dependent permissions. Poll and checklist changes refresh only open panels. Expenses also invalidate the report. Mounted consumers can use [useTripInvalidation](features/trips/presentation/trip-invalidation.tsx) to schedule an authorized read for a domain or for `all` on recovery. The client reconciles reads after joining, reconnecting and returning to the foreground. The [tab cache](features/trips/application/trip-tab-read.ts) may supply a preview for up to 60 seconds. Revalidate membership and permissions before enabling mutations. A role-change event prompts a fresh read and cannot confer captaincy.
 
+My Trips has no trip subscription. It [reacts](features/trips/application/use-trip-access-events.ts) to live removal and cancellation notices on the same socket. A removal hides the trip at once, then the loaded pages are read again. Connecting and returning to the foreground also read them. Old notices in the notification list never hide a trip, because the person may have rejoined.
+
 ## Contracts worth checking
 
 All trip suffixes below follow `/api/trips/{tripId}`. See the [accounting rules](../README.md#roles-and-expenses) for worked examples.
