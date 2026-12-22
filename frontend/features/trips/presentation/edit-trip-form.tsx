@@ -98,7 +98,10 @@ export function EditTripForm({
       return;
     }
 
-    const budgetChanged = budgetEstimate !== initialBudgetEstimate;
+    // Compare amounts, not text: switching currency can only drop a trailing ".00".
+    const budgetChanged = !budgetEstimate || !initialBudgetEstimate
+      ? budgetEstimate !== initialBudgetEstimate
+      : Number(submittedBudgetEstimate) !== Number(initialBudgetEstimate);
     if (budgetChanged && currencyCode === opened.currency_code && currencyCode !== trip.currency_code) {
       setError(`This trip now uses ${trip.currency_code}. Choose that currency and check the budget before saving.`);
       return;

@@ -113,6 +113,20 @@ describe("EditTripForm", () => {
       await waitFor(() => expect(tripsApiMock.bffUpdateTrip).toHaveBeenCalledExactlyOnceWith("trip-1", payload));
     });
 
+    it.each([
+      // Dropping ".00" for a whole-unit currency is not an edit of the amount.
+      ["100.00", { currency_code: "VND" }],
+      ["12.50", { currency_code: "VND", budget_estimate: "12" }],
+    ])("sends a budget of %s USD with a VND switch only if the amount changes", async (budget, payload) => {
+      tripsApiMock.bffUpdateTrip.mockResolvedValueOnce({ trip: { id: "trip-1" } });
+      const usd = { ...opened, currency_code: "USD", budget_estimate: budget };
+      const { rerender } = render(<EditTripForm trip={usd} />);
+      fireEvent.change(screen.getByLabelText(/currency/i), { target: { value: "VND" } });
+      rerender(<EditTripForm trip={{ ...usd, budget_estimate: "9000.00" }} />);
+      save();
+      await waitFor(() => expect(tripsApiMock.bffUpdateTrip).toHaveBeenCalledExactlyOnceWith("trip-1", payload));
+    });
+
     it("does not save an amount under a currency it was not entered in", async () => {
       tripsApiMock.bffUpdateTrip.mockResolvedValueOnce({ trip: { id: "trip-1" } });
       const { rerender } = render(<EditTripForm trip={opened} />);

@@ -106,8 +106,6 @@ class TripTabSocketTests(TransactionTestCase):
             {"name": "Again", "timezone": "UTC", "currency_code": "VND", "budget_estimate": Decimal("500")},
         ]:
             with self.subTest(fields=list(fields)):
-                await self.edit(rollback=True, **fields)
-                self.assertTrue(await socket.receive_nothing(timeout=0.1))
                 await self.edit(**fields)
                 self.assertEqual(await socket.receive_json_from(), {
                     "type": "trip.invalidated", **self.key, "domain": "trip",
@@ -116,8 +114,9 @@ class TripTabSocketTests(TransactionTestCase):
                 self.assertTrue(await socket.receive_nothing(timeout=0.1))
         await socket.disconnect()
 
-    async def test_rejected_detail_edits_send_no_hint(self):
+    async def test_rejected_or_rolled_back_detail_edits_send_no_hint(self):
         socket = await self.subscribe()
+        await self.edit(rollback=True, name="Undone", timezone="UTC", budget_estimate=Decimal("500"))
         with self.assertRaises(TripPermissionError):
             await self.edit(actor=self.reader, name="Hijacked")
         with self.assertRaises(TripDateRangeError):
