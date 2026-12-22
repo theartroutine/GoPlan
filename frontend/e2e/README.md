@@ -93,6 +93,8 @@ WebSocket ticket flow to Django ASGI.
   with the connection. Filters, loaded pages, focus and a rejoined trip remain. [Checklist](checklist.journey.ts)
   covers preparation without itinerary days, resuming an unsent task after a
   Schedule lookup, assignment changes and retry after a lost response.
+- [Creating a trip](trip-submit.journey.ts) waits for a chosen place and a real cover upload,
+  loses the committed response, cancels another cover and retries. Django must hold one trip.
 - [Session recovery](session-recovery.journey.ts) spends the real refresh limit, reloads and
   waits for Django's `Retry-After` before the dashboard returns without signing in again.
 - [Today](trip-today.journey.ts) uses the trip time zone. Other journeys cover

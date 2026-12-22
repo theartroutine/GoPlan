@@ -45,6 +45,10 @@ export function EditTripForm({
   const [budgetEstimate, setBudgetEstimate] = useState<string>(() => initialBudgetEstimate);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // A chosen cover or destination that is still loading. Submitting now would drop it.
+  const [coverPending, setCoverPending] = useState(false);
+  const [destinationPending, setDestinationPending] = useState(false);
+  const choicePending = coverPending || destinationPending;
 
   // -------- Destination State --------
   // pickerValue is null on mount — user has not changed the destination yet.
@@ -53,10 +57,8 @@ export function EditTripForm({
   const [rawDestination, setRawDestination] = useState(trip.destination);
 
   // -------- Cover Image State --------
-  // coverPreviewUrl initializes to the trip's existing cover URL or default placeholder.
-  // permanentCoverUrl is null on mount (null = "cover not changed").
-  const [coverPreviewUrl, setCoverPreviewUrl] = useState<string>(trip.cover_image_url ?? "");
-  const [permanentCoverUrl, setPermanentCoverUrl] = useState<string | null>(null);
+  // null = "cover not changed": the preview shows the trip's cover and PATCH omits it.
+  const [newCoverUrl, setNewCoverUrl] = useState<string | null>(null);
 
   /**
    * Called when the user commits a new place selection from the dropdown.
@@ -65,15 +67,6 @@ export function EditTripForm({
   const handlePickerChange = useCallback((value: DestinationPickerValue | null) => {
     setPickerValue(value);
   }, []);
-
-  /**
-   * Called by CoverImagePicker when the user uploads a custom image.
-   * The URL received here is always a permanent /media/... URL.
-   */
-  function handleCoverChange(url: string) {
-    setCoverPreviewUrl(url);
-    setPermanentCoverUrl(url);
-  }
 
   function handleCurrencyChange(nextCurrencyCode: string) {
     setCurrencyCode(nextCurrencyCode);
@@ -84,7 +77,7 @@ export function EditTripForm({
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (loading) return;
+    if (loading || choicePending) return;
     setError(null);
 
     const form = new FormData(e.currentTarget);
@@ -134,8 +127,8 @@ export function EditTripForm({
     }
 
     // If user uploaded a custom cover, send it independently from destination updates.
-    if (permanentCoverUrl) {
-      payload.cover_image_url = permanentCoverUrl;
+    if (newCoverUrl) {
+      payload.cover_image_url = newCoverUrl;
     }
 
     if (timezone && timezone !== trip.timezone) {
@@ -178,7 +171,6 @@ export function EditTripForm({
   }
 
   const endMinDate = startDate ? new Date(startDate + "T00:00:00") : undefined;
-  const isSubmitDisabled = loading;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5 [&_button]:min-h-11 [&_input]:min-h-11 [&_select]:min-h-11 [&_textarea]:min-h-24">
@@ -193,6 +185,7 @@ export function EditTripForm({
           initialValue={trip.destination}
           onChange={handlePickerChange}
           onRawInputChange={setRawDestination}
+          onSelectionPendingChange={setDestinationPending}
           required
         />
       </div>
@@ -245,7 +238,11 @@ export function EditTripForm({
           />
         </div>
       </div>
-      <CoverImagePicker coverUrl={coverPreviewUrl} onChange={handleCoverChange} />
+      <CoverImagePicker
+        coverUrl={newCoverUrl ?? trip.cover_image_url ?? ""}
+        onChange={setNewCoverUrl}
+        onPendingChange={setCoverPending}
+      />
       <TripDescriptionField defaultValue={trip.description} />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-wrap gap-3 border-t pt-5 sm:justify-end">
@@ -257,8 +254,11 @@ export function EditTripForm({
         >
           Cancel
         </Button>
-        <Button type="submit" className="flex-1 sm:flex-none" disabled={isSubmitDisabled}>
-          {loading ? "Saving…" : "Save changes"}
+        <Button type="submit" className="flex-1 sm:flex-none" disabled={loading || choicePending}>
+          {loading ? "Saving…"
+            : coverPending ? "Waiting for cover…"
+            : destinationPending ? "Checking destination…"
+            : "Save changes"}
         </Button>
       </div>
     </form>

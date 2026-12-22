@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Upload, X } from "lucide-react";
 
 import { bffUploadTripCover } from "@/features/trips/infrastructure/trips-api";
 import {
@@ -20,21 +20,43 @@ type Props = {
   coverUrl: string;
   /** Called with the new permanent /media/... URL after the user uploads a custom image. */
   onChange: (url: string) => void;
+  /** True from choosing a photo until it is uploaded, fails or is canceled. */
+  onPendingChange: (pending: boolean) => void;
 };
 
-export function CoverImagePicker({ coverUrl, onChange }: Props) {
+export function CoverImagePicker({ coverUrl, onChange, onPendingChange }: Props) {
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // The current choice. Anything that finishes for an aborted one is ignored.
+  const choiceRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => choiceRef.current?.abort(), []);
+
+  function setPending(pending: boolean) {
+    setUploading(pending);
+    onPendingChange(pending);
+  }
+
+  function cancelUpload() {
+    choiceRef.current?.abort();
+    setPending(false);
+  }
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    // Reset so the same file can be re-selected
+    e.target.value = "";
     if (!file) return;
 
+    choiceRef.current?.abort();
+    const choice = new AbortController();
+    choiceRef.current = choice;
     setUploadError(null);
-    setUploading(true);
+    setPending(true);
     try {
       const result = await preprocessImageFile(file, COVER_PREPROCESS_TARGET);
+      if (choice.signal.aborted) return;
       if (!result.ok) {
         setUploadError(
           result.code === "UNSUPPORTED"
@@ -43,9 +65,10 @@ export function CoverImagePicker({ coverUrl, onChange }: Props) {
         );
         return;
       }
-      const url = await bffUploadTripCover(result.file);
-      onChange(url);
+      const url = await bffUploadTripCover(result.file, choice.signal);
+      if (!choice.signal.aborted) onChange(url);
     } catch (error) {
+      if (choice.signal.aborted) return;
       setUploadError(
         extractAxiosErrorDetail(
           error,
@@ -53,9 +76,7 @@ export function CoverImagePicker({ coverUrl, onChange }: Props) {
         ),
       );
     } finally {
-      setUploading(false);
-      // Reset so the same file can be re-selected
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (!choice.signal.aborted) setPending(false);
     }
   }
 
@@ -77,13 +98,15 @@ export function CoverImagePicker({ coverUrl, onChange }: Props) {
           type="button"
           variant="outline"
           size="sm"
-          disabled={uploading}
-          onClick={() => fileInputRef.current?.click()}
+          onClick={uploading ? cancelUpload : () => fileInputRef.current?.click()}
           className="gap-1.5"
         >
-          <Upload className="h-3.5 w-3.5" />
-          {uploading ? "Uploading…" : "Change cover image"}
+          {uploading ? <X className="h-3.5 w-3.5" /> : <Upload className="h-3.5 w-3.5" />}
+          {uploading ? "Cancel upload" : "Change cover image"}
         </Button>
+        <span role="status" className="text-sm text-muted-foreground">
+          {uploading && "Uploading…"}
+        </span>
         <input
           ref={fileInputRef}
           type="file"
