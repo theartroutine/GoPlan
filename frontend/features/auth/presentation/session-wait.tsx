@@ -55,7 +55,7 @@ export function SessionWaitPage() {
   const { retry } = useAuth();
   return (
     <AuthPage
-      title="We couldn’t check your sign-in yet"
+      title="We couldn’t check your session yet"
       footer={retry && !retry.automatic && <Link href="/login">Sign in again</Link>}
     >
       <SessionNotice />

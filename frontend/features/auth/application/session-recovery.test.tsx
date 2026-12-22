@@ -112,13 +112,6 @@ it.each([undefined, "soon", "-5"])("backs off and then stops when Retry-After is
   await advance(10 * 60_000);
   expect(calls).toEqual([0, 5_000, 20_000, 60_000]);
   expect(auth.status).toBe("waiting");
-  expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", "/login");
-
-  answer(session);
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await advance(0);
-  expect(calls).toHaveLength(5);
-  expect(screen.getByText("My Trips")).toBeVisible();
 });
 
 it("holds the manual retry until the last deadline", async () => {
@@ -132,7 +125,15 @@ it("holds the manual retry until the last deadline", async () => {
   await advance(29_000);
   expect(calls).toHaveLength(4);
   await advance(1_000);
-  expect(retry).toBeEnabled();
+  await otherTab("email_verified");
+  expect(calls).toHaveLength(4);
+  expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", "/login");
+
+  answer(session);
+  fireEvent.click(retry);
+  await advance(0);
+  expect(calls).toHaveLength(5);
+  expect(screen.getByText("My Trips")).toBeVisible();
 });
 
 it("honors an HTTP date and leaves a very long wait to the person", async () => {
@@ -155,6 +156,40 @@ it.each([503, null])("retries quickly, then waits, when the server fails with %s
   expect(auth.status).toBe("waiting");
   await advance(5_000);
   expect(screen.getByText("My Trips")).toBeVisible();
+});
+
+it("keeps waiting when a busy server then stops answering", async () => {
+  answer(failure(503), failure(503), new Promise(() => {}));
+  open();
+  await advance(5_000);
+  expect(calls).toEqual([0, 150, 550]);
+  expect(auth.status).toBe("waiting");
+  // The next round times out three times. The server has still not ended the session.
+  await advance(20_000);
+  expect(calls).toHaveLength(6);
+  expect(auth.status).toBe("waiting");
+});
+
+it("adds no parallel check when another tab reports during a quick retry", async () => {
+  answer(failure(503), failure(429, "30"), session);
+  open();
+  await advance(10);
+  await otherTab("email_verified");
+  await advance(1_000);
+  expect(calls).toEqual([0, 150]);
+  await advance(29_150);
+  expect(calls).toEqual([0, 150, 30_150]);
+  expect(auth.status).toBe("authenticated");
+});
+
+it("checks once more when email is verified elsewhere during a refused check", async () => {
+  let refuse!: (error: Error) => void;
+  answer(new Promise((_, reject) => { refuse = reject; }), session);
+  open();
+  await otherTab("email_verified");
+  await act(async () => refuse(failure(401)));
+  expect(calls).toHaveLength(2);
+  expect(auth.status).toBe("authenticated");
 });
 
 it.each([

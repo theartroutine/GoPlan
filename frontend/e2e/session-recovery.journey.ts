@@ -28,7 +28,7 @@ test("a throttled session check waits for the server, then reopens the page", as
   const wait = Number(response.headers()["retry-after"]) * 1000;
   expect(wait).toBeGreaterThan(0);
 
-  await expect(page.getByRole("heading", { name: "We couldn’t check your sign-in yet" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "We couldn’t check your session yet" })).toBeVisible();
   await expect(page.getByText(/^Next check in \d+ seconds?\.$/)).toBeVisible();
   await expect(trips).toBeHidden();
   await page.evaluate(() => {

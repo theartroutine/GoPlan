@@ -13,7 +13,7 @@ import {
 import axios from "axios";
 
 import type { AuthAction, AuthState, AuthUser, BffAuthResponse, SessionRetry } from "@/features/auth/domain/types";
-import { planRetry, retryAfterMs } from "@/features/auth/application/session-retry";
+import { isTemporary, planRetry, retryAfterMs } from "@/features/auth/application/session-retry";
 import { bindOfflineAccount, clearOfflineAccount } from "@/shared/offline/session";
 import { disablePush, syncPush } from "@/features/notifications/application/web-push";
 import { tokenManager } from "@/features/auth/infrastructure/token-manager";
@@ -123,17 +123,6 @@ function bffMeWithTimeout(parentSignal: AbortSignal): Promise<BffAuthResponse> {
   });
 }
 
-async function loadSession(signal: AbortSignal): Promise<BffAuthResponse> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      return await bffMeWithTimeout(signal);
-    } catch (error) {
-      if (attempt >= BOOTSTRAP_RETRY_DELAYS_MS.length || !isQuickRetryError(error)) throw error;
-      await sleep(BOOTSTRAP_RETRY_DELAYS_MS[attempt], signal);
-    }
-  }
-}
-
 function authReducer(state: AuthState, action: AuthAction): AuthState {
   switch (action.type) {
     case "AUTH_LOADING":
@@ -165,8 +154,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(authReducer, initialState);
 
   const workRef = useRef<AbortController | null>(null);
-  /** Set while a session check is unresolved. `retry` is null until its first wait. */
-  const checkRef = useRef<{ retry: SessionRetry | null } | null>(null);
+  /** Set while the session is unresolved. `reread`: another tab changed it during a request. */
+  const checkRef = useRef<{ retry: SessionRetry | null; reread: boolean } | null>(null);
 
   /** Drop every pending session check so a late response cannot apply. */
   const cancelChecks = useCallback(() => {
@@ -184,43 +173,73 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const checkSession = useCallback(async () => {
-    const signal = cancelChecks();
-    checkRef.current = { retry: null };
+  /** Read the session again after another tab changed it. Best effort. */
+  const syncSession = useCallback(() => {
+    // An unresolved check already owns the next request and its deadline.
+    if (checkRef.current) {
+      checkRef.current.reread = true;
+      return;
+    }
+    const signal = workRef.current?.signal;
+    void bffMe(signal)
+      .then((data) => { if (!signal?.aborted) applySession(data); })
+      .catch(() => {});
+  }, [applySession]);
 
-    for (let waits = 0; ; waits += 1) {
+  const checkSession = useCallback(async (resumed?: SessionRetry) => {
+    const signal = cancelChecks();
+    const check = { retry: resumed ?? null, reread: false };
+    checkRef.current = check;
+    // Requests that only ever time out end signed out. Once the server has
+    // failed in any other way, a timeout is more of the same outage.
+    let busy = !!resumed;
+    let quick = 0;
+    let waits = 0;
+
+    while (!signal.aborted) {
+      check.reread = false;
       try {
-        const data = await loadSession(signal);
+        const data = await bffMeWithTimeout(signal);
         if (signal.aborted) return;
         checkRef.current = null;
         applySession(data);
+        if (check.reread) syncSession();
         return;
       } catch (error) {
         if (signal.aborted) return;
-        const retry = planRetry(error, waits);
-        if (!retry) {
-          checkRef.current = null;
-          tokenManager.clear();
-          dispatch({ type: "AUTH_LOGOUT" });
-          return;
+        busy ||= isTemporary(error);
+        if (quick < BOOTSTRAP_RETRY_DELAYS_MS.length && isQuickRetryError(error)) {
+          await sleep(BOOTSTRAP_RETRY_DELAYS_MS[quick], signal);
+          quick += 1;
+          continue;
         }
-        checkRef.current = { retry };
-        dispatch({ type: "AUTH_WAITING", retry });
-        if (!retry.automatic) return;
-        await sleep(retry.at - Date.now(), signal);
-        if (signal.aborted) return;
+        if (isTemporary(error) || (busy && error instanceof AuthBootstrapTimeoutError)) {
+          const retry = planRetry(error, waits);
+          check.retry = retry;
+          dispatch({ type: "AUTH_WAITING", retry });
+          if (!retry.automatic) return;
+          await sleep(retry.at - Date.now(), signal);
+          waits += 1;
+          quick = 0;
+          continue;
+        }
+        // The refusal may predate a sign-in that another tab just finished.
+        if (check.reread) continue;
+        checkRef.current = null;
+        tokenManager.clear();
+        dispatch({ type: "AUTH_LOGOUT" });
+        return;
       }
     }
-  }, [applySession, cancelChecks]);
+  }, [applySession, cancelChecks, syncSession]);
 
   const retrySession = useCallback(() => {
     const current = checkRef.current?.retry;
     if (!current || current.automatic || Date.now() < current.at) return;
-    void checkSession();
     // Keep the waiting view, and any form beside it, mounted during the check.
     const retry = { at: Date.now(), automatic: true };
-    checkRef.current = { retry };
     dispatch({ type: "AUTH_WAITING", retry });
+    void checkSession(retry);
   }, [checkSession]);
 
   // Bootstrap session on mount
@@ -251,40 +270,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Multi-tab sync
   useEffect(() => {
-    // Best effort. The person can still reload if this read fails.
-    function sync(apply: (data: BffAuthResponse) => void) {
-      // Another tab's news does not lift a server deadline.
-      if (checkRef.current?.retry) return retrySession();
-      const signal = workRef.current?.signal;
-      void bffMe(signal)
-        .then((data) => {
-          if (signal?.aborted) return;
-          // The session is confirmed, so the first check must not overrule it.
-          if (checkRef.current) cancelChecks();
-          apply(data);
-        })
-        .catch(() => {});
-    }
-
     return onAuthMessage((msg) => {
       if (msg.type === "logout") {
         cancelChecks();
         tokenManager.clear();
         dispatch({ type: "AUTH_LOGOUT" });
       }
-      if (msg.type === "profile_completed") {
-        // Re-bootstrap to get fresh user data in other tabs
-        sync((data) => {
-          tokenManager.set(data.access_token);
-          dispatch({ type: "AUTH_PROFILE_COMPLETED", user: data.user });
-        });
-      }
-      if (msg.type === "email_verified") {
-        // Re-bootstrap: refresh cookie is now available after verification
-        sync(applySession);
+      if (msg.type === "profile_completed" || msg.type === "email_verified") {
+        // Fresh user data, or a refresh cookie that verification just created.
+        syncSession();
       }
     });
-  }, [applySession, cancelChecks, retrySession]);
+  }, [cancelChecks, syncSession]);
 
   const loginSuccess = useCallback((user: AuthUser, accessToken: string) => {
     cancelChecks();

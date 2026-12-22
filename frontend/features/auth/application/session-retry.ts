@@ -22,15 +22,14 @@ export function retryAfterMs(error: unknown): number | null {
 }
 
 /** The server answered that it is busy, or never answered. Neither says the session ended. */
-function isTemporary(error: unknown): boolean {
+export function isTemporary(error: unknown): boolean {
   if (!axios.isAxiosError(error)) return false;
   const status = error.response?.status;
   return status === undefined || status === 429 || status >= 500;
 }
 
-/** Decide when to check again after `waits` earlier waits. Null means the session is over. */
-export function planRetry(error: unknown, waits: number): SessionRetry | null {
-  if (!isTemporary(error)) return null;
+/** Decide when to check again after `waits` earlier waits. */
+export function planRetry(error: unknown, waits: number): SessionRetry {
   const requested = retryAfterMs(error);
   const automatic = waits < FALLBACK_WAITS_MS.length && (requested ?? 0) <= MAX_AUTOMATIC_WAIT_MS;
   const delay = requested ?? FALLBACK_WAITS_MS[waits] ?? MANUAL_WAIT_MS;
