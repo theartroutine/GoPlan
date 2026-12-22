@@ -133,7 +133,11 @@ describe.each(routes)("$name upload authentication", ({ handler, field }) => {
     const pending = send("Bearer valid", browser.signal);
     await uploading;
     if (reason === "cancel") browser.abort();
-    else await vi.advanceTimersByTimeAsync(120_000);
+    else {
+      await vi.advanceTimersByTimeAsync((field ? 120_000 : 30_000) - 1);
+      expect(uploads[0].signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+    }
 
     expect(uploads[0].signal.aborted).toBe(true);
     const response = await pending;
