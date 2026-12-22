@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   Clock3,
@@ -14,6 +14,7 @@ import {
   Music2,
   Pencil,
   Play,
+  RefreshCcw,
   Share2,
   Trash2,
   TriangleAlert,
@@ -29,6 +30,7 @@ import {
   bffFetchTripMemoryAssetBlob,
 } from "@/features/trips/infrastructure/memories-api";
 import { useTripPreviews } from "@/features/trips/presentation/trip-previews";
+import type { MemoryStatusCheck } from "@/features/trips/presentation/use-memory-status";
 import { useAssetBlobUrl, useNearViewport } from "@/features/trips/presentation/use-asset-blob-url";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
@@ -49,6 +51,9 @@ type MemoryVideoCardProps = {
   onShare: (memory: TripMemoryVideo) => void;
   /** `trigger` is the actions button, so the rename dialog can return focus to it. */
   onRename?: (memory: TripMemoryVideo, trigger: HTMLElement | null) => void;
+  /** Set once automatic checks have stopped for a video still being made. */
+  statusCheck?: MemoryStatusCheck | null;
+  onCheckStatus?: (memory: TripMemoryVideo) => void;
 };
 
 const FAILED_STATUS_LABEL = "Render failed";
@@ -98,6 +103,8 @@ export function MemoryVideoCard({
   onPlay,
   onShare,
   onRename,
+  statusCheck = null,
+  onCheckStatus,
 }: MemoryVideoCardProps) {
   const previews = useTripPreviews();
   const [downloading, setDownloading] = useState(false);
@@ -117,6 +124,15 @@ export function MemoryVideoCard({
   const showRename = actions.rename && onRename !== undefined;
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
   const renameSelectedRef = useRef(false);
+  const cardRef = useRef<HTMLElement>(null);
+  const checkPressedRef = useRef(false);
+  const canCheckStatus = isInProgress && statusCheck !== null && onCheckStatus !== undefined;
+  // A finished check removes its button. Keep a keyboard user on this card.
+  useEffect(() => {
+    if (canCheckStatus || !checkPressedRef.current) return;
+    checkPressedRef.current = false;
+    if (document.activeElement === document.body) cardRef.current?.focus();
+  }, [canCheckStatus]);
   const hasMenu = showRename || canShare || canDownload || canDelete;
   const { ref, near } = useNearViewport();
   const posterAssetKey = isReady && near
@@ -158,8 +174,11 @@ export function MemoryVideoCard({
 
   return (
     <article
+      ref={cardRef}
+      tabIndex={-1}
+      aria-label={title}
       className={cn(
-        "group relative isolate flex flex-col overflow-hidden rounded-lg text-card-foreground",
+        "group relative isolate flex flex-col overflow-hidden rounded-lg text-card-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
         isInProgress
           ? "memory-progress-border border border-transparent p-[3px]"
           : "bg-background",
@@ -305,7 +324,30 @@ export function MemoryVideoCard({
               <span className="truncate">{memory.music.title}</span>
             </span>
           </div>
-          {isInProgress && <p className="text-sm text-muted-foreground">You can leave this page while the video is being made.</p>}
+          {isInProgress && (
+            <p className="text-sm text-muted-foreground" role="status">
+              {canCheckStatus
+                ? statusCheck.message ?? "This is taking longer than usual."
+                : "You can leave this page while the video is being made."}
+            </p>
+          )}
+          {canCheckStatus && (
+            <Button
+              type="button"
+              variant="outline"
+              className="mb-2 h-11 self-start aria-disabled:opacity-50"
+              // Unlike `disabled`, this keeps keyboard focus during the check.
+              aria-disabled={statusCheck.checking}
+              onClick={() => {
+                if (statusCheck.checking) return;
+                checkPressedRef.current = true;
+                onCheckStatus(memory);
+              }}
+            >
+              {statusCheck.checking ? <Loader2 className="animate-spin" /> : <RefreshCcw />}
+              {statusCheck.checking ? "Checking…" : "Check status"}
+            </Button>
+          )}
           {isReady && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span className="inline-flex items-center gap-1.5">

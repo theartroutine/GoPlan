@@ -100,6 +100,8 @@ export async function bffListTripMemoryStatuses(
     {
       params: buildMemoryStatusParams(ids),
       signal: options.signal,
+      // Background checks wait quietly. A manual check shows the wait on its card.
+      suppressThrottleToast: true,
     },
   );
   return res.data;
