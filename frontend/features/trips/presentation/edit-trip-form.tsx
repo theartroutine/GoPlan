@@ -8,6 +8,7 @@ import { useCallback, useState } from "react";
 import {
   apiBudgetToInputValue,
   budgetInputToPayload,
+  formatTripMoneyAmount,
   normalizeBudgetInputForCurrencyChange,
 } from "@/features/trips/domain/money";
 import {
@@ -29,6 +30,10 @@ import { DatePicker } from "@/shared/ui/date-picker";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 
+function budgetAmount(value: string | null) {
+  return value ? Number(value) : null;
+}
+
 export function EditTripForm({
   trip,
   onRefresh,
@@ -37,12 +42,19 @@ export function EditTripForm({
   onRefresh?: (options?: { background: boolean }) => Promise<void> | void;
 }) {
   const router = useRouter();
-  const initialBudgetEstimate = apiBudgetToInputValue(trip.budget_estimate, trip.currency_code);
-  const [startDate, setStartDate] = useState<string>(trip.start_date);
-  const [endDate, setEndDate] = useState<string>(trip.end_date);
-  const [timezone, setTimezone] = useState<string>(trip.timezone);
-  const [currencyCode, setCurrencyCode] = useState<string>(trip.currency_code);
-  const [budgetEstimate, setBudgetEstimate] = useState<string>(() => initialBudgetEstimate);
+  // `trip` can change under an open form when another session saves. Only fields that
+  // differ from the values this form opened with are the user's own edits.
+  const [opened] = useState(trip);
+  const initialBudgetEstimate = apiBudgetToInputValue(opened.budget_estimate, opened.currency_code);
+  const [startDate, setStartDate] = useState<string>(opened.start_date);
+  const [endDate, setEndDate] = useState<string>(opened.end_date);
+  const [timezone, setTimezone] = useState<string>(opened.timezone);
+  const [currencyCode, setCurrencyCode] = useState<string>(opened.currency_code);
+  // null = "budget not typed": the field shows the opened amount in the chosen currency.
+  const [typedBudget, setTypedBudget] = useState<string | null>(null);
+  const budgetEstimate = typedBudget ?? (currencyCode === opened.currency_code
+    ? initialBudgetEstimate
+    : normalizeBudgetInputForCurrencyChange(initialBudgetEstimate, currencyCode));
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   // A chosen cover or destination that is still loading. Submitting now would drop it.
@@ -54,7 +66,7 @@ export function EditTripForm({
   // pickerValue is null on mount — user has not changed the destination yet.
   // We only populate it when the user commits a new selection from the dropdown.
   const [pickerValue, setPickerValue] = useState<DestinationPickerValue | null>(null);
-  const [rawDestination, setRawDestination] = useState(trip.destination);
+  const [rawDestination, setRawDestination] = useState(opened.destination);
 
   // -------- Cover Image State --------
   // null = "cover not changed": the preview shows the trip's cover and PATCH omits it.
@@ -70,8 +82,8 @@ export function EditTripForm({
 
   function handleCurrencyChange(nextCurrencyCode: string) {
     setCurrencyCode(nextCurrencyCode);
-    setBudgetEstimate((currentBudgetEstimate) =>
-      normalizeBudgetInputForCurrencyChange(currentBudgetEstimate, nextCurrencyCode),
+    setTypedBudget((current) =>
+      current === null ? null : normalizeBudgetInputForCurrencyChange(current, nextCurrencyCode),
     );
   }
 
@@ -95,15 +107,31 @@ export function EditTripForm({
       return;
     }
 
+    const currencyChosen = currencyCode !== opened.currency_code;
+    const budgetEdited = typedBudget !== null && (currencyChosen || typedBudget !== initialBudgetEstimate);
+    // Saving would express the stored budget in a currency it does not use yet.
+    const converting = !budgetEdited && currencyChosen && currencyCode !== trip.currency_code;
+    if (budgetEdited && !currencyChosen && currencyCode !== trip.currency_code) {
+      setError(`This trip now uses ${trip.currency_code}. Choose that currency and check the budget before saving.`);
+      return;
+    }
+    if (converting && budgetAmount(trip.budget_estimate) !== budgetAmount(opened.budget_estimate)) {
+      const newer = formatTripMoneyAmount(trip.budget_estimate, trip.currency_code);
+      setError(`Another session ${newer ? `changed the budget to ${newer} ${trip.currency_code}` : "removed the budget"}. Enter the budget in ${currencyCode} before saving.`);
+      return;
+    }
+    // A whole-unit currency drops the fraction, and Django rejects the stored one.
+    const fractionDropped = converting && budgetAmount(budgetEstimate) !== budgetAmount(initialBudgetEstimate);
+
     setLoading(true);
 
-    // Build base payload from non-destination fields.
-    const payload: UpdateTripPayload = {
-      name:        (form.get("name") as string) || undefined,
-      start_date:  startDate || undefined,
-      end_date:    endDate || undefined,
-      description,
-    };
+    // Send only edited fields, so an untouched one cannot undo a newer value.
+    const payload: UpdateTripPayload = {};
+    const name = form.get("name") as string;
+    if (name && name !== opened.name) payload.name = name;
+    if (startDate && startDate !== opened.start_date) payload.start_date = startDate;
+    if (endDate && endDate !== opened.end_date) payload.end_date = endDate;
+    if (description !== opened.description) payload.description = description;
 
     // Include destination fields only when the user changed the destination.
     // Case 1: user selected a place from the dropdown — send full structured data.
@@ -117,7 +145,7 @@ export function EditTripForm({
       payload.destination_lat          = pickerValue.destination_lat;
       payload.destination_lng          = pickerValue.destination_lng;
       payload.destination_country_code = pickerValue.destination_country_code;
-    } else if (rawDestination !== trip.destination) {
+    } else if (rawDestination !== opened.destination) {
       payload.destination              = destination;
       payload.destination_provider     = "";
       payload.destination_provider_id  = "";
@@ -131,15 +159,15 @@ export function EditTripForm({
       payload.cover_image_url = newCoverUrl;
     }
 
-    if (timezone && timezone !== trip.timezone) {
+    if (timezone && timezone !== opened.timezone) {
       payload.timezone = timezone;
     }
 
-    if (currencyCode !== trip.currency_code) {
+    if (currencyChosen) {
       payload.currency_code = currencyCode;
     }
 
-    if (budgetEstimate !== initialBudgetEstimate) {
+    if (budgetEdited || fractionDropped) {
       payload.budget_estimate = submittedBudgetEstimate || null;
     }
 
@@ -176,13 +204,13 @@ export function EditTripForm({
     <form onSubmit={handleSubmit} className="space-y-5 [&_button]:min-h-11 [&_input]:min-h-11 [&_select]:min-h-11 [&_textarea]:min-h-24">
       <div className="space-y-1.5">
         <Label htmlFor="name">Trip name *</Label>
-        <Input id="name" name="name" defaultValue={trip.name} required />
+        <Input id="name" name="name" defaultValue={opened.name} required />
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="destination">Destination *</Label>
         <DestinationPicker
           id="destination"
-          initialValue={trip.destination}
+          initialValue={opened.destination}
           onChange={handlePickerChange}
           onRawInputChange={setRawDestination}
           onSelectionPendingChange={setDestinationPending}
@@ -234,7 +262,7 @@ export function EditTripForm({
             id="budget_estimate"
             value={budgetEstimate}
             currencyCode={currencyCode}
-            onChange={setBudgetEstimate}
+            onChange={setTypedBudget}
           />
         </div>
       </div>
@@ -243,7 +271,7 @@ export function EditTripForm({
         onChange={setNewCoverUrl}
         onPendingChange={setCoverPending}
       />
-      <TripDescriptionField defaultValue={trip.description} />
+      <TripDescriptionField defaultValue={opened.description} />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-wrap gap-3 border-t pt-5 sm:justify-end">
         <Button
