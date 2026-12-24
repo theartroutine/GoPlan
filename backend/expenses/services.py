@@ -14,7 +14,6 @@ from django.db.models import (
     Count,
     DecimalField,
     F,
-    FilteredRelation,
     Max,
     OuterRef,
     Prefetch,
@@ -761,20 +760,23 @@ def _expense_totals(trip) -> dict[str, object]:
 
     # Snapshots and contributions are both unique per (expense, user). Join
     # them on both keys so a share is never multiplied by the payer count.
+    # A plain join is faster only while planner statistics are fresh. This
+    # lookup always uses the unique index.
+    contribution = (
+        ExpenseContribution.objects.filter(expense_id=OuterRef("expense_id"), user_id=OuterRef("user_id"))
+        .order_by()
+        .values("amount")
+    )
     personal_rows = (
         ExpenseParticipant.objects.filter(expense__trip=trip)
-        .annotate(
-            own_contribution=FilteredRelation(
-                "expense__contributions", condition=Q(expense__contributions__user=F("user")),
-            )
-        )
         .order_by()
         .values("user_id")
         .annotate(
             personal=Sum(
-                Coalesce("own_contribution__amount", _ZERO_MONEY, output_field=_MONEY_FIELD) - F("share_amount"),
+                Coalesce(Subquery(contribution, output_field=_MONEY_FIELD), _ZERO_MONEY, output_field=_MONEY_FIELD)
+                - F("share_amount"),
                 output_field=_MONEY_FIELD,
-            ),
+            )
         )
     )
     member_balances: dict[str, dict[str, Decimal]] = {
