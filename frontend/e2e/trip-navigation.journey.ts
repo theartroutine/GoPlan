@@ -27,7 +27,7 @@ async function checkEnlargedPhoneText(page: Page, switcher: Locator) {
         const box = item.getBoundingClientRect();
         const label = range.getBoundingClientRect();
         return {
-          text: item.textContent,
+          text: range.toString(),
           lines: range.getClientRects().length,
           fontSize: getComputedStyle(item).fontSize,
           inside: box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight
