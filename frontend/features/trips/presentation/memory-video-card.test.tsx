@@ -92,6 +92,20 @@ describe("MemoryVideoCard", () => {
     expect(screen.getByText("12 photos")).toBeInTheDocument();
   });
 
+  it("announces a download until it finishes", async () => {
+    let finish: (download: { blob: Blob; filename: string }) => void = () => {};
+    memoriesApiMock.bffDownloadTripMemoryVideo.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    render(
+      <MemoryVideoCard tripStatus="PLANNING" onRetry={vi.fn()} memory={memory()} onDelete={vi.fn()} onPlay={vi.fn()} onShare={vi.fn()} />,
+    );
+    openMenu();
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Download" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Downloading video…");
+
+    finish({ blob: new Blob(["video"]), filename: "recap.mp4" });
+    await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
+  });
+
   it("plays when the poster is clicked", () => {
     const onPlay = vi.fn();
     render(

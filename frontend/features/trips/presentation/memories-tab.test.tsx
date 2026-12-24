@@ -875,4 +875,34 @@ describe("MemoriesTab", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(memoriesApiMock.bffDeleteTripMemory).not.toHaveBeenCalled();
   });
+
+  it("reports a failed delete inside the open confirmation and clears it on close", async () => {
+    memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({ results: [memory()], nextCursor: null });
+    memoriesApiMock.bffDeleteTripMemory.mockRejectedValueOnce(new Error("offline"));
+    vi.stubGlobal("PointerEvent", MouseEvent);
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.releasePointerCapture ??= () => {};
+    const openDelete = () => {
+      const trigger = screen.getByRole("button", { name: "Memory actions" });
+      fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+      fireEvent.pointerUp(trigger, { button: 0, pointerType: "mouse" });
+      fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Delete memory" }));
+      return screen.findByRole("alertdialog");
+    };
+
+    render(<MemoriesTab />);
+    await screen.findByRole("button", { name: "Memory actions" });
+    const dialog = await openDelete();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete memory" }));
+
+    // getByRole ignores content that the modal hides from screen readers.
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Could not delete this memory video.");
+    expect(within(dialog).getByRole("button", { name: "Delete memory" })).toBeEnabled();
+
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(screen.queryByText("Could not delete this memory video.")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Memory actions" })).toHaveFocus());
+    expect(within(await openDelete()).queryByRole("alert")).not.toBeInTheDocument();
+  });
 });

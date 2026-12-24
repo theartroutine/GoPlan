@@ -46,10 +46,10 @@ type MemoryVideoCardProps = {
   memory: TripMemoryVideo;
   tripStatus: TripStatus | null;
   onRetry: () => void;
-  onDelete: (memory: TripMemoryVideo) => void;
   onPlay: (memory: TripMemoryVideo) => void;
-  onShare: (memory: TripMemoryVideo) => void;
-  /** `trigger` is the actions button, so the rename dialog can return focus to it. */
+  /** `trigger` is the actions button when a menu item opened the dialog, so focus can return to it. */
+  onDelete: (memory: TripMemoryVideo, trigger: HTMLElement | null) => void;
+  onShare: (memory: TripMemoryVideo, trigger?: HTMLElement | null) => void;
   onRename?: (memory: TripMemoryVideo, trigger: HTMLElement | null) => void;
   /** Set once automatic checks have stopped for a video still being made. */
   statusCheck?: MemoryStatusCheck | null;
@@ -283,7 +283,7 @@ export function MemoryVideoCard({
                   </DropdownMenuItem>
                 ) : null}
                 {canShare ? (
-                  <DropdownMenuItem onSelect={() => onShare(memory)}>
+                  <DropdownMenuItem onSelect={() => onShare(memory, menuTriggerRef.current)}>
                     <Share2 />
                     Share
                   </DropdownMenuItem>
@@ -301,7 +301,7 @@ export function MemoryVideoCard({
                 {canDelete ? (
                   <DropdownMenuItem
                     className="text-destructive focus:text-destructive"
-                    onSelect={() => onDelete(memory)}
+                    onSelect={() => onDelete(memory, menuTriggerRef.current)}
                   >
                     <Trash2 />
                     Delete memory
@@ -367,10 +367,11 @@ export function MemoryVideoCard({
             </p>
           ) : null}
           {isFailed && actions.retry && (
-            <Button type="button" variant="outline" className="h-11 self-start" onClick={onRetry}>
+            <Button type="button" variant="outline" className="h-auto min-h-11 max-w-full self-start whitespace-normal" onClick={onRetry}>
               Choose photos again
             </Button>
           )}
+          {downloading && <p className="text-sm text-muted-foreground" role="status">Downloading video…</p>}
           {downloadError ? (
             <p className="text-xs text-destructive" role="alert">
               {downloadError}

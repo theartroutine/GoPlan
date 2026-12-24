@@ -27,7 +27,7 @@ type TripGlobalHeaderProps = {
 
 const control = "min-h-11 items-center gap-2 rounded-lg hover:bg-accent active:bg-muted aria-expanded:bg-accent";
 const menuItem = cn(control, "flex w-full px-3 py-2 text-sm font-medium");
-const panel = "max-h-[min(60dvh,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain rounded-xl p-2";
+const panel = "max-w-(--radix-popover-content-available-width) max-h-[min(60dvh,var(--radix-popover-content-available-height))] overflow-y-auto overscroll-contain rounded-xl p-2";
 
 function statusLabel(status: string) {
   return status.charAt(0) + status.slice(1).toLowerCase();
@@ -222,10 +222,13 @@ function AccountMenu() {
 
 export function TripGlobalHeader(props: TripGlobalHeaderProps) {
   return (
-    <header className="flex min-h-14 shrink-0 items-center gap-1 border-b bg-background px-3 py-1 text-sm font-medium @rail/trip:min-h-16 @rail/trip:py-0 @rail/trip:pl-0 @min-[64rem]/trip:gap-2 @min-[64rem]/trip:pr-6">
+    <header className="flex min-h-14 shrink-0 items-center gap-1 border-b bg-background px-3 @max-[18rem]/trip:px-1 py-1 text-sm font-medium @rail/trip:min-h-16 @rail/trip:py-0 @rail/trip:pl-0 @min-[64rem]/trip:gap-2 @min-[64rem]/trip:pr-6">
       <div className="flex shrink-0 items-center @rail/trip:w-(--trip-rail-width) @rail/trip:self-stretch @rail/trip:border-r @rail/trip:px-4">
-        <Link href="/" prefetch={false} className={cn(control, "flex shrink-0 text-[0.8125rem] installed:hidden @rail/trip:px-3")}>
-          <span className="flex items-center gap-1 @rail/trip:hidden"><ArrowLeft aria-hidden className="size-5" /> My trips</span>
+        <Link href="/" prefetch={false} className={cn(control, "flex min-w-[44px] shrink-0 text-[0.8125rem] installed:hidden @rail/trip:px-3")}>
+          <span className="flex items-center gap-1 @rail/trip:hidden"><ArrowLeft aria-hidden className="size-5" />
+            {/* Enlarged text leaves room for the arrow or the trip name, not both labels. */}
+            <span className="@max-[18rem]/trip:sr-only">My trips</span>
+          </span>
           <SidebarLogo isCollapsed={false} className="hidden px-0 @rail/trip:flex" />
         </Link>
         <Link

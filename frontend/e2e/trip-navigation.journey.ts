@@ -1,4 +1,4 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { timelineLink, openTripSection, tripMenu, tripNav } from "./responsive";
 
@@ -13,6 +13,39 @@ async function checkDestinations(scope: Locator, names: string[], base: string) 
     await expect(link).toBeInViewport({ ratio: 1 });
   }
   await expect(scope.getByRole("button", { name: "Leave Trip" })).toHaveCount(0);
+}
+
+async function checkEnlargedPhoneText(page: Page, switcher: Locator) {
+  for (const size of ["150%", "200%"]) {
+    await page.evaluate((fontSize) => { document.documentElement.style.fontSize = fontSize; }, size);
+    const labels = await tripNav(page).locator(":scope a, :scope button").evaluateAll((items) => items
+      .filter((item) => item.getClientRects().length)
+      .map((item) => {
+        const range = document.createRange();
+        range.selectNodeContents(item.lastChild ?? item);
+        const box = item.getBoundingClientRect();
+        return {
+          text: item.textContent,
+          lines: range.getClientRects().length,
+          fontSize: getComputedStyle(item).fontSize,
+          inside: box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+        };
+      }));
+    const fontSize = size === "150%" ? "18px" : "24px";
+    expect(labels).toEqual(["Overview", "Timeline", "Expenses", "Chat", "Menu"]
+      .map((text) => ({ text, lines: 1, fontSize, inside: true })));
+    // The trip name keeps enough room to recognize the trip.
+    const name = switcher.getByText("Taxi weekend", { exact: true });
+    expect(await name.evaluate((node) => node.clientWidth)).toBeGreaterThan(100);
+    expect(await page.getByRole("main").evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+    await expect(page.getByRole("link", { name: "My trips", exact: true })).toBeInViewport({ ratio: 1 });
+  }
+  await switcher.tap();
+  const choices = page.getByRole("dialog", { name: "Switch trip" });
+  await expect(choices.getByRole("link", { name: /Taxi weekend/ })).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(switcher).toBeFocused();
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
 }
 
 test("trip navigation keeps Chat reachable and returns from tools and Members", async ({ page }, info) => {
@@ -59,6 +92,7 @@ test("trip navigation keeps Chat reachable and returns from tools and Members", 
   await expect(switcher).toBeFocused();
 
   if (touch) {
+    await checkEnlargedPhoneText(page, switcher);
     await chat.tap();
   } else {
     const logoColumn = page.locator(".trip-shell > header > div").first();

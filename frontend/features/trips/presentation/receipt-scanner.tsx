@@ -76,7 +76,7 @@ export function ReceiptScanner({ tripId, currency, disabled, onApply }: {
 
   if (!expanded) {
     return (
-      <Button type="button" variant="outline" className="min-h-11 w-full" disabled={disabled}
+      <Button type="button" variant="outline" className="h-auto min-h-11 w-full whitespace-normal" disabled={disabled}
         onClick={() => setExpanded(true)}>
         <ScanLine /> Scan a receipt
       </Button>

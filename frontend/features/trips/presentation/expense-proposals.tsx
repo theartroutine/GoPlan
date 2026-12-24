@@ -154,7 +154,7 @@ export function ExpenseProposals({
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-auto text-base font-semibold">{captain ? "Expense proposals" : "My proposals"}</h2>
         <Button
-          variant="ghost" size="icon-lg" aria-label="Refresh proposals" disabled={loading}
+          variant="ghost" size="icon-lg" className="any-pointer-coarse:size-11" aria-label="Refresh proposals" disabled={loading}
           onClick={() => { invalidate?.(); setFeedback(""); void load(); void reloadDashboard(); }}
         >
           <RefreshCcw className={loading ? "animate-spin" : ""} />

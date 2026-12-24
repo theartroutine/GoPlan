@@ -46,9 +46,9 @@ function MemberRow({ member, onRequestRemove }: {
       <UserAvatar user={user} size="default" className="shrink-0" />
       <div className="min-w-0 flex-1 wrap-anywhere">
         <p className="font-medium">{user.display_name}</p>
-        {user.identify_tag && <p className="text-[13px] text-muted-foreground">@{user.identify_tag}</p>}
+        {user.identify_tag && <p className="text-[0.8125rem] text-muted-foreground">@{user.identify_tag}</p>}
         {role === "CAPTAIN" && (
-          <p className="mt-1 flex items-center gap-1 text-[13px] font-semibold">
+          <p className="mt-1 flex items-center gap-1 text-[0.8125rem] font-semibold">
             <Crown aria-hidden className="size-4" /> Captain
           </p>
         )}
@@ -75,7 +75,7 @@ function PendingInvitationRow({ inv, onRequestCancel }: {
       </div>
       <div className="min-w-0 flex-1 wrap-anywhere">
         <p className="text-sm">{inv.invitee.display_name}</p>
-        <p className="text-[13px] text-muted-foreground">Pending</p>
+        <p className="text-[0.8125rem] text-muted-foreground">Pending</p>
       </div>
       <Button variant="ghost" onClick={(event) => onRequestCancel(event.currentTarget)}
         aria-label={`Cancel invite for ${inv.invitee.display_name}`}

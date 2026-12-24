@@ -71,7 +71,7 @@ const markdownComponents: Components = {
     return <pre>{children}</pre>;
   },
   code: ({ children }) => (
-    <code className="rounded bg-black/8 px-1 py-0.5 font-mono text-[12px]">
+    <code className="rounded bg-black/8 px-1 py-0.5 font-mono text-[0.75rem]">
       {children}
     </code>
   ),

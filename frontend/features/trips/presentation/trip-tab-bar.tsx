@@ -51,12 +51,14 @@ const itemClass =
 // The non-interactive scroll region receives focus after navigation. Indicate
 // the keyboard destination locally instead of outlining the entire workspace.
 const activeClass = "font-semibold text-foreground group-has-[>main:focus-visible]/workspace:underline underline-offset-4";
+// Labels keep their full requested size and stay whole. Only when five no longer
+// fit does the row wrap, with fixed icons so the bar gets no taller.
 const dockClass =
-  "min-h-[60px] min-w-0 flex-1 flex-col justify-center gap-1 py-1.5 text-center text-xs leading-tight @min-[28.125rem]/trip:text-[0.8125rem]";
+  "min-h-[60px] min-w-fit flex-1 flex-col justify-center gap-1 py-1.5 text-center text-xs leading-tight whitespace-nowrap @max-[18rem]/trip:tracking-tight @max-[15.5rem]/trip:gap-0.5 @max-[15.5rem]/trip:py-1 @max-[15.5rem]/trip:[&_svg]:size-[20px] @min-[28.125rem]/trip:text-[0.8125rem]";
 const dockMarker =
   "after:absolute after:-top-px after:h-[3px] after:w-8 after:rounded-b-sm after:bg-current @rail/trip:after:hidden";
 const railClass =
-  "@rail/trip:min-h-11 @rail/trip:flex-none @rail/trip:flex-row @rail/trip:justify-start @rail/trip:gap-3 @rail/trip:rounded-lg @rail/trip:px-3 @rail/trip:py-1.5 @rail/trip:text-left @rail/trip:text-sm @rail/trip:aria-[current=page]:bg-muted";
+  "@rail/trip:min-h-11 @rail/trip:flex-none @rail/trip:flex-row @rail/trip:justify-start @rail/trip:gap-3 @rail/trip:rounded-lg @rail/trip:px-3 @rail/trip:py-1.5 @rail/trip:text-left @rail/trip:text-sm @rail/trip:whitespace-normal @rail/trip:aria-[current=page]:bg-muted";
 const linkStyles = {
   primary: cn(dockClass, railClass),
   dock: cn(dockClass, "@rail/trip:hidden"),
@@ -168,7 +170,7 @@ function TripNavigation({ tripId, pathname }: { tripId: string; pathname: string
       aria-label="Trip"
       className="order-last flex shrink-0 border-t bg-background px-1 @rail/trip:order-first @rail/trip:w-(--trip-rail-width) @rail/trip:flex-col @rail/trip:gap-3 @rail/trip:overflow-y-auto @rail/trip:border-t-0 @rail/trip:border-r @rail/trip:p-4"
     >
-      <div className="flex min-w-0 flex-1 @rail/trip:flex-none @rail/trip:flex-col @rail/trip:gap-0.5">
+      <div className="flex min-w-0 flex-1 flex-wrap @max-[18rem]/trip:gap-x-[5px] @rail/trip:flex-none @rail/trip:flex-nowrap @rail/trip:flex-col @rail/trip:gap-0.5">
         {destination(overview, "primary")}
         {destination(timeline, "dock")}
         <div role="group" aria-labelledby="trip-timeline-heading" className="hidden flex-col gap-0.5 @rail/trip:flex">
