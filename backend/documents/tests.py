@@ -1,8 +1,12 @@
+import random
+import zlib
 from datetime import date
 from io import BytesIO
 
 from asgiref.sync import async_to_sync, sync_to_async
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import IntegrityError, connection
 from django.test import override_settings
 from PIL import Image
 from pypdf import PdfWriter
@@ -13,7 +17,7 @@ from accounts.tokens import AccessToken
 from ai.agent.context import build_agent_context
 from ai.agent.provider_context import provider_context
 from documents.models import DocumentChunk, TripDocument
-from documents.services import CHUNK_SIZE, get_owned_document
+from documents.services import CHUNK_SIZE, get_owned_document, upload
 from memories.models import TripPhoto
 from memories.memory_video_services import MemoryVideoValidationError, select_auto_pick_photos
 from test_helpers import create_completed_user
@@ -27,6 +31,14 @@ def image(kind="PNG"):
     return output.getvalue()
 
 
+def sized_png(size):
+    # Random bytes in a private PNG chunk give a valid file of an exact size.
+    png = image()
+    body = b"prVt" + random.Random(size).randbytes(size - len(png) - 12)
+    padding = (len(body) - 4).to_bytes(4, "big") + body + zlib.crc32(body).to_bytes(4, "big")
+    return png[:-12] + padding + png[-12:]
+
+
 def pdf():
     output = BytesIO()
     writer = PdfWriter()
@@ -34,6 +46,28 @@ def pdf():
     writer.add_metadata({"/Fixture": "A" * (8 << 20)})
     writer.write(output)
     return output.getvalue()
+
+
+class ChunkedFile(SimpleUploadedFile):
+    """Yield the given chunks and count how many were read."""
+
+    def __init__(self, chunks):
+        super().__init__("ticket.png", b"x", "image/png")
+        self.parts, self.reads = chunks, 0
+
+    def chunks(self, chunk_size=None):
+        for part in self.parts:
+            self.reads += 1
+            yield part
+
+
+def on_chunk_insert(callback):
+    def wrapper(execute, sql, params, many, context):
+        if sql.startswith(f'INSERT INTO "{DocumentChunk._meta.db_table}"'):
+            callback()
+        return execute(sql, params, many, context)
+
+    return connection.execute_wrapper(wrapper)
 
 
 async def read(response):
@@ -59,6 +93,7 @@ class DocumentsTests(APITestCase):
         cls.url = cls.root + "/documents"
 
     def setUp(self):
+        cache.clear()  # Upload throttle counts would otherwise add up across tests.
         self.client.force_authenticate(self.owner)
 
     def upload(self, name="secret.png", data=None, mime="image/png", **fields):
@@ -230,6 +265,43 @@ class DocumentsTests(APITestCase):
             self.assertLessEqual(len(b"".join([chunk async for chunk in stream])), 3 * CHUNK_SIZE)
 
         async_to_sync(stop)()
+
+    def test_upload_batches_inserts_and_keeps_every_byte(self):
+        for size, chunks, inserts in (
+            (len(image()), 1, 1), (CHUNK_SIZE, 1, 1), (CHUNK_SIZE + 1, 2, 1),
+            (8 * CHUNK_SIZE, 8, 1), (8 * CHUNK_SIZE + 1, 9, 2), (10 << 20, 80, 10),
+        ):
+            with self.subTest(size=size):
+                data = image() if size == len(image()) else sized_png(size)
+                self.assertEqual(len(data), size)
+                sent = []
+                with on_chunk_insert(lambda: sent.append(1)):
+                    pk = self.save(data=data)
+                self.assertEqual(len(sent), inserts)
+                rows = DocumentChunk.objects.filter(document_id=pk).order_by("position")
+                self.assertEqual(
+                    [(row.position, bytes(row.data)) for row in rows],
+                    [(i, data[i * CHUNK_SIZE:(i + 1) * CHUNK_SIZE]) for i in range(chunks)],
+                )
+                self.assertEqual(async_to_sync(read)(self.client.get(self.original)), data)
+
+    def test_upload_reads_one_batch_at_a_time(self):
+        file, reads = ChunkedFile([b"x"] * 20), []
+        with on_chunk_insert(lambda: reads.append(file.reads)):
+            upload(self.trip.pk, self.owner, file=file)
+        self.assertEqual(reads, [8, 16, 20])
+
+    def test_failed_middle_batch_leaves_nothing_behind(self):
+        # NULL data makes PostgreSQL reject the second of three batches.
+        file, inserts = ChunkedFile([b"x"] * 10 + [None] + [b"x"] * 9), []
+        with self.captureOnCommitCallbacks() as callbacks, on_chunk_insert(lambda: inserts.append(1)):
+            with self.assertRaises(IntegrityError):
+                upload(self.trip.pk, self.owner, file=file, shared=True)
+        self.assertEqual(len(inserts), 2)
+        self.assertEqual(callbacks, [])
+        self.assertFalse(TripDocument.objects.exists())
+        self.assertFalse(DocumentChunk.objects.exists())
+        self.save()
 
     @override_settings(DEBUG=True)
     def test_isolated_from_media_memories_and_provider(self):

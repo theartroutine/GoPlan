@@ -1,3 +1,5 @@
+from itertools import batched
+
 from django.db import transaction
 from django.db.models import F, Q
 from rest_framework.exceptions import APIException, NotFound, ValidationError
@@ -7,6 +9,9 @@ from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import MemberStatus, Trip, TripMember, TripStatus
 
 CHUNK_SIZE = 128 * 1024
+# 1 MiB of file data per INSERT. psycopg sends bytes as hex text, so each upload needs about 11 MiB here
+# and 8 MiB in PostgreSQL. 16 chunks doubled that and was no faster (#396).
+CHUNKS_PER_INSERT = 8
 TERMINAL = (TripStatus.COMPLETED, TripStatus.CANCELLED)
 
 
@@ -84,8 +89,13 @@ def upload(trip_id, actor, *, file, activity_id=None, shared=False):
         trip=trip, owner=actor, shared=shared, activity_id=activity_id,
         name=file.name, content_type=file.content_type, size=file.size,
     )
-    for position, chunk in enumerate(file.chunks(CHUNK_SIZE)):
-        DocumentChunk.objects.create(document=document, position=position, data=chunk)
+    chunks = (
+        DocumentChunk(document=document, position=position, data=data)
+        for position, data in enumerate(file.chunks(CHUNK_SIZE))
+    )
+    # bulk_create reads its whole input first, so give it one batch at a time.
+    for batch in batched(chunks, CHUNKS_PER_INSERT):
+        DocumentChunk.objects.bulk_create(batch)
     if shared:
         invalidate_trip_tab(trip_id, "documents")
     return metadata(document, actor)
