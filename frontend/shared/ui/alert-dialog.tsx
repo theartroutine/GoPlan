@@ -147,6 +147,10 @@ function AlertDialogMedia({
   )
 }
 
+// Below 20rem only enlarged text gets this narrow, so let long labels wrap.
+// Slot joins these with the button size without merging, hence the important flags.
+const alertButton = "max-[20rem]:h-auto! max-[20rem]:whitespace-normal! any-pointer-coarse:min-h-11"
+
 function AlertDialogAction({
   className,
   variant = "default",
@@ -158,7 +162,7 @@ function AlertDialogAction({
     <Button variant={variant} size={size} asChild>
       <AlertDialogPrimitive.Action
         data-slot="alert-dialog-action"
-        className={cn("h-auto! min-h-9 whitespace-normal! any-pointer-coarse:min-h-11", className)}
+        className={cn(alertButton, className)}
         {...props}
       />
     </Button>
@@ -176,7 +180,7 @@ function AlertDialogCancel({
     <Button variant={variant} size={size} asChild>
       <AlertDialogPrimitive.Cancel
         data-slot="alert-dialog-cancel"
-        className={cn("h-auto! min-h-9 whitespace-normal! any-pointer-coarse:min-h-11", className)}
+        className={cn(alertButton, className)}
         {...props}
       />
     </Button>
