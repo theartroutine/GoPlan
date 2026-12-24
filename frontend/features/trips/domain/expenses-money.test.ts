@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { ExpenseDashboardResponse, SettlementTransfer } from "@/features/trips/domain/expenses-types";
 import {
@@ -73,6 +73,38 @@ describe("expense money helpers", () => {
     expect(formatPaymentMoney("90071992547409.93", "USD")).toContain("90,071,992,547,409.93");
     expect(formatPaymentMoney("12500", "JPY")).toMatch(/JPY\s*12,500/);
     expect(formatPaymentMoney("100.00", "CHF")).toMatch(/^CHF\s*100\.00$/);
+  });
+
+  it("keeps separators, spacing, rounding and exact digits for repeated amounts", () => {
+    const nbsp = "\u00a0";
+    for (let pass = 0; pass < 2; pass += 1) {
+      expect(formatExpenseMoney("1234567.00", "VND")).toBe(`1.234.567${nbsp}₫`);
+      expect(formatExpenseMoney("-1234567.89", "EUR")).toBe(`-1.234.567,89${nbsp}€`);
+      expect(formatExpenseMoney("-0.5", "USD")).toBe("-$0.50");
+      expect(formatExpenseMoney("1.005", "USD")).toBe("$1.01");
+      expect(formatExpenseMoney("invalid", "USD")).toBe("$0.00");
+      expect(formatPaymentMoney("9007199254740993.01", "USD")).toBe(`USD${nbsp}9,007,199,254,740,993.01`);
+      expect(formatExpenseMoney("9007199254740993.01", "CHF")).toBe(`CHF${nbsp}9,007,199,254,740,993.01`);
+    }
+  });
+
+  it("reuses one formatter per trip currency and display, and keeps none for other codes", () => {
+    const create = vi.spyOn(Intl, "NumberFormat");
+    try {
+      const created = (format: () => void) => {
+        format();
+        create.mockClear();
+        format();
+        return create.mock.calls.length;
+      };
+      expect(created(() => formatExpenseMoney("1", "THB"))).toBe(0);
+      expect(created(() => formatPaymentMoney("1", "THB"))).toBe(0);
+      expect(formatPaymentMoney("1", "THB")).not.toBe(formatExpenseMoney("1", "THB"));
+      expect(created(() => formatExpenseMoney("1", "CHF"))).toBe(1);
+      expect(formatExpenseMoney("1.5", "not a code")).toBe("1.5 NOT A CODE");
+    } finally {
+      create.mockRestore();
+    }
   });
 
   it("normalizes zero-decimal currency money input with common grouping separators", () => {
