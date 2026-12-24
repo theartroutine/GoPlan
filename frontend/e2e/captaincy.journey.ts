@@ -55,18 +55,23 @@ test("only the confirmed successor can manage the trip, and the former captain c
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   // Another session edits the trip after this captain reviewed the recipient. Hold the
   // read its hint starts, so this confirmation still carries the reviewed version.
+  // Keep the route: removing it while the next read starts can hide that read from Playwright.
   const held = Promise.withResolvers<void>();
+  let reads = 0;
   await page.route(`**${api}`, async (route) => {
-    await held.promise;
+    if (++reads === 1) await held.promise;
     await route.continue();
-  }, { times: 1 });
+  });
+  const hinted = page.waitForRequest((r) => new URL(r.url()).pathname === api);
   expect((await page.request.patch(api, { headers: headers(0), data: { description: "New plans" } })).status()).toBe(200);
+  await hinted;
   const stale = page.waitForResponse((r) => r.url().endsWith("/transfer-captaincy"));
+  // The first read is still held, so only the read that follows the conflict can answer.
+  const reread = page.waitForResponse((r) => new URL(r.url()).pathname === api && r.ok());
   await activate(confirm);
   expect((await stale).status()).toBe(409);
-  const reread = page.waitForResponse((r) => new URL(r.url()).pathname === api && r.ok());
+  expect((await (await reread).json()).trip.description).toBe("New plans");
   held.resolve();
-  await reread;
   await expect(dialog).toBeHidden();
   await activate(trigger);
   await expect(confirm).toBeDisabled();

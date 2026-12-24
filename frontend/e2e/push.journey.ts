@@ -81,16 +81,23 @@ test("opt in on this browser, receive a private background alert and open the si
   const foreground = await context.newPage();
   const bridge = await context.newCDPSession(foreground);
   await bridge.send("ServiceWorker.enable");
-  const push = (recipient = device, id = event) => bridge.send("ServiceWorker.deliverPushMessage", {
-    registrationId, origin: baseURL, data: JSON.stringify({ device: recipient, event: id, url: "https://example.invalid/" }),
-  });
   await page.close();
   const worker = context.serviceWorkers().find(w => new URL(w.url()).pathname === "/sw.js");
   if (!worker) throw new Error("Missing root worker");
+  // Delivery resolves before the worker has handled the event, and Chromium drops an alert
+  // that is read while it is being shown. Queue behind the lock the push handler holds.
+  const push = async (recipient = device, id = event) => {
+    await worker.evaluate(`self.handled = new Promise((resolve) => self.addEventListener("push",
+      () => resolve(navigator.locks.request("goplan-push", () => {})), { once: true })); undefined`);
+    await bridge.send("ServiceWorker.deliverPushMessage", {
+      registrationId, origin: baseURL, data: JSON.stringify({ device: recipient, event: id, url: "https://example.invalid/" }),
+    });
+    await worker.evaluate("self.handled");
+  };
   const alerts = () => worker.evaluate(`(async () =>
     (await self.registration.getNotifications()).map(n => [n.title, n.body]))()`);
   await push();
-  await expect.poll(alerts).toEqual([["GoPlan", "Open GoPlan to see your latest update."]]);
+  expect(await alerts()).toEqual([["GoPlan", "Open GoPlan to see your latest update."]]);
   // Headless Chromium has no OS notification center. Supply a NotificationEvent
   // and capture the openWindow boundary, then navigate with a fresh browser page.
   const target = await worker.evaluate(`(async () => {
@@ -110,8 +117,8 @@ test("opt in on this browser, receive a private background alert and open the si
   await expect(foreground.getByRole("heading", { name: "Notifications" })).toBeVisible();
   await expect(foreground.getByRole("dialog", { name: "Notifications" }).getByText("Private getaway", { exact: true })).toBeVisible();
   await push();
+  expect(await alerts()).toEqual([]);
   await foreground.goto("/settings");
-  await expect.poll(alerts).toEqual([]);
   const off = foreground.getByRole("button", { name: "Turn off", exact: true });
   const on = foreground.getByRole("button", { name: "Turn on", exact: true });
   await expect(off).toBeVisible();
@@ -136,5 +143,5 @@ test("opt in on this browser, receive a private background alert and open the si
   await expect(foreground).toHaveURL(/\/login$/);
   expect(await foreground.evaluate(() => localStorage.getItem("test-opt-in"))).toBeNull();
   await push(current, randomUUID());
-  await expect.poll(alerts).toEqual([]);
+  expect(await alerts()).toEqual([]);
 });

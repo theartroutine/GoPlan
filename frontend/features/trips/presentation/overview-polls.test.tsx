@@ -234,7 +234,7 @@ it("keeps edits made to a resumed poll when the earlier save lands", async () =>
   // The first request created a poll, so the edited one is sent as a new request.
   vi.mocked(createPoll).mockResolvedValueOnce(snapshot);
   fireEvent.click(button("Create poll"));
-  await screen.findByText("New poll");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   const [first, second] = vi.mocked(createPoll).mock.calls;
   expect(second[1]).toMatchObject({ question: "Which lake?" });
   expect(second[1].request_id).not.toBe(first[1].request_id);
@@ -259,7 +259,8 @@ it("sends edits made while a resumed poll is open as a new request once the earl
   await act(async () => sent.resolve(snapshot));
   fireEvent.change(screen.getByLabelText("Choice 2"), { target: { value: "Pond" } });
   fireEvent.click(button("Create poll"));
-  await screen.findByText("New poll");
+  // The open dialog is also titled "New poll".
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   const [first, second] = vi.mocked(createPoll).mock.calls;
   expect(second[1]).toMatchObject({ question: "Which lake?", choices: ["River", "Pond"] });
   expect(second[1].request_id).not.toBe(first[1].request_id);
