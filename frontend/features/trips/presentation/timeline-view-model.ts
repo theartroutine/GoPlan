@@ -194,12 +194,16 @@ export function getActiveActivityIds(activities: TimelineActivity[], minutes: nu
   return active;
 }
 
+// UTC on both sides holds the calendar day when the device zone changes.
+const sectionDateFormat = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
 export function formatSectionDate(sectionDate: string): string {
   const [year, month, day] = sectionDate.split("-").map(Number);
-  return new Intl.DateTimeFormat("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(year, month - 1, day));
+  return sectionDateFormat.format(Date.UTC(year, month - 1, day));
 }

@@ -20,14 +20,29 @@ function parseDateOnlyParts(value: string): DateOnlyParts {
   };
 }
 
+// One en-US formatter per combination of date fields. Creating one costs far more than using it.
+const dateOnlyFormats = new Map<string, Intl.DateTimeFormat>();
+
 export function formatDateOnly(
   value: string,
   options: Intl.DateTimeFormatOptions,
   locale = "en-US",
 ): string {
   const { year, month, day } = parseDateOnlyParts(value);
+  const { weekday, year: yearStyle, month: monthStyle, day: dayStyle, ...other } = options;
+  if (locale !== "en-US" || Object.keys(other).length > 0) {
+    return new Intl.DateTimeFormat(locale, options).format(new Date(year, month - 1, day));
+  }
 
-  return new Intl.DateTimeFormat(locale, options).format(new Date(year, month - 1, day));
+  const key = `${weekday} ${yearStyle} ${monthStyle} ${dayStyle}`;
+  let format = dateOnlyFormats.get(key);
+  if (!format) {
+    // A formatter keeps the zone it was created with. UTC on both sides holds the
+    // calendar day when the device zone changes later.
+    format = new Intl.DateTimeFormat("en-US", { ...options, timeZone: "UTC" });
+    dateOnlyFormats.set(key, format);
+  }
+  return format.format(Date.UTC(year, month - 1, day));
 }
 
 export function getInclusiveDateOnlySpan(start: string, end: string): number {

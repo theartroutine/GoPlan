@@ -43,6 +43,27 @@ function isDecimalAmount(value: string | number): value is `${number}` {
   return typeof value === "string" && /^-?\d+(?:\.\d+)?$/.test(value);
 }
 
+// Trip currencies only, so codes from the server cannot grow this.
+const tripCurrencyFormats = new Map<string, Intl.NumberFormat>();
+
+function getCurrencyFormat(currencyCode: string, currencyDisplay: "symbol" | "code"): Intl.NumberFormat {
+  const key = `${currencyCode} ${currencyDisplay}`;
+  const existing = tripCurrencyFormats.get(key);
+  if (existing) return existing;
+
+  const formatOption = getTripCurrencyOption(currencyCode);
+  const maximumFractionDigits = formatOption?.maximumFractionDigits ?? 2;
+  const format = new Intl.NumberFormat(formatOption?.locale ?? "en-US", {
+    style: "currency",
+    currency: currencyCode,
+    currencyDisplay,
+    minimumFractionDigits: maximumFractionDigits,
+    maximumFractionDigits,
+  });
+  if (formatOption) tripCurrencyFormats.set(key, format);
+  return format;
+}
+
 function formatCurrencyAmount(
   amount: string | number,
   currencyCode: string,
@@ -50,18 +71,9 @@ function formatCurrencyAmount(
 ): string {
   const numericAmount = isDecimalAmount(amount) ? amount : parseMoneyAmount(amount);
   const normalizedCurrencyCode = normalizeCurrencyCode(currencyCode) || DEFAULT_TRIP_CURRENCY;
-  const formatOption = getTripCurrencyOption(normalizedCurrencyCode);
-  const locale = formatOption?.locale ?? "en-US";
-  const maximumFractionDigits = formatOption?.maximumFractionDigits ?? 2;
 
   try {
-    return new Intl.NumberFormat(locale, {
-      style: "currency",
-      currency: normalizedCurrencyCode,
-      currencyDisplay,
-      minimumFractionDigits: maximumFractionDigits,
-      maximumFractionDigits,
-    }).format(numericAmount);
+    return getCurrencyFormat(normalizedCurrencyCode, currencyDisplay).format(numericAmount);
   } catch {
     return `${new Intl.NumberFormat("en-US", {
       minimumFractionDigits: 0,
