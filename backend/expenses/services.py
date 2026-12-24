@@ -21,8 +21,9 @@ from django.db.models import (
     Subquery,
     Sum,
     Value,
+    Window,
 )
-from django.db.models.functions import Coalesce, Concat, Greatest
+from django.db.models.functions import Coalesce, Concat
 from django.utils import timezone
 
 from expenses.models import (
@@ -219,6 +220,12 @@ def _get_active_member_user(trip: Trip, user_id):
         raise ExpenseServiceError("Collector must be an active trip member.")
 
 
+def _with_transfer_parties(settlements):
+    return settlements.prefetch_related(
+        Prefetch("transfers", queryset=SettlementTransfer.objects.select_related("payer", "recipient")),
+    )
+
+
 def _active_settlement(
     trip: Trip,
     *,
@@ -229,8 +236,17 @@ def _active_settlement(
     if for_update:
         queryset = queryset.select_for_update()
     if prefetch_transfers:
-        queryset = queryset.prefetch_related("transfers__payer", "transfers__recipient")
-    return queryset.order_by("-created_at").first()
+        queryset = _with_transfer_parties(queryset)
+    settlement = queryset.order_by("-created_at").first()
+    if settlement is not None:
+        settlement.trip = trip
+    return settlement
+
+
+def _saved_settlement(trip: Trip, settlement_id) -> TripSettlement:
+    settlement = _with_transfer_parties(TripSettlement.objects).get(pk=settlement_id)
+    settlement.trip = trip
+    return settlement
 
 
 def list_my_payments(*, actor):
@@ -247,7 +263,7 @@ def list_my_payments(*, actor):
 
 def _get_active_transfer(trip: Trip, transfer_id) -> SettlementTransfer:
     try:
-        return (
+        transfer = (
             SettlementTransfer.objects.select_related(
                 "payer",
                 "recipient",
@@ -262,6 +278,8 @@ def _get_active_transfer(trip: Trip, transfer_id) -> SettlementTransfer:
         )
     except SettlementTransfer.DoesNotExist:
         raise TransferNotFoundError("Transfer not found.")
+    transfer.settlement.trip = trip
+    return transfer
 
 
 def _get_transfer_action_context(trip_id, transfer_id, actor) -> tuple[Trip, SettlementTransfer]:
@@ -691,29 +709,59 @@ def _expenses_with_paid_amount(trip):
     return Expense.objects.filter(trip=trip).annotate(paid_amount=_paid_amount_expression())
 
 
+def expense_bill_totals(trip) -> dict[str, object]:
+    """Trip totals, list counts and the surplus each collector holds, read in one query.
+
+    Aggregating over `paid_amount` in SQL repeats its subquery for every use, so
+    this reads three values per bill and adds them here.
+    """
+    zero = Decimal("0")
+    total_amount = paid_amount = surplus_amount = missing_amount = zero
+    expense_count = missing_count = overfunded_count = 0
+    surplus_held: dict[str, Decimal] = {}
+    bills = _expenses_with_paid_amount(trip).values_list("collector_id", "total_amount", "paid_amount")
+    for collector_id, total, paid in bills:
+        expense_count += 1
+        total_amount += total
+        paid_amount += paid
+        # Each bill is clamped before summing, like the per-expense financials
+        # shown on each row, so one bill's surplus never hides another's gap.
+        surplus = max(paid - total, zero)
+        missing = max(total - paid, zero)
+        surplus_amount += surplus
+        missing_amount += missing
+        if surplus:
+            overfunded_count += 1
+            key = str(collector_id)
+            surplus_held[key] = surplus_held.get(key, zero) + surplus
+        if missing:
+            missing_count += 1
+    return {
+        "summary": {
+            "total_amount": total_amount,
+            "paid_amount": paid_amount,
+            "surplus_amount": surplus_amount,
+            "missing_amount": missing_amount,
+        },
+        "expense_count": expense_count,
+        "expense_counts": {
+            "all": expense_count,
+            "attention": missing_count + overfunded_count,
+            "missing": missing_count,
+            "overfunded": overfunded_count,
+        },
+        "surplus_held": surplus_held,
+    }
+
+
 def _expense_totals(trip) -> dict[str, object]:
-    # Each bill's missing amount and surplus are clamped before summing, the
-    # same order as the per-expense financials shown on each row.
-    paid = F("paid_amount")
-    total = F("total_amount")
-    totals = _expenses_with_paid_amount(trip).aggregate(
-        expense_count=Count("pk"),
-        sum_total=Coalesce(Sum("total_amount"), _ZERO_MONEY, output_field=_MONEY_FIELD),
-        sum_paid=Coalesce(Sum(paid), _ZERO_MONEY, output_field=_MONEY_FIELD),
-        sum_surplus=Coalesce(
-            Sum(Greatest(paid - total, _ZERO_MONEY, output_field=_MONEY_FIELD)), _ZERO_MONEY,
-            output_field=_MONEY_FIELD,
-        ),
-        sum_missing=Coalesce(
-            Sum(Greatest(total - paid, _ZERO_MONEY, output_field=_MONEY_FIELD)), _ZERO_MONEY,
-            output_field=_MONEY_FIELD,
-        ),
-        missing_count=Count("pk", filter=Q(paid_amount__lt=total)),
-        overfunded_count=Count("pk", filter=Q(paid_amount__gt=total)),
-    )
+    totals = expense_bill_totals(trip)
+    surplus_held = totals.pop("surplus_held")
 
     # Snapshots and contributions are both unique per (expense, user). Join
     # them on both keys so a share is never multiplied by the payer count.
+    # A plain join is faster only while planner statistics are fresh. This
+    # lookup always uses the unique index.
     contribution = (
         ExpenseContribution.objects.filter(expense_id=OuterRef("expense_id"), user_id=OuterRef("user_id"))
         .order_by()
@@ -741,39 +789,14 @@ def _expense_totals(trip) -> dict[str, object]:
     }
 
     # The collector holds any surplus, which lowers what the group owes them.
-    held_rows = (
-        _expenses_with_paid_amount(trip)
-        .filter(paid_amount__gt=F("total_amount"))
-        .order_by()
-        .values("collector_id")
-        .annotate(held=Sum(F("paid_amount") - F("total_amount"), output_field=_MONEY_FIELD))
-    )
-    for row in held_rows:
+    for user_id, held in surplus_held.items():
         entry = member_balances.setdefault(
-            str(row["collector_id"]),
-            {"balance": Decimal("0"), "personal_balance": Decimal("0"), "surplus_held": Decimal("0")},
+            user_id, {"balance": Decimal("0"), "personal_balance": Decimal("0"), "surplus_held": Decimal("0")},
         )
-        entry["balance"] -= row["held"]
-        entry["surplus_held"] += row["held"]
+        entry["balance"] -= held
+        entry["surplus_held"] += held
 
-    missing_count = totals["missing_count"]
-    overfunded_count = totals["overfunded_count"]
-    return {
-        "summary": {
-            "total_amount": totals["sum_total"],
-            "paid_amount": totals["sum_paid"],
-            "surplus_amount": totals["sum_surplus"],
-            "missing_amount": totals["sum_missing"],
-        },
-        "expense_count": totals["expense_count"],
-        "expense_counts": {
-            "all": totals["expense_count"],
-            "attention": missing_count + overfunded_count,
-            "missing": missing_count,
-            "overfunded": overfunded_count,
-        },
-        "member_balances": member_balances,
-    }
+    return {**totals, "member_balances": member_balances}
 
 
 def expense_row_financials(expense: Expense) -> dict[str, Decimal]:
@@ -884,35 +907,34 @@ def build_expense_report(*, trip_id, actor):
     # them while concurrent report readers proceed together.
     trip, membership = _get_active_trip_membership_for_share(trip_id, actor)
     dashboard = expense_dashboard_summary(trip, membership)
-    # The report lists every expense, so it reads all rows and their snapshots.
     dashboard["expenses"] = expense_rows(
-        _expenses_with_paid_amount(trip)
-        .select_related("collector")
-        .prefetch_related("participants")
-        .order_by(*EXPENSE_LIST_ORDERING)
+        _expenses_with_paid_amount(trip).select_related("collector").order_by(*EXPENSE_LIST_ORDERING)
     )
     active = set(trip.memberships.filter(status=MemberStatus.ACTIVE).values_list("user_id", flat=True))
-    people = {}
     # Keep the saved name from the newest expense that includes this person, even after departure.
-    for row in dashboard["expenses"]:
-        for participant in row["expense"].participants.all():
-            uid = str(participant.user_id)
-            person = people.setdefault(uid, {
-                "user_id": uid,
-                "display_name": participant.display_name_snapshot,
-                "identify_tag": participant.identify_tag_snapshot,
-                "former": participant.user_id not in active,
-                "share_amount": Decimal("0"),
-            })
-            person["share_amount"] += participant.share_amount
-
-    for uid, person in people.items():
-        balance = dashboard["member_balances"][uid]
-        # Personal balance is contributions minus share, before deducting funds held.
-        person["contributed_amount"] = person["share_amount"] + balance["personal_balance"]
-        person["surplus_held"] = balance["surplus_held"]
-        person["net_amount"] = balance["balance"]
-    dashboard["people"] = sorted(people.values(), key=lambda p: (-p["share_amount"], p["user_id"]))
+    # The window adds up every saved share before DISTINCT ON keeps one row per person.
+    snapshots = (
+        ExpenseParticipant.objects.filter(expense__trip=trip)
+        .annotate(share_total=Window(Sum("share_amount"), partition_by="user_id"))
+        .order_by("user_id", "-expense__created_at", "-expense_id")
+        .distinct("user_id")
+        .values_list("user_id", "display_name_snapshot", "identify_tag_snapshot", "share_total")
+    )
+    people = []
+    for user_id, display_name, identify_tag, share_amount in snapshots:
+        balance = dashboard["member_balances"][str(user_id)]
+        people.append({
+            "user_id": str(user_id),
+            "display_name": display_name,
+            "identify_tag": identify_tag,
+            "former": user_id not in active,
+            "share_amount": share_amount,
+            # Personal balance is contributions minus share, before deducting funds held.
+            "contributed_amount": share_amount + balance["personal_balance"],
+            "surplus_held": balance["surplus_held"],
+            "net_amount": balance["balance"],
+        })
+    dashboard["people"] = sorted(people, key=lambda p: (-p["share_amount"], p["user_id"]))
     return dashboard
 
 
@@ -1296,18 +1318,17 @@ def finalize_settlement(*, trip_id, actor, request_id: UUID | None = None) -> Tr
     locked_expenses = list(Expense.objects.select_for_update().filter(trip=trip).order_by("id"))
     if not locked_expenses:
         raise SettlementEmptyError("Add at least one expense before finalizing settlement.")
-    if _active_settlement(trip) is not None:
-        raise SettlementAlreadyFinalizedError("This trip already has a finalized settlement.")
 
-    dashboard = build_expense_dashboard(trip_id=trip.id, actor=actor)
-    missing_amount = dashboard["summary"]["missing_amount"]
+    # The trip lock taken above keeps membership, bills and settlements unchanged from here.
+    totals = _expense_totals(trip)
+    missing_amount = totals["summary"]["missing_amount"]
     if missing_amount > 0:
         raise SettlementUnderfundedError(
             f"Cannot finalize settlement while {missing_amount} {trip.currency_code} is still missing."
         )
     balances = {
         user_id: row["balance"]
-        for user_id, row in dashboard["member_balances"].items()
+        for user_id, row in totals["member_balances"].items()
     }
     transfer_rows = build_settlement_transfers(balances)
     # Balances add up across expenses, so one payment can exceed the amount a
@@ -1356,10 +1377,7 @@ def finalize_settlement(*, trip_id, actor, request_id: UUID | None = None) -> Tr
     )
 
     invalidate_trip_tab(trip.id, "expenses")
-    return (
-        TripSettlement.objects.prefetch_related("transfers__payer", "transfers__recipient")
-        .get(pk=settlement.pk)
-    )
+    return _saved_settlement(trip, settlement.pk)
 
 
 @transaction.atomic
@@ -1401,10 +1419,7 @@ def reopen_settlement(*, trip_id, actor, expected_settlement_id: UUID | None = N
     )
 
     invalidate_trip_tab(trip.id, "expenses")
-    return (
-        TripSettlement.objects.prefetch_related("transfers__payer", "transfers__recipient")
-        .get(pk=settlement.pk)
-    )
+    return _saved_settlement(trip, settlement.pk)
 
 
 @transaction.atomic

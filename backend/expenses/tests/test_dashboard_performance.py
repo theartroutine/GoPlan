@@ -91,8 +91,8 @@ class ExpenseDashboardPerformanceTests(APITestCase):
         self.auth = {"HTTP_AUTHORIZATION": f"Bearer {AccessToken.for_user(self.users[5])}"}
 
     def test_dashboard_query_count_does_not_grow_with_the_ledger(self):
-        # Auth user, membership, version, page, totals, member balances, held surplus, settlement.
-        with self.assertNumQueries(8):
+        # Auth user, membership, version, page, bill totals, member balances, settlement.
+        with self.assertNumQueries(7):
             response = self.client.get(self.url, **self.auth)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data["expenses"]), 50)

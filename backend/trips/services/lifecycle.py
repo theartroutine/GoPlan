@@ -238,7 +238,7 @@ def complete_trip(trip_id, actor, *, expected_revision=None) -> Trip:
         # Expense creation, finalization and reopening take the same trip lock.
         if trip.expenses.exists() and not trip.settlements.filter(status=SettlementStatus.FINALIZED).exists():
             raise SettlementRequiredError("Finalize the settlement before completing this trip.")
-        if expected_revision is not None and close_out_snapshot(trip, actor)["revision"] != expected_revision:
+        if expected_revision is not None and close_out_snapshot(trip)["revision"] != expected_revision:
             raise CloseOutChangedError("The trip changed. Review the latest details before completing it.")
 
         trip.status = TripStatus.COMPLETED
