@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 
 import { openTripSection } from "./responsive";
 
@@ -54,23 +54,26 @@ test("only the confirmed successor can manage the trip, and the former captain c
   await expect(dialog).toContainText("lose captain controls immediately");
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   // Another session edits the trip after this captain reviewed the recipient. Hold the
-  // read its hint starts, so this confirmation still carries the reviewed version.
+  // reads its hint starts, so this confirmation still carries the reviewed version.
   // Keep the route: removing it while the next read starts can hide that read from Playwright.
+  let conflicted = false;
+  page.on("response", (r) => { conflicted ||= r.url().endsWith("/transfer-captaincy") && r.status() === 409; });
   const held = Promise.withResolvers<void>();
-  let reads = 0;
   await page.route(`**${api}`, async (route) => {
-    if (++reads === 1) await held.promise;
+    if (!conflicted) await held.promise;
     await route.continue();
   });
-  const hinted = page.waitForRequest((r) => new URL(r.url()).pathname === api);
+  const detail = (r: Request) => new URL(r.url()).pathname === api;
+  const hinted = page.waitForRequest(detail);
   expect((await page.request.patch(api, { headers: headers(0), data: { description: "New plans" } })).status()).toBe(200);
   await hinted;
   const stale = page.waitForResponse((r) => r.url().endsWith("/transfer-captaincy"));
-  // The first read is still held, so only the read that follows the conflict can answer.
-  const reread = page.waitForResponse((r) => new URL(r.url()).pathname === api && r.ok());
+  const reread = page.waitForRequest((r) => conflicted && detail(r));
   await activate(confirm);
   expect((await stale).status()).toBe(409);
-  expect((await (await reread).json()).trip.description).toBe("New plans");
+  const current = await (await reread).response();
+  expect(current?.status()).toBe(200);
+  expect((await current?.json()).trip.description).toBe("New plans");
   held.resolve();
   await expect(dialog).toBeHidden();
   await activate(trigger);
