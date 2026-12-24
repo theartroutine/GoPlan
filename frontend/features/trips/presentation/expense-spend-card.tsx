@@ -127,12 +127,12 @@ export function ExpenseLedgerFooter({
             )}
           </p>
           {step?.kind === "collect" && (
-            <Button type="button" variant="outline" className="min-h-11 w-full sm:min-h-9 sm:w-auto any-pointer-coarse:min-h-11 h-auto max-w-full whitespace-normal" onClick={onShowMissing}>
+            <Button type="button" variant="outline" className="min-h-11 w-full sm:min-h-9 sm:w-auto any-pointer-coarse:min-h-11 max-w-full max-[20rem]:h-auto max-[20rem]:whitespace-normal" onClick={onShowMissing}>
               Show unpaid
             </Button>
           )}
           {step?.kind === "finalize" && (
-            <Button type="button" className="min-h-11 w-full sm:min-h-9 sm:w-auto any-pointer-coarse:min-h-11 h-auto max-w-full whitespace-normal" disabled={busy} onClick={onFinalize}>
+            <Button type="button" className="min-h-11 w-full sm:min-h-9 sm:w-auto any-pointer-coarse:min-h-11 max-w-full max-[20rem]:h-auto max-[20rem]:whitespace-normal" disabled={busy} onClick={onFinalize}>
               <CheckCircle2 className="size-4" />
               Finalize settlement
             </Button>
