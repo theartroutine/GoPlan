@@ -34,6 +34,17 @@ describe("date-only helpers", () => {
     expect(formatDateOnly("2026-06-01", { month: "short", day: "numeric", year: undefined })).toBe("Jun 1");
   });
 
+  it("creates one formatter per set of fields", () => {
+    const create = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      formatDateOnly("2026-06-01", { year: "2-digit" });
+      formatDateOnly("2026-06-02", { year: "2-digit" });
+      expect(create).toHaveBeenCalledTimes(1);
+    } finally {
+      create.mockRestore();
+    }
+  });
+
   it("keeps an explicit locale, time zone and time fields", () => {
     const fields = { month: "short", day: "numeric" } as const;
     try {
