@@ -124,7 +124,7 @@ export function ShareMemoryDialog({
     }}>
       <DialogContent
         showCloseButton={!busy}
-        className="rounded-[14px] [&_button]:h-auto [&_button]:min-h-11 [&_button]:whitespace-normal"
+        className="rounded-[14px] [&_button]:h-auto [&_button]:min-h-11 [&_button]:max-w-full [&_button]:whitespace-normal"
         {...(returnFocusTo && {
           onCloseAutoFocus: (event: Event) => {
             if (!returnFocusTo.isConnected) return;
