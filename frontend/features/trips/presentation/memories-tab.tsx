@@ -94,7 +94,7 @@ export function MemoriesTab() {
   const [viewerMemory, setViewerMemory] = useState<TripMemoryVideo | null>(null);
   const [shareMemory, setShareMemory] = useState<TripMemoryVideo | null>(null);
   const [renameMemory, setRenameMemory] = useState<TripMemoryVideo | null>(null);
-  const [renameTrigger, setRenameTrigger] = useState<HTMLElement | null>(null);
+  const [menuTrigger, setMenuTrigger] = useState<HTMLElement | null>(null);
   const [memoryPendingDelete, setMemoryPendingDelete] =
     useState<TripMemoryVideo | null>(null);
   const { checkStatus, statusCheckFor } = useMemoryStatus(tripId, memories, setMemories);
@@ -156,12 +156,6 @@ export function MemoriesTab() {
 
   return (
     <div className="space-y-4">
-      {deleteError ? (
-        <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          {deleteError}
-        </div>
-      ) : null}
-
       {memories.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted-foreground">
@@ -213,13 +207,19 @@ export function MemoriesTab() {
               statusCheck={statusCheckFor(memory)}
               onCheckStatus={checkStatus}
               onRename={(target, trigger) => {
-                setRenameTrigger(trigger);
+                setMenuTrigger(trigger);
                 setRenameMemory(target);
               }}
               onRetry={() => setCreateOpen(true)}
-              onDelete={setMemoryPendingDelete}
+              onDelete={(target, trigger) => {
+                setMenuTrigger(trigger);
+                setMemoryPendingDelete(target);
+              }}
               onPlay={setViewerMemory}
-              onShare={setShareMemory}
+              onShare={(target, trigger = null) => {
+                setMenuTrigger(trigger);
+                setShareMemory(target);
+              }}
             />
           ))}
         </div>
@@ -269,6 +269,7 @@ export function MemoriesTab() {
           tripId={tripId}
           memory={shareMemory}
           tripStatus={tripStatus}
+          returnFocusTo={menuTrigger}
           onClose={() => setShareMemory(null)}
           onShareChanged={(share) => handleShareChanged(shareMemory.id, share)}
         />
@@ -278,7 +279,7 @@ export function MemoriesTab() {
         <RenameMemoryDialog
           tripId={tripId}
           memory={renameMemory}
-          returnFocusTo={renameTrigger}
+          returnFocusTo={menuTrigger}
           blockedReason={
             !liveRenameMemory
               ? RENAME_BLOCKED_DELETED
@@ -293,16 +294,27 @@ export function MemoriesTab() {
       <AlertDialog
         open={deleteDialogOpen}
         onOpenChange={(open) => {
-          if (!open && !deleting) setMemoryPendingDelete(null);
+          if (open || deleting) return;
+          setMemoryPendingDelete(null);
+          setDeleteError(null);
         }}
       >
-        <AlertDialogContent size="sm">
+        <AlertDialogContent
+          size="sm"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            // A deleted card takes its menu button with it.
+            const target = menuTrigger?.isConnected ? menuTrigger : document.getElementById("main-content");
+            target?.focus({ preventScroll: true });
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Delete memory?</AlertDialogTitle>
             <AlertDialogDescription>
               This deletes the video and disables its public link. Original photos stay in the trip.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction

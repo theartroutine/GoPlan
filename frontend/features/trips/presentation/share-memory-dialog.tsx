@@ -27,6 +27,8 @@ type ShareMemoryDialogProps = {
   memory: TripMemoryVideo;
   tripId: string;
   tripStatus: TripStatus | null;
+  /** Element to focus after the dialog closes, such as the menu button that opened it. */
+  returnFocusTo?: HTMLElement | null;
   onClose: () => void;
   onShareChanged: (share: TripMemoryShare) => void;
 };
@@ -47,6 +49,7 @@ export function ShareMemoryDialog({
   memory,
   tripId,
   tripStatus,
+  returnFocusTo = null,
   onClose,
   onShareChanged,
 }: ShareMemoryDialogProps) {
@@ -119,7 +122,17 @@ export function ShareMemoryDialog({
     <Dialog open onOpenChange={(open) => {
       if (!open && !busy) onClose();
     }}>
-      <DialogContent showCloseButton={!busy} className="rounded-[14px] [&_button]:min-h-11">
+      <DialogContent
+        showCloseButton={!busy}
+        className="rounded-[14px] [&_button]:h-auto [&_button]:min-h-11 [&_button]:max-w-full [&_button]:whitespace-normal"
+        {...(returnFocusTo && {
+          onCloseAutoFocus: (event: Event) => {
+            if (!returnFocusTo.isConnected) return;
+            event.preventDefault();
+            returnFocusTo.focus();
+          },
+        })}
+      >
         <DialogHeader className="pr-8 text-left">
           <DialogTitle>{confirming ? "Enable public link?" : "Share memory"}</DialogTitle>
           <DialogDescription aria-live="polite">

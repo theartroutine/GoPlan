@@ -17,7 +17,7 @@ export function ListReadError({ failure, message, retry }: {
           {failure === "throttled" && " Please wait before retrying."}
         </p>
         {failure !== "unavailable" && (
-          <Button type="button" variant="outline" size="sm" onClick={retry}>
+          <Button type="button" variant="outline" size="sm" className="any-pointer-coarse:min-h-11" onClick={retry}>
             <RefreshCcw /> Retry
           </Button>
         )}
@@ -34,7 +34,7 @@ export function LoadMore({ loading, disabled, onClick, label = "Load more" }: {
 }) {
   return (
     <div className="flex justify-center pt-2">
-      <Button type="button" variant="outline" onClick={onClick} disabled={loading || disabled} aria-busy={loading}>
+      <Button type="button" variant="outline" className="any-pointer-coarse:min-h-11" onClick={onClick} disabled={loading || disabled} aria-busy={loading}>
         {loading && <Loader2 aria-hidden="true" className="animate-spin" />}
         {label}
       </Button>

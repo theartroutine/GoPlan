@@ -218,7 +218,7 @@ function ExpenseForm({
 
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="px-9 sm:pl-0">
         <DialogTitle>{dialogTitle}</DialogTitle>
         {/* Adding needs no preamble; editing warns that the saved split is kept. */}
         <DialogDescription className={isEditMode ? undefined : "sr-only"}>

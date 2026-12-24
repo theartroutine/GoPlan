@@ -94,7 +94,7 @@ function Place({ activity }: { activity: TimelineActivity }) {
         <div className="flex min-w-0 items-baseline gap-2">
           <MapPin aria-hidden className="mt-1 size-4 shrink-0 self-start" />
           <div className="min-w-0">
-            <div className="flex items-baseline gap-x-1.5 leading-6">
+            <div className="flex flex-wrap items-baseline gap-x-1.5 leading-6">
               {meeting && <span className="shrink-0">Destination </span>}
               {directions ? (
                 <a href={directions} target="_blank" rel="noreferrer"
@@ -187,10 +187,10 @@ export function TimelineActivityNode({ activity, isCurrent, isHighlighted, actio
 
   return (
     <div data-current={current || undefined} data-highlighted={isHighlighted || undefined} data-status={status}
-      className="grid min-w-0 grid-cols-[4.25rem_minmax(0,1fr)] text-sm wrap-anywhere @lg/day:grid-cols-[5.5rem_minmax(0,1fr)]">
-      <div className={cn("relative border-r pt-5 pr-2 font-medium tabular-nums",
+      className="grid min-w-0 text-sm wrap-anywhere @min-[12rem]/day:grid-cols-[4.25rem_minmax(0,1fr)] @lg/day:grid-cols-[5.5rem_minmax(0,1fr)]">
+      <div className={cn("relative pt-5 pr-2 font-medium tabular-nums @min-[12rem]/day:border-r",
         current ? "text-signal" : closed && "text-muted-foreground")}>
-        <span aria-hidden className={cn("absolute top-8 right-0 size-2 translate-x-1/2 -translate-y-1/2 rounded-full ring-[3px] ring-background",
+        <span aria-hidden className={cn("absolute top-8 right-0 size-2 @max-[12rem]/day:hidden translate-x-1/2 -translate-y-1/2 rounded-full ring-[3px] ring-background",
           current ? "size-2.5 bg-current" : "bg-muted-foreground/60")} />
         {start ? (
           <div className="leading-6">
@@ -202,7 +202,7 @@ export function TimelineActivityNode({ activity, isCurrent, isHighlighted, actio
         ) : <span className="text-[0.8125rem] leading-6">{activity.time_mode === "ALL_DAY" ? "All day" : "Flexible"}</span>}
       </div>
 
-      <div className={cn("ml-4 min-w-0 rounded-lg py-4 pr-1 pl-2 @lg/day:ml-6 @lg/day:pl-3", isHighlighted && "bg-muted/80")}>
+      <div className={cn("min-w-0 rounded-lg pb-4 @min-[12rem]/day:ml-4 @min-[12rem]/day:py-4 @min-[12rem]/day:pr-1 @min-[12rem]/day:pl-2 @lg/day:ml-6 @lg/day:pl-3", isHighlighted && "bg-muted/80")}>
         <div className="flex flex-wrap items-start justify-between gap-x-4 @2xl/day:flex-nowrap">
           <div className="grid w-full min-w-0 gap-x-5 gap-y-2 pt-1 @3xl/day:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
             <div className="min-w-0">

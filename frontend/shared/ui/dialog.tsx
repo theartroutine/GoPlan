@@ -74,7 +74,7 @@ function DialogContent({
           <DialogClose asChild>
             <Button
               aria-label="Close dialog"
-              className="absolute top-4 right-4"
+              className="absolute top-4 right-4 any-pointer-coarse:after:absolute any-pointer-coarse:after:-inset-1.5"
               size="icon-sm"
               type="button"
               variant="ghost"

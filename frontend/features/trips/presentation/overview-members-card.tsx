@@ -36,7 +36,7 @@ export function OverviewMembersCard({ canEdit, tripId, members }: Props) {
           </Link>
         )}
       </div>
-      <ul className="grid grid-cols-2 gap-x-4 gap-y-2.5">
+      <ul className="grid gap-x-4 @min-[18rem]/overview:grid-cols-2 gap-y-2.5">
         {(captain ? [captain, ...featured] : featured).map(({ membership_id, role, user }) => (
           <li
             key={membership_id}

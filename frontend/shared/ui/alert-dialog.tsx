@@ -94,7 +94,7 @@ function AlertDialogFooter({
     <div
       data-slot="alert-dialog-footer"
       className={cn(
-        "flex flex-col-reverse gap-2 group-data-[size=sm]/alert-dialog-content:grid group-data-[size=sm]/alert-dialog-content:grid-cols-2 sm:flex-row sm:justify-end",
+        "flex flex-col-reverse gap-2 group-data-[size=sm]/alert-dialog-content:grid group-data-[size=sm]/alert-dialog-content:grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] sm:flex-row sm:justify-end",
         className
       )}
       {...props}
@@ -147,6 +147,10 @@ function AlertDialogMedia({
   )
 }
 
+// Below 20rem only enlarged text gets this narrow, so let long labels wrap.
+// Slot joins these with the button size without merging, hence the important flags.
+const alertButton = "max-[20rem]:h-auto! max-[20rem]:whitespace-normal! any-pointer-coarse:min-h-11"
+
 function AlertDialogAction({
   className,
   variant = "default",
@@ -158,7 +162,7 @@ function AlertDialogAction({
     <Button variant={variant} size={size} asChild>
       <AlertDialogPrimitive.Action
         data-slot="alert-dialog-action"
-        className={cn(className)}
+        className={cn(alertButton, className)}
         {...props}
       />
     </Button>
@@ -176,7 +180,7 @@ function AlertDialogCancel({
     <Button variant={variant} size={size} asChild>
       <AlertDialogPrimitive.Cancel
         data-slot="alert-dialog-cancel"
-        className={cn(className)}
+        className={cn(alertButton, className)}
         {...props}
       />
     </Button>

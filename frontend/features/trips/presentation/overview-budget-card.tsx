@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useId } from "react";
 
 import { compareTripBudget } from "@/features/trips/domain/expenses-money";
+import { amountWidth } from "@/features/trips/presentation/expense-spend-card";
 import { useExpensesData } from "@/features/trips/presentation/trip-tab-data";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import { Button } from "@/shared/ui/button";
@@ -96,7 +97,10 @@ export function OverviewBudgetCard({ canEdit, tripId, memberCount }: Props) {
             <div className="min-w-0 flex-1">
               {budget ? (
                 <>
-                  <p className="text-[1.5rem] leading-tight font-semibold tracking-tight">
+                  <p
+                    className="text-[length:min(1.5rem,calc(100cqi/var(--amount-ems)))] leading-tight font-semibold tracking-tight"
+                    style={amountWidth(budget.total)}
+                  >
                     {budget.total}{" "}
                     {data?.currency_code !== "VND" && (
                       <span className="text-[0.8125rem] font-medium text-muted-foreground">{data?.currency_code}</span>

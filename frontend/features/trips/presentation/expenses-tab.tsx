@@ -560,7 +560,7 @@ export function ExpensesTab() {
           <Button
             type="button"
             variant="ghost"
-            className="min-h-11 sm:min-h-9"
+            className="min-h-11 sm:min-h-9 any-pointer-coarse:min-h-11 max-w-full max-[20rem]:h-auto max-[20rem]:whitespace-normal"
             disabled={settlementActionPending || loading}
             onClick={() => setSettlementAction("reopen")}
           >
@@ -568,7 +568,7 @@ export function ExpensesTab() {
             Reopen settlement
           </Button>
         )}
-        <Button asChild variant="outline" className="min-h-11 sm:min-h-9">
+        <Button asChild variant="outline" className="min-h-11 sm:min-h-9 any-pointer-coarse:min-h-11 max-w-full max-[20rem]:h-auto max-[20rem]:whitespace-normal">
           <Link href={`/trips/${tripId}/expenses/report`} prefetch={false} aria-label="Expense report">
             <ChartNoAxesColumn aria-hidden="true" />
             <span className="sm:hidden">Report</span>
@@ -576,7 +576,7 @@ export function ExpensesTab() {
           </Link>
         </Button>
         {canCreateExpense && (
-          <Button type="button" className="min-h-11 sm:min-h-9" onClick={() => setCreateDialogOpen(true)}>
+          <Button type="button" className="min-h-11 sm:min-h-9 any-pointer-coarse:min-h-11 max-w-full max-[20rem]:h-auto max-[20rem]:whitespace-normal" onClick={() => setCreateDialogOpen(true)}>
             {drafts.has("expense") ? <><Pencil className="size-4" />Resume expense</> : <><Plus className="size-4" />Add expense</>}
           </Button>
         )}
@@ -634,7 +634,7 @@ export function ExpensesTab() {
           aria-labelledby="expense-list-heading"
           className="min-w-0 scroll-mt-28 overflow-hidden rounded-xl border border-border bg-card outline-none @2xl:col-span-2"
         >
-          <div className="flex items-baseline justify-between gap-3 px-5 pt-5 pb-3 sm:px-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 px-5 pt-5 pb-3 sm:px-6">
             <h2 id="expense-list-heading" className="text-[1.0625rem] font-semibold">Group expenses</h2>
             {dashboard.expense_count > 0 && (
               <p className="text-[0.9375rem] tabular-nums">
@@ -992,7 +992,7 @@ function ExpenseListMore({
       <Button
         type="button"
         variant="outline"
-        className="min-h-11 sm:min-h-9"
+        className="min-h-11 sm:min-h-9 any-pointer-coarse:min-h-11 max-w-full max-[20rem]:h-auto max-[20rem]:whitespace-normal"
         disabled={loading}
         onClick={onLoadMore}
       >

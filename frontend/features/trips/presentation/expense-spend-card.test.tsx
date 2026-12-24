@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { getSpendSummary } from "@/features/trips/domain/expense-overview";
 
-import { ExpenseLedgerFooter, ExpenseSpendCard } from "./expense-spend-card";
+import { amountWidth, ExpenseLedgerFooter, ExpenseSpendCard } from "./expense-spend-card";
 import { buildExpenseDashboardResponse, buildExpenseSummary } from "./expenses-test-helpers";
 
 function summary(budget: string | null, missing = "1010000", surplus = "0") {
@@ -17,6 +17,16 @@ function summary(budget: string | null, missing = "1010000", surplus = "0") {
     }),
   }), 3);
 }
+
+// Widths measured in Chromium with the bundled semibold font and tight tracking.
+it.each([["$999.99", 4.25], ["1.586.250 ₫", 5.68], ["US$1,234.56", 6.26]])(
+  "reserves enough width to keep %s in one piece",
+  (amount, measured) => {
+    const [ems] = Object.values(amountWidth(amount));
+    expect(Number(ems)).toBeGreaterThanOrEqual(measured);
+    expect(Number(ems)).toBeLessThan(measured * 1.2);
+  },
+);
 
 describe("ExpenseSpendCard", () => {
   it("measures spending against the budget", () => {

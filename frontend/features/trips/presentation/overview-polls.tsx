@@ -119,18 +119,18 @@ function PollCard({ poll, busy, writable, manage, onVote, onClose }: {
             <>
               <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="font-medium">{choice.label}</span>
-                {savingChoice === choice.id && <span aria-hidden className="text-[13px]">Saving…</span>}
-                {selected && <span className="inline-flex items-center gap-1 text-[13px] font-semibold">
+                {savingChoice === choice.id && <span aria-hidden className="text-[0.8125rem]">Saving…</span>}
+                {selected && <span className="inline-flex items-center gap-1 text-[0.8125rem] font-semibold">
                   <Check aria-hidden className="size-4" /> Your vote
                 </span>}
                 {leaders.includes(choice) && (
-                  <span className="text-[13px] text-muted-foreground">
+                  <span className="text-[0.8125rem] text-muted-foreground">
                     {leaders.length > 1 ? "Tied for first" : open ? "Leading" : "Most votes"}
                   </span>
                 )}
               </span>
-              <span className="flex items-baseline gap-2 tabular-nums">
-                <span className="text-[13px] text-muted-foreground">{choice.votes} {choice.votes === 1 ? "vote" : "votes"}</span>
+              <span className="flex items-baseline justify-between gap-2 tabular-nums">
+                <span className="text-[0.8125rem] text-muted-foreground">{choice.votes} {choice.votes === 1 ? "vote" : "votes"}</span>
                 <strong className="w-12 text-right font-semibold">{Math.round(percent)}%</strong>
               </span>
               <span aria-hidden className="col-span-full h-1.5 overflow-hidden rounded-full bg-foreground/10">
@@ -139,7 +139,7 @@ function PollCard({ poll, busy, writable, manage, onVote, onClose }: {
               </span>
             </>
           );
-          const style = "grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 text-left";
+          const style = "grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 text-left @max-[18rem]/trip:grid-cols-1";
           return (
             <li key={choice.id}>
               {open ? (

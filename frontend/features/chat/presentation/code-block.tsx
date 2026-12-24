@@ -50,7 +50,7 @@ export function CodeBlock({ language, code }: Props) {
   return (
     <div className="my-2 overflow-hidden rounded-xl bg-[#1e1e2e]">
       <div className="flex items-center justify-between gap-2 bg-[#181825] pl-3 pr-1">
-        <span className="truncate font-mono text-[11px] uppercase tracking-wide text-white/75">
+        <span className="truncate font-mono text-[0.6875rem] uppercase tracking-wide text-white/75">
           {language || "code"}
         </span>
         <button
@@ -63,7 +63,7 @@ export function CodeBlock({ language, code }: Props) {
           <span>{copied ? "Copied" : "Copy"}</span>
         </button>
       </div>
-      <pre className="overflow-x-auto px-3 pb-3 pt-2 text-[12px] leading-relaxed">
+      <pre className="overflow-x-auto px-3 pb-3 pt-2 text-[0.75rem] leading-relaxed">
         {highlightedHtml ? (
           <code
             className={`language-${language} hljs`}
