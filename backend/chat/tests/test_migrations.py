@@ -6,10 +6,15 @@ from types import SimpleNamespace
 
 from django.apps import apps as django_apps
 from django.db import connection
-from django.test import TransactionTestCase
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
-from chat.models import ChatMessage, ChatMessageAIStatus, ChatMessageSenderKind
+from chat.models import (
+    ChatMessage,
+    ChatMessageAIStatus,
+    ChatMessageHiddenForUser,
+    ChatMessageSenderKind,
+)
 from test_helpers import create_completed_user
 from trips.models import Trip
 
@@ -117,4 +122,29 @@ class ChatChangeSequenceMigrationTests(TransactionTestCase):
         self.assertEqual(second_trip.chat_change_sequence, 1)
         self.assertFalse(
             ChatMessage.objects.filter(change_sequence=0).exists()
+        )
+
+
+class HiddenMessageIndexTests(TestCase):
+
+    def test_each_lookup_direction_has_one_index(self):
+        with connection.cursor() as cursor:
+            constraints = connection.introspection.get_constraints(
+                cursor, ChatMessageHiddenForUser._meta.db_table,
+            )
+
+        def pair_indexes(*columns):
+            return [
+                (name, info["unique"])
+                for name, info in constraints.items()
+                if info["columns"] == list(columns)
+            ]
+
+        self.assertEqual(
+            pair_indexes("message_id", "user_id"),
+            [("chat_unique_hidden_message_user", True)],
+        )
+        self.assertEqual(
+            pair_indexes("user_id", "message_id"),
+            [("chat_chatme_user_id_c73a7f_idx", False)],
         )

@@ -127,7 +127,6 @@ class ChatMessageHiddenForUser(models.Model):
     class Meta:
         indexes = [
             models.Index(fields=["user", "message"]),
-            models.Index(fields=["message", "user"]),
         ]
         constraints = [
             models.UniqueConstraint(
