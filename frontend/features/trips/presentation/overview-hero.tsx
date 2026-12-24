@@ -15,6 +15,14 @@ type Props = {
   status: TripStatus;
 };
 
+// The layer is 160% of the hero height, so 3:2 artwork is 1.6 * 1.5 times that
+// height wide, or as wide as the screen. The ken-burns zoom adds 8% or 12%.
+const HERO_COVER_SIZES = [
+  "(min-width: 1024px) max(112vw, 194vh)",
+  "(min-width: 640px) max(112vw, 183vh)",
+  "max(108vw, 156vh)",
+].join(", ");
+
 function AnimatedBackdrop({ children }: { children: ReactNode }) {
   const layerRef = useRef<HTMLDivElement>(null);
   const scrollY = useMainScroll(layerRef);
@@ -100,7 +108,7 @@ export function OverviewHero({
           loading="eager"
           fetchPriority="high"
           className="object-cover"
-          unoptimized
+          sizes={HERO_COVER_SIZES}
         />
       </AnimatedBackdrop>
       <div className="absolute left-4 top-4 z-10 sm:left-6 sm:top-6">
