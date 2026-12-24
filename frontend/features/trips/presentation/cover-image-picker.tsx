@@ -90,7 +90,7 @@ export function CoverImagePicker({ coverUrl, onChange, onPendingChange }: Props)
           loading="eager"
           fetchPriority="high"
           className="object-cover"
-          unoptimized
+          sizes="96px"
         />
       </div>
       <div className="flex flex-wrap items-center gap-2">

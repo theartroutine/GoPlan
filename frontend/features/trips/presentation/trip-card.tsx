@@ -37,7 +37,7 @@ export function TripCard({
           loading={eagerImage ? "eager" : undefined}
           fetchPriority={eagerImage ? "high" : undefined}
           className="object-cover"
-          unoptimized
+          sizes="(min-width: 640px) 144px, 96px"
         />
       </div>
       <div className="grid items-center gap-2 text-[0.8125rem] text-muted-foreground sm:text-sm lg:grid-cols-2 lg:gap-6">
