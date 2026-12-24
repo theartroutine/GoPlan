@@ -110,8 +110,9 @@ class SettlementReadTests(SettlementReadFixtures, APITestCase):
         self.bill(400, [(self.captain, 400)])
         before = self.read("expenses")
 
+        # Fail after the settlement, its transfers, the bill locks and the ledger entry are written.
         with (
-            patch.object(SettlementTransfer.objects, "bulk_create", side_effect=RuntimeError("write failed")),
+            patch("expenses.services.invalidate_trip_tab", side_effect=RuntimeError("publish failed")),
             self.assertRaises(RuntimeError),
         ):
             finalize_settlement(trip_id=self.trip.pk, actor=self.captain)
@@ -119,6 +120,9 @@ class SettlementReadTests(SettlementReadFixtures, APITestCase):
         self.assertEqual(self.read("expenses"), before)
         self.assertFalse(TripSettlement.objects.exists())
         self.assertFalse(Expense.objects.exclude(locked_at=None).exists())
+        self.assertFalse(
+            ExpenseLedgerEntry.objects.filter(event_type=ExpenseLedgerEventType.SETTLEMENT_FINALIZED).exists()
+        )
 
 
 class SettlementRaceTests(SettlementReadFixtures, TransactionTestCase):
