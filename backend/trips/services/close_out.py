@@ -5,7 +5,7 @@ from django.db import transaction
 from django.db.models import Count, Max, Q
 
 from checklists.models import Task
-from expenses.models import ExpenseProposal
+from expenses.models import ExpenseProposal, SettlementStatus
 from trips.models import InvitationStatus, TimelineActivityStatus, TripRole, TripStatus
 
 from .access import _get_active_trip_membership_for_share
@@ -16,17 +16,17 @@ class CloseOutChangedError(StatusTransitionError):
     error_code = "CLOSE_OUT_CHANGED"
 
 
-def close_out_snapshot(trip, actor, *, lock_invitations=True):
-    """Read the reviewed facts while the caller holds a trip lock.
+def close_out_snapshot(trip, *, lock_invitations=True):
+    """Read the reviewed facts while the caller holds a trip lock and has checked the captain.
 
     Completion holds the mutation lock and locks invitations. The preview only
     needs a consistent read, because completion recomputes the revision.
     """
     # Expenses consumes the public trip services, so import only at call time.
-    from expenses.services import build_expense_dashboard
+    from expenses.services import expense_bill_totals
 
-    dashboard = build_expense_dashboard(trip_id=trip.pk, actor=actor)
-    settlement = dashboard["settlement"]
+    bills = expense_bill_totals(trip)
+    settlement = trip.settlements.filter(status=SettlementStatus.FINALIZED).first()
     transfers = list(settlement.transfers.all()) if settlement else []
     proposals = list(trip.expense_proposals.filter(
         status=ExpenseProposal.Status.PENDING,
@@ -44,9 +44,9 @@ def close_out_snapshot(trip, actor, *, lock_invitations=True):
     latest_activity = activities.pop("latest")
     review = {
         "currency_code": trip.currency_code,
-        "expense_count": dashboard["expense_count"],
-        "total_amount": dashboard["summary"]["total_amount"],
-        "missing_amount": dashboard["summary"]["missing_amount"],
+        "expense_count": bills["expense_count"],
+        "total_amount": bills["summary"]["total_amount"],
+        "missing_amount": bills["summary"]["missing_amount"],
         "settlement_finalized": settlement is not None,
         "unsent": sum(row.payer_marked_sent_at is None for row in transfers),
         "awaiting_receipt": sum(
@@ -74,4 +74,4 @@ def get_trip_close_out(trip_id, actor):
         raise TripPermissionError("Only the trip captain can perform this action.")
     if trip.status != TripStatus.ONGOING:
         raise StatusTransitionError("Only an ongoing trip can be reviewed for completion.")
-    return close_out_snapshot(trip, actor, lock_invitations=False)
+    return close_out_snapshot(trip, lock_invitations=False)
