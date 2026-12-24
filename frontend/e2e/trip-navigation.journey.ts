@@ -18,17 +18,20 @@ async function checkDestinations(scope: Locator, names: string[], base: string) 
 async function checkEnlargedPhoneText(page: Page, switcher: Locator) {
   for (const size of ["150%", "200%"]) {
     await page.evaluate((fontSize) => { document.documentElement.style.fontSize = fontSize; }, size);
+    await page.evaluate(() => document.fonts.ready);
     const labels = await tripNav(page).locator(":scope a, :scope button").evaluateAll((items) => items
       .filter((item) => item.getClientRects().length)
       .map((item) => {
         const range = document.createRange();
         range.selectNodeContents(item.lastChild ?? item);
         const box = item.getBoundingClientRect();
+        const label = range.getBoundingClientRect();
         return {
           text: item.textContent,
           lines: range.getClientRects().length,
           fontSize: getComputedStyle(item).fontSize,
-          inside: box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+          inside: box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight
+            && label.left >= box.left - 0.5 && label.right <= box.right + 0.5,
         };
       }));
     const fontSize = size === "150%" ? "18px" : "24px";

@@ -905,4 +905,23 @@ describe("MemoriesTab", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Memory actions" })).toHaveFocus());
     expect(within(await openDelete()).queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  it("moves focus to the page when the deleted card takes its menu button away", async () => {
+    memoriesApiMock.bffListTripMemories.mockResolvedValueOnce({ results: [memory()], nextCursor: null });
+    memoriesApiMock.bffDeleteTripMemory.mockResolvedValueOnce(undefined);
+    vi.stubGlobal("PointerEvent", MouseEvent);
+    Element.prototype.hasPointerCapture ??= () => false;
+    Element.prototype.releasePointerCapture ??= () => {};
+
+    render(<main id="main-content" tabIndex={-1}><MemoriesTab /></main>);
+    const trigger = await screen.findByRole("button", { name: "Memory actions" });
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false, pointerType: "mouse" });
+    fireEvent.pointerUp(trigger, { button: 0, pointerType: "mouse" });
+    fireEvent.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Delete memory" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete memory" }));
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
+  });
 });

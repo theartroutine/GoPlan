@@ -94,7 +94,7 @@ function AlertDialogFooter({
     <div
       data-slot="alert-dialog-footer"
       className={cn(
-        "flex flex-col-reverse gap-2 group-data-[size=sm]/alert-dialog-content:grid group-data-[size=sm]/alert-dialog-content:grid-cols-2 sm:flex-row sm:justify-end",
+        "flex flex-col-reverse gap-2 group-data-[size=sm]/alert-dialog-content:grid group-data-[size=sm]/alert-dialog-content:grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] sm:flex-row sm:justify-end",
         className
       )}
       {...props}
@@ -158,7 +158,7 @@ function AlertDialogAction({
     <Button variant={variant} size={size} asChild>
       <AlertDialogPrimitive.Action
         data-slot="alert-dialog-action"
-        className={cn("any-pointer-coarse:min-h-11", className)}
+        className={cn("h-auto! min-h-9 whitespace-normal! any-pointer-coarse:min-h-11", className)}
         {...props}
       />
     </Button>
@@ -176,7 +176,7 @@ function AlertDialogCancel({
     <Button variant={variant} size={size} asChild>
       <AlertDialogPrimitive.Cancel
         data-slot="alert-dialog-cancel"
-        className={cn("any-pointer-coarse:min-h-11", className)}
+        className={cn("h-auto! min-h-9 whitespace-normal! any-pointer-coarse:min-h-11", className)}
         {...props}
       />
     </Button>

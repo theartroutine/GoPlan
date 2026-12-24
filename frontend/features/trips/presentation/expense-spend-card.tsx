@@ -12,10 +12,12 @@ import { Button } from "@/shared/ui/button";
 export const STAT_CARD = "@container flex min-w-0 flex-col rounded-xl border border-border bg-card p-5 sm:p-6";
 // With enlarged text, an amount gives up only the size it needs to stay in one piece.
 export const STAT_VALUE =
-  "mt-1 text-[length:min(2rem,calc(178cqi/var(--chars)))] leading-tight font-semibold tracking-tight tabular-nums wrap-anywhere sm:text-[length:min(2.5rem,calc(178cqi/var(--chars)))]";
+  "mt-1 text-[length:min(2rem,calc(100cqi/var(--amount-ems)))] leading-tight font-semibold tracking-tight tabular-nums wrap-anywhere sm:text-[length:min(2.5rem,calc(100cqi/var(--amount-ems)))]";
 
-export function amountLength(value: string) {
-  return { "--chars": value.length } as CSSProperties;
+/** Upper bound of an amount's width in ems. Separators are half as wide as Be Vietnam Pro digits. */
+export function amountWidth(value: string) {
+  const ems = [...value].reduce((sum, char) => sum + (/[\s.,]/.test(char) ? 0.31 : /\d/.test(char) ? 0.67 : 0.75), 0);
+  return { "--amount-ems": ems.toFixed(2) } as CSSProperties;
 }
 
 /** What the group spent, measured against its budget. */
@@ -42,7 +44,7 @@ export function ExpenseSpendCard({
       )}
       <div className={cn("min-w-0", stale && "opacity-60")}>
         <h2 className="text-[0.9375rem] font-semibold">Spent</h2>
-        <p className={STAT_VALUE} style={amountLength(summary.spent)}>{summary.spent}</p>
+        <p className={STAT_VALUE} style={amountWidth(summary.spent)}>{summary.spent}</p>
         {budget ? (
           <>
             {budget.percent != null && (
@@ -125,12 +127,12 @@ export function ExpenseLedgerFooter({
             )}
           </p>
           {step?.kind === "collect" && (
-            <Button type="button" variant="outline" className="min-h-11 w-full sm:min-h-9 sm:w-auto any-pointer-coarse:min-h-11" onClick={onShowMissing}>
+            <Button type="button" variant="outline" className="min-h-11 w-full sm:min-h-9 sm:w-auto any-pointer-coarse:min-h-11 h-auto max-w-full whitespace-normal" onClick={onShowMissing}>
               Show unpaid
             </Button>
           )}
           {step?.kind === "finalize" && (
-            <Button type="button" className="min-h-11 w-full sm:min-h-9 sm:w-auto any-pointer-coarse:min-h-11" disabled={busy} onClick={onFinalize}>
+            <Button type="button" className="min-h-11 w-full sm:min-h-9 sm:w-auto any-pointer-coarse:min-h-11 h-auto max-w-full whitespace-normal" disabled={busy} onClick={onFinalize}>
               <CheckCircle2 className="size-4" />
               Finalize settlement
             </Button>

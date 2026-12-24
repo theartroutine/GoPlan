@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useId } from "react";
 
 import { compareTripBudget } from "@/features/trips/domain/expenses-money";
-import { amountLength } from "@/features/trips/presentation/expense-spend-card";
+import { amountWidth } from "@/features/trips/presentation/expense-spend-card";
 import { useExpensesData } from "@/features/trips/presentation/trip-tab-data";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import { Button } from "@/shared/ui/button";
@@ -98,8 +98,8 @@ export function OverviewBudgetCard({ canEdit, tripId, memberCount }: Props) {
               {budget ? (
                 <>
                   <p
-                    className="text-[length:min(1.5rem,calc(178cqi/var(--chars)))] leading-tight font-semibold tracking-tight"
-                    style={amountLength(budget.total)}
+                    className="text-[length:min(1.5rem,calc(100cqi/var(--amount-ems)))] leading-tight font-semibold tracking-tight"
+                    style={amountWidth(budget.total)}
                   >
                     {budget.total}{" "}
                     {data?.currency_code !== "VND" && (

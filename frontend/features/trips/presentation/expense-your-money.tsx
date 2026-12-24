@@ -2,7 +2,7 @@
 
 import type { MoneySegment, ViewerMoney } from "@/features/trips/domain/expense-overview";
 import type { ExpenseDashboardMoneySummary } from "@/features/trips/domain/expenses-money";
-import { amountLength, STAT_CARD, STAT_VALUE } from "@/features/trips/presentation/expense-spend-card";
+import { amountWidth, STAT_CARD, STAT_VALUE } from "@/features/trips/presentation/expense-spend-card";
 import { cn } from "@/shared/lib/utils";
 
 const SEGMENT_COLORS: Record<MoneySegment["key"], string> = {
@@ -31,7 +31,7 @@ export function ExpenseYourMoney({
   return (
     <section aria-labelledby="your-money" className={STAT_CARD}>
       <h2 id="your-money" className="text-[0.9375rem] font-semibold">{money.label}</h2>
-      <p className={cn(STAT_VALUE, money.tone === "in" && finalized && "text-success")} style={amountLength(money.value)}>
+      <p className={cn(STAT_VALUE, money.tone === "in" && finalized && "text-success")} style={amountWidth(money.value)}>
         {money.value}
       </p>
 

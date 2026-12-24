@@ -302,9 +302,10 @@ export function MemoriesTab() {
         <AlertDialogContent
           size="sm"
           onCloseAutoFocus={(event) => {
-            if (!menuTrigger?.isConnected) return;
             event.preventDefault();
-            menuTrigger.focus();
+            // A deleted card takes its menu button with it.
+            const target = menuTrigger?.isConnected ? menuTrigger : document.getElementById("main-content");
+            target?.focus({ preventScroll: true });
           }}
         >
           <AlertDialogHeader>

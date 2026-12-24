@@ -560,7 +560,7 @@ export function ExpensesTab() {
           <Button
             type="button"
             variant="ghost"
-            className="min-h-11 sm:min-h-9 any-pointer-coarse:min-h-11"
+            className="min-h-11 sm:min-h-9 any-pointer-coarse:min-h-11 h-auto max-w-full whitespace-normal"
             disabled={settlementActionPending || loading}
             onClick={() => setSettlementAction("reopen")}
           >
@@ -568,7 +568,7 @@ export function ExpensesTab() {
             Reopen settlement
           </Button>
         )}
-        <Button asChild variant="outline" className="min-h-11 sm:min-h-9 any-pointer-coarse:min-h-11">
+        <Button asChild variant="outline" className="min-h-11 sm:min-h-9 any-pointer-coarse:min-h-11 h-auto max-w-full whitespace-normal">
           <Link href={`/trips/${tripId}/expenses/report`} prefetch={false} aria-label="Expense report">
             <ChartNoAxesColumn aria-hidden="true" />
             <span className="sm:hidden">Report</span>
@@ -576,7 +576,7 @@ export function ExpensesTab() {
           </Link>
         </Button>
         {canCreateExpense && (
-          <Button type="button" className="min-h-11 sm:min-h-9 any-pointer-coarse:min-h-11" onClick={() => setCreateDialogOpen(true)}>
+          <Button type="button" className="min-h-11 sm:min-h-9 any-pointer-coarse:min-h-11 h-auto max-w-full whitespace-normal" onClick={() => setCreateDialogOpen(true)}>
             {drafts.has("expense") ? <><Pencil className="size-4" />Resume expense</> : <><Plus className="size-4" />Add expense</>}
           </Button>
         )}
@@ -992,7 +992,7 @@ function ExpenseListMore({
       <Button
         type="button"
         variant="outline"
-        className="min-h-11 sm:min-h-9 any-pointer-coarse:min-h-11"
+        className="min-h-11 sm:min-h-9 any-pointer-coarse:min-h-11 h-auto max-w-full whitespace-normal"
         disabled={loading}
         onClick={onLoadMore}
       >
