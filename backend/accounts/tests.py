@@ -1620,40 +1620,34 @@ class DevThrottleBypassTests(LoginThrottleTestCase):
         self.assertEqual(first.status_code, status.HTTP_200_OK)
         self.assertEqual(second.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
-    @override_settings(
-        DEBUG=True,
-        DEV_THROTTLE_BYPASS_ENABLED=False,
-        DEV_THROTTLE_BYPASS_EMAILS=("a@email.com",),
-    )
-    def test_debug_bypass_requires_explicit_enabled_flag(self):
-        first, second = self.post_two_logins_with_one_per_hour_limit()
-
-        self.assertEqual(first.status_code, status.HTTP_200_OK)
-        self.assertEqual(second.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
-
-    @override_settings(DEBUG=False, DEV_THROTTLE_BYPASS_EMAILS=("a@email.com",))
-    def test_bypass_is_disabled_when_debug_is_false(self):
-        first, second = self.post_two_logins_with_one_per_hour_limit()
-
-        self.assertEqual(first.status_code, status.HTTP_200_OK)
-        self.assertEqual(second.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
-
-    @override_settings(
-        DEBUG=True,
-        DEV_THROTTLE_BYPASS_ENABLED=True,
-        DEV_THROTTLE_BYPASS_EMAILS=("a@email.com",),
-    )
-    def test_debug_bypass_allows_repeated_authenticated_requests(self):
+    def test_bypass_needs_debug_the_enabled_flag_and_a_listed_email(self):
         user = self.create_verified_user(email="a@email.com", password="StrongPass#2026")
+        # A login request is never bypassed, so only authenticated requests tell the conditions apart.
         self.client.force_authenticate(user=user)
         rates = {**DevBypassUserRateThrottle.THROTTLE_RATES, "user": "1/hour"}
+        limited = status.HTTP_429_TOO_MANY_REQUESTS
 
-        with patch.object(DevBypassUserRateThrottle, "THROTTLE_RATES", rates):
-            first = self.client.get(self.me_url)
-            second = self.client.get(self.me_url)
+        for label, debug, enabled, email, expected in (
+            ("every condition holds", True, True, "A@Email.com", status.HTTP_200_OK),
+            ("debug is off", False, True, "a@email.com", limited),
+            ("the flag is off", True, False, "a@email.com", limited),
+            ("another email is listed", True, True, "b@email.com", limited),
+        ):
+            with (
+                self.subTest(label),
+                self.settings(
+                    DEBUG=debug,
+                    DEV_THROTTLE_BYPASS_ENABLED=enabled,
+                    DEV_THROTTLE_BYPASS_EMAILS=(email,),
+                ),
+                patch.object(DevBypassUserRateThrottle, "THROTTLE_RATES", rates),
+            ):
+                cache.clear()
+                first = self.client.get(self.me_url)
+                second = self.client.get(self.me_url)
 
-        self.assertEqual(first.status_code, status.HTTP_200_OK)
-        self.assertEqual(second.status_code, status.HTTP_200_OK)
+                self.assertEqual(first.status_code, status.HTTP_200_OK)
+                self.assertEqual(second.status_code, expected)
 
 
 class TrustedClientIPThrottleTests(LoginThrottleTestCase):
