@@ -578,10 +578,15 @@ export function renderTrip(root, ctx) {
     log.scrollTop = state.readAt ?? log.scrollHeight;
     // Remember the reader's position before the keyboard changes the available height.
     let following = atLatest(log);
+    let height = log.clientHeight;
     log.onscroll = () => {
-      following = atLatest(log);
+      // This can run before the observer reports a new height. Compare with the last known one,
+      // so a smaller chat alone does not look like someone scrolling up.
+      following = log.scrollHeight - log.scrollTop - height < 2;
     };
     const resize = new ResizeObserver(() => {
+      height = log.clientHeight;
+      following ||= atLatest(log);
       if (following) log.scrollTop = log.scrollHeight;
     });
     resize.observe(log);

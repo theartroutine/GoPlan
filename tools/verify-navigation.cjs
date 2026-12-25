@@ -77,6 +77,50 @@ async function compareLayouts(browser) {
   }
 }
 
+// A browser can send a scroll event before the resize observer runs. Force that order on a new
+// page, with the height limit the shell applies above a keyboard.
+async function checkChatResize(browser) {
+  const page = await browser.newPage({ viewport: { width: 375, height: 640 }, hasTouch: true });
+  page.setDefaultTimeout(4000);
+  try {
+    await page.goto(url + '#/hoi-an/chat');
+    const message = page.getByRole('textbox', { name: 'Message' });
+    await message.fill('Meet at the bridge?');
+    // After the chat grows, scroll anchoring can restore the end by itself and hide the problem.
+    await page.addStyleTag({ content: '[role=log] { overflow-anchor: none }' });
+    const log = page.getByRole('log');
+    const move = (change) =>
+      log.evaluate(async (el, { height, top }) => {
+        const below = () => el.scrollHeight - el.clientHeight - el.scrollTop;
+        if (height) document.body.style.maxHeight = height + 'px';
+        if (top !== undefined) el.scrollTop = top;
+        const early = below();
+        if (height) el.dispatchEvent(new Event('scroll'));
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return { early, top: el.scrollTop, below: below() };
+      }, change);
+    const follows = async (heights) => {
+      for (const height of heights) {
+        const { early, below } = await move({ height });
+        if (height === 400) assert(early >= 2, 'The smaller chat must start above its end');
+        assert(below < 2);
+      }
+    };
+    await follows([540, 400, 600, 400]);
+    // Someone reading earlier messages stays there, also when they scroll as the height changes.
+    assert.equal((await move({ height: 540, top: 50 })).top, 50);
+    for (const height of [460, 400, 460]) assert.equal((await move({ height })).top, 50);
+    // From the latest message the chat follows again.
+    await move({ top: 10000 });
+    await follows([400, 540, 400]);
+    assert.equal((await move({ height: 300, top: 50 })).top, 50);
+    assert(await message.evaluate((el) => el === document.activeElement));
+    assert.equal(await message.inputValue(), 'Meet at the bridge?');
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkChoices(controls, names, viewport) {
   assert.deepEqual(await controls.allInnerTexts(), names);
   const boxes = await controls.evaluateAll((items) =>
@@ -574,6 +618,7 @@ async function exercise(browser, layout) {
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
     await compareLayouts(browser);
+    await checkChatResize(browser);
     for (const layout of ['a', 'b', 'compact']) await exercise(browser, layout);
   } finally {
     await browser.close();
