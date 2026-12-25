@@ -15,6 +15,7 @@ export const EXPENSE_PAGE_SIZE = 50;
 /** Django caps `limit` here. Larger windows are refetched in several pages. */
 const EXPENSE_MAX_PAGE = 100;
 const SEARCH_DELAY_MS = 300;
+const DISPUTED_MESSAGE = "Could not confirm the latest expenses.";
 
 type Loaded = {
   key: string;
@@ -85,6 +86,12 @@ export function useExpenseList({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // The dashboard that a later page contradicted. Its rows stay outdated until another one is read.
+  const [disputed, setDisputed] = useState<ExpenseDashboardResponse | null>(null);
+  const disputedRef = useRef(disputed);
+  disputedRef.current = disputed;
+  // One automatic reread per disagreement. Only a page that agrees restores it.
+  const rereadUsedRef = useRef(false);
   const loadedRef = useRef<Loaded | null>(null);
   const dashboardRef = useRef(dashboard);
   const moreRef = useRef<AbortController | null>(null);
@@ -100,6 +107,13 @@ export function useExpenseList({
 
   const key = listKey(filter, search);
 
+  const dispute = useCallback((source: ExpenseDashboardResponse) => {
+    setDisputed(source);
+    if (rereadUsedRef.current) return setError(DISPUTED_MESSAGE);
+    rereadUsedRef.current = true;
+    outdatedRef.current();
+  }, []);
+
   useEffect(() => {
     if (!dashboard || paused) return;
     moreRef.current?.abort();
@@ -111,7 +125,7 @@ export function useExpenseList({
     if (filter === "all" && !search && (opened <= dashboard.expenses.length || !dashboard.next_cursor)) {
       setLoaded({ key, source: dashboard, rows: dashboard.expenses, nextCursor: dashboard.next_cursor });
       setUpdating(false);
-      setError(null);
+      setError(disputedRef.current === dashboard ? DISPUTED_MESSAGE : null);
       return;
     }
 
@@ -124,7 +138,6 @@ export function useExpenseList({
         let rows: ExpenseListItem[] = [];
         let cursor: string | null = null;
         let added = 0;
-        let outdated = false;
         do {
           const page = await getExpensesDashboard(tripId, {
             signal: controller.signal,
@@ -133,16 +146,17 @@ export function useExpenseList({
             cursor,
             limit: Math.min(EXPENSE_MAX_PAGE, Math.max(EXPENSE_PAGE_SIZE, wanted - rows.length)),
           });
+          if (controller.signal.aborted) return;
+          if (contradicts(page, dashboard)) return dispute(dashboard);
           const before = rows.length;
           rows = mergeRows(rows, page.expenses);
           added = rows.length - before;
           cursor = page.next_cursor;
-          outdated ||= contradicts(page, dashboard);
           // A page with no new rows cannot fill the window; stop rather than read the same page again.
         } while (cursor && added > 0 && rows.length < wanted);
-        if (controller.signal.aborted) return;
+        rereadUsedRef.current = false;
+        setDisputed(null);
         setLoaded({ key, source: dashboard, rows, nextCursor: cursor });
-        if (outdated) outdatedRef.current();
       } catch (err) {
         if (controller.signal.aborted) return;
         checkRef.current(err);
@@ -152,7 +166,7 @@ export function useExpenseList({
       }
     })();
     return () => controller.abort();
-  }, [attempt, dashboard, filter, key, paused, search, tripId]);
+  }, [attempt, dashboard, dispute, filter, key, paused, search, tripId]);
 
   useEffect(() => () => moreRef.current?.abort(), []);
 
@@ -170,10 +184,10 @@ export function useExpenseList({
       signal: controller.signal, filter, q: search, cursor: current.nextCursor,
     }).then((page) => {
       if (controller.signal.aborted) return;
+      if (contradicts(page, current.source)) return dispute(current.source);
       setLoaded((latest) => latest && latest.key === current.key && latest.source === current.source
         ? { ...latest, rows: mergeRows(latest.rows, page.expenses), nextCursor: page.next_cursor }
         : latest);
-      if (contradicts(page, current.source)) outdatedRef.current();
     }, (err: unknown) => {
       if (controller.signal.aborted) return;
       checkRef.current(err);
@@ -182,18 +196,19 @@ export function useExpenseList({
       if (moreRef.current === controller) moreRef.current = null;
       if (!controller.signal.aborted) setLoadingMore(false);
     });
-  }, [filter, key, search, tripId]);
+  }, [dispute, filter, key, search, tripId]);
 
   const retry = useCallback(() => {
     setError(null);
-    if (loadedRef.current?.key === key && loadedRef.current.source === dashboard) loadMore();
+    if (disputedRef.current === dashboard) outdatedRef.current();
+    else if (loadedRef.current?.key === key && loadedRef.current.source === dashboard) loadMore();
     else setAttempt((value) => value + 1);
   }, [dashboard, key, loadMore]);
 
   const current = !paused && loaded?.key === key ? loaded : null;
   // Rows read for an older dashboard stay visible, but count as updating until they are reloaded,
   // so callers never pick a fallback selection from them.
-  const fresh = current !== null && current.source === dashboard;
+  const fresh = current !== null && current.source === dashboard && disputed !== dashboard;
   return {
     rows: (paused ? null : current ?? loaded)?.rows ?? dashboard?.expenses ?? [],
     hasMore: fresh && !updating && !!current.nextCursor,

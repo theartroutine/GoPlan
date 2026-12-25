@@ -376,7 +376,8 @@ describe("trip tab revisits", () => {
     expect(await screen.findByText("Bus")).toBeInTheDocument();
     expect(screen.getByLabelText("Expense name")).toHaveValue("Taxi");
     expect(api.replace).not.toHaveBeenCalled();
-    expect(api.getExpenseDetail).toHaveBeenCalledTimes(3);
+    // A retry after a failed read confirms the details as well.
+    expect(api.getExpenseDetail).toHaveBeenCalledTimes(fail ? 4 : 3);
   });
 
   it("keeps a typed activity draft but blocks overwriting a concurrent edit", async () => {
@@ -587,6 +588,76 @@ describe("trip tab revisits", () => {
       view.rerender(visit("expenses", "expense=expense-food"));
       await act(async () => {});
       expect(screen.queryByRole("button", { name: /expense edit$|^(Edit|Delete) expense$/ })).toBeNull();
+      expect(write).not.toHaveBeenCalled();
+    });
+
+    it("stops after one automatic reread, retries on request and never writes while the reads disagree", async () => {
+      const { opener, view } = await openDetails("filter=missing");
+      let allowed = false;
+      const reads = () => ({
+        dashboard: api.getExpensesDashboard.mock.calls.filter(([, params]) => !params?.filter).length,
+        list: api.getExpensesDashboard.mock.calls.filter(([, params]) => params?.filter).length,
+        details: api.getExpenseDetail.mock.calls.length,
+      });
+      const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 60)); });
+      async function readsDuring(change: () => void, expected: ReturnType<typeof reads>) {
+        const before = reads();
+        change();
+        await waitFor(() => expect(reads().dashboard).toBe(before.dashboard + expected.dashboard));
+        await settle();
+        const after = reads();
+        expect({
+          dashboard: after.dashboard - before.dashboard, list: after.list - before.list, details: after.details - before.details,
+        }).toEqual(expected);
+      }
+      const close = () => fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
+      const reopen = () => fireEvent.click(screen.getByRole("button", { name: editing ? "Resume expense edit" : action }));
+      api.getExpensesDashboard.mockImplementation(async (_trip, params) =>
+        dashboard(params?.filter && !allowed ? { permissions: { can_manage_expenses: false } } : {}));
+
+      openAction(opener);
+      await readsDuring(() => invalidate("expenses"), { dashboard: 2, list: 2, details: 2 });
+      await expectBlocked();
+      close();
+      expect(screen.getByRole("alert")).toHaveTextContent("Could not confirm the latest expenses.");
+      const retry = () => fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await readsDuring(retry, { dashboard: 1, list: 1, details: 1 });
+      reopen();
+      await expectBlocked();
+      close();
+
+      // All uses the same dashboard, so it stays blocked as well.
+      const selected = api.replace.mock.lastCall?.[0].split("?")[1];
+      view.rerender(visit("expenses", selected));
+      view.rerender(visit("expenses", "expense=expense-food"));
+      await settle();
+      reopen();
+      await expectBlocked();
+      close();
+      view.rerender(visit("expenses", "expense=expense-food&filter=missing"));
+      await settle();
+
+      allowed = true;
+      await readsDuring(retry, { dashboard: 1, list: 1, details: 1 });
+      reopen();
+      await expectWritesOnce();
+    });
+
+    it("reads the details again after a failed list, so a change during the wait still blocks", async () => {
+      const { opener } = await openDetails();
+      openAction(opener);
+      api.getExpensesDashboard.mockRejectedValueOnce({ response: { status: 503 } });
+      invalidate("expenses");
+      const retry = await screen.findByRole("button", { name: "Try again" });
+      const reads = api.getExpenseDetail.mock.calls.length;
+      const detail = Promise.withResolvers<Detail>();
+      api.getExpenseDetail.mockReturnValueOnce(detail.promise);
+      fireEvent.click(retry);
+      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(reads + 1));
+      await expectBlocked();
+      await act(async () => detail.resolve(buildExpenseDetailResponse({ locked: true })));
+      if (editing) await expectBlocked();
+      else expectClosed();
       expect(write).not.toHaveBeenCalled();
     });
 

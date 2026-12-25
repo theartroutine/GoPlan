@@ -67,9 +67,44 @@ describe("useExpenseList", () => {
     act(() => result.current.loadMore());
     await waitFor(() => expect(result.current.loadingMore).toBe(false));
     expect(onOutdated).toHaveBeenCalledTimes(calls);
+    // A row window that belongs to an outdated dashboard never counts as current, also under All.
+    expect(result.current.updating).toBe(calls > 0);
     rerender({ dashboard, filter: "missing" });
+    await act(async () => {});
+    rerender({ dashboard });
+    expect(result.current.updating).toBe(calls > 0);
+    expect(onOutdated).toHaveBeenCalledTimes(calls);
+  });
+
+  it("asks for one reread per disagreement, and only answers that agree allow another", async () => {
+    const allowed = { permissions: { can_manage_expenses: true } };
+    const dashboard = () => buildExpenseDashboardResponse({ ...allowed, expenses: rows(0, 3) });
+    const page = (change = {}) => buildExpenseDashboardResponse({ ...allowed, expenses: rows(0, 3), ...change });
+    const lost = { permissions: { can_manage_expenses: false }, next_cursor: "more" };
+    api.getExpensesDashboard.mockImplementation(async () => page(lost));
+    const { result, rerender } = renderList({ dashboard: dashboard(), filter: "missing" });
+    await waitFor(() => expect(onOutdated).toHaveBeenCalledTimes(1));
+    // The first page is enough. No further page is read for a list that is thrown away.
+    expect(api.getExpensesDashboard).toHaveBeenCalledTimes(1);
+
+    rerender({ dashboard: dashboard(), filter: "missing" });
+    await waitFor(() => expect(result.current.error).toBe("Could not confirm the latest expenses."));
+    rerender({ dashboard: dashboard(), filter: "attention" });
+    await waitFor(() => expect(api.getExpensesDashboard).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(result.current.error).toBe("Could not confirm the latest expenses."));
+    expect(result.current.updating).toBe(true);
+    expect(onOutdated).toHaveBeenCalledTimes(1);
+
+    act(() => result.current.retry());
+    expect(onOutdated).toHaveBeenCalledTimes(2);
+    api.getExpensesDashboard.mockImplementation(async () => page());
+    rerender({ dashboard: dashboard(), filter: "attention" });
     await waitFor(() => expect(result.current.updating).toBe(false));
-    expect(onOutdated).toHaveBeenCalledTimes(calls * 2);
+    expect(result.current.error).toBeNull();
+
+    api.getExpensesDashboard.mockImplementation(async () => page(lost));
+    rerender({ dashboard: dashboard(), filter: "attention" });
+    await waitFor(() => expect(onOutdated).toHaveBeenCalledTimes(3));
   });
 
   it("keeps the opened rows when the dashboard refreshes, in pages of at most 100", async () => {

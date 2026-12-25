@@ -28,8 +28,8 @@ export class TripTabRead<T> {
   private shown = false;
   private controller: AbortController | null = null;
   private checkAfterRead = false;
-  // Data a tab read beside this one may also predate the subscription.
-  private recheckFailed = false;
+  // Details read beside a failed read can be outdated by the time a retry succeeds.
+  private failed = false;
   private readonly listeners = new Set<Subscriber<T>>();
   private pending?: ReturnType<typeof setTimeout>;
   private timer?: ReturnType<typeof setTimeout>;
@@ -111,9 +111,7 @@ export class TripTabRead<T> {
     // An immediate read after a local save subsumes a queued socket echo.
     this.clear();
     if (!this.listeners.size) return;
-    for (const listener of this.listeners) {
-      listener.refreshing(source !== listener.result || this.recheckFailed);
-    }
+    for (const listener of this.listeners) listener.refreshing(source !== listener.result);
     return this.load();
   }
 
@@ -127,7 +125,8 @@ export class TripTabRead<T> {
         if (this.controller === controller) this.checkAfterRead = true;
       });
       if (controller.signal.aborted) return;
-      this.recheckFailed = false;
+      const retried = this.failed;
+      this.failed = false;
       const recheck = this.checkAfterRead;
       this.checkAfterRead = false;
       if (!recheck) {
@@ -137,7 +136,7 @@ export class TripTabRead<T> {
       }
       this.shown = true;
       for (const listener of this.listeners) {
-        if (background) listener.refreshing(true);
+        if (background || retried) listener.refreshing(true);
         listener.result({ data, loading: false, preview: false, error: null });
       }
       // The server authorized this result, so show it. Do not cache it: a change
@@ -146,7 +145,7 @@ export class TripTabRead<T> {
     } catch (error) {
       if (controller.signal.aborted) return;
       this.clear();
-      this.recheckFailed = background;
+      this.failed = true;
       const failure = this.describeError(error);
       if (typeof failure === "string") {
         for (const listener of this.listeners) listener.failed(failure);
