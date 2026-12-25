@@ -20,6 +20,8 @@ const api = vi.hoisted(() => ({
   bffUpdateTimelineActivityStatus: vi.fn(),
   bffPatchTimelineActivity: vi.fn(),
   createExpense: vi.fn(),
+  updateExpense: vi.fn(),
+  deleteExpense: vi.fn(),
   getExpensesDashboard: vi.fn(),
   listProposals: vi.fn(),
   decideProposal: vi.fn(),
@@ -426,6 +428,96 @@ describe("trip tab revisits", () => {
     invalidate("expenses");
     await screen.findByRole("button", { name: "Open Lunch" });
     expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  describe.each([
+    { action: "Edit expense", confirm: "Save expense", write: api.updateExpense },
+    { action: "Delete expense", confirm: "Confirm delete", write: api.deleteExpense },
+  ])("$action during a refresh", ({ action, confirm, write }) => {
+    const manage = { permissions: { can_manage_expenses: true } };
+    const newer = "2026-05-01T12:00:01Z";
+
+    // Open the action while both reads are held. Then try to write without the button's help.
+    async function openWhileRefreshing() {
+      onTestFinished(mockWideScreen());
+      api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse(manage));
+      render(visit("expenses"));
+      fireEvent.click(await screen.findByRole("button", { name: "Open Dinner in Da Nang" }));
+      const opener = await screen.findByRole("button", { name: action });
+      opener.focus();
+      const list = Promise.withResolvers<ReturnType<typeof buildExpenseDashboardResponse>>();
+      const detail = Promise.withResolvers<ReturnType<typeof buildExpenseDetailResponse>>();
+      api.getExpensesDashboard.mockReturnValueOnce(list.promise);
+      api.getExpenseDetail.mockReturnValueOnce(detail.promise);
+      invalidate("expenses");
+      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(2));
+      expect(opener).toHaveFocus();
+      fireEvent.click(opener);
+      if (action === "Edit expense") {
+        fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Late dinner" } });
+      }
+      return { list, detail };
+    }
+    function forceWrite() {
+      const button = screen.queryByRole("button", { name: confirm });
+      if (!button) return;
+      expect(button).toBeDisabled();
+      button.removeAttribute("disabled");
+      fireEvent.click(button);
+      const form = button.closest("form");
+      if (form) fireEvent.submit(form);
+      button.setAttribute("disabled", "");
+    }
+
+    it.each(["list", "detail"] as const)("waits for both reads when the %s answers first", async (first) => {
+      const reads = await openWhileRefreshing();
+      expect(screen.getByText(/^Checking for changes/)).toBeVisible();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+      forceWrite();
+      const answer = {
+        list: () => reads.list.resolve(buildExpenseDashboardResponse(manage)),
+        detail: () => reads.detail.resolve(buildExpenseDetailResponse()),
+      };
+      await act(async () => answer[first]());
+      expect(screen.getByText(/^Checking for changes/)).toBeVisible();
+      forceWrite();
+      await act(async () => answer[first === "list" ? "detail" : "list"]());
+      await waitFor(() => expect(screen.getByRole("button", { name: confirm })).toBeEnabled());
+      expect(screen.queryByText(/^Checking for changes/)).toBeNull();
+      expect(write).not.toHaveBeenCalled();
+      write.mockReturnValue(new Promise(() => {}));
+      fireEvent.click(screen.getByRole("button", { name: confirm }));
+      await waitFor(() => expect(write).toHaveBeenCalledOnce());
+      expect(JSON.stringify(write.mock.calls[0])).toContain(buildExpenseDetailResponse().updated_at);
+    });
+
+    it.each([
+      ["both have a newer version", { expenses: [buildExpenseListItem({ updated_at: newer })] }, { updated_at: newer }],
+      ["only the list has a newer version", { expenses: [buildExpenseListItem({ updated_at: newer })] }, {}],
+      ["only the details have a newer version", {}, { updated_at: newer }],
+      ["the list loses permission", { permissions: { can_manage_expenses: false } }, {}],
+      ["the details lose permission", {}, { permissions: { can_manage_expenses: false } }],
+      ["the details are locked", {}, { locked: true }],
+      ["the settlement is finalized", { settlement: buildTripSettlement() }, {}],
+      ["the list read fails", { response: { status: 503 } }, {}],
+      ["the details read fails", {}, { response: { status: 503 } }],
+      ["the expense was deleted", { expenses: [] }, { response: { status: 404 } }],
+    ])("never writes when %s", async (_, listChange, detailChange) => {
+      const { list, detail } = await openWhileRefreshing();
+      await act(async () => {
+        if ("response" in listChange) list.reject(listChange);
+        else list.resolve(buildExpenseDashboardResponse({ ...manage, ...listChange }));
+        if ("response" in detailChange) detail.reject(detailChange);
+        else detail.resolve(buildExpenseDetailResponse(detailChange));
+      });
+      await waitFor(() => expect(screen.queryByText(/^Checking for changes/)).toBeNull());
+      forceWrite();
+      expect(write).not.toHaveBeenCalled();
+      if (action === "Edit expense") {
+        expect(screen.getByLabelText("Expense name")).toHaveValue("Late dinner");
+        expect(screen.getByText(/^This expense (changed|can’t be saved now)/)).toBeVisible();
+      }
+    });
   });
 
   it("dismisses a stale delete confirmation after a failed detail refresh", async () => {

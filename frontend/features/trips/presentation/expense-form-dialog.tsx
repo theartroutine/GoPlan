@@ -47,6 +47,8 @@ type ExpenseFormDialogProps = {
   currencyCode: string;
   open: boolean;
   readOnly?: boolean;
+  /** The latest version is still being read, so saving waits. */
+  checking?: boolean;
   changed?: boolean;
   onOpenChange: (open: boolean) => void;
   mode?: "create" | "edit";
@@ -74,6 +76,7 @@ function ExpenseForm({
   currencyCode: initialCurrency,
   onOpenChange,
   readOnly,
+  checking,
   changed,
   mode = "create",
   expense = null,
@@ -360,13 +363,21 @@ function ExpenseForm({
 
         {scanned && <ReceiptReview key={JSON.stringify([title, totalAmount, split.ids, draft, collectorId])} currency={currencyCode} direct />}
         {error && <FormErrorBanner>{error}</FormErrorBanner>}
+        {isEditMode && (
+          // The wait is short. The spinner in the button shows it without moving the buttons.
+          <p role="status" className={checking ? "sr-only" : "text-sm empty:hidden"}>
+            {!expense || !readOnly || changed || submitting ? "" : checking
+              ? "Checking for changes. You can save when this finishes."
+              : "This expense can’t be saved now. Close this form and check it again."}
+          </p>
+        )}
         <DialogFooter className="flex-row flex-wrap justify-end">
           <Button type="button" className="min-h-11" variant="outline" disabled={submitting}
             onClick={() => dirty ? setConfirmDiscard(true) : onOpenChange(false)}>
             Cancel
           </Button>
           <Button type="submit" className="min-h-11" disabled={readOnly || submitting || Boolean(split.error || preview.error)}>
-            {submitting ? (
+            {submitting || (checking && !changed) ? (
               <Loader2 className="size-4 animate-spin" />
             ) : isEditMode ? (
               <Pencil className="size-4" />

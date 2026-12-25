@@ -368,6 +368,15 @@ export function ExpensesTab() {
     currentEdit.updated_at !== expenseForEdit.updated_at || currentEdit.title !== expenseForEdit.title ||
     currentEdit.description !== expenseForEdit.description || currentEdit.total_amount !== expenseForEdit.total_amount ||
     currentEdit.collector.id !== expenseForEdit.collector.id));
+  // Edit and Delete may open during a refresh. Writing waits for a successful read of both the
+  // list and the details, and only for the version that was opened.
+  const checkingExpense = loading || detailLoading;
+  const canWriteExpense = (opened: ExpenseListItem | ExpenseDetailResponse | null) =>
+    opened !== null && !checkingExpense && !error && !detailError && canCreateExpense &&
+    selectedExpenseId === opened.id && selectedExpenseDetail?.id === opened.id &&
+    selectedExpenseDetail.permissions.can_manage_expenses && !selectedExpenseDetail.locked &&
+    selectedExpenseDetail.updated_at === opened.updated_at &&
+    listRows.every((row) => row.id !== opened.id || row.updated_at === opened.updated_at);
   const canReopenSettlement = canManageExpenses && settlementFinalized && !tripTerminal && !transfersStarted;
   const spend = getSpendSummary(dashboard, tripMembers.length);
   const settleStep = getSettleStep(dashboard, canCreateExpense);
@@ -422,7 +431,7 @@ export function ExpensesTab() {
   }
 
   async function handleExpenseDeleted() {
-    if (!expensePendingDelete || expenseActionPending) return;
+    if (!expensePendingDelete || expenseActionPending || !canWriteExpense(expensePendingDelete)) return;
 
     setExpenseActionPending(true);
     setDetailError(null);
@@ -776,7 +785,8 @@ export function ExpensesTab() {
         mode="edit"
         expense={expenseForEdit}
         open={editDialogOpen}
-        readOnly={loading || !canCreateExpense || !!editChanged}
+        readOnly={!!editChanged || !canWriteExpense(expenseForEdit)}
+        checking={checkingExpense}
         changed={!!editChanged}
         onOpenChange={(open) => {
           setEditDialogOpen(open);
@@ -798,7 +808,9 @@ export function ExpensesTab() {
 
       <DeleteExpenseDialog
         expense={expensePendingDelete}
-        pending={expenseActionPending || loading || detailLoading || !!detailError}
+        pending={expenseActionPending}
+        checking={checkingExpense}
+        blocked={!canWriteExpense(expensePendingDelete)}
         onOpenChange={(open) => {
           if (!open && !expenseActionPending) setExpensePendingDelete(null);
         }}
@@ -860,11 +872,15 @@ function SettlementActionDialog({
 function DeleteExpenseDialog({
   expense,
   pending,
+  checking,
+  blocked,
   onOpenChange,
   onConfirm,
 }: {
   expense: ExpenseListItem | ExpenseDetailResponse | null;
   pending: boolean;
+  checking: boolean;
+  blocked: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void | Promise<void>;
 }) {
@@ -878,14 +894,18 @@ function DeleteExpenseDialog({
             will be removed from the open settlement.
           </AlertDialogDescription>
         </AlertDialogHeader>
+        <p role="status" className={checking ? "sr-only" : "text-sm empty:hidden"}>
+          {!expense || pending ? "" : checking ? "Checking for changes. You can delete when this finishes."
+            : blocked ? "This expense can’t be deleted now. Cancel and check it again." : ""}
+        </p>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
-            disabled={pending}
+            disabled={pending || blocked}
             onClick={() => void onConfirm()}
           >
-            {pending ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+            {pending || checking ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
             Confirm delete
           </AlertDialogAction>
         </AlertDialogFooter>
