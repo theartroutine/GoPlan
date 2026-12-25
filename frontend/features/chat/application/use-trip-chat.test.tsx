@@ -2169,6 +2169,7 @@ describe("useTripChat", () => {
 
     await act(async () => result.current.loadOlder());
     expect(result.current.status).toBe("kicked");
+    expect(wsBridgeMock.handle.leave).toHaveBeenCalledOnce();
 
     await act(async () => {
       await result.current.sendMessage("after losing access");
@@ -2191,6 +2192,7 @@ describe("useTripChat", () => {
       const listeners = wsBridgeMock.listenersRef.current as unknown as TestChatListeners;
       act(() => listeners.onSubscribed?.({ type: "chat.subscribed", trip_id: TRIP_ID }));
       await waitFor(() => expect(result.current.status).toBe("kicked"));
+      expect(wsBridgeMock.handle.leave).toHaveBeenCalledOnce();
 
       await act(async () => {
         await result.current.sendMessage("after losing access");
@@ -2203,20 +2205,24 @@ describe("useTripChat", () => {
     ["subscribes again", false],
     ["is unsubscribed and subscribes again", true],
   ])("keeps a finished trip locked when the room %s", async (_, unsubscribed) => {
-    chatApiMock.bffListChatHistory.mockResolvedValue({ results: [], next_cursor: null });
+    chatApiMock.bffListChatHistory.mockResolvedValue({
+      results: [makeMessage({ id: "newest" })],
+      next_cursor: null,
+    });
+    chatApiMock.bffGapFillChatMessages.mockResolvedValue({ results: [], has_more: false });
+    chatApiMock.bffAddReaction.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: {
+        status: 409,
+        data: { detail: "Trip is read-only.", error_code: "TRIP_TERMINAL" },
+      },
+    });
     const { result } = renderHook(() => useTripChat(TRIP_ID, ME));
     await waitFor(() => expect(result.current.status).toBe("ready"));
     const listeners = wsBridgeMock.listenersRef.current as unknown as TestChatListeners;
 
-    act(() => {
-      listeners.onSubscribed?.({ type: "chat.subscribed", trip_id: TRIP_ID });
-      listeners.onError?.({
-        type: "chat.error",
-        trip_id: TRIP_ID,
-        error_code: "TRIP_TERMINAL",
-        detail: "Trip closed.",
-      });
-    });
+    act(() => listeners.onSubscribed?.({ type: "chat.subscribed", trip_id: TRIP_ID }));
+    await act(async () => result.current.toggleReaction("newest", "👍"));
     expect(result.current.sendLockReason).toBe("terminal");
 
     act(() => {
