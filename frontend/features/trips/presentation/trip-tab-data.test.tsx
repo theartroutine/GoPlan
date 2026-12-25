@@ -624,22 +624,23 @@ describe("trip tab revisits", () => {
       await expectBlocked();
       expect(api.getExpenseDetail).toHaveBeenCalledTimes(expected);
 
-      // Once the details are current, an edit of the old version is refused and a new deletion works.
+      // All does not list the expense, so only the retry can bring its details up to date. It stays
+      // for as long as they are old.
       fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
-      if (secondFails) {
-        // The retry confirms the list, but not a version that the first page has already replaced.
-        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-        await act(async () => { await new Promise((done) => setTimeout(done, 300)); });
-        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-        fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
-        await expectBlocked();
-        fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
-      }
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await act(async () => { await new Promise((done) => setTimeout(done, 300)); });
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+      fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
+      await expectBlocked();
+      fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
+
+      // Once the details are current, an edit of the old version is refused and a new deletion works.
       const current = api.getExpenseDetail.mock.calls.length;
       api.getExpenseDetail.mockImplementation(async () => buildExpenseDetailResponse({ id, updated_at: newer }));
-      invalidate("expenses");
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(current + 1));
       await act(async () => {});
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
       fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
       if (editing) return expectBlocked();
       write.mockReturnValue(new Promise(() => {}));

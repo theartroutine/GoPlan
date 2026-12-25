@@ -306,7 +306,7 @@ export function ExpensesTab() {
   }, [externalRevision, loadSelectedExpenseDetail, selectedExpenseId]);
 
   // The list and the details can show different versions, or the details can be older than a doubt
-  // about the list. Read again by itself once per version; after that the list offers the retry.
+  // about the list. Read again by itself once; after that the list offers the retry.
   const { doubtedAt, dispute, updating: listStale } = expenseList;
   useLayoutEffect(() => {
     if (!selectedExpenseId || loading || rechecking || detailLoading || error || detailError || listStale) return;
@@ -314,12 +314,13 @@ export function ExpensesTab() {
     if (listOutdated) {
       dispute(rereadListRef.current !== version);
       rereadListRef.current = version;
-    } else if (detailOutdated && selectedExpenseDetail?.id === selectedExpenseId &&
-      rereadDetailRef.current !== `${version}:${doubtedAt}`) {
-      rereadDetailRef.current = `${version}:${doubtedAt}`;
+    } else if (detailOutdated && selectedExpenseDetail?.id === selectedExpenseId) {
+      const reason = detailReadAt < doubtedAt ? `doubt ${doubtedAt}` : version;
+      if (rereadDetailRef.current === reason) return dispute(false);
+      rereadDetailRef.current = reason;
       void loadSelectedExpenseDetail(selectedExpenseId);
     }
-  }, [detailError, detailLoading, detailOutdated, dispute, doubtedAt, error, listOutdated, listStale,
+  }, [detailError, detailLoading, detailOutdated, detailReadAt, dispute, doubtedAt, error, listOutdated, listStale,
     loadSelectedExpenseDetail, loading, newestVersion, rechecking, selectedExpenseDetail, selectedExpenseId]);
 
   useEffect(() => {
