@@ -1,15 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const protectedUpstreamMock = vi.hoisted(() => ({
-  buildProtectedResponse: vi.fn((data: unknown, refreshedAccessToken?: string) => {
-    const response = Response.json(data);
-    if (refreshedAccessToken) {
-      response.headers.set("X-Access-Token", refreshedAccessToken);
-    }
-    return response;
-  }),
-  protectedUpstreamCall: vi.fn(),
-}));
+const protectedUpstreamMock = vi.hoisted(() => ({ protectedUpstreamCall: vi.fn() }));
 
 const upstreamMock = vi.hoisted(() => ({
   asObject(value: unknown) {
@@ -29,7 +20,10 @@ const upstreamMock = vi.hoisted(() => ({
   normalizeErrorPayload: vi.fn((data: unknown) => data),
 }));
 
-vi.mock("@/app/api/_lib/protected-upstream", () => protectedUpstreamMock);
+vi.mock("@/app/api/_lib/protected-upstream", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/app/api/_lib/protected-upstream")>(),
+  ...protectedUpstreamMock,
+}));
 vi.mock("@/app/api/auth/_lib/upstream", () => upstreamMock);
 
 import { POST } from "@/app/api/auth/profile/setup/route";

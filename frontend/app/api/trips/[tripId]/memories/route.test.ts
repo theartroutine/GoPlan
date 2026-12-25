@@ -1,18 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const protectedUpstreamMock = vi.hoisted(() => ({
-  buildProtectedResponse: vi.fn(
-    (data: unknown, refreshedAccessToken?: string, status = 200) => {
-      const response =
-        status === 204 ? new Response(null, { status }) : Response.json(data, { status });
-      if (refreshedAccessToken) response.headers.set("X-Access-Token", refreshedAccessToken);
-      return response;
-    },
-  ),
-  protectedUpstreamCall: vi.fn(),
-}));
+const protectedUpstreamMock = vi.hoisted(() => ({ protectedUpstreamCall: vi.fn() }));
 
-vi.mock("@/app/api/_lib/protected-upstream", () => protectedUpstreamMock);
+vi.mock("@/app/api/_lib/protected-upstream", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/app/api/_lib/protected-upstream")>(),
+  ...protectedUpstreamMock,
+}));
 
 function buildGetRequest(url: string) {
   return {
@@ -39,7 +32,8 @@ describe("BFF /api/trips/[tripId]/memories", () => {
     protectedUpstreamMock.protectedUpstreamCall.mockResolvedValue({
       ok: true,
       data: { next: null, previous: null, results: [] },
-      status: 200,
+      // Not the default 200, so a route that drops the status is noticed.
+      status: 203,
       refreshedAccessToken: "fresh-token",
     });
 
@@ -56,12 +50,10 @@ describe("BFF /api/trips/[tripId]/memories", () => {
       query: "cursor=abc&page_size=20&status=ready",
       authorization: "Bearer access-token",
     });
-    expect(protectedUpstreamMock.buildProtectedResponse).toHaveBeenCalledWith(
-      { next: null, previous: null, results: [] },
-      "fresh-token",
-      200,
-    );
+    expect(response.status).toBe(203);
+    await expect(response.json()).resolves.toEqual({ next: null, previous: null, results: [] });
     expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
   });
 
   it("returns bare cursors instead of Django's internal next and previous URLs", async () => {

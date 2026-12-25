@@ -1,15 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const protectedUpstreamMock = vi.hoisted(() => ({
-  buildProtectedResponse: vi.fn(
-    (data: unknown, refreshedAccessToken?: string, status = 200) => {
-      const response = Response.json(data, { status });
-      if (refreshedAccessToken) response.headers.set("X-Access-Token", refreshedAccessToken);
-      return response;
-    },
-  ),
-  protectedUpstreamCall: vi.fn(),
-}));
+const protectedUpstreamMock = vi.hoisted(() => ({ protectedUpstreamCall: vi.fn() }));
 
 const nextHeadersMock = vi.hoisted(() => ({
   cookies: vi.fn(),
@@ -26,7 +17,10 @@ const sessionStateMock = vi.hoisted(() => ({
   setRefreshToken: vi.fn(),
 }));
 
-vi.mock("@/app/api/_lib/protected-upstream", () => protectedUpstreamMock);
+vi.mock("@/app/api/_lib/protected-upstream", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/app/api/_lib/protected-upstream")>(),
+  ...protectedUpstreamMock,
+}));
 vi.mock("next/headers", () => nextHeadersMock);
 vi.mock("@/app/api/auth/_lib/refresh", () => refreshMock);
 vi.mock("@/app/api/auth/_lib/session-state", () => sessionStateMock);
