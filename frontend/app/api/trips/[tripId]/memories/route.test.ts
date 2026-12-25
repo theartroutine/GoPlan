@@ -32,7 +32,8 @@ describe("BFF /api/trips/[tripId]/memories", () => {
     protectedUpstreamMock.protectedUpstreamCall.mockResolvedValue({
       ok: true,
       data: { next: null, previous: null, results: [] },
-      status: 200,
+      // Not the default 200, so a route that drops the status is noticed.
+      status: 203,
       refreshedAccessToken: "fresh-token",
     });
 
@@ -49,7 +50,7 @@ describe("BFF /api/trips/[tripId]/memories", () => {
       query: "cursor=abc&page_size=20&status=ready",
       authorization: "Bearer access-token",
     });
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(203);
     await expect(response.json()).resolves.toEqual({ next: null, previous: null, results: [] });
     expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
     expect(response.headers.get("Cache-Control")).toContain("no-store");
