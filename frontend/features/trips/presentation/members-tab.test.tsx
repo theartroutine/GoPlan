@@ -167,6 +167,18 @@ describe("MembersTab", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(tripsApiMock.bffRemoveMember).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["loading", () => new Promise(() => {}), "Loading pending invitations..."],
+    ["a list", async () => ({ invitations: [{ id: "1", invitee: { display_name: "New guest" } }] }), "New guest"],
+    ["an error", async () => { throw new Error(); }, "Could not load pending invitations."],
+  ])("keeps the captaincy section above invitations showing %s", async (_, read, text) => {
+    tripsApiMock.bffGetInvitations.mockImplementationOnce(read);
+    render(<MembersTab />);
+    const invitations = await screen.findByText(text, { exact: false });
+    expect(screen.getByText(/transfer captaincy before leaving/).compareDocumentPosition(invitations))
+      .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
 });
 
 describe("Removing a member", () => {

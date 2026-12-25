@@ -101,8 +101,30 @@ test("removing someone who already left keeps the captain's offline copies", asy
 
   // Real access loss: the captain hands over in another tab, then the new captain removes them.
   const handoff = await page.context().newPage();
+  const invitations = Promise.withResolvers<void>();
+  await handoff.route("**/invitations", async (route) => {
+    await invitations.promise;
+    await route.continue();
+  });
   await handoff.goto(members);
-  await activate(button(handoff, "Transfer captaincy"));
+  // Finish loading invitations while the button is held down. It must not move away from the press.
+  const loading = handoff.getByText("Loading pending invitations...");
+  await expect(loading).toBeVisible();
+  const transfer = await button(handoff, "Transfer captaincy").boundingBox();
+  if (!transfer) throw new Error("Transfer captaincy is not on screen");
+  const point = { x: transfer.x + transfer.width / 2, y: transfer.y + transfer.height / 2 };
+  const input = await handoff.context().newCDPSession(handoff);
+  const touch = info.project.use.hasTouch;
+  if (touch) await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+  else {
+    await handoff.mouse.move(point.x, point.y);
+    await handoff.mouse.down();
+  }
+  invitations.resolve();
+  await expect(loading).toHaveCount(0);
+  if (touch) await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  else await handoff.mouse.up();
+  await expect(handoff.getByRole("alertdialog")).toHaveAccessibleName("Transfer captaincy?");
   const select = handoff.getByRole("combobox", { name: "New captain" });
   await select.selectOption({ label: await select.getByRole("option", { name: /Rowan Ng/ }).innerText() });
   await activate(button(handoff, "Confirm transfer"));

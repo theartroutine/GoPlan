@@ -338,42 +338,48 @@ export function MembersTab() {
           ))}
         </ul>
 
-        {canManage && loadingInvitations && (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner /> Loading pending invitations...
-          </div>
-        )}
-        {canManage && invitationError && (
-          <ListReadError
-            failure={invitationError}
-            message="Could not load pending invitations."
-            retry={refreshInvitations}
+        {/* Invitations change height as they load. Below this button they cannot move it under a finger. */}
+        {canManage && captain && (
+          <TransferCaptaincy
+            key={`${captain.membership_id}:${trip.updated_at}`}
+            captainId={captain.membership_id}
+            candidates={others.filter((member) => member.can_receive_captaincy)}
+            revision={trip.updated_at}
           />
         )}
-        {canManage && pendingInvitations.length > 0 && (
-          <section>
-            <h2 className="font-semibold">Pending invitations · {pendingInvitations.length}</h2>
-            <ul className="divide-y">
-              {pendingInvitations.map((inv) => (
-                <PendingInvitationRow key={inv.id} inv={inv} onRequestCancel={(trigger) => {
-                  cancelTriggerRef.current = trigger;
-                  setActionError(null);
-                  setInvitationToCancel(inv);
-                }} />
-              ))}
-            </ul>
-          </section>
+
+        {canManage && (
+          // One line is always kept, so a page scrolled to its end does not shift when loading finishes.
+          <div className="min-h-5 space-y-5">
+            {loadingInvitations && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Spinner /> Loading pending invitations...
+              </div>
+            )}
+            {invitationError && (
+              <ListReadError
+                failure={invitationError}
+                message="Could not load pending invitations."
+                retry={refreshInvitations}
+              />
+            )}
+            {pendingInvitations.length > 0 && (
+              <section>
+                <h2 className="font-semibold">Pending invitations · {pendingInvitations.length}</h2>
+                <ul className="divide-y">
+                  {pendingInvitations.map((inv) => (
+                    <PendingInvitationRow key={inv.id} inv={inv} onRequestCancel={(trigger) => {
+                      cancelTriggerRef.current = trigger;
+                      setActionError(null);
+                      setInvitationToCancel(inv);
+                    }} />
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
         )}
       </div>
-
-      {canManage && captain && (
-        <TransferCaptaincy
-          key={`${captain.membership_id}:${trip.updated_at}`}
-          captainId={captain.membership_id}
-          candidates={others.filter((member) => member.can_receive_captaincy)}
-          revision={trip.updated_at}
-        />
-      )}
 
       {data.my_membership.status === "ACTIVE" && data.my_membership.role === "MEMBER" && !isTerminal && (
         <div className="flex flex-wrap items-center justify-between gap-2">
