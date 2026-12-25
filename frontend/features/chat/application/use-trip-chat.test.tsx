@@ -91,6 +91,11 @@ function makeMessage(overrides: Partial<ChatMessage>): ChatMessage {
   };
 }
 
+const ACCESS_LOST = {
+  isAxiosError: true,
+  response: { status: 404, data: { detail: "Trip not found.", error_code: "TRIP_NOT_FOUND" } },
+};
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -2153,6 +2158,77 @@ describe("useTripChat", () => {
 
     expect(result.current.status).toBe("kicked");
     expect(result.current.messages).toEqual([]);
+  });
+
+  it("leaves the room when older history shows lost access", async () => {
+    chatApiMock.bffListChatHistory
+      .mockResolvedValueOnce({ results: [makeMessage({ id: "newest" })], next_cursor: "older" })
+      .mockRejectedValueOnce(ACCESS_LOST);
+    const { result } = renderHook(() => useTripChat(TRIP_ID, ME));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+
+    await act(async () => result.current.loadOlder());
+    expect(result.current.status).toBe("kicked");
+
+    await act(async () => {
+      await result.current.sendMessage("after losing access");
+    });
+    expect(chatApiMock.bffSendChatMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(["bffGapFillChatMessages", "bffSyncChangedChatMessages"] as const)(
+    "leaves the room when catching up through %s shows lost access",
+    async (read) => {
+      chatApiMock.bffListChatHistory.mockResolvedValue({
+        results: [makeMessage({ id: "newest" })],
+        next_cursor: null,
+      });
+      chatApiMock.bffGapFillChatMessages.mockResolvedValue({ results: [], has_more: false });
+      chatApiMock[read].mockRejectedValue(ACCESS_LOST);
+      const { result } = renderHook(() => useTripChat(TRIP_ID, ME));
+      await waitFor(() => expect(result.current.status).toBe("ready"));
+
+      const listeners = wsBridgeMock.listenersRef.current as unknown as TestChatListeners;
+      act(() => listeners.onSubscribed?.({ type: "chat.subscribed", trip_id: TRIP_ID }));
+      await waitFor(() => expect(result.current.status).toBe("kicked"));
+
+      await act(async () => {
+        await result.current.sendMessage("after losing access");
+      });
+      expect(chatApiMock.bffSendChatMessage).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["subscribes again", false],
+    ["is unsubscribed and subscribes again", true],
+  ])("keeps a finished trip locked when the room %s", async (_, unsubscribed) => {
+    chatApiMock.bffListChatHistory.mockResolvedValue({ results: [], next_cursor: null });
+    const { result } = renderHook(() => useTripChat(TRIP_ID, ME));
+    await waitFor(() => expect(result.current.status).toBe("ready"));
+    const listeners = wsBridgeMock.listenersRef.current as unknown as TestChatListeners;
+
+    act(() => {
+      listeners.onSubscribed?.({ type: "chat.subscribed", trip_id: TRIP_ID });
+      listeners.onError?.({
+        type: "chat.error",
+        trip_id: TRIP_ID,
+        error_code: "TRIP_TERMINAL",
+        detail: "Trip closed.",
+      });
+    });
+    expect(result.current.sendLockReason).toBe("terminal");
+
+    act(() => {
+      if (unsubscribed) listeners.onUnsubscribed?.({ type: "chat.unsubscribed", trip_id: TRIP_ID });
+      listeners.onSubscribeAttempt?.();
+      listeners.onSubscribed?.({ type: "chat.subscribed", trip_id: TRIP_ID });
+    });
+    await act(async () => {
+      await result.current.sendMessage("after the trip ended");
+    });
+    expect(chatApiMock.bffSendChatMessage).not.toHaveBeenCalled();
+    expect(result.current.sendLockReason).toBe("terminal");
   });
 
   it("treats room access errors as kicked after missed membership changes", async () => {
