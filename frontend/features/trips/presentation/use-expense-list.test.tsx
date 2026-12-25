@@ -118,6 +118,21 @@ describe("useExpenseList", () => {
     expect(api.getExpensesDashboard).toHaveBeenCalledTimes(5);
   });
 
+  it("keeps the rows current when only show more fails, and its retry reads just that page", async () => {
+    const dashboard = buildExpenseDashboardResponse({ expenses: rows(0, 50), next_cursor: "c50" });
+    api.getExpensesDashboard.mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(buildExpenseDashboardResponse({ expenses: rows(50, 1) }));
+    const { result } = renderList({ dashboard });
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.error).toBe("Could not load more expenses."));
+    expect(result.current.updating).toBe(false);
+    expect(result.current.doubtedAt).toBe(0);
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.rows).toHaveLength(51));
+    expect(result.current.error).toBeNull();
+    expect(onOutdated).not.toHaveBeenCalled();
+  });
+
   it("does not let a dashboard read that started before the disagreement settle it", async () => {
     const allowed = { permissions: { can_manage_expenses: true }, expenses: rows(0, 3) };
     const dashboard = buildExpenseDashboardResponse(allowed);

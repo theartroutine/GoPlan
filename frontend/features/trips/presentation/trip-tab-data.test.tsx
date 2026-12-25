@@ -626,9 +626,19 @@ describe("trip tab revisits", () => {
 
       // Once the details are current, an edit of the old version is refused and a new deletion works.
       fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
+      if (secondFails) {
+        // The retry confirms the list, but not a version that the first page has already replaced.
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        await act(async () => { await new Promise((done) => setTimeout(done, 300)); });
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+        fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
+        await expectBlocked();
+        fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
+      }
+      const current = api.getExpenseDetail.mock.calls.length;
       api.getExpenseDetail.mockImplementation(async () => buildExpenseDetailResponse({ id, updated_at: newer }));
       invalidate("expenses");
-      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(expected + 1));
+      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(current + 1));
       await act(async () => {});
       fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
       if (editing) return expectBlocked();
@@ -693,6 +703,14 @@ describe("trip tab revisits", () => {
         await settle();
         await expectBlocked();
         close();
+        // Details read again on their own do not settle the list.
+        const before = api.getExpenseDetail.mock.calls.length;
+        fireEvent.click(screen.getByRole("button", { name: "Open Dinner in Da Nang" }));
+        await settle();
+        expect(api.getExpenseDetail).toHaveBeenCalledTimes(before + 1);
+        await reopen();
+        await expectBlocked();
+        close();
         retry();
         await settle();
         expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
@@ -730,6 +748,29 @@ describe("trip tab revisits", () => {
         await settle();
         expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 1);
         await reopen();
+        await expectOneWrite();
+      });
+
+      it("reads details again that were on their way when the list failed", async () => {
+        const { opener, answers } = await openFiltered();
+        openAction(opener);
+        const page = Promise.withResolvers<Dashboard>();
+        answers.pages.missing = () => page.promise;
+        answers.all = counted({ expenses: [target()] });
+        invalidate("expenses");
+        await settle();
+        const later = Promise.withResolvers<Dashboard>();
+        const all = answers.all;
+        api.getExpensesDashboard.mockImplementation((_, params) =>
+          params?.filter ? answers.pages[params.filter]() : later.promise);
+        invalidate("expenses");
+        await settle();
+        const details = api.getExpenseDetail.mock.calls.length;
+        await act(async () => page.reject({ response: { status: 503 } }));
+        answers.pages.missing = async () => counted({ expenses: [target()] });
+        await act(async () => later.resolve(all));
+        await settle();
+        expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 1);
         await expectOneWrite();
       });
 
