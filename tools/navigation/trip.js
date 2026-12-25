@@ -578,10 +578,14 @@ export function renderTrip(root, ctx) {
     log.scrollTop = state.readAt ?? log.scrollHeight;
     // Remember the reader's position before the keyboard changes the available height.
     let following = atLatest(log);
+    let height = log.clientHeight;
     log.onscroll = () => {
-      following = atLatest(log);
+      // A scroll event can arrive before the observer reports a new height. That is not the reader.
+      if (log.clientHeight === height) following = atLatest(log);
     };
     const resize = new ResizeObserver(() => {
+      height = log.clientHeight;
+      following ||= atLatest(log);
       if (following) log.scrollTop = log.scrollHeight;
     });
     resize.observe(log);

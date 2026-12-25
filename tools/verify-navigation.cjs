@@ -77,6 +77,42 @@ async function compareLayouts(browser) {
   }
 }
 
+// A browser can send a scroll event before the resize observer runs. Force that order on a new
+// page, with the height limit the shell applies above a keyboard.
+async function checkChatResize(browser) {
+  const page = await browser.newPage({ viewport: { width: 375, height: 640 }, hasTouch: true });
+  page.setDefaultTimeout(4000);
+  try {
+    await page.goto(url + '#/hoi-an/chat');
+    const message = page.getByRole('textbox', { name: 'Message' });
+    await message.fill('Meet at the bridge?');
+    const log = page.getByRole('log');
+    const settle = (change, value) =>
+      log.evaluate(
+        async (el, [change, value]) => {
+          if (change === 'scroll') el.scrollTop = value;
+          else {
+            document.body.style.maxHeight = value + 'px';
+            el.dispatchEvent(new Event('scroll'));
+          }
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          return { top: el.scrollTop, below: el.scrollHeight - el.clientHeight - el.scrollTop };
+        },
+        [change, value],
+      );
+    for (const height of [540, 400, 600, 400]) assert((await settle('height', height)).below < 2);
+    // Someone reading earlier messages stays there, then follows again from the latest message.
+    assert.equal((await settle('scroll', 50)).top, 50);
+    for (const height of [460, 400, 460]) assert.equal((await settle('height', height)).top, 50);
+    await settle('scroll', 10000);
+    for (const height of [400, 540, 400]) assert((await settle('height', height)).below < 2);
+    assert(await message.evaluate((el) => el === document.activeElement));
+    assert.equal(await message.inputValue(), 'Meet at the bridge?');
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkChoices(controls, names, viewport) {
   assert.deepEqual(await controls.allInnerTexts(), names);
   const boxes = await controls.evaluateAll((items) =>
@@ -574,6 +610,7 @@ async function exercise(browser, layout) {
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
     await compareLayouts(browser);
+    await checkChatResize(browser);
     for (const layout of ['a', 'b', 'compact']) await exercise(browser, layout);
   } finally {
     await browser.close();
