@@ -13,8 +13,9 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ComponentProps, RefObject } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { nextReadOrder } from "@/features/trips/application/trip-tab-read";
 import type {
   ExpenseDetailResponse,
   ExpenseListItem,
@@ -60,7 +61,7 @@ import {
   type ExpenseFilter,
 } from "@/features/trips/presentation/expenses-url-state";
 import { useExpenseList } from "@/features/trips/presentation/use-expense-list";
-import { TripTabRefreshError, useExpensesData } from "@/features/trips/presentation/trip-tab-data";
+import { TripTabRefreshError, useExpensesData, useInvalidateTripTab } from "@/features/trips/presentation/trip-tab-data";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import { useTripDrafts } from "@/features/trips/presentation/trip-drafts";
 import { useTripPreviews, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
@@ -83,6 +84,13 @@ type SettlementAction = "finalize" | "reopen";
 
 const EMPTY_COUNTS: Record<ExpenseFilter, number> = { all: 0, attention: 0, missing: 0, overfunded: 0 };
 
+/** Versions are timestamps in one time zone. Their fraction of a second can be shorter or missing. */
+function isNewerVersion(version: string, than: string) {
+  const comparable = (value: string) => value.replace(/(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/,
+    (_, fraction = "", zone) => `.${fraction.padEnd(6, "0")}${zone}`);
+  return comparable(version) > comparable(than);
+}
+
 export function ExpensesTab() {
   const { tripId, data: tripData } = useTripContext();
   const { user } = useAuth();
@@ -93,12 +101,16 @@ export function ExpensesTab() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const {
-    data: dashboard, loading, preview, error, retryAt, reload: loadDashboard, externalRevision,
+    data: dashboard, readAt, loading, rechecking, preview, error, retryAt, reload: loadDashboard, externalRevision,
   } = useExpensesData();
+  const invalidateTab = useInvalidateTripTab();
   const [selectedExpenseDetail, setSelectedExpenseDetail] =
     useState<ExpenseDetailResponse | null>(null);
+  const [detailReadAt, setDetailReadAt] = useState(0);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  // Unlike the error, this holds while a retry is reading.
+  const [failedDetailId, setFailedDetailId] = useState<string | null>(null);
   const [proposalDraft, setProposalDraft] = useState(false);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
@@ -122,6 +134,16 @@ export function ExpensesTab() {
   const mounted = useRef(false);
   const latestRequestedSearchRef = useRef<string | null>(null);
   const selectedExpenseIdRef = useRef<string | null>(null);
+  // The newest version any answer has shown, also of an expense that is not in the list.
+  const newestVersionsRef = useRef(new Map<string, string>());
+  const rereadDetailRef = useRef("");
+  const rereadListRef = useRef("");
+  function noteVersions(rows: Pick<ExpenseListItem, "id" | "updated_at">[]) {
+    for (const { id, updated_at } of rows) {
+      const known = newestVersionsRef.current.get(id);
+      if (!known || isNewerVersion(updated_at, known)) newestVersionsRef.current.set(id, updated_at);
+    }
+  }
   const routeSearch = searchParams.toString();
   const effectiveSearch = optimisticSearch ?? routeSearch;
   const listParams = useMemo(() => readExpenseListParams(effectiveSearch), [effectiveSearch]);
@@ -129,11 +151,19 @@ export function ExpensesTab() {
   const expenseList = useExpenseList({
     tripId,
     dashboard,
+    readAt,
+    reading: loading || !!rechecking,
     filter: listParams.filter,
     query: listParams.query,
     paused: preview,
+    onPage: noteVersions,
+    onOutdated: () => void invalidateTab("expenses"),
   });
   const listRows = expenseList.rows;
+  if (dashboard) noteVersions(dashboard.expenses);
+  if (selectedExpenseDetail) noteVersions([selectedExpenseDetail]);
+  const detailOutdated = !!selectedExpenseDetail && (detailReadAt < expenseList.doubtedAt ||
+    newestVersionsRef.current.get(selectedExpenseDetail.id) !== selectedExpenseDetail.updated_at);
   const requestedExpenseId = new URLSearchParams(effectiveSearch).get("expense");
   // Keep a selection beyond the loaded rows (after a reload, or when newer rows push it out)
   // until its detail read says it is gone.
@@ -153,6 +183,9 @@ export function ExpensesTab() {
   );
   const selectedExpenseId = preview ? null : expenseUrlState.selectedExpenseId;
   selectedExpenseIdRef.current = selectedExpenseId;
+  const newestVersion = selectedExpenseId ? newestVersionsRef.current.get(selectedExpenseId) : undefined;
+  const listOutdated = [...(dashboard?.expenses ?? []), ...listRows]
+    .some((row) => row.id === selectedExpenseId && row.updated_at !== newestVersion);
   const selectedExpense = useMemo(
     () => findSelectedExpense(listRows, selectedExpenseId) ??
       (selectedExpenseDetail?.id === selectedExpenseId ? selectedExpenseDetail : null),
@@ -216,6 +249,7 @@ export function ExpensesTab() {
 
       const controller = new AbortController();
       const requestId = detailRequestIdRef.current + 1;
+      const startedAt = nextReadOrder();
 
       activeDetailRequestRef.current = controller;
       detailRequestIdRef.current = requestId;
@@ -230,6 +264,8 @@ export function ExpensesTab() {
         }
 
         setSelectedExpenseDetail(result);
+        setDetailReadAt(startedAt);
+        setFailedDetailId(null);
       } catch (err) {
         if (!isActiveRequest(controller, requestId, activeDetailRequestRef, detailRequestIdRef)) {
           return;
@@ -241,6 +277,7 @@ export function ExpensesTab() {
         if (status === 401 || status === 403 || status === 404) setSelectedExpenseDetail(null);
         if (status === 404) setExcludedExpense({ id: expenseId, list: null });
         setDetailError(getExpenseErrorMessage(err, "Could not load contribution details."));
+        setFailedDetailId(expenseId);
       } finally {
         if (isActiveRequest(controller, requestId, activeDetailRequestRef, detailRequestIdRef)) {
           setDetailLoading(false);
@@ -251,7 +288,8 @@ export function ExpensesTab() {
     [previews, tripId],
   );
 
-  useEffect(() => {
+  // Before paint, so no press lands between a new list and the details read it starts.
+  useLayoutEffect(() => {
     if (!selectedExpenseId) {
       activeDetailRequestRef.current?.abort();
       activeDetailRequestRef.current = null;
@@ -270,6 +308,24 @@ export function ExpensesTab() {
       detailRequestIdRef.current += 1;
     };
   }, [externalRevision, loadSelectedExpenseDetail, selectedExpenseId]);
+
+  // The list and the details can show different versions, or the details can be older than a doubt
+  // about the list. Read again by itself once; after that the list offers the retry.
+  const { doubtedAt, dispute, updating: listStale } = expenseList;
+  useLayoutEffect(() => {
+    if (!selectedExpenseId || loading || rechecking || detailLoading || error || detailError || listStale) return;
+    const version = `${selectedExpenseId}:${newestVersion}`;
+    if (listOutdated) {
+      dispute(rereadListRef.current !== version);
+      rereadListRef.current = version;
+    } else if (detailOutdated && selectedExpenseDetail?.id === selectedExpenseId) {
+      const reason = detailReadAt < doubtedAt ? `doubt ${doubtedAt}` : version;
+      if (rereadDetailRef.current === reason) return dispute(false);
+      rereadDetailRef.current = reason;
+      void loadSelectedExpenseDetail(selectedExpenseId);
+    }
+  }, [detailError, detailLoading, detailOutdated, detailReadAt, dispute, doubtedAt, error, listOutdated, listStale,
+    loadSelectedExpenseDetail, loading, newestVersion, rechecking, selectedExpenseDetail, selectedExpenseId]);
 
   useEffect(() => {
     if (!selectedExpenseId) setDetailDrawerOpen(false);
@@ -368,6 +424,14 @@ export function ExpensesTab() {
     currentEdit.updated_at !== expenseForEdit.updated_at || currentEdit.title !== expenseForEdit.title ||
     currentEdit.description !== expenseForEdit.description || currentEdit.total_amount !== expenseForEdit.total_amount ||
     currentEdit.collector.id !== expenseForEdit.collector.id));
+  // Edit and Delete may open during a refresh. Writing waits for a successful read of both the
+  // list and the details, and only for the version that was opened.
+  const checkingExpense = loading || !!rechecking || detailLoading || (listStale && !expenseList.error);
+  const canWriteExpense = (opened: ExpenseListItem | ExpenseDetailResponse | null) =>
+    opened !== null && !checkingExpense && !listStale && !error && !detailError && canCreateExpense &&
+    selectedExpenseId === opened.id && selectedExpenseDetail?.id === opened.id &&
+    selectedExpenseDetail.permissions.can_manage_expenses && !selectedExpenseDetail.locked &&
+    selectedExpenseDetail.updated_at === opened.updated_at && !detailOutdated && !listOutdated;
   const canReopenSettlement = canManageExpenses && settlementFinalized && !tripTerminal && !transfersStarted;
   const spend = getSpendSummary(dashboard, tripMembers.length);
   const settleStep = getSettleStep(dashboard, canCreateExpense);
@@ -394,6 +458,7 @@ export function ExpensesTab() {
       : selectedExpenseDetail,
     detailLoading: loading || detailLoading || !!detailError,
     detailError,
+    noActions: !!error || expenseList.noActions || failedDetailId === selectedExpenseId,
     tripId,
     mutationLockReason: expenseMutationLockReason,
     onContributionChanged: handleContributionChanged,
@@ -422,7 +487,7 @@ export function ExpensesTab() {
   }
 
   async function handleExpenseDeleted() {
-    if (!expensePendingDelete || expenseActionPending) return;
+    if (!expensePendingDelete || expenseActionPending || !canWriteExpense(expensePendingDelete)) return;
 
     setExpenseActionPending(true);
     setDetailError(null);
@@ -483,7 +548,7 @@ export function ExpensesTab() {
       filter: expenseUrlState.filter,
       query: expenseUrlState.query,
     });
-    if (expenseId === selectedExpenseId && !detailLoading && (detailError || !selectedExpenseDetail)) {
+    if (expenseId === selectedExpenseId && !detailLoading && (detailError || !selectedExpenseDetail || detailOutdated)) {
       void loadSelectedExpenseDetail(expenseId);
     }
     setDetailDrawerOpen(true);
@@ -591,6 +656,7 @@ export function ExpensesTab() {
             setProposalDraft(false);
             setCreateDialogOpen(false);
             setEditDialogOpen(false);
+            setExpensePendingDelete(null);
             setDetailDrawerOpen(false);
             // Only the open forms are discarded. Closed drafts stay resumable.
             if (createDialogOpen) drafts.set("expense", null);
@@ -776,7 +842,8 @@ export function ExpensesTab() {
         mode="edit"
         expense={expenseForEdit}
         open={editDialogOpen}
-        readOnly={loading || !canCreateExpense || !!editChanged}
+        readOnly={!!editChanged || !canWriteExpense(expenseForEdit)}
+        checking={checkingExpense}
         changed={!!editChanged}
         onOpenChange={(open) => {
           setEditDialogOpen(open);
@@ -798,7 +865,9 @@ export function ExpensesTab() {
 
       <DeleteExpenseDialog
         expense={expensePendingDelete}
-        pending={expenseActionPending || loading || detailLoading || !!detailError}
+        pending={expenseActionPending}
+        checking={checkingExpense}
+        blocked={!canWriteExpense(expensePendingDelete)}
         onOpenChange={(open) => {
           if (!open && !expenseActionPending) setExpensePendingDelete(null);
         }}
@@ -860,11 +929,15 @@ function SettlementActionDialog({
 function DeleteExpenseDialog({
   expense,
   pending,
+  checking,
+  blocked,
   onOpenChange,
   onConfirm,
 }: {
   expense: ExpenseListItem | ExpenseDetailResponse | null;
   pending: boolean;
+  checking: boolean;
+  blocked: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void | Promise<void>;
 }) {
@@ -878,14 +951,18 @@ function DeleteExpenseDialog({
             will be removed from the open settlement.
           </AlertDialogDescription>
         </AlertDialogHeader>
+        <p role="status" className={checking ? "sr-only" : "text-sm empty:hidden"}>
+          {!expense || pending ? "" : checking ? "Checking for changes. You can delete when this finishes."
+            : blocked ? "This expense can’t be deleted now. Cancel and check it again." : ""}
+        </p>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
-            disabled={pending}
+            disabled={pending || blocked}
             onClick={() => void onConfirm()}
           >
-            {pending ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+            {pending || checking ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
             Confirm delete
           </AlertDialogAction>
         </AlertDialogFooter>

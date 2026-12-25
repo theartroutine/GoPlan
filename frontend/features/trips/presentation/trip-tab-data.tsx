@@ -127,6 +127,9 @@ function useTabRead<T>(read: TripTabRead<T>) {
       }));
       if (fromPreviousVisit) setExternalRevision((value) => value + 1);
     },
+    rechecking() {
+      setState((current) => ({ ...current, rechecking: true }));
+    },
     failed(error, retryAt) {
       // Keep a mounted form alive behind the retry dialog. Never retain a preview on failure.
       setState((current) => ({
@@ -135,7 +138,10 @@ function useTabRead<T>(read: TripTabRead<T>) {
     },
   }), [read]);
 
-  const reload = useCallback(async () => { await read.reload(setState); }, [read]);
+  /** Pass `keepHint` when no save came before this. */
+  const reload = useCallback(async (options?: { keepHint?: boolean }) => {
+    await read.reload(setState, options?.keepHint);
+  }, [read]);
   return { ...state, reload, externalRevision };
 }
 

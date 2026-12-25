@@ -1,11 +1,19 @@
 const PREVIEW_TTL_MS = 60_000;
 
+let order = 0;
+/** Orders reads and what they show. An unchanged answer can be the same object as the one before it. */
+export const nextReadOrder = () => ++order;
+
 type RetryWindow = { message: string; retryAt: number };
 
 type State<T> = {
   retryAt?: number;
+  /** When the read behind this result started. */
+  readAt?: number;
   data: T | null;
   loading: boolean;
+  /** A silent read is replacing a result that may predate the trip subscription. */
+  rechecking?: boolean;
   preview: boolean;
   error: string | null;
 };
@@ -13,6 +21,7 @@ type State<T> = {
 type Subscriber<T> = {
   result: (state: State<T>) => void;
   refreshing: (fromPreviousVisit: boolean) => void;
+  rechecking?: () => void;
   failed: (error: string, retryAt?: number) => void;
 };
 
@@ -25,6 +34,9 @@ export class TripTabRead<T> {
   private shown = false;
   private controller: AbortController | null = null;
   private checkAfterRead = false;
+  // What a tab read beside this can be outdated: a read failed, or the silent read after the
+  // subscription has not finished. A reload that takes over must not lose that.
+  private unconfirmed = false;
   private readonly listeners = new Set<Subscriber<T>>();
   private pending?: ReturnType<typeof setTimeout>;
   private timer?: ReturnType<typeof setTimeout>;
@@ -101,12 +113,15 @@ export class TripTabRead<T> {
   }
 
   // A write can finish after its tab unmounts. Refresh the current visit, if any.
-  async reload(source?: Subscriber<T>["result"]) {
+  async reload(source?: Subscriber<T>["result"], keepHint = false) {
     if (this.pause && this.pause.retryAt > Date.now()) return this.scheduleRetry();
-    // An immediate read after a local save subsumes a queued socket echo.
+    // An immediate read after a local save subsumes a queued socket echo. Without a save, the
+    // queued hint is about another session's change.
+    const hinted = keepHint && this.pending !== undefined;
+    this.unconfirmed ||= this.checkAfterRead;
     this.clear();
     if (!this.listeners.size) return;
-    for (const listener of this.listeners) listener.refreshing(source !== listener.result);
+    for (const listener of this.listeners) listener.refreshing(hinted || source !== listener.result);
     return this.load();
   }
 
@@ -114,11 +129,16 @@ export class TripTabRead<T> {
     this.pause = undefined;
     const controller = new AbortController();
     this.controller = controller;
+    const readAt = nextReadOrder();
+    this.unconfirmed ||= background;
+    if (background) for (const listener of this.listeners) listener.rechecking?.();
     try {
       const data = await this.read(controller.signal, () => {
         if (this.controller === controller) this.checkAfterRead = true;
       });
       if (controller.signal.aborted) return;
+      const unconfirmed = this.unconfirmed;
+      this.unconfirmed = false;
       const recheck = this.checkAfterRead;
       this.checkAfterRead = false;
       if (!recheck) {
@@ -128,8 +148,8 @@ export class TripTabRead<T> {
       }
       this.shown = true;
       for (const listener of this.listeners) {
-        if (background) listener.refreshing(true);
-        listener.result({ data, loading: false, preview: false, error: null });
+        if (unconfirmed) listener.refreshing(true);
+        listener.result({ data, readAt, loading: false, preview: false, error: null });
       }
       // The server authorized this result, so show it. Do not cache it: a change
       // before the subscription may be missing until the next read.
@@ -137,6 +157,7 @@ export class TripTabRead<T> {
     } catch (error) {
       if (controller.signal.aborted) return;
       this.clear();
+      this.unconfirmed = true;
       const failure = this.describeError(error);
       if (typeof failure === "string") {
         for (const listener of this.listeners) listener.failed(failure);
