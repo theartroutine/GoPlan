@@ -32,6 +32,7 @@ describe("BFF /api/trips/[tripId]/chat/messages/hide", () => {
       ok: true,
       data: payload,
       status: 200,
+      refreshedAccessToken: "fresh-token",
     });
 
     const response = await POST(
@@ -49,6 +50,7 @@ describe("BFF /api/trips/[tripId]/chat/messages/hide", () => {
         authorization: "Bearer t",
       }),
     );
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 
   it("rejects malformed trip IDs without forwarding bulk hide", async () => {

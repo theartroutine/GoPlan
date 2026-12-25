@@ -28,6 +28,7 @@ describe("BFF /api/trips/[tripId]/memories/[memoryId]/share-link", () => {
       ok: true,
       data,
       status: 200,
+      refreshedAccessToken: "fresh-token",
     });
 
     const response = await route[method](REQUEST as never, {
@@ -41,5 +42,6 @@ describe("BFF /api/trips/[tripId]/memories/[memoryId]/share-link", () => {
     });
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual(data);
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 });

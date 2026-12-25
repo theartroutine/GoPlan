@@ -58,6 +58,7 @@ describe("BFF /api/trips/[tripId]/chat/messages", () => {
       ok: true,
       data: created,
       status: 201,
+      refreshedAccessToken: "fresh-token",
     });
 
     const response = await POST(
@@ -67,6 +68,7 @@ describe("BFF /api/trips/[tripId]/chat/messages", () => {
 
     expect(response.status).toBe(201);
     await expect(response.json()).resolves.toEqual(created);
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 
   it("forwards 200 from upstream when POST is an idempotent retry", async () => {
@@ -117,9 +119,10 @@ describe("BFF /api/trips/[tripId]/chat/messages", () => {
       ok: true,
       data: { results: [], next_cursor: null },
       status: 200,
+      refreshedAccessToken: "fresh-token",
     });
 
-    await GET(
+    const response = await GET(
       buildGetRequest("?cursor=abc&limit=20") as never,
       { params: Promise.resolve({ tripId: TRIP_ID }) },
     );
@@ -131,6 +134,7 @@ describe("BFF /api/trips/[tripId]/chat/messages", () => {
         query: "cursor=abc&limit=20",
       }),
     );
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 
   it("forwards since param on GET gap-fill", async () => {
