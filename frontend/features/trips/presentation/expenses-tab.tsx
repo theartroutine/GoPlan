@@ -133,6 +133,12 @@ export function ExpensesTab() {
   // The newest version any answer has shown. A row can leave the list when the filter changes.
   const newestVersionsRef = useRef(new Map<string, string>());
   const rereadVersionRef = useRef("");
+  function noteVersions(rows: Pick<ExpenseListItem, "id" | "updated_at">[]) {
+    for (const { id, updated_at } of rows) {
+      const known = newestVersionsRef.current.get(id);
+      if (!known || isNewerVersion(updated_at, known)) newestVersionsRef.current.set(id, updated_at);
+    }
+  }
   const routeSearch = searchParams.toString();
   const effectiveSearch = optimisticSearch ?? routeSearch;
   const listParams = useMemo(() => readExpenseListParams(effectiveSearch), [effectiveSearch]);
@@ -143,13 +149,12 @@ export function ExpensesTab() {
     filter: listParams.filter,
     query: listParams.query,
     paused: preview,
+    onPage: noteVersions,
     onOutdated: () => void invalidateTab("expenses"),
   });
   const listRows = expenseList.rows;
-  for (const row of selectedExpenseDetail ? [...listRows, selectedExpenseDetail] : listRows) {
-    const known = newestVersionsRef.current.get(row.id);
-    if (!known || isNewerVersion(row.updated_at, known)) newestVersionsRef.current.set(row.id, row.updated_at);
-  }
+  noteVersions(listRows);
+  if (selectedExpenseDetail) noteVersions([selectedExpenseDetail]);
   const detailOutdated = !!selectedExpenseDetail &&
     newestVersionsRef.current.get(selectedExpenseDetail.id) !== selectedExpenseDetail.updated_at;
   const requestedExpenseId = new URLSearchParams(effectiveSearch).get("expense");

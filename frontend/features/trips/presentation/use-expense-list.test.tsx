@@ -29,7 +29,7 @@ const onOutdated = vi.fn();
 function renderList(initial: Props) {
   return renderHook(
     ({ dashboard, filter = "all", query = "", paused }: Props) =>
-      useExpenseList({ tripId: "trip-1", dashboard, filter, query, paused, onOutdated }),
+      useExpenseList({ tripId: "trip-1", dashboard, filter, query, paused, onPage: () => {}, onOutdated }),
     { initialProps: initial },
   );
 }

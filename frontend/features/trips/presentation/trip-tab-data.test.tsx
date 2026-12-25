@@ -591,16 +591,22 @@ describe("trip tab revisits", () => {
       expect(write).not.toHaveBeenCalled();
     });
 
-    it("never writes an older version that a filtered page has already replaced", async () => {
+    it.each([
+      ["a filtered page", false],
+      ["the first of two filtered pages, before the second fails,", true],
+    ])("never writes an older version that %s has already replaced", async (_name, secondFails) => {
       // Beyond the first rows, All shows neither the expense nor its version.
       const id = "11111111-2222-4333-8444-555555555555";
       const target = (updated_at?: string) => buildExpenseListItem({ id, ...(updated_at && { updated_at }) });
       const shown = { version: "" };
       api.getExpenseDetail.mockImplementation(async () => buildExpenseDetailResponse({ id }));
       const { opener } = await openDetails("filter=missing", { expenses: [target()] });
-      api.getExpensesDashboard.mockImplementation(async (_, params) => params?.filter
-        ? dashboard({ expenses: [target(shown.version)] })
-        : dashboard({ expenses: [other], expense_count: 51, next_cursor: "c50" }));
+      api.getExpensesDashboard.mockImplementation(async (_, params) => {
+        if (params?.cursor) throw { response: { status: 503 } };
+        return params?.filter
+          ? dashboard({ expenses: [target(shown.version)], next_cursor: secondFails ? "more" : null })
+          : dashboard({ expenses: [other], expense_count: 51, next_cursor: "c50" });
+      });
       openAction(opener);
       shown.version = newer;
       const details = api.getExpenseDetail.mock.calls.length;

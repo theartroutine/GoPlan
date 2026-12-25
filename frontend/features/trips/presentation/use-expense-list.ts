@@ -63,6 +63,7 @@ export function useExpenseList({
   filter,
   query,
   paused = false,
+  onPage,
   onOutdated,
 }: {
   tripId: string;
@@ -71,12 +72,16 @@ export function useExpenseList({
   query: string;
   /** Hold reads while the dashboard is a preview from an earlier visit. */
   paused?: boolean;
+  /** Every page that answers, also when the read then fails or its rows are not shown. */
+  onPage: (rows: ExpenseListItem[]) => void;
   /** Read the dashboard and the details again. */
   onOutdated: () => void;
 }): ExpenseListState {
   const checkAccess = useTripListAccessCheck();
   const checkRef = useRef(checkAccess);
   checkRef.current = checkAccess;
+  const pageRef = useRef(onPage);
+  pageRef.current = onPage;
   const outdatedRef = useRef(onOutdated);
   outdatedRef.current = onOutdated;
   const trimmed = query.trim();
@@ -146,6 +151,7 @@ export function useExpenseList({
             limit: Math.min(EXPENSE_MAX_PAGE, Math.max(EXPENSE_PAGE_SIZE, wanted - rows.length)),
           });
           if (controller.signal.aborted) return;
+          pageRef.current(page.expenses);
           if (contradicts(page, dashboard)) return dispute(dashboard);
           const before = rows.length;
           rows = mergeRows(rows, page.expenses);
@@ -184,6 +190,7 @@ export function useExpenseList({
       signal: controller.signal, filter, q: search, cursor: current.nextCursor,
     }).then((page) => {
       if (controller.signal.aborted) return;
+      pageRef.current(page.expenses);
       if (contradicts(page, current.source)) return dispute(current.source);
       rereadUsedRef.current = false;
       setLoaded((latest) => latest && latest.key === current.key && latest.source === current.source
