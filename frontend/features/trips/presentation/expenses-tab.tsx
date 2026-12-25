@@ -13,7 +13,7 @@ import {
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ComponentProps, RefObject } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type {
   ExpenseDetailResponse,
@@ -93,7 +93,7 @@ export function ExpensesTab() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const {
-    data: dashboard, loading, preview, error, retryAt, reload: loadDashboard, externalRevision,
+    data: dashboard, loading, rechecking, preview, error, retryAt, reload: loadDashboard, externalRevision,
   } = useExpensesData();
   const [selectedExpenseDetail, setSelectedExpenseDetail] =
     useState<ExpenseDetailResponse | null>(null);
@@ -251,7 +251,8 @@ export function ExpensesTab() {
     [previews, tripId],
   );
 
-  useEffect(() => {
+  // Before paint, so no press lands between a new list and the details read it starts.
+  useLayoutEffect(() => {
     if (!selectedExpenseId) {
       activeDetailRequestRef.current?.abort();
       activeDetailRequestRef.current = null;
@@ -370,9 +371,10 @@ export function ExpensesTab() {
     currentEdit.collector.id !== expenseForEdit.collector.id));
   // Edit and Delete may open during a refresh. Writing waits for a successful read of both the
   // list and the details, and only for the version that was opened.
-  const checkingExpense = loading || detailLoading;
+  const listStale = expenseList.updating;
+  const checkingExpense = loading || !!rechecking || detailLoading || (listStale && !expenseList.error);
   const canWriteExpense = (opened: ExpenseListItem | ExpenseDetailResponse | null) =>
-    opened !== null && !checkingExpense && !error && !detailError && canCreateExpense &&
+    opened !== null && !checkingExpense && !listStale && !error && !detailError && canCreateExpense &&
     selectedExpenseId === opened.id && selectedExpenseDetail?.id === opened.id &&
     selectedExpenseDetail.permissions.can_manage_expenses && !selectedExpenseDetail.locked &&
     selectedExpenseDetail.updated_at === opened.updated_at &&
@@ -600,6 +602,7 @@ export function ExpensesTab() {
             setProposalDraft(false);
             setCreateDialogOpen(false);
             setEditDialogOpen(false);
+            setExpensePendingDelete(null);
             setDetailDrawerOpen(false);
             // Only the open forms are discarded. Closed drafts stay resumable.
             if (createDialogOpen) drafts.set("expense", null);

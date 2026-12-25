@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ChatRoom } from "@/features/chat/presentation/chat-room";
@@ -49,6 +50,19 @@ vi.mock("@/features/trips/infrastructure/expense-proposals-api", () => api);
 vi.mock("@/features/auth/application/auth-context", () => ({ useAuth: () => ({ user: api.user }) }));
 vi.mock("@/features/notifications/presentation/notification-bell", () => ({ NotificationBell: () => null }));
 vi.mock("@/features/realtime/infrastructure/ws-manager", () => ({ wsManager: api }));
+// The real button ignores clicks while disabled. Expose its handler to check that it refuses too.
+vi.mock("@/shared/ui/alert-dialog", async (load) => {
+  const actual = await load<typeof import("@/shared/ui/alert-dialog")>();
+  return {
+    ...actual,
+    AlertDialogAction: (props: ComponentProps<typeof actual.AlertDialogAction>) => (
+      <>
+        <actual.AlertDialogAction {...props} />
+        <button type="button" hidden data-testid="confirm-handler" onClick={props.onClick} />
+      </>
+    ),
+  };
+});
 vi.mock("next/navigation", () => ({
   usePathname: () => api.path,
   useSearchParams: () => new URLSearchParams(api.search),
@@ -78,7 +92,7 @@ const expenses = buildExpenseDashboardResponse({
   settlement: buildTripSettlement(),
 });
 
-function invalidate(domain: "timeline" | "expenses") {
+function invalidate(domain: "timeline" | "expenses" | "trip") {
   const hint = api.on.mock.calls.find(([event]) => event === "trip.invalidated")?.[1];
   act(() => hint({ trip_id: "trip", domain }));
 }
@@ -434,90 +448,208 @@ describe("trip tab revisits", () => {
     { action: "Edit expense", confirm: "Save expense", write: api.updateExpense },
     { action: "Delete expense", confirm: "Confirm delete", write: api.deleteExpense },
   ])("$action during a refresh", ({ action, confirm, write }) => {
+    const editing = action === "Edit expense";
     const manage = { permissions: { can_manage_expenses: true } };
     const newer = "2026-05-01T12:00:01Z";
+    const other = buildExpenseListItem({ id: "expense-2", title: "Taxi" });
+    const dashboard = (change = {}) => buildExpenseDashboardResponse({ ...manage, ...change });
+    type Dashboard = ReturnType<typeof dashboard>;
+    type Detail = ReturnType<typeof buildExpenseDetailResponse>;
 
-    // Open the action while both reads are held. Then try to write without the button's help.
-    async function openWhileRefreshing() {
+    async function openDetails(search = "", change = {}) {
       onTestFinished(mockWideScreen());
-      api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse(manage));
-      render(visit("expenses"));
+      api.getExpensesDashboard.mockResolvedValue(dashboard(change));
+      const view = render(visit("expenses", search));
       fireEvent.click(await screen.findByRole("button", { name: "Open Dinner in Da Nang" }));
       const opener = await screen.findByRole("button", { name: action });
+      await act(async () => {});
+      return { opener, view };
+    }
+    function openAction(opener: HTMLElement) {
       opener.focus();
-      const list = Promise.withResolvers<ReturnType<typeof buildExpenseDashboardResponse>>();
-      const detail = Promise.withResolvers<ReturnType<typeof buildExpenseDetailResponse>>();
-      api.getExpensesDashboard.mockReturnValueOnce(list.promise);
-      api.getExpenseDetail.mockReturnValueOnce(detail.promise);
-      invalidate("expenses");
-      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(2));
       expect(opener).toHaveFocus();
       fireEvent.click(opener);
-      if (action === "Edit expense") {
-        fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Late dinner" } });
-      }
-      return { list, detail };
+      if (editing) fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Late dinner" } });
     }
-    function forceWrite() {
-      const button = screen.queryByRole("button", { name: confirm });
-      if (!button) return;
-      expect(button).toBeDisabled();
-      button.removeAttribute("disabled");
-      fireEvent.click(button);
-      const form = button.closest("form");
-      if (form) fireEvent.submit(form);
-      button.setAttribute("disabled", "");
+    async function openWhileRefreshing(change = {}) {
+      const { opener, view } = await openDetails("", change);
+      const list = Promise.withResolvers<Dashboard>();
+      const detail = Promise.withResolvers<Detail>();
+      api.getExpensesDashboard.mockReturnValueOnce(list.promise);
+      api.getExpenseDetail.mockReturnValueOnce(detail.promise);
+      const reads = api.getExpenseDetail.mock.calls.length;
+      invalidate("expenses");
+      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(reads + 1));
+      openAction(opener);
+      return { list, detail, view };
     }
-
-    it.each(["list", "detail"] as const)("waits for both reads when the %s answers first", async (first) => {
-      const reads = await openWhileRefreshing();
-      expect(screen.getByText(/^Checking for changes/)).toBeVisible();
-      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
-      forceWrite();
-      const answer = {
-        list: () => reads.list.resolve(buildExpenseDashboardResponse(manage)),
-        detail: () => reads.detail.resolve(buildExpenseDetailResponse()),
-      };
-      await act(async () => answer[first]());
-      expect(screen.getByText(/^Checking for changes/)).toBeVisible();
-      forceWrite();
-      await act(async () => answer[first === "list" ? "detail" : "list"]());
+    // The dialog is open, its button is off, and the code behind the button refuses as well.
+    async function expectBlocked() {
+      expect(screen.getByRole("button", { name: confirm })).toBeDisabled();
+      if (editing) fireEvent.submit(screen.getByLabelText("Expense name").closest("form")!);
+      else fireEvent.click(screen.getByTestId("confirm-handler"));
+      await act(async () => {});
+      expect(write).not.toHaveBeenCalled();
+    }
+    function expectClosed() {
+      expect(screen.queryByRole("button", { name: confirm })).toBeNull();
+      expect(write).not.toHaveBeenCalled();
+    }
+    async function expectWritesOnce() {
       await waitFor(() => expect(screen.getByRole("button", { name: confirm })).toBeEnabled());
       expect(screen.queryByText(/^Checking for changes/)).toBeNull();
       expect(write).not.toHaveBeenCalled();
       write.mockReturnValue(new Promise(() => {}));
       fireEvent.click(screen.getByRole("button", { name: confirm }));
       await waitFor(() => expect(write).toHaveBeenCalledOnce());
-      expect(JSON.stringify(write.mock.calls[0])).toContain(buildExpenseDetailResponse().updated_at);
+      expect(write.mock.calls[0].slice(0, 2)).toEqual(["trip", buildExpenseDetailResponse().id]);
+      expect(JSON.stringify(write.mock.calls[0][2])).toContain(buildExpenseDetailResponse().updated_at);
+    }
+
+    it.each(["list", "detail"] as const)("waits for both reads when the %s answers first", async (first) => {
+      const reads = await openWhileRefreshing();
+      const answer = {
+        list: () => reads.list.resolve(dashboard()),
+        detail: () => reads.detail.resolve(buildExpenseDetailResponse()),
+      };
+      expect(screen.getByText(/^Checking for changes/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+      await expectBlocked();
+      await act(async () => answer[first]());
+      expect(screen.getByText(/^Checking for changes/)).toBeInTheDocument();
+      await expectBlocked();
+      await act(async () => answer[first === "list" ? "detail" : "list"]());
+      await expectWritesOnce();
     });
 
+    it("waits for the silent read after the trip subscription", async () => {
+      const { opener } = await openDetails();
+      const list = Promise.withResolvers<Dashboard>();
+      const detail = Promise.withResolvers<Detail>();
+      api.getExpensesDashboard.mockReturnValueOnce(list.promise);
+      api.getExpenseDetail.mockReturnValueOnce(detail.promise);
+      const joined = api.on.mock.calls.find(([event]) => event === "trip.subscribed")?.[1];
+      act(() => joined({ trip_id: "trip" }));
+      openAction(opener);
+      await expectBlocked();
+      await act(async () => list.resolve(dashboard()));
+      await expectBlocked();
+      await act(async () => detail.resolve(buildExpenseDetailResponse()));
+      await expectWritesOnce();
+    });
+
+    it.each([false, true])("waits for a filtered list to be read again (read fails: %s)", async (fails) => {
+      const { opener } = await openDetails("filter=missing");
+      const page = Promise.withResolvers<Dashboard>();
+      api.getExpensesDashboard.mockImplementation((_, params) =>
+        params?.filter === "missing" ? page.promise : Promise.resolve(dashboard()));
+      const filtered = () => api.getExpensesDashboard.mock.calls.filter(([, params]) => params?.filter === "missing").length;
+      const reads = filtered();
+      invalidate("expenses");
+      // The dashboard and the details have answered. Only the filtered rows are still old.
+      await waitFor(() => expect(filtered()).toBe(reads + 1));
+      await act(async () => {});
+      openAction(opener);
+      await expectBlocked();
+      if (!fails) {
+        await act(async () => page.resolve(dashboard()));
+        return expectWritesOnce();
+      }
+      await act(async () => page.reject({ response: { status: 503 } }));
+      await waitFor(() => expect(screen.queryByText(/^Checking for changes/)).toBeNull());
+      await expectBlocked();
+      // The list offers the retry. A started edit is still there afterwards.
+      api.getExpensesDashboard.mockResolvedValue(dashboard());
+      fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
+      fireEvent.click(await screen.findByRole("button", { name: /^(Retry|Try again)$/ }));
+      await act(async () => {});
+      fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
+      if (editing) expect(screen.getByLabelText("Expense name")).toHaveValue("Late dinner");
+      await expectWritesOnce();
+    });
+
+    // A changed deletion closes. Otherwise the dialog stays, blocked, and an edit keeps its text.
     it.each([
-      ["both have a newer version", { expenses: [buildExpenseListItem({ updated_at: newer })] }, { updated_at: newer }],
-      ["only the list has a newer version", { expenses: [buildExpenseListItem({ updated_at: newer })] }, {}],
-      ["only the details have a newer version", {}, { updated_at: newer }],
-      ["the list loses permission", { permissions: { can_manage_expenses: false } }, {}],
-      ["the details lose permission", {}, { permissions: { can_manage_expenses: false } }],
-      ["the details are locked", {}, { locked: true }],
-      ["the settlement is finalized", { settlement: buildTripSettlement() }, {}],
-      ["the list read fails", { response: { status: 503 } }, {}],
-      ["the details read fails", {}, { response: { status: 503 } }],
-      ["the expense was deleted", { expenses: [] }, { response: { status: 404 } }],
-    ])("never writes when %s", async (_, listChange, detailChange) => {
+      ["both have a newer version", { expenses: [buildExpenseListItem({ updated_at: newer })] }, { updated_at: newer }, "closes"],
+      ["only the list has a newer version", { expenses: [buildExpenseListItem({ updated_at: newer })] }, {}, "blocks"],
+      ["only the details have a newer version", {}, { updated_at: newer }, "closes"],
+      ["the list loses permission", { permissions: { can_manage_expenses: false } }, {}, "closes"],
+      ["the details lose permission", {}, { permissions: { can_manage_expenses: false } }, "closes"],
+      ["the details are locked", {}, { locked: true }, "closes"],
+      ["the settlement is finalized", { settlement: buildTripSettlement() }, {}, "closes"],
+      ["the list read fails", { response: { status: 503 } }, {}, "blocks"],
+      ["the details read fails", {}, { response: { status: 503 } }, "closes"],
+      ["the expense was deleted", { expenses: [] }, { response: { status: 404 } }, "closes"],
+    ])("never writes when %s", async (_, listChange, detailChange, deletion) => {
       const { list, detail } = await openWhileRefreshing();
       await act(async () => {
         if ("response" in listChange) list.reject(listChange);
-        else list.resolve(buildExpenseDashboardResponse({ ...manage, ...listChange }));
+        else list.resolve(dashboard(listChange));
         if ("response" in detailChange) detail.reject(detailChange);
         else detail.resolve(buildExpenseDetailResponse(detailChange));
       });
       await waitFor(() => expect(screen.queryByText(/^Checking for changes/)).toBeNull());
-      forceWrite();
-      expect(write).not.toHaveBeenCalled();
-      if (action === "Edit expense") {
+      if (!editing && deletion === "closes") return expectClosed();
+      await waitFor(() => expect(screen.getByText(confirm)).toBeInTheDocument());
+      expect(screen.getByText(confirm).closest("button")).toBeDisabled();
+      if (editing) {
+        fireEvent.submit(screen.getByLabelText("Expense name").closest("form")!);
         expect(screen.getByLabelText("Expense name")).toHaveValue("Late dinner");
-        expect(screen.getByText(/^This expense (changed|can’t be saved now)/)).toBeVisible();
+        expect(screen.getByText(/^This expense (changed|can’t be saved now)/)).toBeInTheDocument();
+      } else {
+        fireEvent.click(screen.getByTestId("confirm-handler"));
       }
+      await act(async () => {});
+      expect(write).not.toHaveBeenCalled();
     });
+
+    it.each(["COMPLETED", "CANCELLED"])("never writes once the trip is %s", async (status) => {
+      const { list, detail } = await openWhileRefreshing();
+      api.bffGetTrip.mockResolvedValue({ trip: { status }, members: [], my_membership: { role: "CAPTAIN" } });
+      invalidate("trip");
+      await waitFor(() => expect(api.bffGetTrip).toHaveBeenCalledTimes(2));
+      await act(async () => {
+        list.resolve(dashboard());
+        detail.resolve(buildExpenseDetailResponse());
+      });
+      await waitFor(() => expect(screen.queryByText(/^Checking for changes/)).toBeNull());
+      if (editing) await expectBlocked();
+      else expectClosed();
+    });
+
+    it("never writes to either expense when another one is selected before a late answer", async () => {
+      const rows = { expenses: [buildExpenseListItem(), other] };
+      const { list, detail, view } = await openWhileRefreshing(rows);
+      api.getExpenseDetail.mockResolvedValue(buildExpenseDetailResponse({ id: other.id, title: other.title }));
+      // The router confirms the first selection, then the person goes back to the other expense.
+      view.rerender(visit("expenses", api.replace.mock.lastCall?.[0].split("?")[1]));
+      view.rerender(visit("expenses", `expense=${other.id}`));
+      await waitFor(() => expect(api.getExpenseDetail.mock.lastCall?.[1]).toBe(other.id));
+      await act(async () => {
+        list.resolve(dashboard(rows));
+        detail.resolve(buildExpenseDetailResponse());
+      });
+      await waitFor(() => expect(screen.queryByText(/^Checking for changes/)).toBeNull());
+      if (editing) await expectBlocked();
+      else expectClosed();
+    });
+  });
+
+  it("does not bring back a discarded deletion after a failed refresh", async () => {
+    onTestFinished(mockWideScreen());
+    const manage = buildExpenseDashboardResponse({ permissions: { can_manage_expenses: true } });
+    api.getExpensesDashboard.mockResolvedValue(manage);
+    render(visit("expenses"));
+    fireEvent.click(await screen.findByRole("button", { name: "Open Dinner in Da Nang" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete expense" }));
+    api.getExpensesDashboard.mockRejectedValueOnce({ response: { status: 503 } });
+    invalidate("expenses");
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await screen.findByRole("button", { name: "Open Dinner in Da Nang" });
+    await act(async () => {});
+    expect(screen.queryByText("Confirm delete")).toBeNull();
+    expect(api.deleteExpense).not.toHaveBeenCalled();
   });
 
   it("dismisses a stale delete confirmation after a failed detail refresh", async () => {

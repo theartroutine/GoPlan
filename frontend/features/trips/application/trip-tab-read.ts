@@ -6,6 +6,8 @@ type State<T> = {
   retryAt?: number;
   data: T | null;
   loading: boolean;
+  /** A silent read is replacing a result that may predate the trip subscription. */
+  rechecking?: boolean;
   preview: boolean;
   error: string | null;
 };
@@ -13,6 +15,7 @@ type State<T> = {
 type Subscriber<T> = {
   result: (state: State<T>) => void;
   refreshing: (fromPreviousVisit: boolean) => void;
+  rechecking?: () => void;
   failed: (error: string, retryAt?: number) => void;
 };
 
@@ -114,6 +117,7 @@ export class TripTabRead<T> {
     this.pause = undefined;
     const controller = new AbortController();
     this.controller = controller;
+    if (background) for (const listener of this.listeners) listener.rechecking?.();
     try {
       const data = await this.read(controller.signal, () => {
         if (this.controller === controller) this.checkAfterRead = true;

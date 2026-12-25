@@ -127,6 +127,9 @@ function useTabRead<T>(read: TripTabRead<T>) {
       }));
       if (fromPreviousVisit) setExternalRevision((value) => value + 1);
     },
+    rechecking() {
+      setState((current) => ({ ...current, rechecking: true }));
+    },
     failed(error, retryAt) {
       // Keep a mounted form alive behind the retry dialog. Never retain a preview on failure.
       setState((current) => ({
