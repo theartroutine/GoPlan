@@ -157,6 +157,8 @@ export function MembersTab() {
   const [invitationError, setInvitationError] = useState<ReadFailure | null>(null);
   const [invitationRequest, setInvitationRequest] = useState(0);
   const [loadingInvitations, setLoadingInvitations] = useState(true);
+  const invitationsRef = useRef<HTMLDivElement>(null);
+  const [invitationsHeight, setInvitationsHeight] = useState<number>();
   const checkAccess = useTripListAccessCheck();
   const [showLink, setShowLink] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
@@ -296,6 +298,7 @@ export function MembersTab() {
   }
 
   function refreshInvitations() {
+    setInvitationsHeight(invitationsRef.current?.offsetHeight);
     setInvitationError(null);
     setLoadingInvitations(true);
     setInvitationRequest((current) => current + 1);
@@ -349,8 +352,8 @@ export function MembersTab() {
         )}
 
         {canManage && (
-          // One line is always kept, so a page scrolled to its end does not shift when loading finishes.
-          <div className="min-h-5 space-y-5">
+          // Never shorter than its loading line, or than before a retry. A page scrolled to its end would shift.
+          <div ref={invitationsRef} className="min-h-5 space-y-5" style={{ minHeight: invitationsHeight }}>
             {loadingInvitations && (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Spinner /> Loading pending invitations...

@@ -172,12 +172,31 @@ describe("MembersTab", () => {
     ["loading", () => new Promise(() => {}), "Loading pending invitations..."],
     ["a list", async () => ({ invitations: [{ id: "1", invitee: { display_name: "New guest" } }] }), "New guest"],
     ["an error", async () => { throw new Error(); }, "Could not load pending invitations."],
-  ])("keeps the captaincy section above invitations showing %s", async (_, read, text) => {
+  ])("keeps Transfer captaincy above invitations showing %s", async (_, read, text) => {
+    const data = makeTripDetailResponse();
+    data.members.push({
+      membership_id: "member-2",
+      can_receive_captaincy: true,
+      role: "MEMBER",
+      joined_at: "2026-05-01T00:00:00Z",
+      user: { id: "user-2", display_name: "Casey", identify_tag: "casey#0001", avatar_url: null },
+    });
+    tripContextMock.useTripContext.mockReturnValue({ tripId: "trip-1", data, refresh: vi.fn() });
     tripsApiMock.bffGetInvitations.mockImplementationOnce(read);
     render(<MembersTab />);
     const invitations = await screen.findByText(text, { exact: false });
-    expect(screen.getByText(/transfer captaincy before leaving/).compareDocumentPosition(invitations))
+    expect(screen.getByRole("button", { name: "Transfer captaincy" }).compareDocumentPosition(invitations))
       .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("keeps the height of a failed read while it retries", async () => {
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(70);
+    tripsApiMock.bffGetInvitations.mockRejectedValueOnce(new Error());
+    render(<MembersTab />);
+    tripsApiMock.bffGetInvitations.mockResolvedValueOnce({ invitations: [] });
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(screen.getByText("Loading pending invitations...").parentElement).toHaveStyle({ minHeight: "70px" });
+    height.mockRestore();
   });
 });
 
