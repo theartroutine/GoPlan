@@ -580,8 +580,9 @@ export function renderTrip(root, ctx) {
     let following = atLatest(log);
     let height = log.clientHeight;
     log.onscroll = () => {
-      // A scroll event can arrive before the observer reports a new height. That is not the reader.
-      if (log.clientHeight === height) following = atLatest(log);
+      // This can run before the observer reports a new height. Compare with the last known one,
+      // so a smaller chat alone does not look like someone scrolling up.
+      following = log.scrollHeight - log.scrollTop - height < 2;
     };
     const resize = new ResizeObserver(() => {
       height = log.clientHeight;
