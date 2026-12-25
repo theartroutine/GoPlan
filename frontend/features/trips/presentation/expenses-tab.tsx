@@ -374,11 +374,12 @@ export function ExpensesTab() {
   const listStale = expenseList.updating;
   const checkingExpense = loading || !!rechecking || detailLoading || (listStale && !expenseList.error);
   const canWriteExpense = (opened: ExpenseListItem | ExpenseDetailResponse | null) =>
-    opened !== null && !checkingExpense && !listStale && !error && !detailError && canCreateExpense &&
+    opened !== null && !checkingExpense && !listStale && !error && !detailError && canCreateExpense && expenseList.canManage &&
     selectedExpenseId === opened.id && selectedExpenseDetail?.id === opened.id &&
     selectedExpenseDetail.permissions.can_manage_expenses && !selectedExpenseDetail.locked &&
     selectedExpenseDetail.updated_at === opened.updated_at &&
-    listRows.every((row) => row.id !== opened.id || row.updated_at === opened.updated_at);
+    // Locking an expense does not change its version.
+    listRows.every((row) => row.id !== opened.id || (row.updated_at === opened.updated_at && !row.locked));
   const canReopenSettlement = canManageExpenses && settlementFinalized && !tripTerminal && !transfersStarted;
   const spend = getSpendSummary(dashboard, tripMembers.length);
   const settleStep = getSettleStep(dashboard, canCreateExpense);

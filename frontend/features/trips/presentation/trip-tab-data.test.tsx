@@ -538,6 +538,44 @@ describe("trip tab revisits", () => {
       await expectWritesOnce();
     });
 
+    it("reads the details again when the silent read failed and is retried", async () => {
+      const { opener } = await openDetails();
+      openAction(opener);
+      api.getExpensesDashboard.mockRejectedValueOnce({ response: { status: 503 } });
+      const joined = api.on.mock.calls.find(([event]) => event === "trip.subscribed")?.[1];
+      await act(async () => joined({ trip_id: "trip" }));
+      const detail = Promise.withResolvers<Detail>();
+      api.getExpenseDetail.mockReturnValueOnce(detail.promise);
+      const reads = api.getExpenseDetail.mock.calls.length;
+      fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(screen.queryByText("Could not refresh trip data")).toBeNull());
+      expect(api.getExpenseDetail).toHaveBeenCalledTimes(reads + 1);
+      await expectBlocked();
+      await act(async () => detail.resolve(buildExpenseDetailResponse()));
+      await expectWritesOnce();
+    });
+
+    it.each([
+      ["loses permission", { permissions: { can_manage_expenses: false } }],
+      ["locks the expense without a new version", { expenses: [buildExpenseListItem({ locked: true })] }],
+    ])("never writes when only the filtered list, read last, %s", async (_, change) => {
+      const { opener } = await openDetails("filter=missing");
+      const page = Promise.withResolvers<Dashboard>();
+      let filtered = 0;
+      api.getExpensesDashboard.mockImplementation((_trip, params) => {
+        if (params?.filter !== "missing") return Promise.resolve(dashboard());
+        filtered += 1;
+        return page.promise;
+      });
+      invalidate("expenses");
+      await waitFor(() => expect(filtered).toBe(1));
+      await act(async () => {});
+      openAction(opener);
+      await act(async () => page.resolve(dashboard(change)));
+      await waitFor(() => expect(screen.queryByText(/^Checking for changes/)).toBeNull());
+      await expectBlocked();
+    });
+
     it.each([false, true])("waits for a filtered list to be read again (read fails: %s)", async (fails) => {
       const { opener } = await openDetails("filter=missing");
       const page = Promise.withResolvers<Dashboard>();

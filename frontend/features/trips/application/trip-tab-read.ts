@@ -28,6 +28,8 @@ export class TripTabRead<T> {
   private shown = false;
   private controller: AbortController | null = null;
   private checkAfterRead = false;
+  // Data a tab read beside this one may also predate the subscription.
+  private recheckFailed = false;
   private readonly listeners = new Set<Subscriber<T>>();
   private pending?: ReturnType<typeof setTimeout>;
   private timer?: ReturnType<typeof setTimeout>;
@@ -109,7 +111,10 @@ export class TripTabRead<T> {
     // An immediate read after a local save subsumes a queued socket echo.
     this.clear();
     if (!this.listeners.size) return;
-    for (const listener of this.listeners) listener.refreshing(source !== listener.result);
+    for (const listener of this.listeners) {
+      listener.refreshing(source !== listener.result || this.recheckFailed);
+    }
+    this.recheckFailed = false;
     return this.load();
   }
 
@@ -141,6 +146,7 @@ export class TripTabRead<T> {
     } catch (error) {
       if (controller.signal.aborted) return;
       this.clear();
+      this.recheckFailed = background;
       const failure = this.describeError(error);
       if (typeof failure === "string") {
         for (const listener of this.listeners) listener.failed(failure);

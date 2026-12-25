@@ -21,12 +21,15 @@ type Loaded = {
   source: ExpenseDashboardResponse;
   rows: ExpenseListItem[];
   nextCursor: string | null;
+  canManage: boolean;
 };
 
 export type ExpenseListState = {
   /** Rows for the requested filter and search, or the last ones while those load. */
   rows: ExpenseListItem[];
   hasMore: boolean;
+  /** From the latest page, which can be newer than the dashboard. */
+  canManage: boolean;
   /** A filter, search or refresh is replacing the rows. */
   updating: boolean;
   loadingMore: boolean;
@@ -97,7 +100,7 @@ export function useExpenseList({
     // Rows the person already had open for this filter and search.
     const opened = previous?.key === key ? previous.rows.length : 0;
     if (filter === "all" && !search && (opened <= dashboard.expenses.length || !dashboard.next_cursor)) {
-      setLoaded({ key, source: dashboard, rows: dashboard.expenses, nextCursor: dashboard.next_cursor });
+      setLoaded({ key, source: dashboard, rows: dashboard.expenses, nextCursor: dashboard.next_cursor, canManage: dashboard.permissions.can_manage_expenses });
       setUpdating(false);
       setError(null);
       return;
@@ -112,6 +115,7 @@ export function useExpenseList({
         let rows: ExpenseListItem[] = [];
         let cursor: string | null = null;
         let added = 0;
+        let canManage = true;
         do {
           const page = await getExpensesDashboard(tripId, {
             signal: controller.signal,
@@ -124,10 +128,11 @@ export function useExpenseList({
           rows = mergeRows(rows, page.expenses);
           added = rows.length - before;
           cursor = page.next_cursor;
+          canManage &&= page.permissions.can_manage_expenses;
           // A page with no new rows cannot fill the window; stop rather than read the same page again.
         } while (cursor && added > 0 && rows.length < wanted);
         if (controller.signal.aborted) return;
-        setLoaded({ key, source: dashboard, rows, nextCursor: cursor });
+        setLoaded({ key, source: dashboard, rows, nextCursor: cursor, canManage });
       } catch (err) {
         if (controller.signal.aborted) return;
         checkRef.current(err);
@@ -156,7 +161,7 @@ export function useExpenseList({
     }).then((page) => {
       if (controller.signal.aborted) return;
       setLoaded((latest) => latest && latest.key === current.key && latest.source === current.source
-        ? { ...latest, rows: mergeRows(latest.rows, page.expenses), nextCursor: page.next_cursor }
+        ? { ...latest, rows: mergeRows(latest.rows, page.expenses), nextCursor: page.next_cursor, canManage: page.permissions.can_manage_expenses }
         : latest);
     }, (err: unknown) => {
       if (controller.signal.aborted) return;
@@ -181,6 +186,7 @@ export function useExpenseList({
   return {
     rows: (paused ? null : current ?? loaded)?.rows ?? dashboard?.expenses ?? [],
     hasMore: fresh && !updating && !!current.nextCursor,
+    canManage: !!current?.canManage,
     // A search still waiting for the typing pause counts as updating, so "no matches" never flashes.
     updating: updating || !fresh || trimmed !== search,
     loadingMore,
