@@ -32,7 +32,7 @@ type Props = {
   expenseIds?: string;
   onDraftChange?: (open: boolean) => void;
   draftOpen?: boolean;
-  reloadDashboard: () => Promise<void>;
+  reloadDashboard: (options?: { keepHint?: boolean }) => Promise<void>;
   /** Trip IANA zone for absolute times. */
   timeZone?: string;
 };
@@ -155,7 +155,7 @@ export function ExpenseProposals({
         <h2 className="mr-auto text-base font-semibold">{captain ? "Expense proposals" : "My proposals"}</h2>
         <Button
           variant="ghost" size="icon-lg" className="any-pointer-coarse:size-11" aria-label="Refresh proposals" disabled={loading}
-          onClick={() => { invalidate?.(); setFeedback(""); void load(); void reloadDashboard(); }}
+          onClick={() => { invalidate?.(); setFeedback(""); void load(); void reloadDashboard({ keepHint: true }); }}
         >
           <RefreshCcw className={loading ? "animate-spin" : ""} />
         </Button>

@@ -975,6 +975,31 @@ describe("trip tab revisits", () => {
     });
   });
 
+  it("reads the details for another session's change that a manual refresh takes over", async () => {
+    onTestFinished(mockWideScreen());
+    api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({
+      permissions: { can_manage_expenses: true }, next_cursor: "more",
+    }));
+    render(visit("expenses"));
+    fireEvent.click(await screen.findByRole("button", { name: "Open Dinner in Da Nang" }));
+    const refresh = async () => {
+      const button = screen.getByRole("button", { name: "Refresh proposals" });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      await act(async () => { await new Promise((done) => setTimeout(done, 250)); });
+    };
+    await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledOnce());
+    await refresh();
+    expect(api.getExpenseDetail).toHaveBeenCalledOnce();
+
+    // Another session deleted the expense. The list has more pages, so only the details can tell.
+    api.getExpenseDetail.mockRejectedValue({ response: { status: 404 } });
+    invalidate("expenses");
+    await refresh();
+    expect(api.getExpenseDetail).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Delete expense" })).toBeNull();
+  });
+
   it("does not bring back a discarded deletion after a failed refresh", async () => {
     onTestFinished(mockWideScreen());
     const manage = buildExpenseDashboardResponse({ permissions: { can_manage_expenses: true } });

@@ -156,6 +156,20 @@ describe("trip tab synchronization", () => {
     read.clear();
   });
 
+  it("keeps a waiting hint when a local reload does not follow a write", async () => {
+    const read = new TripTabRead(async () => "data", () => "failed");
+    const tab = subscriber();
+    read.subscribe(tab);
+    await vi.advanceTimersByTimeAsync(0);
+    await read.reload(tab.result, true);
+    expect(tab.refreshing).toHaveBeenLastCalledWith(false);
+    read.invalidate();
+    await read.reload(tab.result, true);
+    expect(tab.refreshing).toHaveBeenLastCalledWith(true);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(tab.result).toHaveBeenCalledTimes(3);
+  });
+
   it("shares a single foreground read with Today without rejoining the socket", async () => {
     const send = vi.spyOn(wsManager, "send").mockReturnValue(true);
     const fetch = vi.fn().mockResolvedValue("itinerary");

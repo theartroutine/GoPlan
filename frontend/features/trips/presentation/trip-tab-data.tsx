@@ -138,7 +138,10 @@ function useTabRead<T>(read: TripTabRead<T>) {
     },
   }), [read]);
 
-  const reload = useCallback(async () => { await read.reload(setState); }, [read]);
+  /** Pass `keepHint` when no save came before this. */
+  const reload = useCallback(async (options?: { keepHint?: boolean }) => {
+    await read.reload(setState, options?.keepHint);
+  }, [read]);
   return { ...state, reload, externalRevision };
 }
 

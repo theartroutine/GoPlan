@@ -112,12 +112,14 @@ export class TripTabRead<T> {
   }
 
   // A write can finish after its tab unmounts. Refresh the current visit, if any.
-  async reload(source?: Subscriber<T>["result"]) {
+  async reload(source?: Subscriber<T>["result"], keepHint = false) {
     if (this.pause && this.pause.retryAt > Date.now()) return this.scheduleRetry();
-    // An immediate read after a local save subsumes a queued socket echo.
+    // An immediate read after a local save subsumes a queued socket echo. Without a save, the
+    // queued hint is about another session's change.
+    const hinted = keepHint && this.pending !== undefined;
     this.clear();
     if (!this.listeners.size) return;
-    for (const listener of this.listeners) listener.refreshing(source !== listener.result);
+    for (const listener of this.listeners) listener.refreshing(hinted || source !== listener.result);
     return this.load();
   }
 
