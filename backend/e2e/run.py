@@ -120,6 +120,7 @@ def seed(projects):
         seed_captaincy(index, device)
         seed_chat_history(index, device)
         seed_checklist(index, device)
+        seed_checklist(index + 3, f"lifecycle-{device}")
         seed_close_out(index, device)
         seed_dashboard_access(index, device)
         seed_documents(index, device)
