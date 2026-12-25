@@ -76,6 +76,52 @@ describe("useExpenseList", () => {
     expect(onOutdated).toHaveBeenCalledTimes(calls);
   });
 
+  it("keeps a disagreement when another filter agrees with the same dashboard", async () => {
+    const allowed = { permissions: { can_manage_expenses: true }, expenses: rows(0, 3) };
+    const lost = buildExpenseDashboardResponse({ ...allowed, permissions: { can_manage_expenses: false } });
+    const agrees = buildExpenseDashboardResponse(allowed);
+    api.getExpensesDashboard.mockImplementation(async (_, params) => params.filter === "missing" ? lost : agrees);
+    const { result, rerender } = renderList({ dashboard: buildExpenseDashboardResponse(allowed), filter: "missing" });
+    await waitFor(() => expect(onOutdated).toHaveBeenCalledTimes(1));
+    const dashboard = buildExpenseDashboardResponse(allowed);
+    rerender({ dashboard, filter: "missing" });
+    await waitFor(() => expect(result.current.error).toBe("Could not confirm the latest expenses."));
+
+    rerender({ dashboard, filter: "attention" });
+    await waitFor(() => expect(api.getExpensesDashboard.mock.lastCall?.[1].filter).toBe("attention"));
+    await act(async () => {});
+    expect(result.current.updating).toBe(true);
+    expect(result.current.error).toBe("Could not confirm the latest expenses.");
+
+    act(() => result.current.retry());
+    expect(onOutdated).toHaveBeenCalledTimes(2);
+    rerender({ dashboard: buildExpenseDashboardResponse(allowed), filter: "attention" });
+    await waitFor(() => expect(result.current.updating).toBe(false));
+    expect(result.current.error).toBeNull();
+  });
+
+  it("allows another automatic reread once show more agrees with a newer dashboard", async () => {
+    const allowed = { permissions: { can_manage_expenses: true } };
+    const dashboard = () => buildExpenseDashboardResponse({ ...allowed, expenses: rows(0, 50), next_cursor: "c50" });
+    const page = (from: number, change = {}) =>
+      buildExpenseDashboardResponse({ ...allowed, expenses: rows(from, 1), next_cursor: `c${from + 1}`, ...change });
+    const lost = { permissions: { can_manage_expenses: false } };
+    api.getExpensesDashboard
+      .mockResolvedValueOnce(page(50, lost)).mockResolvedValueOnce(page(50)).mockResolvedValueOnce(page(51, lost));
+    const { result, rerender } = renderList({ dashboard: dashboard() });
+    const more = async () => {
+      act(() => result.current.loadMore());
+      await waitFor(() => expect(result.current.loadingMore).toBe(false));
+    };
+    await more();
+    expect(onOutdated).toHaveBeenCalledTimes(1);
+    rerender({ dashboard: dashboard() });
+    await more();
+    expect(result.current.rows).toHaveLength(51);
+    await more();
+    expect(onOutdated).toHaveBeenCalledTimes(2);
+  });
+
   it("asks for one reread per disagreement, and only answers that agree allow another", async () => {
     const allowed = { permissions: { can_manage_expenses: true } };
     const dashboard = () => buildExpenseDashboardResponse({ ...allowed, expenses: rows(0, 3) });
@@ -198,11 +244,14 @@ describe("useExpenseList", () => {
     api.getExpensesDashboard
       .mockRejectedValueOnce(failure)
       .mockResolvedValueOnce(buildExpenseDashboardResponse({ expenses: rows(9, 1) }));
-    const { result } = renderList({ dashboard, filter: "missing" });
+    const { result, rerender } = renderList({ dashboard, filter: "missing" });
 
     await waitFor(() => expect(result.current.error).toBe("Could not load these expenses."));
     expect(api.checkAccess).toHaveBeenCalledWith(failure);
+    // The dashboard and the details are as old as the failed page, so all of them are read again.
     act(() => result.current.retry());
+    expect(onOutdated).toHaveBeenCalledOnce();
+    rerender({ dashboard: { ...dashboard }, filter: "missing" });
     await waitFor(() => expect(result.current.rows.map(({ id }) => id)).toEqual(["expense-9"]));
     expect(result.current.error).toBeNull();
   });

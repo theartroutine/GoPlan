@@ -83,6 +83,13 @@ type SettlementAction = "finalize" | "reopen";
 
 const EMPTY_COUNTS: Record<ExpenseFilter, number> = { all: 0, attention: 0, missing: 0, overfunded: 0 };
 
+/** Versions are timestamps in one time zone. Their fraction of a second can be shorter or missing. */
+function isNewerVersion(version: string, than: string) {
+  const comparable = (value: string) => value.replace(/(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/,
+    (_, fraction = "", zone) => `.${fraction.padEnd(6, "0")}${zone}`);
+  return comparable(version) > comparable(than);
+}
+
 export function ExpensesTab() {
   const { tripId, data: tripData } = useTripContext();
   const { user } = useAuth();
@@ -123,6 +130,9 @@ export function ExpensesTab() {
   const mounted = useRef(false);
   const latestRequestedSearchRef = useRef<string | null>(null);
   const selectedExpenseIdRef = useRef<string | null>(null);
+  // The newest version any answer has shown. A row can leave the list when the filter changes.
+  const newestVersionsRef = useRef(new Map<string, string>());
+  const rereadVersionRef = useRef("");
   const routeSearch = searchParams.toString();
   const effectiveSearch = optimisticSearch ?? routeSearch;
   const listParams = useMemo(() => readExpenseListParams(effectiveSearch), [effectiveSearch]);
@@ -136,6 +146,12 @@ export function ExpensesTab() {
     onOutdated: () => void invalidateTab("expenses"),
   });
   const listRows = expenseList.rows;
+  for (const row of selectedExpenseDetail ? [...listRows, selectedExpenseDetail] : listRows) {
+    const known = newestVersionsRef.current.get(row.id);
+    if (!known || isNewerVersion(row.updated_at, known)) newestVersionsRef.current.set(row.id, row.updated_at);
+  }
+  const detailOutdated = !!selectedExpenseDetail &&
+    newestVersionsRef.current.get(selectedExpenseDetail.id) !== selectedExpenseDetail.updated_at;
   const requestedExpenseId = new URLSearchParams(effectiveSearch).get("expense");
   // Keep a selection beyond the loaded rows (after a reload, or when newer rows push it out)
   // until its detail read says it is gone.
@@ -274,6 +290,15 @@ export function ExpensesTab() {
     };
   }, [externalRevision, loadSelectedExpenseDetail, selectedExpenseId]);
 
+  // The list can show a newer version than the details. Read them again, once per version.
+  useLayoutEffect(() => {
+    if (!detailOutdated || loading || detailLoading || detailError || selectedExpenseDetail?.id !== selectedExpenseId) return;
+    const version = `${selectedExpenseId}:${newestVersionsRef.current.get(selectedExpenseId)}`;
+    if (rereadVersionRef.current === version) return;
+    rereadVersionRef.current = version;
+    void loadSelectedExpenseDetail(selectedExpenseId);
+  }, [detailError, detailLoading, detailOutdated, loadSelectedExpenseDetail, loading, selectedExpenseDetail, selectedExpenseId]);
+
   useEffect(() => {
     if (!selectedExpenseId) setDetailDrawerOpen(false);
   }, [selectedExpenseId]);
@@ -379,8 +404,7 @@ export function ExpensesTab() {
     opened !== null && !checkingExpense && !listStale && !error && !detailError && canCreateExpense &&
     selectedExpenseId === opened.id && selectedExpenseDetail?.id === opened.id &&
     selectedExpenseDetail.permissions.can_manage_expenses && !selectedExpenseDetail.locked &&
-    selectedExpenseDetail.updated_at === opened.updated_at &&
-    listRows.every((row) => row.id !== opened.id || row.updated_at === opened.updated_at);
+    selectedExpenseDetail.updated_at === opened.updated_at && !detailOutdated;
   const canReopenSettlement = canManageExpenses && settlementFinalized && !tripTerminal && !transfersStarted;
   const spend = getSpendSummary(dashboard, tripMembers.length);
   const settleStep = getSettleStep(dashboard, canCreateExpense);
@@ -496,7 +520,7 @@ export function ExpensesTab() {
       filter: expenseUrlState.filter,
       query: expenseUrlState.query,
     });
-    if (expenseId === selectedExpenseId && !detailLoading && (detailError || !selectedExpenseDetail)) {
+    if (expenseId === selectedExpenseId && !detailLoading && (detailError || !selectedExpenseDetail || detailOutdated)) {
       void loadSelectedExpenseDetail(expenseId);
     }
     setDetailDrawerOpen(true);

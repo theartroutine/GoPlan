@@ -591,6 +591,44 @@ describe("trip tab revisits", () => {
       expect(write).not.toHaveBeenCalled();
     });
 
+    it("never writes an older version that a filtered page has already replaced", async () => {
+      // Beyond the first rows, All shows neither the expense nor its version.
+      const id = "11111111-2222-4333-8444-555555555555";
+      const target = (updated_at?: string) => buildExpenseListItem({ id, ...(updated_at && { updated_at }) });
+      const shown = { version: "" };
+      api.getExpenseDetail.mockImplementation(async () => buildExpenseDetailResponse({ id }));
+      const { opener } = await openDetails("filter=missing", { expenses: [target()] });
+      api.getExpensesDashboard.mockImplementation(async (_, params) => params?.filter
+        ? dashboard({ expenses: [target(shown.version)] })
+        : dashboard({ expenses: [other], expense_count: 51, next_cursor: "c50" }));
+      openAction(opener);
+      shown.version = newer;
+      const details = api.getExpenseDetail.mock.calls.length;
+      invalidate("expenses");
+      // One read with the refresh, and one more for the version that the page showed.
+      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 2));
+      await act(async () => {});
+      await expectBlocked();
+      fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
+      fireEvent.click(screen.getByRole("button", { name: /^All/ }));
+      await act(async () => {});
+      fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
+      await expectBlocked();
+      expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 2);
+
+      // Once the details are current, an edit of the old version is refused and a new deletion works.
+      fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
+      api.getExpenseDetail.mockImplementation(async () => buildExpenseDetailResponse({ id, updated_at: newer }));
+      invalidate("expenses");
+      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 3));
+      await act(async () => {});
+      fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
+      if (editing) return expectBlocked();
+      write.mockReturnValue(new Promise(() => {}));
+      fireEvent.click(screen.getByRole("button", { name: confirm }));
+      await waitFor(() => expect(write).toHaveBeenCalledWith("trip", id, newer));
+    });
+
     it("stops after one automatic reread, retries on request and never writes while the reads disagree", async () => {
       const { opener, view } = await openDetails("filter=missing");
       let allowed = false;
@@ -684,10 +722,16 @@ describe("trip tab revisits", () => {
       // The list offers the retry. A started edit is still there afterwards.
       api.getExpensesDashboard.mockResolvedValue(dashboard());
       fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
+      const detail = Promise.withResolvers<Detail>();
+      api.getExpenseDetail.mockReturnValueOnce(detail.promise);
+      const details = api.getExpenseDetail.mock.calls.length;
       fireEvent.click(await screen.findByRole("button", { name: /^(Retry|Try again)$/ }));
       await act(async () => {});
+      expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 1);
       fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
       if (editing) expect(screen.getByLabelText("Expense name")).toHaveValue("Late dinner");
+      await expectBlocked();
+      await act(async () => detail.resolve(buildExpenseDetailResponse()));
       await expectWritesOnce();
     });
 
