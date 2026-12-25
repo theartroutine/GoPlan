@@ -109,6 +109,8 @@ export function ExpensesTab() {
   const [detailReadAt, setDetailReadAt] = useState(0);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  // Unlike the error, this holds while a retry is reading.
+  const [failedDetailId, setFailedDetailId] = useState<string | null>(null);
   const [proposalDraft, setProposalDraft] = useState(false);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
@@ -263,6 +265,7 @@ export function ExpensesTab() {
 
         setSelectedExpenseDetail(result);
         setDetailReadAt(startedAt);
+        setFailedDetailId(null);
       } catch (err) {
         if (!isActiveRequest(controller, requestId, activeDetailRequestRef, detailRequestIdRef)) {
           return;
@@ -274,6 +277,7 @@ export function ExpensesTab() {
         if (status === 401 || status === 403 || status === 404) setSelectedExpenseDetail(null);
         if (status === 404) setExcludedExpense({ id: expenseId, list: null });
         setDetailError(getExpenseErrorMessage(err, "Could not load contribution details."));
+        setFailedDetailId(expenseId);
       } finally {
         if (isActiveRequest(controller, requestId, activeDetailRequestRef, detailRequestIdRef)) {
           setDetailLoading(false);
@@ -454,7 +458,7 @@ export function ExpensesTab() {
       : selectedExpenseDetail,
     detailLoading: loading || detailLoading || !!detailError,
     detailError,
-    listFailed: !!error || expenseList.failed,
+    noActions: !!error || expenseList.noActions || failedDetailId === selectedExpenseId,
     tripId,
     mutationLockReason: expenseMutationLockReason,
     onContributionChanged: handleContributionChanged,

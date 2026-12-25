@@ -22,8 +22,8 @@ type ExpenseDetailPanelProps = {
   detail: ExpenseDetailResponse | null;
   detailLoading: boolean;
   detailError: string | null;
-  /** Reading the list around this expense failed. */
-  listFailed?: boolean;
+  /** A read failed, or an answer showed that writing is not allowed. Later reads have not cleared it. */
+  noActions?: boolean;
   tripId: string;
   mutationLockReason: "settlement" | "terminal" | null;
   onContributionChanged: (expenseId: string) => void | Promise<void>;
@@ -40,7 +40,7 @@ export function ExpenseDetailPanel({
   detail,
   detailLoading,
   detailError,
-  listFailed,
+  noActions,
   tripId,
   mutationLockReason,
   onContributionChanged,
@@ -70,7 +70,7 @@ export function ExpenseDetailPanel({
   const canManageExpense = matchedDetail?.permissions.can_manage_expenses ?? false;
   // A refresh keeps Edit and Delete, so focus and key presses are not lost. Their dialogs hold
   // back saving and deleting until the refresh ends.
-  const canMutateExpense = canManageExpense && !isLocked && !detailError && !listFailed;
+  const canMutateExpense = canManageExpense && !isLocked && !detailError && !noActions;
   const problem = getExpenseRowProblem(displayExpense);
   const coverNote = matchedDetail ? getExpenseCoverNote(matchedDetail, mutationLockReason === "settlement") : null;
 

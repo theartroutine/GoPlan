@@ -654,7 +654,7 @@ describe("trip tab revisits", () => {
     // The dashboard answers with the same object while nothing on it changes, as it does for a 304.
     describe("with an unchanged dashboard and a filtered list", () => {
       const id = "11111111-2222-4333-8444-555555555555";
-      const counts = { expense_counts: { all: 2, attention: 2, missing: 1, overfunded: 1 } };
+      const counts = { expense_count: 6, expense_counts: { all: 6, attention: 2, missing: 1, overfunded: 1 } };
       const counted = (change = {}) => dashboard({ ...counts, ...change });
       const target = (change = {}) => buildExpenseListItem({ id, ...change });
       const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 300)); });
@@ -665,9 +665,9 @@ describe("trip tab revisits", () => {
       const behind = (name: string | RegExp) => screen.getByRole("button", { name, hidden: true });
       const goTo = (filter: RegExp) => fireEvent.click(behind(filter));
       const retry = () => fireEvent.click(behind("Try again"));
-      const expectNoOpeners = () => expect(screen.queryByRole("button", {
+      const expectNoOpeners = () => expect(screen.queryAllByRole("button", {
         name: /^(Edit expense|Delete expense|Resume expense edit)$/, hidden: true,
-      })).toBeNull();
+      })).toHaveLength(0);
       async function expectOneWrite(version = buildExpenseDetailResponse().updated_at) {
         await waitFor(() => expect(screen.getByRole("button", { name: confirm })).toBeEnabled());
         write.mockReturnValue(new Promise(() => {}));
@@ -756,6 +756,71 @@ describe("trip tab revisits", () => {
         await expectOneWrite();
       });
 
+      it.each([
+        ["lost permission", { permissions: { can_manage_expenses: false } }],
+        ["a finalized settlement", { settlement: buildTripSettlement() }],
+      ])("opens no dialog once a list page shows %s, until later reads allow it", async (_, change) => {
+        const { opener, answers } = await openFiltered();
+        answers.all = counted({ expenses: [target()] });
+        openAction(opener);
+        close();
+        answers.pages.missing = async () => counted({ expenses: [target()], ...change });
+        // The dashboard still allows it. First the automatic reread is on its way, then it has not helped.
+        const reread = Promise.withResolvers<Dashboard>();
+        let dashboards = 0;
+        api.getExpensesDashboard.mockImplementation((_trip, params) => params?.filter
+          ? answers.pages[params.filter]()
+          : (dashboards += 1) === 2 ? reread.promise : Promise.resolve(answers.all));
+        invalidate("expenses");
+        await settle();
+        expect(dashboards).toBe(2);
+        expectNoOpeners();
+        await act(async () => reread.resolve(answers.all));
+        await settle();
+        expectNoOpeners();
+        retry();
+        await settle();
+        expectNoOpeners();
+        goTo(/^All/);
+        await settle();
+        expectNoOpeners();
+        expect(write).not.toHaveBeenCalled();
+
+        goTo(/^Missing/);
+        answers.pages.missing = async () => counted({ expenses: [target()] });
+        await settle();
+        retry();
+        await settle();
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+        await reopen();
+        if (editing) expect(screen.getByLabelText("Expense name")).toHaveValue("Late dinner");
+        await expectOneWrite();
+      });
+
+      it("opens no dialog after the details failed, until a retry has loaded them", async () => {
+        const { opener } = await openFiltered();
+        openAction(opener);
+        close();
+        api.getExpenseDetail.mockRejectedValueOnce({ response: { status: 503 } });
+        invalidate("expenses");
+        await settle();
+        expectNoOpeners();
+        for (const fails of [true, false]) {
+          const detail = Promise.withResolvers<Detail>();
+          api.getExpenseDetail.mockReturnValueOnce(detail.promise);
+          retry();
+          await settle();
+          expectNoOpeners();
+          await act(async () => fails
+            ? detail.reject({ response: { status: 503 } }) : detail.resolve(buildExpenseDetailResponse({ id })));
+          if (fails) expectNoOpeners();
+        }
+        expect(write).not.toHaveBeenCalled();
+        await reopen();
+        if (editing) expect(screen.getByLabelText("Expense name")).toHaveValue("Late dinner");
+        await expectOneWrite();
+      });
+
       it("keeps the actions when only show more fails", async () => {
         const { answers } = await openFiltered();
         goTo(/^All/);
@@ -839,36 +904,29 @@ describe("trip tab revisits", () => {
           dashboard: after.dashboard - before.dashboard, list: after.list - before.list, details: after.details - before.details,
         }).toEqual(expected);
       }
-      const close = () => fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
-      const reopen = () => fireEvent.click(screen.getByRole("button", { name: editing ? "Resume expense edit" : action }));
       api.getExpensesDashboard.mockImplementation(async (_trip, params) =>
         dashboard(params?.filter && !allowed ? { permissions: { can_manage_expenses: false } } : {}));
 
+      // The dialog stays open throughout, over a page that opens no new one.
       openAction(opener);
       await readsDuring(() => invalidate("expenses"), { dashboard: 2, list: 2, details: 2 });
       await expectBlocked();
-      close();
-      expect(screen.getByRole("alert")).toHaveTextContent("Could not confirm the latest expenses.");
-      const retry = () => fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(screen.getByText("Could not confirm the latest expenses.")).toBeInTheDocument();
+      const retry = () => fireEvent.click(screen.getByRole("button", { name: "Try again", hidden: true }));
       await readsDuring(retry, { dashboard: 1, list: 1, details: 1 });
-      reopen();
       await expectBlocked();
-      close();
 
       // All uses the same dashboard, so it stays blocked as well.
       const selected = api.replace.mock.lastCall?.[0].split("?")[1];
       view.rerender(visit("expenses", selected));
       view.rerender(visit("expenses", "expense=expense-food"));
       await settle();
-      reopen();
       await expectBlocked();
-      close();
       view.rerender(visit("expenses", "expense=expense-food&filter=missing"));
       await settle();
 
       allowed = true;
       await readsDuring(retry, { dashboard: 1, list: 1, details: 1 });
-      reopen();
       await expectWritesOnce();
     });
 

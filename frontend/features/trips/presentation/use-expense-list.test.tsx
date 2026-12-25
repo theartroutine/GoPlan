@@ -133,23 +133,36 @@ describe("useExpenseList", () => {
     expect(onOutdated).not.toHaveBeenCalled();
   });
 
-  it("still counts as failed when another filter then disagrees, until later reads settle both", async () => {
+  it("allows no action after a failure or a page that forbids writing, but does after a mere version change", async () => {
     const allowed = { permissions: { can_manage_expenses: true }, expenses: rows(0, 3) };
     const dashboard = buildExpenseDashboardResponse(allowed);
-    const lost = buildExpenseDashboardResponse({ ...allowed, permissions: { can_manage_expenses: false } });
-    api.getExpensesDashboard.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(lost);
-    const { result, rerender } = renderList({ dashboard, filter: "attention" });
-    await waitFor(() => expect(result.current.failed).toBe(true));
-    rerender({ dashboard, filter: "missing" });
+    const later = () => rerender({ dashboard, readAt: nextReadOrder() });
+    const [first, ...others] = rows(0, 3);
+    const changed = { ...allowed, expenses: [{ ...first, updated_at: "2027-01-01T00:00:00Z" }, ...others] };
+    api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse(changed));
+    const { result, rerender } = renderList({ dashboard, filter: "missing" });
     await waitFor(() => expect(onOutdated).toHaveBeenCalledTimes(1));
-    expect(result.current.failed).toBe(true);
-    rerender({ dashboard, readAt: nextReadOrder(), filter: "all" });
-    expect(result.current.failed).toBe(false);
+    expect(result.current.updating).toBe(true);
+    expect(result.current.noActions).toBe(false);
+    later();
 
-    // A disagreement on its own is not a failed read.
-    rerender({ dashboard, readAt: nextReadOrder(), filter: "missing" });
+    api.getExpensesDashboard.mockRejectedValueOnce(new Error("offline"));
+    rerender({ dashboard, filter: "attention" });
+    await waitFor(() => expect(result.current.noActions).toBe(true));
+    // The version change that another filter then shows does not hide the failure.
+    rerender({ dashboard, filter: "missing" });
     await waitFor(() => expect(result.current.error).toBe("Could not confirm the latest expenses."));
-    expect(result.current.failed).toBe(false);
+    expect(result.current.noActions).toBe(true);
+    later();
+    expect(result.current.noActions).toBe(false);
+
+    api.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({
+      ...allowed, permissions: { can_manage_expenses: false },
+    }));
+    rerender({ dashboard, filter: "missing" });
+    await waitFor(() => expect(result.current.noActions).toBe(true));
+    later();
+    expect(result.current.noActions).toBe(false);
   });
 
   it("does not let a dashboard read that started before the disagreement settle it", async () => {

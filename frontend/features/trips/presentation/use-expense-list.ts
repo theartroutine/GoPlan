@@ -33,8 +33,8 @@ export type ExpenseListState = {
   updating: boolean;
   loadingMore: boolean;
   error: string | null;
-  /** Reading the rows failed. Holds under every filter until later reads settle it. */
-  failed: boolean;
+  /** The rows failed to load or showed that writing is not allowed. Holds until later reads settle it. */
+  noActions: boolean;
   /** When the rows were last in doubt. Details read before this are not confirmed. */
   doubtedAt: number;
   /** The rows are older than something already seen. Asks for a reread, or leaves it to the retry. */
@@ -66,8 +66,8 @@ type Doubt = {
   after: number;
   /** Details read before this need another read. */
   raisedAt: number;
-  /** A read of these rows failed. */
-  failed: boolean;
+  /** A read failed, or a page showed lost permission or a finalized settlement. */
+  noActions: boolean;
   key: string;
   message: string;
 };
@@ -140,23 +140,23 @@ export function useExpenseList({
   const keyRef = useRef(key);
   keyRef.current = key;
 
-  const raise = useCallback((message: string, after: number, failed: boolean) => {
+  const raise = useCallback((message: string, after: number, noActions: boolean) => {
     const earlier = doubtRef.current?.open ? doubtRef.current : null;
     doubtRef.current = {
       open: true, after: Math.max(earlier?.after ?? 0, after), raisedAt: nextReadOrder(),
-      failed: failed || !!earlier?.failed, key: keyRef.current, message,
+      noActions: noActions || !!earlier?.noActions, key: keyRef.current, message,
     };
     setDoubt(doubtRef.current);
     setMoreError(null);
   }, []);
-  const dispute = useCallback((reread: boolean) => {
-    raise(DISPUTED_MESSAGE, nextReadOrder(), false);
+  const dispute = useCallback((reread: boolean, noActions = false) => {
+    raise(DISPUTED_MESSAGE, nextReadOrder(), noActions);
     if (reread) outdatedRef.current();
   }, [raise]);
-  const disagree = useCallback(() => {
+  const disagree = useCallback((page: ExpenseDashboardResponse) => {
     const first = !rereadUsedRef.current;
     rereadUsedRef.current = true;
-    dispute(first);
+    dispute(first, !page.permissions.can_manage_expenses || page.settlement?.status === "FINALIZED");
   }, [dispute]);
   /** Rows from a dashboard read that started late enough settle the doubt. */
   const settle = useCallback((from: number) => {
@@ -209,7 +209,7 @@ export function useExpenseList({
           });
           if (controller.signal.aborted) return;
           answeredRef.current(answer.expenses);
-          if (contradicts(answer, dashboard)) return disagree();
+          if (contradicts(answer, dashboard)) return disagree(answer);
           const before = rows.length;
           rows = mergeRows(rows, answer.expenses);
           added = rows.length - before;
@@ -251,7 +251,7 @@ export function useExpenseList({
     }).then((page) => {
       if (controller.signal.aborted) return;
       answeredRef.current(page.expenses);
-      if (contradicts(page, current.source)) return disagree();
+      if (contradicts(page, current.source)) return disagree(page);
       rereadUsedRef.current = false;
       setLoaded((latest) => latest && latest.key === current.key && latest.source === current.source
         ? { ...latest, rows: mergeRows(latest.rows, page.expenses), nextCursor: page.next_cursor }
@@ -286,7 +286,7 @@ export function useExpenseList({
     updating: updating || !fresh || trimmed !== search,
     loadingMore,
     error: doubtMessage ?? moreError,
-    failed: !!doubt?.open && doubt.failed,
+    noActions: !!doubt?.open && doubt.noActions,
     doubtedAt: doubt?.raisedAt ?? 0,
     dispute,
     loadMore,
