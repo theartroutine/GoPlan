@@ -25,17 +25,21 @@ async function openTimeline(page: Page, role: "lead" | "member") {
       }
     };
   });
+  await openOverview(page, role, test.info().project.name);
+  await activate(timelineLink(page));
+  await expect(page).toHaveURL(/\/timeline$/);
+  await expect(panel(page).getByRole("heading", { level: 1, name: "Timeline" })).toBeVisible();
+  await expect(button(page, "Trip checklist")).toHaveCount(0);
+}
+
+async function openOverview(page: Page, role: "lead" | "member", group: string) {
   await page.goto("/login");
-  await page.getByLabel("Email", { exact: true }).fill(`tasks-${role}-${test.info().project.name}@example.test`);
+  await page.getByLabel("Email", { exact: true }).fill(`tasks-${role}-${group}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill("testpass123!");
   await activate(button(page, "Sign in"));
   const heading = page.getByRole("heading", { name: "Forest camp", exact: true });
   await activate(page.getByRole("link").filter({ has: heading }));
   await expect(page.getByRole("region", { name: "Itinerary", exact: true })).toContainText("0 of 1 day planned");
-  await activate(timelineLink(page));
-  await expect(page).toHaveURL(/\/timeline$/);
-  await expect(panel(page).getByRole("heading", { level: 1, name: "Timeline" })).toBeVisible();
-  await expect(button(page, "Trip checklist")).toHaveCount(0);
 }
 
 test("captain and assignee prepare a trip without itinerary days", async ({ page, browser }) => {
@@ -203,6 +207,17 @@ test("captain and assignee prepare a trip without itinerary days", async ({ page
     await expect(itinerary).toContainText("0 of 1 day planned");
     await expect(itinerary.getByRole("link", { name: "Open Timeline" })).toHaveAttribute("href", /\/timeline$/);
   }
+  await member.close();
+});
+
+// Separate accounts keep each journey within the normal per-user request limit.
+test("a trip without itinerary days starts and ends in both browsers", async ({ page, browser }) => {
+  const { name, use } = test.info().project;
+  const ip = use.hasTouch ? 70 : 60;
+  await page.setExtraHTTPHeaders({ "X-Real-IP": `203.0.113.${ip}` });
+  const member = await browser.newPage({ extraHTTPHeaders: { "X-Real-IP": `203.0.113.${ip + 1}` } });
+  await openOverview(page, "lead", `lifecycle-${name}`);
+  await openOverview(member, "member", `lifecycle-${name}`);
   await expect(manageTrip(member)).toHaveCount(0);
   await expect(button(member, "Add day")).toHaveCount(0);
   await activate(button(page, "Add day"));
