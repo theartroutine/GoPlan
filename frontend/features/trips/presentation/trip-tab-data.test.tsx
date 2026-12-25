@@ -556,24 +556,38 @@ describe("trip tab revisits", () => {
     });
 
     it.each([
-      ["loses permission", { permissions: { can_manage_expenses: false } }],
-      ["locks the expense without a new version", { expenses: [buildExpenseListItem({ locked: true })] }],
-    ])("never writes when only the filtered list, read last, %s", async (_, change) => {
-      const { opener } = await openDetails("filter=missing");
+      ["shows lost permission", { permissions: { can_manage_expenses: false } }],
+      ["shows a finalized settlement, without new versions", {
+        settlement: buildTripSettlement(), expenses: [buildExpenseListItem({ locked: true })],
+      }],
+    ])("reads the dashboard again when the filtered list, read last, %s", async (_, change) => {
+      const { opener, view } = await openDetails("filter=missing");
       const page = Promise.withResolvers<Dashboard>();
-      let filtered = 0;
+      const latest = Promise.withResolvers<Dashboard>();
+      const reads = { list: 0, dashboard: 0 };
       api.getExpensesDashboard.mockImplementation((_trip, params) => {
-        if (params?.filter !== "missing") return Promise.resolve(dashboard());
-        filtered += 1;
-        return page.promise;
+        if (params?.filter === "missing") return (reads.list += 1) === 1 ? page.promise : Promise.resolve(dashboard(change));
+        return (reads.dashboard += 1) === 1 ? Promise.resolve(dashboard()) : latest.promise;
       });
       invalidate("expenses");
-      await waitFor(() => expect(filtered).toBe(1));
+      await waitFor(() => expect(reads.list).toBe(1));
       await act(async () => {});
       openAction(opener);
       await act(async () => page.resolve(dashboard(change)));
-      await waitFor(() => expect(screen.queryByText(/^Checking for changes/)).toBeNull());
+      expect(reads.dashboard).toBe(2);
       await expectBlocked();
+      await act(async () => latest.resolve(dashboard(change)));
+      await waitFor(() => expect(screen.queryByText(/^Checking for changes/)).toBeNull());
+      if (editing) await expectBlocked();
+      else expectClosed();
+      expect(reads.dashboard).toBe(2);
+      // Another filter uses the same dashboard, so it cannot bring the action back.
+      if (editing) fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+      view.rerender(visit("expenses", api.replace.mock.lastCall?.[0].split("?")[1]));
+      view.rerender(visit("expenses", "expense=expense-food"));
+      await act(async () => {});
+      expect(screen.queryByRole("button", { name: /expense edit$|^(Edit|Delete) expense$/ })).toBeNull();
+      expect(write).not.toHaveBeenCalled();
     });
 
     it.each([false, true])("waits for a filtered list to be read again (read fails: %s)", async (fails) => {

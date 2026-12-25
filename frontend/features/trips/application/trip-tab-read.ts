@@ -114,7 +114,6 @@ export class TripTabRead<T> {
     for (const listener of this.listeners) {
       listener.refreshing(source !== listener.result || this.recheckFailed);
     }
-    this.recheckFailed = false;
     return this.load();
   }
 
@@ -128,6 +127,7 @@ export class TripTabRead<T> {
         if (this.controller === controller) this.checkAfterRead = true;
       });
       if (controller.signal.aborted) return;
+      this.recheckFailed = false;
       const recheck = this.checkAfterRead;
       this.checkAfterRead = false;
       if (!recheck) {

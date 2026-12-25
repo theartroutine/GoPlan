@@ -60,7 +60,7 @@ import {
   type ExpenseFilter,
 } from "@/features/trips/presentation/expenses-url-state";
 import { useExpenseList } from "@/features/trips/presentation/use-expense-list";
-import { TripTabRefreshError, useExpensesData } from "@/features/trips/presentation/trip-tab-data";
+import { TripTabRefreshError, useExpensesData, useInvalidateTripTab } from "@/features/trips/presentation/trip-tab-data";
 import { useTripContext } from "@/features/trips/presentation/trip-context";
 import { useTripDrafts } from "@/features/trips/presentation/trip-drafts";
 import { useTripPreviews, useTripWriteAccessCheck } from "@/features/trips/presentation/trip-previews";
@@ -95,6 +95,7 @@ export function ExpensesTab() {
   const {
     data: dashboard, loading, rechecking, preview, error, retryAt, reload: loadDashboard, externalRevision,
   } = useExpensesData();
+  const invalidateTab = useInvalidateTripTab();
   const [selectedExpenseDetail, setSelectedExpenseDetail] =
     useState<ExpenseDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -132,6 +133,7 @@ export function ExpensesTab() {
     filter: listParams.filter,
     query: listParams.query,
     paused: preview,
+    onOutdated: () => void invalidateTab("expenses"),
   });
   const listRows = expenseList.rows;
   const requestedExpenseId = new URLSearchParams(effectiveSearch).get("expense");
@@ -374,12 +376,11 @@ export function ExpensesTab() {
   const listStale = expenseList.updating;
   const checkingExpense = loading || !!rechecking || detailLoading || (listStale && !expenseList.error);
   const canWriteExpense = (opened: ExpenseListItem | ExpenseDetailResponse | null) =>
-    opened !== null && !checkingExpense && !listStale && !error && !detailError && canCreateExpense && expenseList.canManage &&
+    opened !== null && !checkingExpense && !listStale && !error && !detailError && canCreateExpense &&
     selectedExpenseId === opened.id && selectedExpenseDetail?.id === opened.id &&
     selectedExpenseDetail.permissions.can_manage_expenses && !selectedExpenseDetail.locked &&
     selectedExpenseDetail.updated_at === opened.updated_at &&
-    // Locking an expense does not change its version.
-    listRows.every((row) => row.id !== opened.id || (row.updated_at === opened.updated_at && !row.locked));
+    listRows.every((row) => row.id !== opened.id || row.updated_at === opened.updated_at);
   const canReopenSettlement = canManageExpenses && settlementFinalized && !tripTerminal && !transfersStarted;
   const spend = getSpendSummary(dashboard, tripMembers.length);
   const settleStep = getSettleStep(dashboard, canCreateExpense);

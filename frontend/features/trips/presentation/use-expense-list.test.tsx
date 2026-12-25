@@ -5,6 +5,7 @@ import type { ExpenseDashboardResponse, ExpenseListFilter } from "@/features/tri
 import {
   buildExpenseDashboardResponse,
   buildExpenseListItem,
+  buildTripSettlement,
 } from "@/features/trips/presentation/expenses-test-helpers";
 
 const api = vi.hoisted(() => ({ getExpensesDashboard: vi.fn(), checkAccess: vi.fn() }));
@@ -23,11 +24,12 @@ type Props = {
   query?: string;
   paused?: boolean;
 };
+const onOutdated = vi.fn();
 
 function renderList(initial: Props) {
   return renderHook(
     ({ dashboard, filter = "all", query = "", paused }: Props) =>
-      useExpenseList({ tripId: "trip-1", dashboard, filter, query, paused }),
+      useExpenseList({ tripId: "trip-1", dashboard, filter, query, paused, onOutdated }),
     { initialProps: initial },
   );
 }
@@ -36,6 +38,7 @@ describe("useExpenseList", () => {
   beforeEach(() => {
     api.getExpensesDashboard.mockReset();
     api.checkAccess.mockReset();
+    onOutdated.mockReset();
   });
   afterEach(() => vi.useRealTimers());
 
@@ -47,6 +50,26 @@ describe("useExpenseList", () => {
     expect(result.current.hasMore).toBe(false);
     expect(result.current.updating).toBe(false);
     expect(api.getExpensesDashboard).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["matches the dashboard", {}, 0],
+    ["shows lost permission", { permissions: { can_manage_expenses: false } }, 1],
+    ["shows a finalized settlement", { settlement: buildTripSettlement() }, 1],
+    ["shows a newer version of a row", { expenses: [buildExpenseListItem({ id: "expense-0", updated_at: "2027-01-01T00:00:00Z" })] }, 1],
+  ])("reports an outdated dashboard only when a later page %s", async (_, change, calls) => {
+    const manage = { permissions: { can_manage_expenses: true } };
+    const dashboard = buildExpenseDashboardResponse({ ...manage, expenses: rows(0, 50), next_cursor: "c50" });
+    api.getExpensesDashboard.mockResolvedValue(
+      buildExpenseDashboardResponse({ ...manage, expenses: rows(50, 10), ...change }),
+    );
+    const { result, rerender } = renderList({ dashboard });
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.loadingMore).toBe(false));
+    expect(onOutdated).toHaveBeenCalledTimes(calls);
+    rerender({ dashboard, filter: "missing" });
+    await waitFor(() => expect(result.current.updating).toBe(false));
+    expect(onOutdated).toHaveBeenCalledTimes(calls * 2);
   });
 
   it("keeps the opened rows when the dashboard refreshes, in pages of at most 100", async () => {

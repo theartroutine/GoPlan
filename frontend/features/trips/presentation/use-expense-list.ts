@@ -21,15 +21,12 @@ type Loaded = {
   source: ExpenseDashboardResponse;
   rows: ExpenseListItem[];
   nextCursor: string | null;
-  canManage: boolean;
 };
 
 export type ExpenseListState = {
   /** Rows for the requested filter and search, or the last ones while those load. */
   rows: ExpenseListItem[];
   hasMore: boolean;
-  /** From the latest page, which can be newer than the dashboard. */
-  canManage: boolean;
   /** A filter, search or refresh is replacing the rows. */
   updating: boolean;
   loadingMore: boolean;
@@ -40,6 +37,13 @@ export type ExpenseListState = {
 
 function listKey(filter: ExpenseListFilter, query: string) {
   return `${filter}\n${query}`;
+}
+
+/** A page is read after its dashboard, so a difference means that the dashboard is out of date. */
+function contradicts(page: ExpenseDashboardResponse, dashboard: ExpenseDashboardResponse) {
+  return page.permissions.can_manage_expenses !== dashboard.permissions.can_manage_expenses ||
+    page.settlement?.status !== dashboard.settlement?.status ||
+    page.expenses.some((row) => dashboard.expenses.some((old) => old.id === row.id && old.updated_at !== row.updated_at));
 }
 
 function mergeRows(rows: ExpenseListItem[], next: ExpenseListItem[]) {
@@ -58,6 +62,7 @@ export function useExpenseList({
   filter,
   query,
   paused = false,
+  onOutdated,
 }: {
   tripId: string;
   dashboard: ExpenseDashboardResponse | null;
@@ -65,10 +70,14 @@ export function useExpenseList({
   query: string;
   /** Hold reads while the dashboard is a preview from an earlier visit. */
   paused?: boolean;
+  /** Read the dashboard and the details again. */
+  onOutdated: () => void;
 }): ExpenseListState {
   const checkAccess = useTripListAccessCheck();
   const checkRef = useRef(checkAccess);
   checkRef.current = checkAccess;
+  const outdatedRef = useRef(onOutdated);
+  outdatedRef.current = onOutdated;
   const trimmed = query.trim();
   const [search, setSearch] = useState(trimmed);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -100,7 +109,7 @@ export function useExpenseList({
     // Rows the person already had open for this filter and search.
     const opened = previous?.key === key ? previous.rows.length : 0;
     if (filter === "all" && !search && (opened <= dashboard.expenses.length || !dashboard.next_cursor)) {
-      setLoaded({ key, source: dashboard, rows: dashboard.expenses, nextCursor: dashboard.next_cursor, canManage: dashboard.permissions.can_manage_expenses });
+      setLoaded({ key, source: dashboard, rows: dashboard.expenses, nextCursor: dashboard.next_cursor });
       setUpdating(false);
       setError(null);
       return;
@@ -115,7 +124,7 @@ export function useExpenseList({
         let rows: ExpenseListItem[] = [];
         let cursor: string | null = null;
         let added = 0;
-        let canManage = true;
+        let outdated = false;
         do {
           const page = await getExpensesDashboard(tripId, {
             signal: controller.signal,
@@ -128,11 +137,12 @@ export function useExpenseList({
           rows = mergeRows(rows, page.expenses);
           added = rows.length - before;
           cursor = page.next_cursor;
-          canManage &&= page.permissions.can_manage_expenses;
+          outdated ||= contradicts(page, dashboard);
           // A page with no new rows cannot fill the window; stop rather than read the same page again.
         } while (cursor && added > 0 && rows.length < wanted);
         if (controller.signal.aborted) return;
-        setLoaded({ key, source: dashboard, rows, nextCursor: cursor, canManage });
+        setLoaded({ key, source: dashboard, rows, nextCursor: cursor });
+        if (outdated) outdatedRef.current();
       } catch (err) {
         if (controller.signal.aborted) return;
         checkRef.current(err);
@@ -161,8 +171,9 @@ export function useExpenseList({
     }).then((page) => {
       if (controller.signal.aborted) return;
       setLoaded((latest) => latest && latest.key === current.key && latest.source === current.source
-        ? { ...latest, rows: mergeRows(latest.rows, page.expenses), nextCursor: page.next_cursor, canManage: page.permissions.can_manage_expenses }
+        ? { ...latest, rows: mergeRows(latest.rows, page.expenses), nextCursor: page.next_cursor }
         : latest);
+      if (contradicts(page, current.source)) outdatedRef.current();
     }, (err: unknown) => {
       if (controller.signal.aborted) return;
       checkRef.current(err);
@@ -186,7 +197,6 @@ export function useExpenseList({
   return {
     rows: (paused ? null : current ?? loaded)?.rows ?? dashboard?.expenses ?? [],
     hasMore: fresh && !updating && !!current.nextCursor,
-    canManage: !!current?.canManage,
     // A search still waiting for the typing pause counts as updating, so "no matches" never flashes.
     updating: updating || !fresh || trimmed !== search,
     loadingMore,
