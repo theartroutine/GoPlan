@@ -189,13 +189,17 @@ describe("MembersTab", () => {
       .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
-  it("keeps the height of a failed read while it retries", async () => {
+  it("keeps only the height of the error while it retries, not of the list", async () => {
     const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(70);
     tripsApiMock.bffGetInvitations.mockRejectedValueOnce(new Error());
     render(<MembersTab />);
-    tripsApiMock.bffGetInvitations.mockResolvedValueOnce({ invitations: [] });
+    tripsApiMock.bffGetInvitations.mockResolvedValueOnce({
+      invitations: [{ id: "1", invitee: { display_name: "New guest" } }],
+    });
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
-    expect(screen.getByText("Loading pending invitations...").parentElement).toHaveStyle({ minHeight: "70px" });
+    const status = screen.getByText("Loading pending invitations...").parentElement;
+    expect(status).toHaveStyle({ minHeight: "70px" });
+    expect(status).not.toContainElement(await screen.findByText("New guest"));
     height.mockRestore();
   });
 });

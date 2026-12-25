@@ -157,8 +157,8 @@ export function MembersTab() {
   const [invitationError, setInvitationError] = useState<ReadFailure | null>(null);
   const [invitationRequest, setInvitationRequest] = useState(0);
   const [loadingInvitations, setLoadingInvitations] = useState(true);
-  const invitationsRef = useRef<HTMLDivElement>(null);
-  const [invitationsHeight, setInvitationsHeight] = useState<number>();
+  const invitationStatusRef = useRef<HTMLDivElement>(null);
+  const [invitationStatusHeight, setInvitationStatusHeight] = useState<number>();
   const checkAccess = useTripListAccessCheck();
   const [showLink, setShowLink] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
@@ -298,7 +298,6 @@ export function MembersTab() {
   }
 
   function refreshInvitations() {
-    setInvitationsHeight(invitationsRef.current?.offsetHeight);
     setInvitationError(null);
     setLoadingInvitations(true);
     setInvitationRequest((current) => current + 1);
@@ -351,9 +350,24 @@ export function MembersTab() {
           />
         )}
 
+        {canManage && pendingInvitations.length > 0 && (
+          <section>
+            <h2 className="font-semibold">Pending invitations · {pendingInvitations.length}</h2>
+            <ul className="divide-y">
+              {pendingInvitations.map((inv) => (
+                <PendingInvitationRow key={inv.id} inv={inv} onRequestCancel={(trigger) => {
+                  cancelTriggerRef.current = trigger;
+                  setActionError(null);
+                  setInvitationToCancel(inv);
+                }} />
+              ))}
+            </ul>
+          </section>
+        )}
         {canManage && (
-          // Never shorter than its loading line, or than before a retry. A page scrolled to its end would shift.
-          <div ref={invitationsRef} className="min-h-5 space-y-5" style={{ minHeight: invitationsHeight }}>
+          // Keep the height of the loading line, or of the error during a retry. When this end of
+          // the page gets shorter, a page scrolled that far shifts under the finger.
+          <div ref={invitationStatusRef} className="min-h-5" style={{ minHeight: invitationStatusHeight }}>
             {loadingInvitations && (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Spinner /> Loading pending invitations...
@@ -363,22 +377,11 @@ export function MembersTab() {
               <ListReadError
                 failure={invitationError}
                 message="Could not load pending invitations."
-                retry={refreshInvitations}
+                retry={() => {
+                  setInvitationStatusHeight(invitationStatusRef.current?.offsetHeight);
+                  refreshInvitations();
+                }}
               />
-            )}
-            {pendingInvitations.length > 0 && (
-              <section>
-                <h2 className="font-semibold">Pending invitations · {pendingInvitations.length}</h2>
-                <ul className="divide-y">
-                  {pendingInvitations.map((inv) => (
-                    <PendingInvitationRow key={inv.id} inv={inv} onRequestCancel={(trigger) => {
-                      cancelTriggerRef.current = trigger;
-                      setActionError(null);
-                      setInvitationToCancel(inv);
-                    }} />
-                  ))}
-                </ul>
-              </section>
             )}
           </div>
         )}
