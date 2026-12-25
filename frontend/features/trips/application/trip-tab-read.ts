@@ -34,8 +34,9 @@ export class TripTabRead<T> {
   private shown = false;
   private controller: AbortController | null = null;
   private checkAfterRead = false;
-  // Details read beside a failed read can be outdated by the time a retry succeeds.
-  private failed = false;
+  // What a tab read beside this can be outdated: a read failed, or the silent read after the
+  // subscription has not finished. A reload that takes over must not lose that.
+  private unconfirmed = false;
   private readonly listeners = new Set<Subscriber<T>>();
   private pending?: ReturnType<typeof setTimeout>;
   private timer?: ReturnType<typeof setTimeout>;
@@ -117,6 +118,7 @@ export class TripTabRead<T> {
     // An immediate read after a local save subsumes a queued socket echo. Without a save, the
     // queued hint is about another session's change.
     const hinted = keepHint && this.pending !== undefined;
+    this.unconfirmed ||= this.checkAfterRead;
     this.clear();
     if (!this.listeners.size) return;
     for (const listener of this.listeners) listener.refreshing(hinted || source !== listener.result);
@@ -128,14 +130,15 @@ export class TripTabRead<T> {
     const controller = new AbortController();
     this.controller = controller;
     const readAt = nextReadOrder();
+    this.unconfirmed ||= background;
     if (background) for (const listener of this.listeners) listener.rechecking?.();
     try {
       const data = await this.read(controller.signal, () => {
         if (this.controller === controller) this.checkAfterRead = true;
       });
       if (controller.signal.aborted) return;
-      const retried = this.failed;
-      this.failed = false;
+      const unconfirmed = this.unconfirmed;
+      this.unconfirmed = false;
       const recheck = this.checkAfterRead;
       this.checkAfterRead = false;
       if (!recheck) {
@@ -145,7 +148,7 @@ export class TripTabRead<T> {
       }
       this.shown = true;
       for (const listener of this.listeners) {
-        if (background || retried) listener.refreshing(true);
+        if (unconfirmed) listener.refreshing(true);
         listener.result({ data, readAt, loading: false, preview: false, error: null });
       }
       // The server authorized this result, so show it. Do not cache it: a change
@@ -154,7 +157,7 @@ export class TripTabRead<T> {
     } catch (error) {
       if (controller.signal.aborted) return;
       this.clear();
-      this.failed = true;
+      this.unconfirmed = true;
       const failure = this.describeError(error);
       if (typeof failure === "string") {
         for (const listener of this.listeners) listener.failed(failure);

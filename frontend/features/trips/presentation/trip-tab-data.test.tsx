@@ -617,10 +617,13 @@ describe("trip tab revisits", () => {
       await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(expected));
       await act(async () => { await new Promise((done) => setTimeout(done, 300)); });
       await expectBlocked();
-      fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
-      fireEvent.click(screen.getByRole("button", { name: /^All/ }));
+      const again = { name: editing ? "Resume expense edit" : action, hidden: true };
+      if (!secondFails) fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
+      fireEvent.click(screen.getByRole("button", { name: /^All/, hidden: true }));
       await act(async () => {});
-      fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
+      // After a failed read the dialog that is open stays blocked, and no other one opens.
+      if (secondFails) expect(screen.queryByRole("button", again)).toBeNull();
+      else fireEvent.click(screen.getByRole("button", again));
       await expectBlocked();
       expect(api.getExpenseDetail).toHaveBeenCalledTimes(expected);
 
@@ -658,8 +661,13 @@ describe("trip tab revisits", () => {
       const close = () => fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
       const reopen = async () =>
         fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
-      const goTo = (filter: RegExp) => fireEvent.click(screen.getByRole("button", { name: filter }));
-      const retry = () => fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      // The page behind an open dialog. A dialog can outlive a filter change, for example with Back.
+      const behind = (name: string | RegExp) => screen.getByRole("button", { name, hidden: true });
+      const goTo = (filter: RegExp) => fireEvent.click(behind(filter));
+      const retry = () => fireEvent.click(behind("Try again"));
+      const expectNoOpeners = () => expect(screen.queryByRole("button", {
+        name: /^(Edit expense|Delete expense|Resume expense edit)$/, hidden: true,
+      })).toBeNull();
       async function expectOneWrite(version = buildExpenseDetailResponse().updated_at) {
         await waitFor(() => expect(screen.getByRole("button", { name: confirm })).toBeEnabled());
         write.mockReturnValue(new Promise(() => {}));
@@ -703,21 +711,19 @@ describe("trip tab revisits", () => {
         invalidate("expenses");
         await settle();
         await expectBlocked();
-        close();
         // Details read again on their own do not settle the list.
         const before = api.getExpenseDetail.mock.calls.length;
-        fireEvent.click(screen.getByRole("button", { name: "Open Dinner in Da Nang" }));
+        fireEvent.click(behind("Open Dinner in Da Nang"));
         await settle();
         expect(api.getExpenseDetail).toHaveBeenCalledTimes(before + 1);
-        await reopen();
         await expectBlocked();
-        close();
         retry();
         await settle();
-        expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
-        await reopen();
+        expect(behind("Try again")).toBeEnabled();
         await expectBlocked();
         close();
+        // No new dialog opens after a failed read. The started edit is kept.
+        expectNoOpeners();
         answers.pages.missing = async () => counted({ expenses: [target()] });
         const details = api.getExpenseDetail.mock.calls.length;
         retry();
@@ -725,13 +731,13 @@ describe("trip tab revisits", () => {
         expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 1);
         expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
         await reopen();
+        if (editing) expect(screen.getByLabelText("Expense name")).toHaveValue("Late dinner");
         await expectOneWrite();
       });
 
       it("keeps a failed list in doubt under every filter until it is confirmed again", async () => {
         const { opener, answers } = await openFiltered();
         openAction(opener);
-        close();
         answers.pages.attention = fail;
         goTo(/^Need attention/);
         await settle();
@@ -739,16 +745,28 @@ describe("trip tab revisits", () => {
         for (const filter of [/^Missing/, /^All/]) {
           goTo(filter);
           await settle();
-          expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
-          await reopen();
+          expect(behind("Try again")).toBeEnabled();
+          expectNoOpeners();
           await expectBlocked();
-          close();
         }
         const details = api.getExpenseDetail.mock.calls.length;
         retry();
         await settle();
         expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 1);
-        await reopen();
+        await expectOneWrite();
+      });
+
+      it("keeps the actions when only show more fails", async () => {
+        const { answers } = await openFiltered();
+        goTo(/^All/);
+        answers.all = counted({ expenses: [target()], next_cursor: "c50" });
+        invalidate("expenses");
+        await settle();
+        api.getExpensesDashboard.mockImplementation((_, params) => params?.cursor ? fail() : Promise.resolve(answers.all));
+        fireEvent.click(screen.getByRole("button", { name: "Show more expenses" }));
+        await settle();
+        expect(screen.getByRole("alert")).toHaveTextContent("Could not load more expenses.");
+        fireEvent.click(screen.getByRole("button", { name: action }));
         await expectOneWrite();
       });
 

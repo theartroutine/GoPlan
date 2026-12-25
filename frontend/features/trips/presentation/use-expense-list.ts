@@ -33,6 +33,8 @@ export type ExpenseListState = {
   updating: boolean;
   loadingMore: boolean;
   error: string | null;
+  /** Reading the rows failed. Holds under every filter until later reads settle it. */
+  failed: boolean;
   /** When the rows were last in doubt. Details read before this are not confirmed. */
   doubtedAt: number;
   /** The rows are older than something already seen. Asks for a reread, or leaves it to the retry. */
@@ -64,6 +66,8 @@ type Doubt = {
   after: number;
   /** Details read before this need another read. */
   raisedAt: number;
+  /** A read of these rows failed. */
+  failed: boolean;
   key: string;
   message: string;
 };
@@ -136,16 +140,17 @@ export function useExpenseList({
   const keyRef = useRef(key);
   keyRef.current = key;
 
-  const raise = useCallback((message: string, after: number) => {
-    const open = doubtRef.current?.open ? doubtRef.current.after : 0;
+  const raise = useCallback((message: string, after: number, failed: boolean) => {
+    const earlier = doubtRef.current?.open ? doubtRef.current : null;
     doubtRef.current = {
-      open: true, after: Math.max(open, after), raisedAt: nextReadOrder(), key: keyRef.current, message,
+      open: true, after: Math.max(earlier?.after ?? 0, after), raisedAt: nextReadOrder(),
+      failed: failed || !!earlier?.failed, key: keyRef.current, message,
     };
     setDoubt(doubtRef.current);
     setMoreError(null);
   }, []);
   const dispute = useCallback((reread: boolean) => {
-    raise(DISPUTED_MESSAGE, nextReadOrder());
+    raise(DISPUTED_MESSAGE, nextReadOrder(), false);
     if (reread) outdatedRef.current();
   }, [raise]);
   const disagree = useCallback(() => {
@@ -216,7 +221,7 @@ export function useExpenseList({
       } catch (err) {
         if (controller.signal.aborted) return;
         checkRef.current(err);
-        raise("Could not load these expenses.", readAt);
+        raise("Could not load these expenses.", readAt, true);
       } finally {
         if (!controller.signal.aborted) setUpdating(false);
       }
@@ -281,6 +286,7 @@ export function useExpenseList({
     updating: updating || !fresh || trimmed !== search,
     loadingMore,
     error: doubtMessage ?? moreError,
+    failed: !!doubt?.open && doubt.failed,
     doubtedAt: doubt?.raisedAt ?? 0,
     dispute,
     loadMore,

@@ -454,6 +454,7 @@ export function ExpensesTab() {
       : selectedExpenseDetail,
     detailLoading: loading || detailLoading || !!detailError,
     detailError,
+    listFailed: !!error || expenseList.failed,
     tripId,
     mutationLockReason: expenseMutationLockReason,
     onContributionChanged: handleContributionChanged,

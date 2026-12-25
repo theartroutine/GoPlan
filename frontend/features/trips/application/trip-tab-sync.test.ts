@@ -170,6 +170,29 @@ describe("trip tab synchronization", () => {
     expect(tab.result).toHaveBeenCalledTimes(3);
   });
 
+  it.each([
+    ["the silent read after the first join", (read: TripTabRead<string>) => read.joined()],
+    ["a refresh that still owes that read", (read: TripTabRead<string>) => { void read.reload(); read.joined(); }],
+  ])("still checks the data beside the tab when a local reload replaces %s", async (_, start) => {
+    const read = new TripTabRead(
+      (signal) => new Promise<string>((resolve) => setTimeout(() => resolve(signal.aborted ? "old" : "data"), 50)),
+      () => "failed",
+    );
+    const tab = subscriber();
+    read.subscribe(tab);
+    await vi.advanceTimersByTimeAsync(50);
+    start(read);
+    await vi.advanceTimersByTimeAsync(10);
+    tab.refreshing.mockClear();
+    void read.reload(tab.result);
+    expect(tab.refreshing.mock.calls).toEqual([[false]]);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(tab.refreshing.mock.calls).toEqual([[false], [true]]);
+    void read.reload(tab.result);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(tab.refreshing.mock.calls).toEqual([[false], [true], [false]]);
+  });
+
   it("shares a single foreground read with Today without rejoining the socket", async () => {
     const send = vi.spyOn(wsManager, "send").mockReturnValue(true);
     const fetch = vi.fn().mockResolvedValue("itinerary");
