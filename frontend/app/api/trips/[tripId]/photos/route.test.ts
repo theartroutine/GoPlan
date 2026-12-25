@@ -78,6 +78,7 @@ describe("BFF /api/trips/[tripId]/photos", () => {
       ok: true,
       data: { next: null, previous: null, results: [] },
       status: 200,
+      refreshedAccessToken: "fresh-token",
     });
 
     const response = await GET(buildGetRequest("?cursor=abc&page_size=28") as never, {
@@ -93,6 +94,7 @@ describe("BFF /api/trips/[tripId]/photos", () => {
       }),
     );
     expect(response.status).toBe(200);
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 
   it("returns bare cursors instead of Django's internal next and previous URLs", async () => {
@@ -126,6 +128,7 @@ describe("BFF /api/trips/[tripId]/photos", () => {
       ok: true,
       data: { photos: [{ id: "photo-1" }] },
       status: 201,
+      refreshedAccessToken: "fresh-token",
     });
     const formData = new FormData();
     formData.append("review_id", "22222222-2222-4222-8222-222222222222");
@@ -158,6 +161,7 @@ describe("BFF /api/trips/[tripId]/photos", () => {
     expect(body.has("other")).toBe(false);
     expect(response.status).toBe(201);
     await expect(response.json()).resolves.toEqual({ photos: [{ id: "photo-1" }] });
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 
   it("rejects an unauthenticated upload before reading the body", async () => {

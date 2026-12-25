@@ -24,6 +24,7 @@ describe("BFF /api/trips/[tripId]/memories/[memoryId]", () => {
       ok: true,
       data,
       status: 200,
+      refreshedAccessToken: "fresh-token",
     });
 
     const response = await GET(REQUEST as never, {
@@ -37,6 +38,7 @@ describe("BFF /api/trips/[tripId]/memories/[memoryId]", () => {
     });
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual(data);
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 
   it("forwards PATCH update JSON to Django", async () => {
@@ -46,6 +48,7 @@ describe("BFF /api/trips/[tripId]/memories/[memoryId]", () => {
       ok: true,
       data: { memory: { id: "memory_1", title: "Updated recap" } },
       status: 200,
+      refreshedAccessToken: "fresh-token",
     });
 
     const response = await PATCH(
@@ -63,6 +66,7 @@ describe("BFF /api/trips/[tripId]/memories/[memoryId]", () => {
       authorization: "Bearer access-token",
     });
     expect(response.status).toBe(200);
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 
   it("returns 400 when PATCH JSON parsing fails", async () => {
@@ -89,6 +93,7 @@ describe("BFF /api/trips/[tripId]/memories/[memoryId]", () => {
       ok: true,
       data: null,
       status: 204,
+      refreshedAccessToken: "fresh-token",
     });
 
     const response = await DELETE(REQUEST as never, {
@@ -102,5 +107,8 @@ describe("BFF /api/trips/[tripId]/memories/[memoryId]", () => {
     });
     expect(response.status).toBe(204);
     await expect(response.text()).resolves.toBe("");
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
+    // The shared builder handles a response without a body separately.
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
   });
 });

@@ -39,6 +39,7 @@ describe("BFF /api/trips/[tripId]/chat/messages/[messageId]/reactions/[emoji]", 
       ok: true,
       data: payload,
       status: 200,
+      refreshedAccessToken: "fresh-token",
     });
 
     const response = await DELETE(buildDeleteRequest() as never, {
@@ -58,6 +59,7 @@ describe("BFF /api/trips/[tripId]/chat/messages/[messageId]/reactions/[emoji]", 
         authorization: "Bearer t",
       }),
     );
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 
   it("rejects malformed trip IDs without forwarding the reaction delete", async () => {

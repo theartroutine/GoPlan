@@ -20,6 +20,7 @@ describe("BFF /api/trips/[tripId]/memories/create-options", () => {
       ok: true,
       data,
       status: 200,
+      refreshedAccessToken: "fresh-token",
     });
 
     const response = await GET(
@@ -33,5 +34,6 @@ describe("BFF /api/trips/[tripId]/memories/create-options", () => {
       authorization: "Bearer access-token",
     });
     await expect(response.json()).resolves.toEqual(data);
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 });

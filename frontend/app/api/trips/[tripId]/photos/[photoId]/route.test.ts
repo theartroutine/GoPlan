@@ -22,6 +22,7 @@ describe("BFF /api/trips/[tripId]/photos/[photoId]", () => {
       ok: true,
       data: null,
       status: 204,
+      refreshedAccessToken: "fresh-token",
     });
 
     const response = await DELETE(
@@ -35,5 +36,6 @@ describe("BFF /api/trips/[tripId]/photos/[photoId]", () => {
       authorization: "Bearer access-token",
     });
     expect(response.status).toBe(204);
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 });

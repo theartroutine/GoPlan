@@ -40,6 +40,7 @@ describe("BFF /api/trips/[tripId]/chat/messages/[messageId]/reactions", () => {
       ok: true,
       data: payload,
       status: 201,
+      refreshedAccessToken: "fresh-token",
     });
 
     const response = await POST(buildPostRequest({ emoji: "👍" }) as never, {
@@ -56,6 +57,7 @@ describe("BFF /api/trips/[tripId]/chat/messages/[messageId]/reactions", () => {
         authorization: "Bearer t",
       }),
     );
+    expect(response.headers.get("X-Access-Token")).toBe("fresh-token");
   });
 
   it("rejects malformed trip IDs without forwarding the reaction", async () => {
