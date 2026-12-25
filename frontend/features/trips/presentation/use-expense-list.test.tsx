@@ -133,6 +133,25 @@ describe("useExpenseList", () => {
     expect(onOutdated).not.toHaveBeenCalled();
   });
 
+  it("still counts as failed when another filter then disagrees, until later reads settle both", async () => {
+    const allowed = { permissions: { can_manage_expenses: true }, expenses: rows(0, 3) };
+    const dashboard = buildExpenseDashboardResponse(allowed);
+    const lost = buildExpenseDashboardResponse({ ...allowed, permissions: { can_manage_expenses: false } });
+    api.getExpensesDashboard.mockRejectedValueOnce(new Error("offline")).mockResolvedValue(lost);
+    const { result, rerender } = renderList({ dashboard, filter: "attention" });
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    rerender({ dashboard, filter: "missing" });
+    await waitFor(() => expect(onOutdated).toHaveBeenCalledTimes(1));
+    expect(result.current.failed).toBe(true);
+    rerender({ dashboard, readAt: nextReadOrder(), filter: "all" });
+    expect(result.current.failed).toBe(false);
+
+    // A disagreement on its own is not a failed read.
+    rerender({ dashboard, readAt: nextReadOrder(), filter: "missing" });
+    await waitFor(() => expect(result.current.error).toBe("Could not confirm the latest expenses."));
+    expect(result.current.failed).toBe(false);
+  });
+
   it("does not let a dashboard read that started before the disagreement settle it", async () => {
     const allowed = { permissions: { can_manage_expenses: true }, expenses: rows(0, 3) };
     const dashboard = buildExpenseDashboardResponse(allowed);
