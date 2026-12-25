@@ -214,9 +214,12 @@ describe("DashboardContent", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Load more trips" }));
     const retry = await screen.findByRole("button", { name: "Try again" });
     expect(screen.getByText("Beach Escape")).toBeInTheDocument();
+    // The failed page's focus effect runs after its alert appears. Let it finish before retrying.
+    await act(async () => {});
     fireEvent.click(retry);
     expect(await screen.findByText("Beach Walk")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Beach Walk/ })).toHaveFocus();
+    // Focus also moves in an effect, after the new row appears.
+    await waitFor(() => expect(screen.getByRole("link", { name: /Beach Walk/ })).toHaveFocus());
     expect(screen.getAllByText("Beach Escape")).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "Load more trips" })).toBeNull();
     expect(tripsApiMock.bffListTrips).toHaveBeenCalledTimes(3);

@@ -72,16 +72,20 @@ test("non-friends review a private invitation, defer, join and handle revocation
     if ((request.url() + request.headers().referer).includes(fragment)) leaked = true;
     if (request.url().endsWith("/api/invitations/link") && request.postDataJSON()?.action === "accept") confirmations++;
   });
+  // Route before the visit. A route added while the new service worker takes over the
+  // page can miss its requests.
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  let previews = 0;
+  await visitor.route("**/api/invitations/link", async route => {
+    if (++previews > 1) return route.continue();
+    await pending;
+    await route.fulfill({ status: 503, json: {} });
+  });
   await visitor.goto(original);
   await expect(visitor.getByRole("link", { name: "Create an account" })).toHaveAttribute("target", "_blank");
   expect(new URL(visitor.url()).hash === "").toBe(true);
   await expect(visitor.getByText("Island weekend")).toHaveCount(0);
-  let release!: () => void;
-  const pending = new Promise<void>(resolve => { release = resolve; });
-  await visitor.route("**/api/invitations/link", async route => {
-    await pending;
-    await route.fulfill({ status: 503, json: {} });
-  }, { times: 1 });
   await signIn(visitor, "visitor");
   await expect(visitor.getByText("Checking invitation…")).toBeVisible();
   release();
