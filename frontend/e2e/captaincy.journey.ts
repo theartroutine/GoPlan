@@ -36,6 +36,28 @@ test("only the confirmed successor can manage the trip, and the former captain c
   const trigger = button(page, "Transfer captaincy");
   await expect(trigger).toHaveCount(0);
   await expect(page.getByText(/Invite another member/)).toBeVisible();
+  const tripPath = new URL(next.url()).pathname.replace(/\/members$/, "");
+  const api = `/api${tripPath}`;
+  // Route this trip's reads before the page opens. Holding them later is then a single step
+  // that cannot overlook a read already on its way.
+  const passed: Request[] = [];
+  let holding = false;
+  let conflicted = false;
+  const held = Promise.withResolvers<void>();
+  await page.route(`**${api}`, async (route) => {
+    if (holding && !conflicted) await held.promise;
+    else passed.push(route.request());
+    await route.continue();
+  });
+  const joined = Promise.withResolvers<void>();
+  let edited = false;
+  let hinted = false;
+  page.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => {
+    const message = String(payload);
+    if (!message.includes(tripPath.split("/").at(-1)!)) return;
+    if (message.includes('"trip.subscribed"')) joined.resolve();
+    hinted ||= edited && message.includes('"trip.invalidated"');
+  }));
   await page.goto(next.url());
   await expect(button(next, "Transfer captaincy")).toHaveCount(0);
   await expect(button(page, "Leave Trip")).toHaveCount(0);
@@ -43,7 +65,6 @@ test("only the confirmed successor can manage the trip, and the former captain c
   await expect(button(page, "Cancel")).toBeFocused();
   await activate(button(page, "Cancel"));
   await expect(trigger).toBeFocused();
-  const api = `/api${new URL(page.url()).pathname.replace(/\/members$/, "")}`;
   await activate(trigger);
   const dialog = page.getByRole("alertdialog");
   const confirm = button(page, "Confirm transfer");
@@ -55,18 +76,16 @@ test("only the confirmed successor can manage the trip, and the former captain c
   expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   // Another session edits the trip after this captain reviewed the recipient. Hold the
   // reads its hint starts, so this confirmation still carries the reviewed version.
-  // Keep the route: removing it while the next read starts can hide that read from Playwright.
-  let conflicted = false;
+  // A read that started earlier could also bring the edit, so let those finish first.
+  await joined.promise;
+  holding = true;
+  for (const read of passed) await (await read.response())?.finished();
   page.on("response", (r) => { conflicted ||= r.url().endsWith("/transfer-captaincy") && r.status() === 409; });
-  const held = Promise.withResolvers<void>();
-  await page.route(`**${api}`, async (route) => {
-    if (!conflicted) await held.promise;
-    await route.continue();
-  });
   const detail = (r: Request) => new URL(r.url()).pathname === api;
-  const hinted = page.waitForRequest(detail);
+  const hintedRead = page.waitForRequest((r) => hinted && detail(r));
+  edited = true;
   expect((await page.request.patch(api, { headers: headers(0), data: { description: "New plans" } })).status()).toBe(200);
-  await hinted;
+  await hintedRead;
   const stale = page.waitForResponse((r) => r.url().endsWith("/transfer-captaincy"));
   const reread = page.waitForRequest((r) => conflicted && detail(r));
   await activate(confirm);
