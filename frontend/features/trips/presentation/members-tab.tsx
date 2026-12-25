@@ -157,6 +157,8 @@ export function MembersTab() {
   const [invitationError, setInvitationError] = useState<ReadFailure | null>(null);
   const [invitationRequest, setInvitationRequest] = useState(0);
   const [loadingInvitations, setLoadingInvitations] = useState(true);
+  const invitationStatusRef = useRef<HTMLDivElement>(null);
+  const [invitationStatusHeight, setInvitationStatusHeight] = useState<number>();
   const checkAccess = useTripListAccessCheck();
   const [showLink, setShowLink] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
@@ -338,18 +340,16 @@ export function MembersTab() {
           ))}
         </ul>
 
-        {canManage && loadingInvitations && (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Spinner /> Loading pending invitations...
-          </div>
-        )}
-        {canManage && invitationError && (
-          <ListReadError
-            failure={invitationError}
-            message="Could not load pending invitations."
-            retry={refreshInvitations}
+        {/* Invitations change height as they load. Below this button they cannot move it under a finger. */}
+        {canManage && captain && (
+          <TransferCaptaincy
+            key={`${captain.membership_id}:${trip.updated_at}`}
+            captainId={captain.membership_id}
+            candidates={others.filter((member) => member.can_receive_captaincy)}
+            revision={trip.updated_at}
           />
         )}
+
         {canManage && pendingInvitations.length > 0 && (
           <section>
             <h2 className="font-semibold">Pending invitations · {pendingInvitations.length}</h2>
@@ -364,16 +364,28 @@ export function MembersTab() {
             </ul>
           </section>
         )}
+        {canManage && (
+          // Keep the height of the loading line, or of the error during a retry. When this end of
+          // the page gets shorter, a page scrolled that far shifts under the finger.
+          <div ref={invitationStatusRef} className="min-h-5" style={{ minHeight: invitationStatusHeight }}>
+            {loadingInvitations && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Spinner /> Loading pending invitations...
+              </div>
+            )}
+            {invitationError && (
+              <ListReadError
+                failure={invitationError}
+                message="Could not load pending invitations."
+                retry={() => {
+                  setInvitationStatusHeight(invitationStatusRef.current?.offsetHeight);
+                  refreshInvitations();
+                }}
+              />
+            )}
+          </div>
+        )}
       </div>
-
-      {canManage && captain && (
-        <TransferCaptaincy
-          key={`${captain.membership_id}:${trip.updated_at}`}
-          captainId={captain.membership_id}
-          candidates={others.filter((member) => member.can_receive_captaincy)}
-          revision={trip.updated_at}
-        />
-      )}
 
       {data.my_membership.status === "ACTIVE" && data.my_membership.role === "MEMBER" && !isTerminal && (
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -167,6 +167,41 @@ describe("MembersTab", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect(tripsApiMock.bffRemoveMember).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["loading", () => new Promise(() => {}), "Loading pending invitations..."],
+    ["a list", async () => ({ invitations: [{ id: "1", invitee: { display_name: "New guest" } }] }), "New guest"],
+    ["an error", async () => { throw new Error(); }, "Could not load pending invitations."],
+  ])("keeps Transfer captaincy above invitations showing %s", async (_, read, text) => {
+    const data = makeTripDetailResponse();
+    data.members.push({
+      membership_id: "member-2",
+      can_receive_captaincy: true,
+      role: "MEMBER",
+      joined_at: "2026-05-01T00:00:00Z",
+      user: { id: "user-2", display_name: "Casey", identify_tag: "casey#0001", avatar_url: null },
+    });
+    tripContextMock.useTripContext.mockReturnValue({ tripId: "trip-1", data, refresh: vi.fn() });
+    tripsApiMock.bffGetInvitations.mockImplementationOnce(read);
+    render(<MembersTab />);
+    const invitations = await screen.findByText(text, { exact: false });
+    expect(screen.getByRole("button", { name: "Transfer captaincy" }).compareDocumentPosition(invitations))
+      .toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("keeps only the height of the error while it retries, not of the list", async () => {
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(70);
+    tripsApiMock.bffGetInvitations.mockRejectedValueOnce(new Error());
+    render(<MembersTab />);
+    tripsApiMock.bffGetInvitations.mockResolvedValueOnce({
+      invitations: [{ id: "1", invitee: { display_name: "New guest" } }],
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+    const status = screen.getByText("Loading pending invitations...").parentElement;
+    expect(status).toHaveStyle({ minHeight: "70px" });
+    expect(status).not.toContainElement(await screen.findByText("New guest"));
+    height.mockRestore();
+  });
 });
 
 describe("Removing a member", () => {
