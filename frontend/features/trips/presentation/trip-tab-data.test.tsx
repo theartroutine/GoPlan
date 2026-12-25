@@ -611,28 +611,153 @@ describe("trip tab revisits", () => {
       shown.version = newer;
       const details = api.getExpenseDetail.mock.calls.length;
       invalidate("expenses");
-      // One read with the refresh, and one more for the version that the page showed.
-      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 2));
-      await act(async () => {});
+      // One read with the refresh, and one more for the version that the page showed. A failed list
+      // leaves that to its retry.
+      const expected = details + (secondFails ? 1 : 2);
+      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(expected));
+      await act(async () => { await new Promise((done) => setTimeout(done, 300)); });
       await expectBlocked();
       fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
       fireEvent.click(screen.getByRole("button", { name: /^All/ }));
       await act(async () => {});
       fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
       await expectBlocked();
-      expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 2);
+      expect(api.getExpenseDetail).toHaveBeenCalledTimes(expected);
 
       // Once the details are current, an edit of the old version is refused and a new deletion works.
       fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
       api.getExpenseDetail.mockImplementation(async () => buildExpenseDetailResponse({ id, updated_at: newer }));
       invalidate("expenses");
-      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 3));
+      await waitFor(() => expect(api.getExpenseDetail).toHaveBeenCalledTimes(expected + 1));
       await act(async () => {});
       fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
       if (editing) return expectBlocked();
       write.mockReturnValue(new Promise(() => {}));
       fireEvent.click(screen.getByRole("button", { name: confirm }));
       await waitFor(() => expect(write).toHaveBeenCalledWith("trip", id, newer));
+    });
+
+    // The dashboard answers with the same object while nothing on it changes, as it does for a 304.
+    describe("with an unchanged dashboard and a filtered list", () => {
+      const id = "11111111-2222-4333-8444-555555555555";
+      const counts = { expense_counts: { all: 2, attention: 2, missing: 1, overfunded: 1 } };
+      const counted = (change = {}) => dashboard({ ...counts, ...change });
+      const target = (change = {}) => buildExpenseListItem({ id, ...change });
+      const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 300)); });
+      const close = () => fireEvent.keyDown(screen.getByRole(editing ? "dialog" : "alertdialog"), { key: "Escape" });
+      const reopen = async () =>
+        fireEvent.click(await screen.findByRole("button", { name: editing ? "Resume expense edit" : action }));
+      const goTo = (filter: RegExp) => fireEvent.click(screen.getByRole("button", { name: filter }));
+      const retry = () => fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      async function expectOneWrite(version = buildExpenseDetailResponse().updated_at) {
+        await waitFor(() => expect(screen.getByRole("button", { name: confirm })).toBeEnabled());
+        write.mockReturnValue(new Promise(() => {}));
+        fireEvent.click(screen.getByRole("button", { name: confirm }));
+        await waitFor(() => expect(write).toHaveBeenCalledOnce());
+        expect(write.mock.calls[0].slice(0, 2)).toEqual(["trip", id]);
+        expect(JSON.stringify(write.mock.calls[0][2])).toContain(version);
+      }
+      async function openFiltered(all = counted({ expenses: [target()] })) {
+        api.getExpenseDetail.mockImplementation(async () => buildExpenseDetailResponse({ id }));
+        const { opener } = await openDetails("filter=missing", { ...counts, expenses: [target()] });
+        const pages: Record<string, () => Promise<Dashboard>> = {
+          missing: async () => counted({ expenses: [target()] }),
+          attention: async () => counted({ expenses: [target()] }),
+        };
+        const answers = { all, pages };
+        api.getExpensesDashboard.mockImplementation((_, params) =>
+          params?.filter ? answers.pages[params.filter]() : Promise.resolve(answers.all));
+        return { opener, answers };
+      }
+      const fail = () => Promise.reject({ response: { status: 503 } });
+
+      it("never writes a version that only the dashboard has replaced", async () => {
+        const { opener, answers } = await openFiltered();
+        openAction(opener);
+        // Paid in full by now: the dashboard has version 2, and Missing lists only other expenses.
+        answers.all = dashboard({ expenses: [target({ updated_at: newer }), other] });
+        answers.pages.missing = async () => dashboard({
+          expenses: Array.from({ length: 50 }, (_, index) => buildExpenseListItem({ id: `row-${index}`, title: `Row ${index}` })),
+          next_cursor: "more",
+        });
+        invalidate("expenses");
+        await settle();
+        await expectBlocked();
+      });
+
+      it("reads a failed page again after an unchanged dashboard, and keeps the retry while it fails", async () => {
+        const { opener, answers } = await openFiltered();
+        openAction(opener);
+        answers.pages.missing = fail;
+        invalidate("expenses");
+        await settle();
+        await expectBlocked();
+        close();
+        retry();
+        await settle();
+        expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+        await reopen();
+        await expectBlocked();
+        close();
+        answers.pages.missing = async () => counted({ expenses: [target()] });
+        const details = api.getExpenseDetail.mock.calls.length;
+        retry();
+        await settle();
+        expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 1);
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+        await reopen();
+        await expectOneWrite();
+      });
+
+      it("keeps a failed list in doubt under every filter until it is confirmed again", async () => {
+        const { opener, answers } = await openFiltered();
+        openAction(opener);
+        close();
+        answers.pages.attention = fail;
+        goTo(/^Need attention/);
+        await settle();
+        answers.pages.missing = fail;
+        for (const filter of [/^Missing/, /^All/]) {
+          goTo(filter);
+          await settle();
+          expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+          await reopen();
+          await expectBlocked();
+          close();
+        }
+        const details = api.getExpenseDetail.mock.calls.length;
+        retry();
+        await settle();
+        expect(api.getExpenseDetail).toHaveBeenCalledTimes(details + 1);
+        await reopen();
+        await expectOneWrite();
+      });
+
+      it("waits until the list shows the version of the details", async () => {
+        const { opener, answers } = await openFiltered();
+        openAction(opener);
+        close();
+        // Only the details have version 2. One reread is tried, then the choice is with the person.
+        api.getExpenseDetail.mockImplementation(async () => buildExpenseDetailResponse({ id, updated_at: newer }));
+        const reads = api.getExpensesDashboard.mock.calls.length;
+        invalidate("expenses");
+        await settle();
+        // The refresh reads the dashboard and the page. The reread does so once more, and then it stops.
+        expect(api.getExpensesDashboard).toHaveBeenCalledTimes(reads + 4);
+        await settle();
+        expect(api.getExpensesDashboard).toHaveBeenCalledTimes(reads + 4);
+        await reopen();
+        await expectBlocked();
+        close();
+        expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+        answers.all = dashboard({ expenses: [target({ updated_at: newer })] });
+        answers.pages.missing = async () => dashboard({ expenses: [target({ updated_at: newer })] });
+        retry();
+        await settle();
+        await reopen();
+        if (editing) return expectBlocked();
+        await expectOneWrite(newer);
+      });
     });
 
     it("stops after one automatic reread, retries on request and never writes while the reads disagree", async () => {

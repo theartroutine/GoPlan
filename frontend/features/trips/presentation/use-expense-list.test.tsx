@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { nextReadOrder } from "@/features/trips/application/trip-tab-read";
 import type { ExpenseDashboardResponse, ExpenseListFilter } from "@/features/trips/domain/expenses-types";
 import {
   buildExpenseDashboardResponse,
@@ -20,16 +21,27 @@ const rows = (from: number, count: number) => Array.from({ length: count }, (_, 
 
 type Props = {
   dashboard: ExpenseDashboardResponse | null;
+  readAt?: number;
+  reading?: boolean;
   filter?: ExpenseListFilter;
   query?: string;
   paused?: boolean;
 };
 const onOutdated = vi.fn();
 
+/** Each new object comes from a later read. Pass `readAt` for a later read that found nothing new. */
+const reads = new WeakMap<ExpenseDashboardResponse, number>();
+function readOf(dashboard: ExpenseDashboardResponse | null) {
+  if (dashboard && !reads.has(dashboard)) reads.set(dashboard, nextReadOrder());
+  return dashboard ? reads.get(dashboard) : undefined;
+}
+
 function renderList(initial: Props) {
   return renderHook(
-    ({ dashboard, filter = "all", query = "", paused }: Props) =>
-      useExpenseList({ tripId: "trip-1", dashboard, filter, query, paused, onPage: () => {}, onOutdated }),
+    ({ dashboard, readAt = readOf(dashboard), reading = false, filter = "all", query = "", paused }: Props) =>
+      useExpenseList({
+        tripId: "trip-1", dashboard, readAt, reading, filter, query, paused, onPage: () => {}, onOutdated,
+      }),
     { initialProps: initial },
   );
 }
@@ -74,6 +86,54 @@ describe("useExpenseList", () => {
     rerender({ dashboard });
     expect(result.current.updating).toBe(calls > 0);
     expect(onOutdated).toHaveBeenCalledTimes(calls);
+  });
+
+  it("reads nothing more for an unchanged dashboard, unless the rows are in doubt", async () => {
+    const dashboard = buildExpenseDashboardResponse({ expenses: rows(0, 3) });
+    const page = buildExpenseDashboardResponse({ expenses: rows(0, 3) });
+    api.getExpensesDashboard.mockResolvedValue(page);
+    const { result, rerender } = renderList({ dashboard, filter: "missing" });
+    await waitFor(() => expect(result.current.updating).toBe(false));
+    rerender({ dashboard, readAt: nextReadOrder(), filter: "missing" });
+    await act(async () => {});
+    expect(api.getExpensesDashboard).toHaveBeenCalledTimes(1);
+
+    api.getExpensesDashboard.mockRejectedValue(new Error("offline"));
+    rerender({ dashboard, filter: "attention" });
+    await waitFor(() => expect(result.current.error).toBe("Could not load these expenses."));
+    for (const calls of [3, 4]) {
+      act(() => result.current.retry());
+      rerender({ dashboard, reading: true, filter: "attention" });
+      expect(result.current.error).toBeNull();
+      rerender({ dashboard, readAt: nextReadOrder(), filter: "attention" });
+      await waitFor(() => expect(result.current.error).toBe("Could not load these expenses."));
+      expect(api.getExpensesDashboard).toHaveBeenCalledTimes(calls);
+    }
+    expect(onOutdated).toHaveBeenCalledTimes(2);
+
+    api.getExpensesDashboard.mockResolvedValue(page);
+    rerender({ dashboard, readAt: nextReadOrder(), filter: "attention" });
+    await waitFor(() => expect(result.current.updating).toBe(false));
+    expect(result.current.error).toBeNull();
+    expect(api.getExpensesDashboard).toHaveBeenCalledTimes(5);
+  });
+
+  it("does not let a dashboard read that started before the disagreement settle it", async () => {
+    const allowed = { permissions: { can_manage_expenses: true }, expenses: rows(0, 3) };
+    const dashboard = buildExpenseDashboardResponse(allowed);
+    const page = Promise.withResolvers<ExpenseDashboardResponse>();
+    api.getExpensesDashboard.mockReturnValue(page.promise);
+    const { result, rerender } = renderList({ dashboard, filter: "missing" });
+    const early = nextReadOrder();
+    await act(async () => page.resolve(
+      buildExpenseDashboardResponse({ ...allowed, permissions: { can_manage_expenses: false } }),
+    ));
+    rerender({ dashboard, readAt: early });
+    expect(result.current.updating).toBe(true);
+    expect(result.current.error).toBe("Could not confirm the latest expenses.");
+    rerender({ dashboard, readAt: nextReadOrder() });
+    expect(result.current.updating).toBe(false);
+    expect(result.current.error).toBeNull();
   });
 
   it("keeps a disagreement when another filter agrees with the same dashboard", async () => {

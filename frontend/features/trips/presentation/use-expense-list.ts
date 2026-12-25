@@ -7,6 +7,7 @@ import type {
   ExpenseListFilter,
   ExpenseListItem,
 } from "@/features/trips/domain/expenses-types";
+import { nextReadOrder } from "@/features/trips/application/trip-tab-read";
 import { getExpensesDashboard } from "@/features/trips/infrastructure/expenses-api";
 import { useTripListAccessCheck } from "@/features/trips/presentation/trip-previews";
 
@@ -32,6 +33,10 @@ export type ExpenseListState = {
   updating: boolean;
   loadingMore: boolean;
   error: string | null;
+  /** When the rows were last in doubt. Details read before this are not confirmed. */
+  doubtedAt: number;
+  /** The rows are older than something already seen. Asks for a reread, or leaves it to the retry. */
+  dispute: (reread: boolean) => void;
   loadMore: () => void;
   retry: () => void;
 };
@@ -52,6 +57,17 @@ function mergeRows(rows: ExpenseListItem[], next: ExpenseListItem[]) {
   return [...rows, ...next.filter(({ id }) => !seen.has(id))];
 }
 
+/** Why the rows may be outdated. It holds under every filter until later reads confirm them. */
+type Doubt = {
+  open: boolean;
+  /** Only a dashboard read that started after this can settle it. */
+  after: number;
+  /** Details read before this need another read. */
+  raisedAt: number;
+  key: string;
+  message: string;
+};
+
 /**
  * The dashboard read carries the newest page. Filters, searches and "show more"
  * read further pages from the same endpoint, and a dashboard refresh reloads
@@ -60,6 +76,8 @@ function mergeRows(rows: ExpenseListItem[], next: ExpenseListItem[]) {
 export function useExpenseList({
   tripId,
   dashboard,
+  readAt = 0,
+  reading,
   filter,
   query,
   paused = false,
@@ -68,6 +86,10 @@ export function useExpenseList({
 }: {
   tripId: string;
   dashboard: ExpenseDashboardResponse | null;
+  /** When the dashboard read started. It moves on even if the answer is the same object. */
+  readAt?: number;
+  /** The dashboard is being read. */
+  reading: boolean;
   filter: ExpenseListFilter;
   query: string;
   /** Hold reads while the dashboard is a preview from an earlier visit. */
@@ -80,8 +102,8 @@ export function useExpenseList({
   const checkAccess = useTripListAccessCheck();
   const checkRef = useRef(checkAccess);
   checkRef.current = checkAccess;
-  const pageRef = useRef(onPage);
-  pageRef.current = onPage;
+  const answeredRef = useRef(onPage);
+  answeredRef.current = onPage;
   const outdatedRef = useRef(onOutdated);
   outdatedRef.current = onOutdated;
   const trimmed = query.trim();
@@ -89,15 +111,16 @@ export function useExpenseList({
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [updating, setUpdating] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // The dashboard that a later page contradicted. Its rows stay outdated until another one is read.
-  const [disputed, setDisputed] = useState<ExpenseDashboardResponse | null>(null);
-  const disputedRef = useRef(disputed);
-  disputedRef.current = disputed;
+  const [moreError, setMoreError] = useState<string | null>(null);
+  const [doubt, setDoubt] = useState<Doubt | null>(null);
+  const doubtRef = useRef(doubt);
   // One automatic reread per disagreement. Only a page that agrees with a newer dashboard restores it.
   const rereadUsedRef = useRef(false);
   const loadedRef = useRef<Loaded | null>(null);
   const dashboardRef = useRef(dashboard);
+  const pageRef = useRef<{
+    controller: AbortController; tripId: string; key: string; dashboard: ExpenseDashboardResponse; readAt: number;
+  } | null>(null);
   const moreRef = useRef<AbortController | null>(null);
   loadedRef.current = loaded;
   dashboardRef.current = dashboard;
@@ -110,40 +133,69 @@ export function useExpenseList({
   }, [search, trimmed]);
 
   const key = listKey(filter, search);
+  const keyRef = useRef(key);
+  keyRef.current = key;
 
-  const dispute = useCallback((source: ExpenseDashboardResponse) => {
-    setDisputed(source);
-    if (rereadUsedRef.current) return setError(DISPUTED_MESSAGE);
+  const raise = useCallback((message: string, after: number) => {
+    const open = doubtRef.current?.open ? doubtRef.current.after : 0;
+    doubtRef.current = {
+      open: true, after: Math.max(open, after), raisedAt: nextReadOrder(), key: keyRef.current, message,
+    };
+    setDoubt(doubtRef.current);
+    setMoreError(null);
+  }, []);
+  const dispute = useCallback((reread: boolean) => {
+    raise(DISPUTED_MESSAGE, nextReadOrder());
+    if (reread) outdatedRef.current();
+  }, [raise]);
+  const disagree = useCallback(() => {
+    const first = !rereadUsedRef.current;
     rereadUsedRef.current = true;
-    outdatedRef.current();
+    dispute(first);
+  }, [dispute]);
+  /** Rows from a dashboard read that started late enough settle the doubt. */
+  const settle = useCallback((from: number) => {
+    const current = doubtRef.current;
+    if (!current?.open) return true;
+    if (from <= current.after) return false;
+    doubtRef.current = { ...current, open: false };
+    setDoubt(doubtRef.current);
+    return true;
   }, []);
 
   useEffect(() => {
     if (!dashboard || paused) return;
+    const page = pageRef.current;
+    const doubted = doubtRef.current;
+    // An unchanged dashboard needs no other page, unless the rows are in doubt and this read is newer.
+    if (page?.tripId === tripId && page.key === key && page.dashboard === dashboard &&
+      (!doubted?.open || readAt <= doubted.after || page.readAt === readAt)) return;
+    page?.controller.abort();
     moreRef.current?.abort();
     moreRef.current = null;
     setLoadingMore(false);
+    setMoreError(null);
+    const controller = new AbortController();
+    pageRef.current = { controller, tripId, key, dashboard, readAt };
     const previous = loadedRef.current;
     // Rows the person already had open for this filter and search.
     const opened = previous?.key === key ? previous.rows.length : 0;
     if (filter === "all" && !search && (opened <= dashboard.expenses.length || !dashboard.next_cursor)) {
       setLoaded({ key, source: dashboard, rows: dashboard.expenses, nextCursor: dashboard.next_cursor });
       setUpdating(false);
-      setError(disputedRef.current === dashboard ? DISPUTED_MESSAGE : null);
+      settle(readAt);
       return;
     }
 
     const wanted = Math.max(opened, EXPENSE_PAGE_SIZE);
-    const controller = new AbortController();
     setUpdating(true);
-    setError(null);
     void (async () => {
       try {
         let rows: ExpenseListItem[] = [];
         let cursor: string | null = null;
         let added = 0;
         do {
-          const page = await getExpensesDashboard(tripId, {
+          const answer = await getExpensesDashboard(tripId, {
             signal: controller.signal,
             filter,
             q: search,
@@ -151,47 +203,50 @@ export function useExpenseList({
             limit: Math.min(EXPENSE_MAX_PAGE, Math.max(EXPENSE_PAGE_SIZE, wanted - rows.length)),
           });
           if (controller.signal.aborted) return;
-          pageRef.current(page.expenses);
-          if (contradicts(page, dashboard)) return dispute(dashboard);
+          answeredRef.current(answer.expenses);
+          if (contradicts(answer, dashboard)) return disagree();
           const before = rows.length;
-          rows = mergeRows(rows, page.expenses);
+          rows = mergeRows(rows, answer.expenses);
           added = rows.length - before;
-          cursor = page.next_cursor;
+          cursor = answer.next_cursor;
           // A page with no new rows cannot fill the window; stop rather than read the same page again.
         } while (cursor && added > 0 && rows.length < wanted);
         setLoaded({ key, source: dashboard, rows, nextCursor: cursor });
-        // Another filter can agree with a dashboard that is known to be outdated.
-        if (disputedRef.current === dashboard) setError(DISPUTED_MESSAGE);
-        else rereadUsedRef.current = false;
+        if (settle(readAt)) rereadUsedRef.current = false;
       } catch (err) {
         if (controller.signal.aborted) return;
         checkRef.current(err);
-        setError("Could not load these expenses.");
+        raise("Could not load these expenses.", readAt);
       } finally {
         if (!controller.signal.aborted) setUpdating(false);
       }
     })();
-    return () => controller.abort();
-  }, [dashboard, dispute, filter, key, paused, search, tripId]);
+  }, [dashboard, disagree, filter, key, paused, raise, readAt, search, settle, tripId]);
 
-  useEffect(() => () => moreRef.current?.abort(), []);
+  useEffect(() => () => {
+    pageRef.current?.controller.abort();
+    pageRef.current = null;
+    moreRef.current?.abort();
+    moreRef.current = null;
+  }, []);
 
   const loadMore = useCallback(() => {
     const current = loadedRef.current;
     // A page read against an older dashboard would be dropped by the pending reload anyway.
-    if (!current?.nextCursor || current.key !== key || current.source !== dashboardRef.current || moreRef.current) {
+    if (!current?.nextCursor || current.key !== key || current.source !== dashboardRef.current || moreRef.current ||
+      doubtRef.current?.open) {
       return;
     }
     const controller = new AbortController();
     moreRef.current = controller;
     setLoadingMore(true);
-    setError(null);
+    setMoreError(null);
     void getExpensesDashboard(tripId, {
       signal: controller.signal, filter, q: search, cursor: current.nextCursor,
     }).then((page) => {
       if (controller.signal.aborted) return;
-      pageRef.current(page.expenses);
-      if (contradicts(page, current.source)) return dispute(current.source);
+      answeredRef.current(page.expenses);
+      if (contradicts(page, current.source)) return disagree();
       rereadUsedRef.current = false;
       setLoaded((latest) => latest && latest.key === current.key && latest.source === current.source
         ? { ...latest, rows: mergeRows(latest.rows, page.expenses), nextCursor: page.next_cursor }
@@ -199,32 +254,35 @@ export function useExpenseList({
     }, (err: unknown) => {
       if (controller.signal.aborted) return;
       checkRef.current(err);
-      setError("Could not load more expenses.");
+      // The rows on screen are still current, so this does not cast doubt on them.
+      setMoreError("Could not load more expenses.");
     }).finally(() => {
       if (moreRef.current === controller) moreRef.current = null;
       if (!controller.signal.aborted) setLoadingMore(false);
     });
-  }, [dispute, filter, key, search, tripId]);
+  }, [disagree, filter, key, search, tripId]);
 
   const retry = useCallback(() => {
-    setError(null);
-    // Only "show more" can continue from here. Otherwise the details are as old as the failed page.
-    const current = loadedRef.current;
-    if (current?.key === key && current.source === dashboard && disputedRef.current !== dashboard) loadMore();
-    else outdatedRef.current();
-  }, [dashboard, key, loadMore]);
+    if (doubtRef.current?.open) outdatedRef.current();
+    else loadMore();
+  }, [loadMore]);
 
   const current = !paused && loaded?.key === key ? loaded : null;
   // Rows read for an older dashboard stay visible, but count as updating until they are reloaded,
   // so callers never pick a fallback selection from them.
-  const fresh = current !== null && current.source === dashboard && disputed !== dashboard;
+  const fresh = current !== null && current.source === dashboard && !doubt?.open;
+  // Doubt either has a read running that can settle it, or offers the retry.
+  const doubtMessage = !doubt?.open || updating || reading ? null
+    : doubt.key === key ? doubt.message : DISPUTED_MESSAGE;
   return {
     rows: (paused ? null : current ?? loaded)?.rows ?? dashboard?.expenses ?? [],
     hasMore: fresh && !updating && !!current.nextCursor,
     // A search still waiting for the typing pause counts as updating, so "no matches" never flashes.
     updating: updating || !fresh || trimmed !== search,
     loadingMore,
-    error,
+    error: doubtMessage ?? moreError,
+    doubtedAt: doubt?.raisedAt ?? 0,
+    dispute,
     loadMore,
     retry,
   };

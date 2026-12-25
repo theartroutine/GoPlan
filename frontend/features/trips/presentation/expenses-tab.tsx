@@ -15,6 +15,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ComponentProps, RefObject } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { nextReadOrder } from "@/features/trips/application/trip-tab-read";
 import type {
   ExpenseDetailResponse,
   ExpenseListItem,
@@ -100,11 +101,12 @@ export function ExpensesTab() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const {
-    data: dashboard, loading, rechecking, preview, error, retryAt, reload: loadDashboard, externalRevision,
+    data: dashboard, readAt, loading, rechecking, preview, error, retryAt, reload: loadDashboard, externalRevision,
   } = useExpensesData();
   const invalidateTab = useInvalidateTripTab();
   const [selectedExpenseDetail, setSelectedExpenseDetail] =
     useState<ExpenseDetailResponse | null>(null);
+  const [detailReadAt, setDetailReadAt] = useState(0);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [proposalDraft, setProposalDraft] = useState(false);
@@ -130,9 +132,10 @@ export function ExpensesTab() {
   const mounted = useRef(false);
   const latestRequestedSearchRef = useRef<string | null>(null);
   const selectedExpenseIdRef = useRef<string | null>(null);
-  // The newest version any answer has shown. A row can leave the list when the filter changes.
+  // The newest version any answer has shown, also of an expense that is not in the list.
   const newestVersionsRef = useRef(new Map<string, string>());
-  const rereadVersionRef = useRef("");
+  const rereadDetailRef = useRef("");
+  const rereadListRef = useRef("");
   function noteVersions(rows: Pick<ExpenseListItem, "id" | "updated_at">[]) {
     for (const { id, updated_at } of rows) {
       const known = newestVersionsRef.current.get(id);
@@ -146,6 +149,8 @@ export function ExpensesTab() {
   const expenseList = useExpenseList({
     tripId,
     dashboard,
+    readAt,
+    reading: loading || !!rechecking,
     filter: listParams.filter,
     query: listParams.query,
     paused: preview,
@@ -153,10 +158,10 @@ export function ExpensesTab() {
     onOutdated: () => void invalidateTab("expenses"),
   });
   const listRows = expenseList.rows;
-  noteVersions(listRows);
+  if (dashboard) noteVersions(dashboard.expenses);
   if (selectedExpenseDetail) noteVersions([selectedExpenseDetail]);
-  const detailOutdated = !!selectedExpenseDetail &&
-    newestVersionsRef.current.get(selectedExpenseDetail.id) !== selectedExpenseDetail.updated_at;
+  const detailOutdated = !!selectedExpenseDetail && (detailReadAt < expenseList.doubtedAt ||
+    newestVersionsRef.current.get(selectedExpenseDetail.id) !== selectedExpenseDetail.updated_at);
   const requestedExpenseId = new URLSearchParams(effectiveSearch).get("expense");
   // Keep a selection beyond the loaded rows (after a reload, or when newer rows push it out)
   // until its detail read says it is gone.
@@ -176,6 +181,9 @@ export function ExpensesTab() {
   );
   const selectedExpenseId = preview ? null : expenseUrlState.selectedExpenseId;
   selectedExpenseIdRef.current = selectedExpenseId;
+  const newestVersion = selectedExpenseId ? newestVersionsRef.current.get(selectedExpenseId) : undefined;
+  const listOutdated = [...(dashboard?.expenses ?? []), ...listRows]
+    .some((row) => row.id === selectedExpenseId && row.updated_at !== newestVersion);
   const selectedExpense = useMemo(
     () => findSelectedExpense(listRows, selectedExpenseId) ??
       (selectedExpenseDetail?.id === selectedExpenseId ? selectedExpenseDetail : null),
@@ -239,6 +247,7 @@ export function ExpensesTab() {
 
       const controller = new AbortController();
       const requestId = detailRequestIdRef.current + 1;
+      const startedAt = nextReadOrder();
 
       activeDetailRequestRef.current = controller;
       detailRequestIdRef.current = requestId;
@@ -253,6 +262,7 @@ export function ExpensesTab() {
         }
 
         setSelectedExpenseDetail(result);
+        setDetailReadAt(startedAt);
       } catch (err) {
         if (!isActiveRequest(controller, requestId, activeDetailRequestRef, detailRequestIdRef)) {
           return;
@@ -295,14 +305,22 @@ export function ExpensesTab() {
     };
   }, [externalRevision, loadSelectedExpenseDetail, selectedExpenseId]);
 
-  // The list can show a newer version than the details. Read them again, once per version.
+  // The list and the details can show different versions, or the details can be older than a doubt
+  // about the list. Read again by itself once per version; after that the list offers the retry.
+  const { doubtedAt, dispute, updating: listStale } = expenseList;
   useLayoutEffect(() => {
-    if (!detailOutdated || loading || detailLoading || detailError || selectedExpenseDetail?.id !== selectedExpenseId) return;
-    const version = `${selectedExpenseId}:${newestVersionsRef.current.get(selectedExpenseId)}`;
-    if (rereadVersionRef.current === version) return;
-    rereadVersionRef.current = version;
-    void loadSelectedExpenseDetail(selectedExpenseId);
-  }, [detailError, detailLoading, detailOutdated, loadSelectedExpenseDetail, loading, selectedExpenseDetail, selectedExpenseId]);
+    if (!selectedExpenseId || loading || rechecking || detailLoading || error || detailError || listStale) return;
+    const version = `${selectedExpenseId}:${newestVersion}`;
+    if (listOutdated) {
+      dispute(rereadListRef.current !== version);
+      rereadListRef.current = version;
+    } else if (detailOutdated && selectedExpenseDetail?.id === selectedExpenseId &&
+      rereadDetailRef.current !== `${version}:${doubtedAt}`) {
+      rereadDetailRef.current = `${version}:${doubtedAt}`;
+      void loadSelectedExpenseDetail(selectedExpenseId);
+    }
+  }, [detailError, detailLoading, detailOutdated, dispute, doubtedAt, error, listOutdated, listStale,
+    loadSelectedExpenseDetail, loading, newestVersion, rechecking, selectedExpenseDetail, selectedExpenseId]);
 
   useEffect(() => {
     if (!selectedExpenseId) setDetailDrawerOpen(false);
@@ -403,13 +421,12 @@ export function ExpensesTab() {
     currentEdit.collector.id !== expenseForEdit.collector.id));
   // Edit and Delete may open during a refresh. Writing waits for a successful read of both the
   // list and the details, and only for the version that was opened.
-  const listStale = expenseList.updating;
   const checkingExpense = loading || !!rechecking || detailLoading || (listStale && !expenseList.error);
   const canWriteExpense = (opened: ExpenseListItem | ExpenseDetailResponse | null) =>
     opened !== null && !checkingExpense && !listStale && !error && !detailError && canCreateExpense &&
     selectedExpenseId === opened.id && selectedExpenseDetail?.id === opened.id &&
     selectedExpenseDetail.permissions.can_manage_expenses && !selectedExpenseDetail.locked &&
-    selectedExpenseDetail.updated_at === opened.updated_at && !detailOutdated;
+    selectedExpenseDetail.updated_at === opened.updated_at && !detailOutdated && !listOutdated;
   const canReopenSettlement = canManageExpenses && settlementFinalized && !tripTerminal && !transfersStarted;
   const spend = getSpendSummary(dashboard, tripMembers.length);
   const settleStep = getSettleStep(dashboard, canCreateExpense);

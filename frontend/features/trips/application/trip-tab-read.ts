@@ -1,9 +1,15 @@
 const PREVIEW_TTL_MS = 60_000;
 
+let order = 0;
+/** Orders reads and what they show. An unchanged answer can be the same object as the one before it. */
+export const nextReadOrder = () => ++order;
+
 type RetryWindow = { message: string; retryAt: number };
 
 type State<T> = {
   retryAt?: number;
+  /** When the read behind this result started. */
+  readAt?: number;
   data: T | null;
   loading: boolean;
   /** A silent read is replacing a result that may predate the trip subscription. */
@@ -119,6 +125,7 @@ export class TripTabRead<T> {
     this.pause = undefined;
     const controller = new AbortController();
     this.controller = controller;
+    const readAt = nextReadOrder();
     if (background) for (const listener of this.listeners) listener.rechecking?.();
     try {
       const data = await this.read(controller.signal, () => {
@@ -137,7 +144,7 @@ export class TripTabRead<T> {
       this.shown = true;
       for (const listener of this.listeners) {
         if (background || retried) listener.refreshing(true);
-        listener.result({ data, loading: false, preview: false, error: null });
+        listener.result({ data, readAt, loading: false, preview: false, error: null });
       }
       // The server authorized this result, so show it. Do not cache it: a change
       // before the subscription may be missing until the next read.
