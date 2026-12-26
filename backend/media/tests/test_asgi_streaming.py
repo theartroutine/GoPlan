@@ -10,7 +10,7 @@ from media.services import PublicMediaFile
 
 
 class PublicMediaASGITests(SimpleTestCase):
-    async def download(self, data, *, disconnect=False):
+    async def download(self, data, *, disconnect_after=None):
         source = BytesIO(data)
         source.name = "trip-covers/cover.webp"
         scope = {
@@ -25,7 +25,7 @@ class PublicMediaASGITests(SimpleTestCase):
 
         async def send(message):
             messages.append(message)
-            if message.get("body") and disconnect:
+            if message.get("body") and len(messages) - 1 == disconnect_after:
                 incoming.put_nowait({"type": "http.disconnect"})
                 await asyncio.Future()  # Wait for Django to cancel the blocked send.
 
@@ -49,14 +49,23 @@ class PublicMediaASGITests(SimpleTestCase):
 
     async def test_disconnect_does_not_read_the_rest_of_the_file(self):
         first = b"a" * ASGIHandler.chunk_size
-        messages, read = await self.download(first + b"unread", disconnect=True)
+        messages, read = await self.download(first + b"unread", disconnect_after=1)
         self.assertEqual([message["body"] for message in messages], [first])
         read.assert_called_once_with(ASGIHandler.chunk_size)
 
+    async def test_disconnect_mid_batch_stops_before_the_next_batch(self):
+        block = b"a" * ASGIHandler.chunk_size
+        messages, read = await self.download(block * 10, disconnect_after=2)
+        self.assertEqual([message["body"] for message in messages], [block, block])
+        # One initial block and at most three more, even if the send stalls.
+        self.assertLessEqual(read.call_count, 4)
+        for call in read.call_args_list:
+            self.assertEqual(call.args, (ASGIHandler.chunk_size,))
+
     async def test_complete_response_includes_short_tail_and_end_marker(self):
-        first = b"a" * ASGIHandler.chunk_size
-        messages, _ = await self.download(first + b"tail")
-        self.assertEqual([message.get("body", b"") for message in messages], [first, b"tail", b""])
+        blocks = [bytes([i]) * ASGIHandler.chunk_size for i in range(5)]
+        messages, _ = await self.download(b"".join(blocks) + b"tail")
+        self.assertEqual([message.get("body", b"") for message in messages], [*blocks, b"tail", b""])
         self.assertFalse(messages[-1].get("more_body", False))
 
     async def test_empty_file_sends_only_the_end_marker(self):
