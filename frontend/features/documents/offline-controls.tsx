@@ -12,6 +12,16 @@ import { saveCopy } from "./offline";
 
 type Copies = Awaited<ReturnType<typeof documentIndex>>["copies"];
 
+// IndexedDB returns fresh objects even when a broadcast only concerns another trip.
+function sameCopies(previous: Copies, next: Copies) {
+  return previous.length === next.length && previous.every((copy, index) => {
+    const candidate: Record<string, unknown> = next[index];
+    const fields = Object.entries(copy);
+    return fields.length === Object.keys(candidate).length &&
+      fields.every(([key, value]) => Object.hasOwn(candidate, key) && Object.is(candidate[key], value));
+  });
+}
+
 export function useOfflineCopies(trip: string, vault: Vault | null) {
   const [copies, setCopies] = useState<Copies>([]);
   useEffect(() => {
@@ -25,7 +35,7 @@ export function useOfflineCopies(trip: string, vault: Vault | null) {
       if (stopped) return;
       if (account !== viewer) return setCopies([]);
       const matching = copies.filter((copy) => copy.trip === trip && copy.membership === vault.membership_id);
-      setCopies(matching);
+      setCopies((previous) => sameCopies(previous, matching) ? previous : matching);
       window.clearTimeout(timer);
       if (matching.length) timer = window.setTimeout(refresh, Math.max(0, Math.min(...matching.map(expires)) - Date.now()));
     }
