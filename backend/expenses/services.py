@@ -436,29 +436,61 @@ def split_expense_amount(
     return [minor_units_to_amount(share, currency) for share in shares]
 
 
-def _max_zero_sum_partition(items: Sequence[tuple[object, Decimal]]) -> tuple[tuple[int, ...], ...]:
+def _first_group_candidates(items: Sequence[tuple[object, Decimal]]) -> list[tuple[int, ...]]:
+    """Find proper zero-sum groups containing the lowest ID."""
+
+    def subsets(start: int, end: int) -> list[tuple[Decimal, tuple[int, ...]]]:
+        groups: list[tuple[Decimal, tuple[int, ...]]] = [(Decimal("0"), ())]
+        for i in range(start, end):
+            groups += [(total + items[i][1], group + (i,)) for total, group in groups]
+        return groups
+
+    # Keep index 0 in every group. Match complementary sums across the
+    # remaining halves, retaining all ID choices for repeated amounts.
+    middle = len(items) // 2
+    right: dict[Decimal, list[tuple[int, ...]]] = defaultdict(list)
+    for total, group in subsets(middle, len(items)):
+        right[total].append(group)
+    return [
+        (0,) + group + other
+        for total, group in subsets(1, middle)
+        for other in right.get(-(items[0][1] + total), ())
+        if 1 + len(group) + len(other) < len(items)
+    ]
+
+
+def _max_zero_sum_partition(
+    items: Sequence[tuple[object, Decimal]],
+    creditors: int,
+) -> tuple[tuple[int, ...], ...]:
     """Partition nonzero balances sorted by user ID, breaking ties by group IDs."""
-    sums = [Decimal("0")]
-    for _, balance in items:
-        # Adding the next bit doubles the table, in mask order.
-        sums += [total + balance for total in sums]
+    candidates = _first_group_candidates(items)
+    if not candidates:
+        return (tuple(range(len(items))),)
+    # A single candidate leaves only one possible split. With just two of
+    # either sign, every split is optimal since each group needs both signs.
+    # The first group's index tuple decides the tie and fixes the remainder.
+    if len(candidates) == 1 or min(creditors, len(items) - creditors) == 2:
+        first_group = min(candidates)
+        return first_group, tuple(i for i in range(len(items)) if i not in first_group)
 
     def indices(mask: int) -> tuple[int, ...]:
         return tuple(i for i in range(len(items)) if mask & (1 << i))
 
-    full = len(sums) - 1
-    balanced = [mask for mask in range(1, full) if sums[mask] == 0]
-    # Proper zero-sum subsets come in complementary pairs. With at most
-    # one possible split, there is no choice to optimize.
-    if not balanced:
-        return (indices(full),)
-    if len(balanced) == 2:
-        return tuple(sorted(indices(mask) for mask in balanced))
+    # Every proper zero-sum subset either contains the lowest ID or is
+    # the complement of one that does. Seed one completed group for each.
+    full = (1 << len(items)) - 1
+    counts = [0] * (full + 1)
+    counts[full] = 1
+    balanced = []
+    for candidate in candidates:
+        mask = sum(1 << i for i in candidate)
+        balanced.extend((mask, full ^ mask))
+        counts[mask] = counts[full ^ mask] = 1
 
     # Each return to zero in an ordering closes a group. Conversely, any
     # partition can be ordered group by group. Try each possible last item
     # per subset, counting only completed groups, in O(n * 2**n) time.
-    counts = [0] * len(sums)
     for mask in range(1, full + 1):
         bits = mask
         best = 0
@@ -468,7 +500,7 @@ def _max_zero_sum_partition(items: Sequence[tuple[object, Decimal]]) -> tuple[tu
             if previous > best:
                 best = previous
             bits ^= bit
-        counts[mask] = best + (sums[mask] == 0)
+        counts[mask] += best
 
     # The first group contains the lowest remaining ID. Choose its smallest
     # index tuple that leaves enough groups, then apply the same tie-break
@@ -569,7 +601,7 @@ def build_settlement_transfers(balances: dict[str, Decimal]) -> list[dict[str, o
         if not groups or any(abs(balance) > EXPENSE_AMOUNT_MAX_VALUE for _, balance in items):
             return _build_group_transfers(items)
     elif not groups:
-        groups = _max_zero_sum_partition(items)
+        groups = _max_zero_sum_partition(items, creditors)
 
     transfers: list[dict[str, object]] = []
     for group in groups:
