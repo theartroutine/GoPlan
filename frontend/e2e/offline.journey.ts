@@ -262,3 +262,78 @@ test("a different session or expiry leaves no readable itinerary", async ({ page
   await page.goto("/");
   await expect(page.getByText("No saved trips on this device.")).toBeVisible();
 });
+
+test("terminal batches reject stale itinerary saves even without a matching copy", async ({ page }) => {
+  await page.goto("/login");
+  const result = await page.evaluate(async () => {
+    const path = "/offline-store.js";
+    const store: typeof import("../public/offline-store") = await import(path);
+    const signal = new AbortController().signal;
+    const phrase = crypto.randomUUID();
+    const trips = new Set(["done", "cancelled"]);
+    const initial = await store.readOffline();
+    await store.forgetOffline(trips, "viewer");
+    const stale = await store.saveOffline(initial, "viewer", "done", "member", phrase, {}, signal)
+      .then(() => true, () => false);
+
+    let state = await store.readOffline();
+    for (const trip of ["done", "active", "cancelled"]) {
+      state = await store.saveOffline(state, "viewer", trip, "member", phrase, { name: trip }, signal);
+    }
+    const other = await store.forgetOffline(trips, "another-viewer");
+    await store.forgetOffline(trips, "viewer");
+    const remaining = await store.unlockOffline(phrase);
+    return { stale, unchanged: other.revision === state.revision, names: remaining.map((trip) => trip.name) };
+  });
+  expect(result).toEqual({ stale: false, unchanged: true, names: ["active"] });
+});
+
+test("terminal batches remove document bodies and reservations only for the affected trips", async ({ page }) => {
+  await page.goto("/login");
+  const result = await page.evaluate(async () => {
+    const path = "/offline-document-store.js";
+    const store: typeof import("../public/offline-document-store") = await import(path);
+    const signal = new AbortController().signal;
+    await store.bindDocuments("viewer");
+    async function reserve(trip: string, id: string) {
+      const item = { id, name: id, version: 1 };
+      const encrypted = await store.encryptDocument("viewer", trip, "member", item,
+        new Blob(["sample"], { type: "application/pdf" }), crypto.randomUUID());
+      await store.reserveDocument(await store.documentIndex(), encrypted.copy, signal);
+      const check = await store.beginDocumentCheck(trip, "viewer", false);
+      if (!check) throw new Error("Missing document check.");
+      await store.reconcileDocuments(trip, "viewer", {
+        membership_id: "member", terminal: false, documents: [item],
+      }, check);
+      return encrypted;
+    }
+    await store.commitDocument(await reserve("done", "removed"), signal);
+    await store.commitDocument(await reserve("active", "retained"), signal);
+    const cancelled = await reserve("cancelled", "stale");
+    const active = await reserve("ongoing", "new");
+    const trips = new Set(["done", "cancelled"]);
+    await store.removeDocuments(trips, undefined, "another-viewer");
+    const before = await store.documentIndex();
+    await store.removeDocuments(trips, undefined, "viewer");
+    const stale = await store.commitDocument(cancelled, signal).then(() => true, () => false);
+    await store.commitDocument(active, signal);
+    const after = await store.documentIndex();
+    const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+      const open = indexedDB.open(store.database);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const read = open.result.transaction("files").objectStore("files").getAllKeys();
+        open.result.close();
+        read.onsuccess = () => resolve(read.result);
+        read.onerror = () => reject(read.error);
+      };
+    });
+    return {
+      before: [before.copies.length, before.pending.length], stale, keys,
+      copies: after.copies.map((copy) => copy.id), pending: after.pending.length,
+    };
+  });
+  expect(result).toEqual({
+    before: [2, 2], stale: false, keys: ["index", "new", "retained"], copies: ["retained", "new"], pending: 0,
+  });
+});

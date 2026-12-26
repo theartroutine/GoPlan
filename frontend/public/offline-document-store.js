@@ -117,16 +117,18 @@ export function clearDocuments(owner) {
   });
 }
 
-/** @param {string} trip @param {string} [id] @param {string} [account] */
-export function removeDocuments(trip, id, account) {
+/** @param {string | ReadonlySet<string>} trips @param {string} [id] @param {string} [account] */
+export function removeDocuments(trips, id, account) {
+  const ids = typeof trips === "string" ? new Set([trips]) : trips;
   return transaction((index, store) => {
     if (account && account !== index.account) return;
+    const keep = (copy) => !ids.has(copy.trip) || (id && copy.id !== id);
     index.copies = index.copies.filter((copy) => {
-      if (copy.trip !== trip || (id && copy.id !== id)) return true;
+      if (keep(copy)) return true;
       store.delete(copy.id);
       return false;
     });
-    index.pending = index.pending.filter((copy) => copy.trip !== trip || (id && copy.id !== id));
+    index.pending = index.pending.filter(keep);
   });
 }
 

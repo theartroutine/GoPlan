@@ -23,7 +23,7 @@ import type {
   UpdateTripPayload,
 } from "@/features/trips/domain/types";
 
-import { clearOfflineTrip } from "@/shared/offline/session";
+import { clearOfflineTrip, clearOfflineTrips } from "@/shared/offline/session";
 import { bff } from "@/shared/http/bff-client";
 import { LONG_TRANSFER_TIMEOUT_MS } from "@/shared/http/timeouts";
 
@@ -44,8 +44,11 @@ export async function bffListTrips(
     signal,
     suppressThrottleToast: true,
   });
-  const terminal = res.data.results.filter(({ status }) => status === "COMPLETED" || status === "CANCELLED");
-  await Promise.all(terminal.map(({ id }) => clearOfflineTrip(id)));
+  const terminal = new Set<string>();
+  for (const { id, status } of res.data.results) {
+    if (status === "COMPLETED" || status === "CANCELLED") terminal.add(id);
+  }
+  await clearOfflineTrips(terminal, res.config?.offlineAccount);
   return res.data;
 }
 

@@ -83,13 +83,16 @@ export function readOffline() {
 }
 
 /**
- * @param {string} tripId
+ * @param {string | ReadonlySet<string>} trips
+ * @param {string} [owner]
  */
-export function forgetOffline(tripId) {
-  // Advance the revision even when the first save is still in flight.
-  return transact((state) => ({
-    ...state, records: state.records.filter((record) => record.tripId !== tripId),
-  }));
+export function forgetOffline(trips, owner) {
+  const ids = typeof trips === "string" ? new Set([trips]) : trips;
+  return transact((state) => {
+    if (owner && state.owner && state.owner !== owner) return state;
+    // Advance the revision even when the first save is still in flight.
+    return { ...state, records: state.records.filter((record) => !ids.has(record.tripId)) };
+  });
 }
 
 export function resetOffline() {
