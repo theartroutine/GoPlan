@@ -421,11 +421,9 @@ def _activity_supports_serialized_reminders(activity: TimelineActivity) -> bool:
 
 
 def _active_reminder_offsets(activity: TimelineActivity) -> list[int]:
-    prefetched_reminders = getattr(
-        activity,
-        "_prefetched_objects_cache",
-        {},
-    ).get("reminders")
+    prefetched_reminders = getattr(activity, "unsent_reminders", None)
+    if prefetched_reminders is None:
+        prefetched_reminders = getattr(activity, "_prefetched_objects_cache", {}).get("reminders")
     if prefetched_reminders is None:
         offsets = activity.reminders.filter(
             sent_at__isnull=True,
