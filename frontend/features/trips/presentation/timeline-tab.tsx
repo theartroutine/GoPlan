@@ -111,17 +111,15 @@ export function TimelineTab() {
   return (
     <TooltipProvider delayDuration={0}>
       <div className="@container/schedule mx-auto w-full max-w-[1064px] px-4 pt-3 pb-10 sm:px-6 lg:px-8 @rail/trip:pt-6">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-2 flex flex-wrap items-center gap-2">
           <h1 className="trip-page-title">Timeline</h1>
-          <div className="flex flex-wrap items-center gap-2">
-            {detail && !terminal && <OfflineItinerary tripId={tripId} blocked={!data || preview || loading || !!error} />}
-            {editor && data?.permissions.can_create_sections && (
-              <Button type="button" className="min-h-11 rounded-lg px-3 shadow-none"
-                onClick={() => editor.openSectionModal({ kind: "create" })}>
-                <Plus aria-hidden /> Add day
-              </Button>
-            )}
-          </div>
+          {detail && !terminal && <OfflineItinerary tripId={tripId} blocked={!data || preview || loading || !!error} />}
+          {editor && data?.permissions.can_create_sections && (
+            <Button type="button" className="ml-auto min-h-11 rounded-lg px-3 shadow-none"
+              onClick={() => editor.openSectionModal({ kind: "create" })}>
+              <Plus aria-hidden /> Add day
+            </Button>
+          )}
         </div>
         {preview && <p role="status" className="my-3 text-sm text-muted-foreground">Checking for timeline updates...</p>}
         {actionError && !hasDraft && <p role="alert" className="my-3 text-sm text-destructive">{actionError}</p>}
