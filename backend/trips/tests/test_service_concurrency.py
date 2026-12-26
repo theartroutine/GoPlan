@@ -12,10 +12,10 @@ from django.test import TransactionTestCase
 
 from expenses.services import create_expense, finalize_settlement, reopen_settlement, set_contribution
 from friends.models import Friendship
-from notifications.models import Notification
+from notifications.models import Notification, NotificationType
 from notifications.services import create_notification
 from test_helpers import create_completed_user, create_trip_with_captain
-from trips.models import InvitationStatus, MemberStatus, Trip, TripInvitation, TripMember, TripStatus
+from trips.models import InvitationStatus, MemberStatus, Trip, TripInvitation, TripMember, TripRole, TripStatus
 from trips.services import (
     InviteError,
     InvitationError,
@@ -65,29 +65,31 @@ class TripServiceConcurrencyTests(TransactionTestCase):
         thread.start()
         return thread, outcome
 
-    def _assert_completion_waits_for_expense_change(self, trip, captain, change):
+    def _start_blocked_worker(self, target):
+        """Keep the transaction open until PostgreSQL confirms the worker is waiting for it."""
         worker_pid = Queue()
 
-        def complete():
+        def run():
             with connection.cursor() as cursor:
                 cursor.execute("SELECT pg_backend_pid()")
                 worker_pid.put(cursor.fetchone()[0])
-            return complete_trip(trip.id, captain)
+            return target()
 
+        thread, outcome = self._run_in_thread(run)
+        pid = worker_pid.get(timeout=5)
+        deadline = time.monotonic() + 5
+        with connection.cursor() as cursor:
+            while time.monotonic() < deadline:
+                cursor.execute("SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", [pid])
+                if cursor.fetchone()[0]:
+                    return thread, outcome
+                time.sleep(0.01)
+        self.fail("Worker did not wait for the current transaction.")
+
+    def _assert_completion_waits_for_expense_change(self, trip, captain, change):
         with transaction.atomic():
             change()
-            thread, outcome = self._run_in_thread(complete)
-            pid = worker_pid.get(timeout=5)
-            # Commit only once PostgreSQL confirms completion is waiting for us.
-            deadline = time.monotonic() + 5
-            with connection.cursor() as cursor:
-                while time.monotonic() < deadline:
-                    cursor.execute("SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", [pid])
-                    if cursor.fetchone()[0]:
-                        break
-                    time.sleep(0.01)
-                else:
-                    self.fail("Completion did not wait for the expense transaction.")
+            thread, outcome = self._start_blocked_worker(lambda: complete_trip(trip.id, captain))
 
         thread.join(timeout=5)
         self.assertFalse(thread.is_alive())
@@ -249,6 +251,52 @@ class TripServiceConcurrencyTests(TransactionTestCase):
             transition=lambda trip_id, actor: cancel_trip(trip_id, actor),
             terminal_status=TripStatus.CANCELLED,
         )
+
+    def test_concurrent_and_repeated_cancellation_publish_once_after_commit(self):
+        captain = create_completed_user("cap@example.com", "captain", "CAP001")
+        trip = _make_trip(captain)
+        members = [
+            create_completed_user(f"m{i}@example.com", f"member{i}", f"MEM{i:03}")
+            for i in range(2)
+        ]
+        for member in members:
+            trip.memberships.create(user=member, role=TripRole.MEMBER)
+
+        with patch("notifications.services.get_channel_layer") as layer:
+            send = layer.return_value.group_send = AsyncMock()
+            with transaction.atomic():
+                cancel_trip(trip.pk, captain)
+                thread, outcome = self._start_blocked_worker(lambda: cancel_trip(trip.pk, captain))
+                send.assert_not_awaited()
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+            self.assertIsInstance(outcome.get("error"), TripTerminalError)
+            with self.assertRaises(TripTerminalError):
+                cancel_trip(trip.pk, captain)
+
+        notes = list(Notification.objects.order_by("created_at"))
+        self.assertEqual([note.recipient_id for note in notes], [member.pk for member in members])
+        self.assertEqual(
+            [(group, event["data"]["notification"]["id"]) for (group, event), _ in send.await_args_list],
+            [(f"notifications_{note.recipient_id}", str(note.pk)) for note in notes],
+        )
+
+    def test_waiting_cancellation_includes_member_who_just_accepted(self):
+        captain = create_completed_user("cap@example.com", "captain", "CAP001")
+        invitee = create_completed_user("inv@example.com", "invitee", "INV001")
+        trip = _make_trip(captain)
+        invitation = _make_invitation(trip, captain, invitee)
+
+        with transaction.atomic():
+            accept_invitation(invitation.pk, invitee)
+            thread, outcome = self._start_blocked_worker(lambda: cancel_trip(trip.pk, captain))
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertIsNone(outcome.get("error"))
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.status, InvitationStatus.ACCEPTED)
+        note = Notification.objects.get(type=NotificationType.TRIP_CANCELLED)
+        self.assertEqual(note.recipient_id, invitee.pk)
 
     def test_update_trip_waits_for_terminal_trip_transition(self):
         captain = create_completed_user("cap-edit@example.com", "captain_edit", "CAP004")
