@@ -413,16 +413,26 @@ def _build_photo_records(*, trip, actor, prepared_items: list[PreparedTripPhoto]
         ) from exc
 
 
-def _lock_trip_for_photo_upload(trip_id, actor) -> Trip:
+def _lock_photo_upload_membership(trip_id, actor) -> TripMember:
     membership = _get_active_membership(trip_id, actor, for_update=True)
     _assert_trip_accepts_photo_mutation(membership.trip.status)
-    return membership.trip
+    return membership
 
 
 def create_trip_photos(*, trip_id, actor, files: list, review_id: uuid.UUID | None = None) -> list[TripPhoto]:
+    _, photos = create_trip_photos_with_membership(
+        trip_id=trip_id, actor=actor, files=files, review_id=review_id,
+    )
+    return photos
+
+
+def create_trip_photos_with_membership(
+    *, trip_id, actor, files: list, review_id: uuid.UUID | None = None,
+) -> tuple[TripMember, list[TripPhoto]]:
+    """Return photos with the membership checked under the trip lock for serialization."""
+    membership = _get_active_membership(trip_id, actor)
     _validate_upload_count(files)
     _validate_upload_total_bytes(files)
-    membership = _get_active_membership(trip_id, actor)
     trip = membership.trip
     _assert_trip_accepts_photo_mutation(trip.status)
 
@@ -448,10 +458,10 @@ def create_trip_photos(*, trip_id, actor, files: list, review_id: uuid.UUID | No
     # The count is only a hint. A delete can commit before we acquire the trip lock.
     if keys and matches.count() == len(keys):
         with transaction.atomic():
-            _lock_trip_for_photo_upload(trip_id, actor)
+            locked_membership = _lock_photo_upload_membership(trip_id, actor)
             existing = matches.in_bulk(field_name="upload_key")
-            if len(existing) == len(keys):
-                return [existing[key] for key, _ in uploads]
+            if existing.keys() == keys:
+                return locked_membership, [existing[key] for key, _ in uploads]
 
     prepared_items = []
     for key, item in uploads:
@@ -459,17 +469,17 @@ def create_trip_photos(*, trip_id, actor, files: list, review_id: uuid.UUID | No
         prepared_items.append(replace(prepared, upload_key=key))
 
     with transaction.atomic():
-        locked_trip = _lock_trip_for_photo_upload(trip_id, actor)
+        locked_membership = _lock_photo_upload_membership(trip_id, actor)
         existing = matches.in_bulk(field_name="upload_key")
         created = _build_photo_records(
-            trip=locked_trip,
+            trip=locked_membership.trip,
             actor=actor,
             prepared_items=[item for item in prepared_items if item.upload_key not in existing],
         )
         if not existing:
-            return created
+            return locked_membership, created
         existing.update((photo.upload_key, photo) for photo in created)
-        return [existing[item.upload_key] for item in prepared_items]
+        return locked_membership, [existing[item.upload_key] for item in prepared_items]
 
 
 def _get_photo_for_member(*, trip_id, photo_id, actor, for_update: bool = False):

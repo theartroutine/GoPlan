@@ -57,7 +57,7 @@ from memories.services import (
     TripPhotoServiceError,
     TripPhotoStorageError,
     TripPhotoValidationError,
-    create_trip_photos,
+    create_trip_photos_with_membership,
     delete_trip_photo,
     get_trip_photo,
     get_trip_photo_asset,
@@ -229,8 +229,7 @@ class TripPhotoListCreateAPIView(APIView):
                 status.HTTP_403_FORBIDDEN,
             )
         try:
-            membership = _get_active_membership(trip_id, request.user)
-            photos = create_trip_photos(
+            membership, photos = create_trip_photos_with_membership(
                 trip_id=trip_id,
                 actor=request.user,
                 files=data["files"],

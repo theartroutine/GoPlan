@@ -153,7 +153,7 @@ class TripMemoryMutationConcurrencyTests(TransactionTestCase):
         self.assertEqual(workers[0][1]["value"], workers[1][1]["value"])
         self.assertEqual(TripPhoto.objects.count(), 1)
 
-    def test_review_retry_recreates_photo_deleted_while_waiting_for_trip_lock(self):
+    def _retry_during_delete(self, *, reupload):
         upload = partial(
             create_trip_photos, trip_id=self.trip.pk, actor=self.member, review_id=uuid.uuid4(),
         )
@@ -168,6 +168,7 @@ class TripMemoryMutationConcurrencyTests(TransactionTestCase):
             return get_membership(*args, **kwargs)
 
         def render_unlocked(*args, **kwargs):
+            self.assertFalse(reupload, "The replacement already has both variants.")
             self.assertFalse(connection.in_atomic_block)
             return render(*args, **kwargs)
 
@@ -182,6 +183,8 @@ class TripMemoryMutationConcurrencyTests(TransactionTestCase):
             services.delete_trip_photo(
                 trip_id=self.trip.pk, photo_id=original.pk, actor=self.member,
             )
+            if reupload:
+                replacement = upload(files=[_make_image_upload()])[0]
             # Other transactions still see the original row until this delete commits.
             thread, outcome = self._run_in_thread(retry)
             self.assertTrue(locking.wait(timeout=5))
@@ -189,9 +192,17 @@ class TripMemoryMutationConcurrencyTests(TransactionTestCase):
         thread.join(timeout=10)
         self.assertFalse(thread.is_alive())
         self.assertNotIn("error", outcome)
-        replacement = TripPhoto.objects.get()
-        self.assertNotEqual(replacement.pk, original.pk)
-        self.assertEqual(outcome["value"], [replacement])
+        current = TripPhoto.objects.get()
+        self.assertNotEqual(current.pk, original.pk)
+        self.assertEqual(outcome["value"], [current])
+        if reupload:
+            self.assertEqual(current.pk, replacement.pk)
+
+    def test_review_retry_recreates_photo_deleted_while_waiting_for_trip_lock(self):
+        self._retry_during_delete(reupload=False)
+
+    def test_review_retry_returns_replacement_when_key_and_count_stay_the_same(self):
+        self._retry_during_delete(reupload=True)
 
     def test_create_trip_photos_waits_for_cancelled_trip_transition(self):
         allow_commit, close_thread, close_outcome = self._start_cancel_transition()
