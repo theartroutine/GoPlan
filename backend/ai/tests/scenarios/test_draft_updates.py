@@ -4,14 +4,18 @@ import json
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.contrib.auth.models import AnonymousUser
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from ai.agent import runner
-from ai.agent.context import build_agent_context_bundle
+from ai.agent.context import _active_drafts_payload, build_agent_context_bundle
+from ai.agent.drafts import editable_action_draft_ids
 from ai.models import AIActionDraft, AIInteraction
 from chat.models import ChatMessageHiddenForUser
+from expenses.models import SettlementTransfer, TripSettlement
+from test_helpers import create_trip_with_captain
 from trips.models import TimelineActivity, TripStatus
 
 from .fixtures import ScenarioCase
@@ -80,6 +84,9 @@ class DraftUpdates(ScenarioCase):
 
     def test_owner_and_captain_checks_do_not_query_per_draft(self):
         self.pending(self.member)
+        self.status_draft(self.member)
+        with self.assertNumQueries(1):
+            self.assertEqual(len(self.active_ids(self.captain)), 2)
 
         def count():
             with CaptureQueriesContext(connection) as queries:
@@ -91,6 +98,66 @@ class DraftUpdates(ScenarioCase):
             self.pending(self.member, title)
             self.pending(self.captain, title + "2")
         self.assertEqual(count(), baseline)
+
+    def active_ids(self, actor):
+        rows = _active_drafts_payload(trip=self.trip, actor=actor, is_captain=actor == self.captain)
+        return [row["draft_id"] for row in rows]
+
+    def test_status_reads_are_bounded_to_the_first_20_visible_drafts(self):
+        self.status_draft(self.member)  # Outside the page, even if a newer draft is denied.
+        assigned = [self.status_draft(self.member) for _ in range(19)]
+        self.status_draft(self.captain)
+        hidden = self.status_draft(self.member)
+        ChatMessageHiddenForUser.objects.create(message=hidden.interaction.prompt_message, user=self.member)
+
+        with self.assertNumQueries(3):
+            self.assertEqual(self.active_ids(self.member), [str(d.pk) for d in reversed(assigned)])
+
+        self.membership.status = "LEFT"
+        self.membership.save(update_fields=["status"])
+        self.assertEqual(self.active_ids(self.member), [])
+
+    def test_edit_checks_isolate_roles_and_activity_targets_by_trip(self):
+        assigned = self.status_draft(self.member)
+        other = create_trip_with_captain(self.member)
+        foreign_target = AIActionDraft(
+            trip=other, requested_by=self.captain, action_type=assigned.action_type,
+            payload=assigned.payload, expires_at=assigned.expires_at,
+        )
+        managed = AIActionDraft(
+            trip=other, requested_by=self.captain, action_type="expense.create",
+            expires_at=assigned.expires_at,
+        )
+        drafts = [assigned, foreign_target, managed]
+        self.assertEqual(editable_action_draft_ids(drafts, viewer=self.member), {assigned.pk, managed.pk})
+        with self.assertNumQueries(0):
+            self.assertEqual(editable_action_draft_ids(drafts, viewer=AnonymousUser()), set())
+
+    def test_mixed_drafts_follow_current_transfer_permissions_and_trip(self):
+        status = self.status_draft(self.member)
+        settlement = TripSettlement.objects.create(trip=self.trip, status="FINALIZED")
+        other = TripSettlement.objects.create(trip=create_trip_with_captain(self.captain), status="FINALIZED")
+
+        def transfer_draft(settlement, payer, recipient, action):
+            transfer = SettlementTransfer.objects.create(
+                settlement=settlement, payer=payer, recipient=recipient, amount=100,
+            )
+            return AIActionDraft.objects.create(
+                trip=self.trip, interaction=status.interaction, requested_by=self.captain,
+                action_type=action, payload={"transfer_id": str(transfer.pk)}, expires_at=status.expires_at,
+            )
+
+        sent = transfer_draft(settlement, self.member, self.captain, "settlement.transfer.mark_sent")
+        received = transfer_draft(settlement, self.captain, self.member, "settlement.transfer.confirm_received")
+        transfer_draft(other, self.member, self.captain, "settlement.transfer.mark_sent")
+        with self.assertNumQueries(4):
+            self.assertEqual(self.active_ids(self.member), [str(sent.pk), str(status.pk)])
+
+        settlement.transfers.filter(payer=self.captain).update(payer_marked_sent_at=timezone.now())
+        self.assertEqual(self.active_ids(self.member), [str(received.pk), str(sent.pk), str(status.pk)])
+        settlement.status = "REOPENED"
+        settlement.save(update_fields=["status"])
+        self.assertEqual(self.active_ids(self.member), [str(status.pk)])
 
     def test_draft_outside_context_rolls_back_the_turn(self):
         # The actor's own draft would pass the handler. Hiding its prompt keeps it
