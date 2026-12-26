@@ -38,6 +38,7 @@ describe("ExpenseListRow", () => {
 
     fireEvent.click(row);
     expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith("expense-over");
   });
 
   it("shows a status only when an expense is off", () => {

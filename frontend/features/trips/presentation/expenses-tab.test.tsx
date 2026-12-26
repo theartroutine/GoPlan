@@ -1,6 +1,7 @@
 import { act, fireEvent, render as renderUI, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as expenseOverview from "@/features/trips/domain/expense-overview";
 import {
   buildExpenseDashboardResponse,
   buildExpenseDetailResponse,
@@ -294,6 +295,41 @@ describe("ExpensesTab", () => {
         { scroll: false },
       );
     });
+  });
+
+  it("skips unchanged rows while typing but selects with the latest pending filter and search", async () => {
+    const rowProblem = vi.spyOn(expenseOverview, "getExpenseRowProblem");
+    mockExpenseSearchParams("expense=expense-food&from=overview");
+    navigationMock.syncReplaceSearchParams = false;
+    const second = buildExpenseListItem({ id: "expense-boat", title: "Dinner cruise" });
+    expensesApiMock.getExpensesDashboard.mockResolvedValue(buildExpenseDashboardResponse({
+      expenses: [
+        buildExpenseListItem(),
+        second,
+        buildExpenseListItem({ id: "expense-taxi", title: "Taxi", description: "" }),
+        ...FILLER_EXPENSES,
+      ],
+    }));
+    expensesApiMock.getExpenseDetail.mockResolvedValueOnce(buildExpenseDetailResponse())
+      .mockResolvedValueOnce(buildExpenseDetailResponse(second));
+
+    render(<ExpensesTab />);
+    const row = await screen.findByRole("button", { name: "Open Dinner cruise" });
+    expect(rowProblem).toHaveBeenCalledWith(second);
+    rowProblem.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Missing 3" }));
+    fireEvent.change(screen.getByLabelText("Search expenses"), { target: { value: "Dinner" } });
+    expect(screen.getByRole("region", { name: "Expense list" }).getAttribute("aria-busy")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Open Taxi" })).toBeNull();
+    expect(rowProblem).not.toHaveBeenCalled();
+
+    fireEvent.click(row);
+    expect(navigationMock.replace).toHaveBeenLastCalledWith(
+      "/trips/trip-1/expenses?expense=expense-boat&from=overview&filter=missing&q=Dinner",
+      { scroll: false },
+    );
+    expect(row.getAttribute("aria-pressed")).toBe("true");
+    expect(await screen.findByRole("dialog", { name: "Details for Dinner cruise" })).not.toBeNull();
   });
 
   it("shows trip-wide counts and loads older expenses with the next cursor", async () => {
