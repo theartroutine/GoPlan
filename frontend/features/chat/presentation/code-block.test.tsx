@@ -1,14 +1,20 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { AiMessageContent } from "@/features/chat/presentation/ai-message-content";
 import { CodeBlock } from "@/features/chat/presentation/code-block";
 import { highlightLanguages } from "@/features/chat/presentation/highlight-languages";
 
-const loadHighlighter = vi.hoisted(() => vi.fn());
+const loadCommon = vi.hoisted(() => vi.fn());
+const loadFull = vi.hoisted(() => vi.fn());
+
+vi.mock("./common-highlighter", async (importOriginal) => {
+  loadCommon();
+  return importOriginal();
+});
 
 vi.mock("highlight.js", async (importOriginal) => {
-  loadHighlighter();
+  loadFull();
   return importOriginal();
 });
 
@@ -20,9 +26,18 @@ describe("CodeBlock", () => {
       />,
     );
     await vi.dynamicImportSettled();
-    expect(loadHighlighter).not.toHaveBeenCalled();
+    expect(loadCommon).not.toHaveBeenCalled();
+    expect(loadFull).not.toHaveBeenCalled();
     expect(container.querySelector("img")).toBeNull();
     expect(screen.getByText("<img>")).toBeInTheDocument();
+
+    for (const [language, code] of [["../../javascript", "<img>"], ["__proto__", "<img>"], ["py", ""]]) {
+      rerender(<CodeBlock language={language} code={code} />);
+      await vi.dynamicImportSettled();
+      expect(container.querySelector("code")?.textContent).toBe(code);
+      expect(loadCommon).not.toHaveBeenCalled();
+      expect(loadFull).not.toHaveBeenCalled();
+    }
 
     rerender(<CodeBlock language="js" code="const old = 1" />);
     expect(container.querySelector("code")?.textContent).toBe("const old = 1");
@@ -31,7 +46,8 @@ describe("CodeBlock", () => {
     await waitFor(() => expect(container.querySelector(".hljs-built_in")).toHaveTextContent("print"));
     expect(container.querySelector("code")?.textContent).toBe('print("<em>")');
     expect(container.querySelector("em")).toBeNull();
-    expect(loadHighlighter).toHaveBeenCalledTimes(1);
+    expect(loadCommon).toHaveBeenCalledOnce();
+    expect(loadFull).not.toHaveBeenCalled();
 
     rerender(<CodeBlock language="unknown" code="<b>plain</b>" />);
     expect(container.querySelector("code")?.innerHTML).toBe("&lt;b&gt;plain&lt;/b&gt;");
@@ -45,18 +61,69 @@ describe("CodeBlock", () => {
     expect(highlightLanguages).toEqual(new Set(names));
   });
 
-  it("keeps escaped text when the chunk cannot load", async () => {
+  it("matches full highlighting across aliases, embedded languages and fallback fences", async () => {
+    const { default: full } = await vi.importActual<typeof import("highlight.js")>("highlight.js");
+    const { container, rerender } = render(<CodeBlock language="" code="" />);
+    for (const [language, code] of [
+      ["JSONC", '{"n": 42, "tag": "<img>"}'],
+      ["Py", 'print(f"Hello {name}")'],
+      ["sh", 'echo "$USER"'],
+      ["JS", 'const view = html`<style>body { color: red }</style><script>{{title}}</script>`;'],
+      ["tsx", 'const el = <b>{name}</b>; const q = gql`query { name }`; const s = css`b { color: red }`;'],
+      ["yaml", 'name: <%= user.name %>'],
+      ["js", 'const x = "<img>";'],
+    ]) {
+      rerender(<CodeBlock language={language} code={code} />);
+      const expected = document.createElement("code");
+      expected.innerHTML = full.highlight(code, { language }).value;
+      await waitFor(() => expect(container.querySelector("code")?.innerHTML).toBe(expected.innerHTML));
+    }
+    expect(loadFull).toHaveBeenCalledOnce();
+  });
+
+  it("ignores a late full import after switching to a common language", async () => {
+    const { promise: pending, resolve: release } = Promise.withResolvers<void>();
+    const load = vi.fn(async () => {
+      await pending;
+      return vi.importActual("highlight.js");
+    });
+    vi.doMock("highlight.js", load);
+    try {
+      const { container, rerender } = render(<CodeBlock language="ruby" code="puts 1" />);
+      await waitFor(() => expect(load).toHaveBeenCalledOnce());
+      rerender(<CodeBlock language="python" code="print(2)" />);
+      await waitFor(() => expect(container.querySelector(".hljs-built_in")).toHaveTextContent("print"));
+      await act(async () => {
+        release();
+        await vi.dynamicImportSettled();
+      });
+      expect(container.querySelector(".hljs-built_in")).toHaveTextContent("print");
+    } finally {
+      release();
+      vi.doUnmock("highlight.js");
+    }
+  });
+
+  it.each([
+    ["js", "./common-highlighter"],
+    ["ruby", "highlight.js"],
+  ])("keeps escaped text and Copy when the %s chunk fails", async (language, chunk) => {
     const fail = vi.fn(() => {
       throw new Error("Offline");
     });
-    vi.doMock("highlight.js", fail);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    vi.doMock(chunk, fail);
     try {
-      const { container } = render(<CodeBlock language="js" code="<img>" />);
+      const { container } = render(<CodeBlock language={language} code="<img>" />);
       await vi.dynamicImportSettled();
       expect(fail).toHaveBeenCalledOnce();
       expect(container.querySelector("code")?.innerHTML).toBe("&lt;img&gt;");
+      fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+      expect(writeText).toHaveBeenCalledWith("<img>");
+      expect(await screen.findByText("Copied")).toBeInTheDocument();
     } finally {
-      vi.doUnmock("highlight.js");
+      vi.doUnmock(chunk);
     }
   });
 
