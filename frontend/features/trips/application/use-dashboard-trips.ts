@@ -2,6 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { tokenManager } from "@/features/auth/infrastructure/token-manager";
 import { useNotifications } from "@/features/notifications/application/notifications-context";
 import { getApiErrorStatus } from "@/shared/http/api-errors";
 import { readFailure } from "@/shared/http/read-failure";
@@ -78,19 +79,48 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
     const controller = new AbortController();
     activeRead.current = controller;
     const { signal } = controller;
+    const session = tokenManager.version();
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-    async function loadTrips(attempt = 0) {
+    function denyAccess() {
+      setTrips([]);
+      setNext(null);
+      setUnavailable(true);
+      setError("Trips unavailable. Reload to check access.");
+      setLoading(false);
+      setRefreshing(false);
+    }
+
+    // Token renewal keeps the session version. A replacement session must
+    // never inherit rows or a cursor from a pending page or retry.
+    function isCurrent() {
+      if (signal.aborted) return false;
+      if (session === tokenManager.version()) return true;
+      controller.abort();
+      if (!tokenManager.get()) {
+        denyAccess();
+      } else {
+        setTrips([]);
+        setNext(null);
+        setLoading(true);
+        setRequest({ pages: 1 });
+      }
+      return false;
+    }
+
+    async function loadTrips(
+      attempt = 0,
+      rows: TripListItem[] = [],
+      cursor = request.cursor,
+      remaining = request.cursor ? 1 : request.pages,
+    ) {
       try {
-        const rows: TripListItem[] = [];
-        let cursor = request.cursor;
-        let remaining = request.cursor ? 1 : request.pages;
         do {
           const data = await bffListTrips(
             { cursor, q: q || undefined, status: status ?? undefined },
             signal,
           );
-          if (signal.aborted) return;
+          if (!isCurrent()) return;
           rows.push(...data.results);
           cursor = data.next ?? undefined;
           remaining -= 1;
@@ -106,29 +136,25 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
         setLoading(false);
         setRefreshing(false);
       } catch (error) {
-        if (signal.aborted) return;
+        if (!isCurrent()) return;
 
         const status = getApiErrorStatus(error);
         const reason = readFailure(error);
-        // Reads from the start get bounded network recovery. Load more waits for a retry.
+        // Share one retry budget across the refresh. Only a failed auth
+        // refresh needs to recheck earlier pages. Load more stays manual.
+        const softAuth = status === 401 && reason === "temporary" && attempt === 0;
         if (!request.cursor && attempt < RETRY_DELAYS_MS.length &&
-          (status === null || status >= 500 || (status === 401 && reason === "temporary" && attempt === 0))) {
+          (status === null || status >= 500 || softAuth)) {
           retryTimer = setTimeout(() => {
-            if (!signal.aborted) {
-              void loadTrips(attempt + 1);
-            }
+            if (!isCurrent()) return;
+            if (softAuth) void loadTrips(attempt + 1);
+            else void loadTrips(attempt + 1, rows, cursor, remaining);
           }, RETRY_DELAYS_MS[attempt]);
           return;
         }
 
-        if (reason === "unavailable") {
-          setTrips([]);
-          setNext(null);
-          setUnavailable(true);
-          setError("Trips unavailable. Reload to check access.");
-        } else {
-          setError(status === 429 ? "Too many requests. Please wait before retrying." : LOAD_TRIPS_ERROR_MESSAGE);
-        }
+        if (reason === "unavailable") return denyAccess();
+        setError(status === 429 ? "Too many requests. Please wait before retrying." : LOAD_TRIPS_ERROR_MESSAGE);
         setLoading(false);
         setRefreshing(false);
       }
