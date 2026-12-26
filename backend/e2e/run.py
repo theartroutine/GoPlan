@@ -182,14 +182,19 @@ def seed(projects):
         Friendship.objects.create(user_low=low, user_high=high)
 
 
-def playwright_command(suite):
+def playwright_command(suite, part=None):
     command = ["node", "node_modules/@playwright/test/cli.js", "test"]
     if suite != "all":
         command.extend(f"--project={project}" for project in PROJECTS[suite])
+    # Keep real, minute-long throttle waits off the ordinary shards.
+    if part in ("trip", "recovery"):
+        command.extend(["--grep", f"@window-{part}\\b"])
+    elif part:
+        command.extend(["--grep-invert", "@window-(trip|recovery)\\b", f"--shard={part}"])
     return command
 
 
-def run(stack, tmp, suite):
+def run(stack, tmp, suite, part):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     started = time.monotonic()
 
@@ -276,7 +281,7 @@ def run(stack, tmp, suite):
 
     wait_for("Web stack", listening)
     mark("Server startup")
-    with subprocess.Popen(playwright_command(suite), cwd=frontend, env=browser,
+    with subprocess.Popen(playwright_command(suite, part), cwd=frontend, env=browser,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as tests:
         for line in tests.stdout:
             print(redact(line), end="", flush=True)
@@ -305,14 +310,17 @@ def print_failure_context(results):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", choices=PROJECTS, default="all")
+    parser.add_argument("--part", help="Run trip, recovery or a Playwright shard such as 1/4")
     parser.add_argument("--list", action="store_true", help="List tests without starting services")
     args = parser.parse_args()
+    if args.part is not None and not re.fullmatch(r"trip|recovery|[1-9]\d*/[1-9]\d*", args.part):
+        parser.error("Expected trip, recovery or a shard such as 1/4")
     if args.list:
         env = dict(HOME=os.environ["HOME"], PATH=os.environ["PATH"],
                    NEXT_PUBLIC_APP_BASE_URL="http://127.0.0.1:3000",
                    NEXT_PUBLIC_API_BASE_URL="http://127.0.0.1:8000")
-        sys.exit(subprocess.call([*playwright_command(args.suite), "--list"], cwd=FRONTEND, env=env))
+        sys.exit(subprocess.call([*playwright_command(args.suite, args.part), "--list"], cwd=FRONTEND, env=env))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     with ExitStack() as stack:
         root = stack.enter_context(TemporaryDirectory(prefix="goplan-browser-"))
-        sys.exit(run(stack, Path(root), args.suite))
+        sys.exit(run(stack, Path(root), args.suite, args.part))

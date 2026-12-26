@@ -285,7 +285,7 @@ async function settle(page: Page, guest: Page) {
   await expect(button(page, "Invite")).toHaveCount(0);
 }
 
-test("two friends plan, chat, settle and complete a trip", async ({ page, browser }) => {
+test("two friends plan, chat, settle and complete a trip", { tag: "@window-trip" }, async ({ page, browser }) => {
   const guest = await browser.newPage();
   const throttled: number[] = [];
   for (const viewer of [page, guest]) {
