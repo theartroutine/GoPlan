@@ -43,9 +43,14 @@ def with_media_flow_control(application):
             nonlocal producer
             if message["type"] == "http.response.start":
                 headers = {name.lower(): value for name, value in message["headers"]}
-                if headers.get(b"content-type") in (b"video/mp4", b"application/zip") or (
-                    headers.get(b"content-type") in (b"image/webp", b"image/png", b"image/jpeg", b"application/pdf")
-                    and headers.get(b"content-disposition", b"").startswith(b"attachment")
+                content_type = headers.get(b"content-type")
+                image = content_type in (b"image/webp", b"image/png", b"image/jpeg")
+                attachment = headers.get(b"content-disposition", b"").startswith(b"attachment")
+                public_image = image and headers.get(b"cache-control", b"").startswith(b"public,")
+                if (
+                    content_type in (b"video/mp4", b"application/zip")
+                    or (attachment and (image or content_type == b"application/pdf"))
+                    or public_image
                 ):
                     if request.channel is not None:
                         producer = _MediaProducer()

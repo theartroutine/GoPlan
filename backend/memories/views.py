@@ -67,7 +67,7 @@ from memories.services import (
     safe_trip_photos_zip_filename,
     _get_active_membership,
 )
-from memories.streaming import MediaStreamingResponse
+from shared.streaming import MediaStreamingResponse
 from trips.services import TripNotFoundError, TripTerminalError
 
 TRIP_PHOTO_PERMISSIONS = [permissions.IsAuthenticated, IsProfileCompleted]

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from django.http import HttpResponse
 
-from memories.streaming import MediaStreamingResponse
+from shared.streaming import MediaStreamingResponse
 
 RANGE_PATTERN = re.compile(r"^bytes=(\d*)-(\d*)$")
 MAX_RANGE_COMPONENT_DIGITS = 20
