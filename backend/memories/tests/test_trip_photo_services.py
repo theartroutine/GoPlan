@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import inspect
 import os
+import uuid
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -131,6 +132,39 @@ class TripPhotoServiceTests(TestCase):
             self.assertEqual(medium.size, (2560, 1440))
             self.assertEqual(photo.medium_width, medium.width)
             self.assertEqual(photo.medium_height, medium.height)
+
+    def test_review_retry_validates_all_files_and_reuses_photos_in_request_order(self):
+        upload = partial(
+            create_trip_photos, trip_id=self.trip.pk, actor=self.member, review_id=uuid.uuid4(),
+        )
+        image = partial(_make_image_upload, size=(40, 30))
+        red, blue = upload(files=[image(color="red"), image(color="blue")])
+        original_files = set(self._media_files())
+
+        with (
+            patch.object(
+                trip_photo_services, "_render_trip_photo_variants",
+                wraps=trip_photo_services._render_trip_photo_variants,
+            ) as render,
+            patch.object(
+                trip_photo_services, "_save_trip_photo_file",
+                wraps=trip_photo_services._save_trip_photo_file,
+            ) as save,
+        ):
+            retry = upload(files=[
+                image(color="blue", filename="renamed.jpg"),
+                image(color="red"),
+                image(color="blue"),
+            ])
+            self.assertEqual(retry, [blue, red])
+            self.assertEqual(retry[0].original_filename, blue.original_filename)
+            with override_settings(TRIP_PHOTO_MAX_UPLOAD_SOURCE_PIXELS=1200):
+                with self.assertRaises(TripPhotoValidationError) as ctx:
+                    upload(files=[image(color="red"), image(color="red")])
+                self.assertEqual(ctx.exception.error_code, "PHOTO_DIMENSIONS_TOO_LARGE")
+            render.assert_not_called()
+            save.assert_not_called()
+        self.assertEqual(set(self._media_files()), original_files)
 
     def test_generated_photo_variants_strip_exif_metadata(self):
         exif = PILImage.Exif()
@@ -312,6 +346,9 @@ class TripPhotoServiceTests(TestCase):
         self.assertEqual(self._media_files(), [])
 
     def test_generation_failure_cleans_up_files_created_earlier_in_batch(self):
+        upload = partial(
+            create_trip_photos, trip_id=self.trip.pk, actor=self.member, review_id=uuid.uuid4(),
+        )
         first = _make_image_upload(filename="first.jpg", color="red")
         second = _make_image_upload(filename="second.jpg", color="green")
 
@@ -332,14 +369,12 @@ class TripPhotoServiceTests(TestCase):
 
         with patch("memories.services._save_trip_photo_file", side_effect=flaky_save):
             with self.assertRaises(TripPhotoStorageError):
-                create_trip_photos(
-                    trip_id=self.trip.id,
-                    actor=self.member,
-                    files=[first, second],
-                )
+                upload(files=[first, second])
 
         self.assertEqual(TripPhoto.objects.count(), 0)
         self.assertEqual(self._media_files(), [])
+        self.assertEqual(len(upload(files=[first, second])), 2)
+        self.assertEqual(len(self._media_files()), 4)
 
     def test_service_does_not_mutate_pillow_global_max_image_pixels(self):
         source = inspect.getsource(trip_photo_services)

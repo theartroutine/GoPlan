@@ -413,6 +413,12 @@ def _build_photo_records(*, trip, actor, prepared_items: list[PreparedTripPhoto]
         ) from exc
 
 
+def _lock_trip_for_photo_upload(trip_id, actor) -> Trip:
+    membership = _get_active_membership(trip_id, actor, for_update=True)
+    _assert_trip_accepts_photo_mutation(membership.trip.status)
+    return membership.trip
+
+
 def create_trip_photos(*, trip_id, actor, files: list, review_id: uuid.UUID | None = None) -> list[TripPhoto]:
     _validate_upload_count(files)
     _validate_upload_total_bytes(files)
@@ -421,7 +427,7 @@ def create_trip_photos(*, trip_id, actor, files: list, review_id: uuid.UUID | No
     _assert_trip_accepts_photo_mutation(trip.status)
 
     validated_uploads = _validate_image_uploads(files)
-    prepared_items = []
+    uploads = []
     keys = set()
     for item in validated_uploads:
         key = None
@@ -434,19 +440,29 @@ def create_trip_photos(*, trip_id, actor, files: list, review_id: uuid.UUID | No
             if key in keys:
                 continue
             keys.add(key)
+        uploads.append((key, item))
+
+    matches = TripPhoto.objects.filter(
+        trip=trip, uploaded_by=actor, upload_key__in=keys,
+    ).select_related("uploaded_by")
+    # The count is only a hint. A delete can commit before we acquire the trip lock.
+    if keys and matches.count() == len(keys):
+        with transaction.atomic():
+            _lock_trip_for_photo_upload(trip_id, actor)
+            existing = matches.in_bulk(field_name="upload_key")
+            if len(existing) == len(keys):
+                return [existing[key] for key, _ in uploads]
+
+    prepared_items = []
+    for key, item in uploads:
         prepared = _render_trip_photo_variants(item.image_file, probe=item.probe)
         prepared_items.append(replace(prepared, upload_key=key))
 
     with transaction.atomic():
-        locked_membership = _get_active_membership(trip_id, actor, for_update=True)
-        _assert_trip_accepts_photo_mutation(locked_membership.trip.status)
-        existing = {
-            photo.upload_key: photo for photo in TripPhoto.objects.filter(
-                trip=trip, uploaded_by=actor, upload_key__in=keys,
-            ).select_related("uploaded_by")
-        }
+        locked_trip = _lock_trip_for_photo_upload(trip_id, actor)
+        existing = matches.in_bulk(field_name="upload_key")
         created = _build_photo_records(
-            trip=locked_membership.trip,
+            trip=locked_trip,
             actor=actor,
             prepared_items=[item for item in prepared_items if item.upload_key not in existing],
         )
