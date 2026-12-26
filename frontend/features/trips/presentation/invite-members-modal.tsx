@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import {
   isRecipientRejection,
@@ -67,7 +67,7 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
   const listLocked = sending || loadingFriends || loadFailed;
   const canSend = selected.size > 0 && selected.size <= MAX_INVITEES_PER_BATCH && !listLocked;
 
-  function toggleSelect(id: string) {
+  const toggleSelect = useCallback((id: string) => {
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
@@ -77,7 +77,7 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
       }
       return next;
     });
-  }
+  }, []);
 
   async function handleSend() {
     if (!canSend) return;
@@ -123,28 +123,17 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
           <p className="text-sm text-muted-foreground">No eligible friends to invite.</p>
         ) : (
           <ul className="max-h-64 space-y-2 overflow-y-auto overscroll-contain wrap-anywhere">
-            {friends.map((f) => {
-              const checked = selected.has(f.id);
+            {friends.map((friend) => {
+              const checked = selected.has(friend.id);
               return (
-                <li key={f.id}>
-                  <label
-                    htmlFor={`invite-${f.id}`}
-                    className={`flex w-full items-center gap-3 rounded-lg border p-3 transition-colors ${
-                      checked ? "border-primary bg-primary/10" : "border-border hover:bg-muted/50"
-                    } ${!checked && atLimit ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
-                  >
-                    <Checkbox
-                      id={`invite-${f.id}`}
-                      disabled={listLocked || (!checked && atLimit)}
-                      checked={checked}
-                      onCheckedChange={() => toggleSelect(f.id)}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="font-medium">{f.display_name}</p>
-                      <p className="text-xs text-muted-foreground">{f.identify_tag}</p>
-                    </div>
-                  </label>
-                </li>
+                <FriendRow
+                  key={friend.id}
+                  friend={friend}
+                  checked={checked}
+                  disabledByLimit={!checked && atLimit}
+                  listLocked={listLocked}
+                  onToggle={toggleSelect}
+                />
               );
             })}
           </ul>
@@ -185,3 +174,37 @@ export function InviteMembersModal({ tripId, onClose, onInvited }: Props) {
     </Dialog>
   );
 }
+
+type FriendRowProps = {
+  friend: InvitableFriend;
+  checked: boolean;
+  disabledByLimit: boolean;
+  listLocked: boolean;
+  onToggle: (id: string) => void;
+};
+
+const FriendRow = memo(function FriendRow({
+  friend, checked, disabledByLimit, listLocked, onToggle,
+}: FriendRowProps) {
+  return (
+    <li>
+      <label
+        htmlFor={`invite-${friend.id}`}
+        className={`flex w-full items-center gap-3 rounded-lg border p-3 transition-colors ${
+          checked ? "border-primary bg-primary/10" : "border-border hover:bg-muted/50"
+        } ${disabledByLimit ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}
+      >
+        <Checkbox
+          id={`invite-${friend.id}`}
+          disabled={listLocked || disabledByLimit}
+          checked={checked}
+          onCheckedChange={() => onToggle(friend.id)}
+        />
+        <div className="min-w-0 flex-1">
+          <p className="font-medium">{friend.display_name}</p>
+          <p className="text-xs text-muted-foreground">{friend.identify_tag}</p>
+        </div>
+      </label>
+    </li>
+  );
+});
