@@ -7,11 +7,8 @@ from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.conf import settings
 
-from chat.services import (
-    build_visible_chat_event_for_viewer,
-    ensure_user_can_access_trip_chat,
-    ensure_ws_viewer_can_access_trip_chat,
-)
+from chat.delivery import ensure_typing_access, visible_chat_event
+from chat.services import ensure_user_can_access_trip_chat
 from realtime.services import (
     WebSocketSessionExpiredError,
     can_ws_user_read_trip,
@@ -328,10 +325,7 @@ class RealtimeConsumer(BaseConsumer):
             return
 
         try:
-            # Rechecks the session, membership and hiding in one query.
-            payload = await database_sync_to_async(build_visible_chat_event_for_viewer)(
-                data, self.user,
-            )
+            payload = await visible_chat_event(data, self.user)
         except WebSocketSessionExpiredError:
             await self._close_expired_session()
             return
@@ -364,10 +358,7 @@ class RealtimeConsumer(BaseConsumer):
             logger.warning("%s event received without trip_id", label)
             return
         try:
-            await database_sync_to_async(ensure_ws_viewer_can_access_trip_chat)(
-                self.user,
-                trip_id,
-            )
+            await ensure_typing_access(self.user, trip_id)
         except WebSocketSessionExpiredError:
             await self._close_expired_session()
             return
