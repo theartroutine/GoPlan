@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import type {
   MemoryPhotoLimits,
@@ -86,6 +86,15 @@ export function CreateMemoryDialog({
     };
   }, [open, tripId, attempt]);
 
+  const togglePhoto = useCallback((photoId: string) => {
+    if (submitting || !photoLimits) return;
+    setSelectedPhotoIds((ids) => {
+      if (ids.includes(photoId)) return ids.filter((id) => id !== photoId);
+      return ids.length < photoLimits.max ? [...ids, photoId] : ids;
+    });
+    setError(null);
+  }, [photoLimits, submitting]);
+
   const canCreate = sourceMode === "auto" || (
     photoLimits !== null &&
     selectedPhotoIds.length >= photoLimits.min &&
@@ -169,7 +178,7 @@ export function CreateMemoryDialog({
                 selectedIds={selectedPhotoIds}
                 maxSelectable={photoLimits?.max ?? 0}
                 disabled={submitting || !photoLimits}
-                onSelectionChange={(ids) => { setSelectedPhotoIds(ids); setError(null); }}
+                onTogglePhoto={togglePhoto}
               />
             </div>
           ) : (
