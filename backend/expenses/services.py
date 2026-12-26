@@ -3,9 +3,10 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict, deque
-from collections.abc import Sequence, Sized
+from collections.abc import Iterator, Sequence, Sized
 from datetime import timedelta
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
+from heapq import nsmallest
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
@@ -436,7 +437,7 @@ def split_expense_amount(
     return [minor_units_to_amount(share, currency) for share in shares]
 
 
-def _first_group_candidates(items: Sequence[tuple[object, Decimal]]) -> list[tuple[int, ...]]:
+def _first_group_candidates(items: Sequence[tuple[object, Decimal]]) -> Iterator[tuple[int, ...]]:
     """Find proper zero-sum groups containing the lowest ID."""
 
     def subsets(start: int, end: int) -> list[tuple[Decimal, tuple[int, ...]]]:
@@ -451,12 +452,10 @@ def _first_group_candidates(items: Sequence[tuple[object, Decimal]]) -> list[tup
     right: dict[Decimal, list[tuple[int, ...]]] = defaultdict(list)
     for total, group in subsets(middle, len(items)):
         right[total].append(group)
-    return [
-        (0,) + group + other
-        for total, group in subsets(1, middle)
-        for other in right.get(-(items[0][1] + total), ())
-        if 1 + len(group) + len(other) < len(items)
-    ]
+    for total, group in subsets(1, middle):
+        for other in right.get(-(items[0][1] + total), ()):
+            if 1 + len(group) + len(other) < len(items):
+                yield (0,) + group + other
 
 
 def _max_zero_sum_partition(
@@ -464,14 +463,15 @@ def _max_zero_sum_partition(
     creditors: int,
 ) -> tuple[tuple[int, ...], ...]:
     """Partition nonzero balances sorted by user ID, breaking ties by group IDs."""
-    candidates = _first_group_candidates(items)
+    # Every group needs both signs. With only two of either sign, the
+    # smallest first tuple fixes the optimal split. Keep only that candidate.
+    matches = _first_group_candidates(items)
+    max_groups = min(creditors, len(items) - creditors)
+    candidates = nsmallest(1, matches) if max_groups == 2 else list(matches)
     if not candidates:
         return (tuple(range(len(items))),)
-    # A single candidate leaves only one possible split. With just two of
-    # either sign, every split is optimal since each group needs both signs.
-    # The first group's index tuple decides the tie and fixes the remainder.
-    if len(candidates) == 1 or min(creditors, len(items) - creditors) == 2:
-        first_group = min(candidates)
+    if len(candidates) == 1:
+        first_group = candidates[0]
         return first_group, tuple(i for i in range(len(items)) if i not in first_group)
 
     def indices(mask: int) -> tuple[int, ...]:

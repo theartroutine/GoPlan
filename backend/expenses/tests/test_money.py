@@ -137,6 +137,23 @@ class MoneyHelperTests(SimpleTestCase):
             ],
         )
 
+    def test_unique_split_keeps_the_last_cent_of_an_aggregate_above_the_transfer_limit(self):
+        # Only ADG and BCEF balance independently. A owes one cent more
+        # than a transfer can hold, but each payment fits exactly.
+        amounts = ["-1000000000000", "-0.12", "0.04", "999999999999.99", "-0.08", "0.16", "0.01"]
+        balances = dict(zip("ABCDEFG", map(Decimal, amounts)))
+
+        self.assertEqual(
+            build_settlement_transfers(balances),
+            [
+                {"payer": "A", "recipient": "D", "amount": Decimal("999999999999.99")},
+                {"payer": "A", "recipient": "G", "amount": Decimal("0.01")},
+                {"payer": "B", "recipient": "C", "amount": Decimal("0.04")},
+                {"payer": "B", "recipient": "F", "amount": Decimal("0.08")},
+                {"payer": "E", "recipient": "F", "amount": Decimal("0.08")},
+            ],
+        )
+
     def test_small_decimal_plans_match_exhaustive_minimum(self):
         def minimum_moves(amounts):
             if not amounts:
