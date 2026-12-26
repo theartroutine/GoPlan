@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("a throttled session check waits for the server, then reopens the page", async ({ page }, info) => {
+test("a throttled session check waits for the server, then reopens the page", { tag: "@window-recovery" }, async ({ page }, info) => {
   await page.setExtraHTTPHeaders({ "X-Real-IP": info.project.use.hasTouch ? "198.51.100.62" : "198.51.100.61" });
   await page.goto("/login");
   await page.getByLabel("Email", { exact: true }).fill(`taxi5-${info.project.name}@example.test`);

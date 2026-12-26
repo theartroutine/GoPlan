@@ -141,7 +141,7 @@ codec playback or browsers other than Chromium.
 
 ## CI evidence
 
-[Web and Django](../../.github/workflows/web-backend.yml) runs two independent jobs in parallel for application changes. Each gets a fresh stack and seeds only its own accounts. Each job has one worker, no retries and a 15-minute limit. The two jobs report failures independently. The job summary lists elapsed times for build, containers and migrations, fixtures, startup and Playwright.
+[Web and Django](../../.github/workflows/web-backend.yml) runs six jobs per device for application changes. Two tests wait through real throttle windows. Their Playwright tags put each in its own job. Playwright divides the rest into four file-based shards per device, including HTTP contracts on desktop only. Each job gets a fresh stack with the fixtures for its suite, one worker, no retries and a 15-minute limit. The job summary lists elapsed times for build, containers and migrations, fixtures, startup and Playwright.
 
 Use these commands from `frontend/` with the backend environment active.
 
@@ -150,9 +150,10 @@ Use these commands from `frontend/` with the backend environment active.
 | `pnpm test:e2e` | All projects on one fresh stack |
 | `pnpm test:e2e --suite desktop` | HTTP contracts once and desktop journeys |
 | `pnpm test:e2e --suite phone` | 375 px touch journeys |
-| `node e2e/check-suites.mjs` | Compare both CI lists with the full Playwright list without launching services |
+| `pnpm test:e2e --suite phone --part 1/4` | A single CI partition. Use `trip` or `recovery` for a throttle window |
+| `node e2e/check-suites.mjs` | Compare every CI partition with the full Playwright list without launching services |
 
-Use `*.journey.ts` for browser tests and `*.contract.ts` for HTTP contracts. The desktop job checks that the split covers every test exactly once. Keep device-specific fixtures independent and retain the real throttle window in the two-person trip journey.
+Use `*.journey.ts` for browser tests and `*.contract.ts` for HTTP contracts. The first job verifies that the matrix from `check-suites.mjs --matrix` covers every test exactly once. Keep device-specific fixtures independent and retain the real throttle window in the two-person trip journey.
 
 [Offline itinerary journeys](offline.journey.ts) use the existing Tokyo trips
 and a real service worker. Playwright disconnects the browser context, closes

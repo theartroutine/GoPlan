@@ -24,6 +24,7 @@ jobs:
       django: ${{ steps.changes.outputs.django }}
       web: ${{ steps.changes.outputs.web }}
       browser: ${{ steps.changes.outputs.browser }}
+      browser_matrix: ${{ steps.changes.outputs.browser_matrix }}
       prototype: ${{ steps.changes.outputs.prototype }}
       benchmarks: ${{ steps.changes.outputs.benchmarks }}
     steps:
@@ -37,7 +38,9 @@ jobs:
           # The first parent of the checked-out PR merge commit is its tested base.
           # Pushes to main ignore it and select every job.
           BASE_SHA: HEAD^1
-        run: python3 tools/ci/checks.py >> "$GITHUB_OUTPUT"
+        run: |
+          python3 tools/ci/checks.py >> "$GITHUB_OUTPUT"
+          node frontend/e2e/check-suites.mjs --matrix >> "$GITHUB_OUTPUT"
 
   django:
     needs: scope
@@ -142,11 +145,10 @@ jobs:
   browser:
     needs: scope
     if: needs.scope.outputs.browser == 'true'
-    name: Browser journeys (${{ matrix.suite }})
+    name: Browser journeys (${{ matrix.suite }}, ${{ matrix.part }})
     strategy:
       fail-fast: false
-      matrix:
-        suite: [desktop, phone]
+      matrix: ${{ fromJSON(needs.scope.outputs.browser_matrix) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -189,9 +191,13 @@ jobs:
           wait "$postgres"
           wait "$redis"
       - name: Verify complete, disjoint browser coverage
-        if: matrix.suite == 'desktop'
+        if: strategy.job-index == 0
         run: node e2e/check-suites.mjs
-      - run: pnpm test:e2e --suite ${{ matrix.suite }}
+      - name: Run browser partition
+        env:
+          SUITE: ${{ matrix.suite }}
+          PART: ${{ matrix.part }}
+        run: pnpm test:e2e --suite "$SUITE" --part "$PART"
 
   prototype:
     needs: scope

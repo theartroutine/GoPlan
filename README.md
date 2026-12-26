@@ -263,13 +263,13 @@ Codex uses the permissions granted by the host, such as T3 Code or your local Co
 
 ### Verification
 
-[Web and Django](.github/workflows/web-backend.yml) [selects checks](tools/ci/checks.py) for each pull request to `main`. Web and Django changes run their respective checks plus both browser jobs. CI changes run every job. Unknown paths or an empty comparison run the full application checks. Known documentation changes alone only need selection and the final **CI Gate**. Every push to `main` runs every job, so PRs that pass alone but break together are caught after merging. A newer push to a pull request cancels its older run, but runs on `main` are never cancelled. The gate verifies that every selected job succeeded and every unselected job was skipped. If branch protection is enabled, require the stable **CI Gate** check so path-specific jobs can be skipped. Merging to `main` does not deploy it.
+[Web and Django](.github/workflows/web-backend.yml) [selects checks](tools/ci/checks.py) for each pull request to `main`. Web and Django changes run their respective checks plus all browser partitions. CI changes run every job. Unknown paths or an empty comparison run the full application checks. Known documentation changes alone only need selection and the final **CI Gate**. Every push to `main` runs every job, so PRs that pass alone but break together are caught after merging. A newer push to a pull request cancels its older run, but runs on `main` are never cancelled. The gate verifies that every selected job succeeded and every unselected job was skipped. If branch protection is enabled, require the stable **CI Gate** check so path-specific jobs can be skipped. Merging to `main` does not deploy it.
 
 | Job | Local verification |
 |---|---|
 | Django | From `backend/`, run the commands below with Python 3.12, [requirements](backend/requirements.txt), FFmpeg, a disposable PostgreSQL 16 database and Redis 7. |
 | Web | From `frontend/`, run [lint, type checking, Vitest and the Next.js build](frontend/README.md#local-checks). |
-| Browser journeys | Follow the [Linux setup](frontend/e2e/README.md) and run `pnpm test:e2e` from `frontend/`. The full local run covers the same tests as the two parallel CI jobs. |
+| Browser journeys | Follow the [Linux setup](frontend/e2e/README.md) and run `pnpm test:e2e` from `frontend/`. The full local run covers the same tests as the parallel CI jobs. |
 | Design prototypes | For changes to the [design lab](tools/design-system/README.md) or [navigation pilot](tools/navigation/README.md) and their shared Node or Playwright setup, serve the shared reference sites and run both verification scripts as documented. |
 | Benchmark tests | For benchmark or shared runner changes, use the [benchmark setup](tools/benchmarks/README.md) and run `python -m unittest discover -s tools/benchmarks`. |
 
