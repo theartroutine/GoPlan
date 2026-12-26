@@ -596,6 +596,58 @@ def _assert_expense_version(expense: Expense, expected_updated_at) -> None:
         raise ParticipantConflictError("This expense changed. Reload it and check the amounts.")
 
 
+def _lock_contribution_expense(trip_id, expense_id, actor) -> tuple[Trip, Expense]:
+    trip, membership = _get_member_trip(trip_id, actor, for_update=True)
+    if membership.role != TripRole.CAPTAIN:
+        raise TripPermissionError("Only the trip captain can perform this action.")
+    _assert_trip_open_for_expenses(trip)
+
+    expense = _get_expense_for_update(trip, expense_id)
+    _assert_expense_unlocked(expense)
+    return trip, expense
+
+
+@transaction.atomic
+def mark_all_participants_paid(*, trip_id, expense_id, actor) -> list[ExpenseContribution]:
+    trip, expense = _lock_contribution_expense(trip_id, expense_id, actor)
+    # Use the saved order and shares, including zero shares and former members.
+    shares = expense.participants.values_list("user_id", "share_amount")
+    existing = {row.user_id: row for row in expense.contributions.select_for_update()}
+    contributions = []
+    events = []
+    changed = False
+    for user_id, share in shares:
+        amount = normalize_non_negative_currency_amount(share, expense.currency_code)
+        row = existing.get(user_id)
+        if row is None:
+            row = ExpenseContribution(expense=expense, user_id=user_id, amount=Decimal("0"))
+        if row.amount != amount:
+            changed = True
+        row.amount = amount
+        row.updated_by = actor
+        contributions.append(row)
+        events.append(ExpenseLedgerEntry(
+            trip=trip, expense=expense, actor=actor,
+            event_type=ExpenseLedgerEventType.CONTRIBUTION_SET,
+            payload={"user_id": str(user_id), "amount": str(amount)},
+        ))
+
+    if not contributions:
+        return []
+
+    # Reuse the locked IDs. One ordered upsert refreshes auto_now even for
+    # unchanged payments, just like saving each contribution individually.
+    ExpenseContribution.objects.bulk_create(
+        contributions, update_conflicts=True, unique_fields=["expense", "user"],
+        update_fields=["amount", "updated_by", "updated_at"],
+    )
+    if changed:
+        _save_expense_change(expense)
+    ExpenseLedgerEntry.objects.bulk_create(events)
+    invalidate_trip_tab(trip.pk, "expenses")
+    return contributions
+
+
 @transaction.atomic
 def set_contribution(
     *,
@@ -606,13 +658,7 @@ def set_contribution(
     amount: Decimal,
     expected_updated_at=None,
 ) -> ExpenseContribution:
-    trip, membership = _get_member_trip(trip_id, actor, for_update=True)
-    if membership.role != TripRole.CAPTAIN:
-        raise TripPermissionError("Only the trip captain can perform this action.")
-    _assert_trip_open_for_expenses(trip)
-
-    expense = _get_expense_for_update(trip, expense_id)
-    _assert_expense_unlocked(expense)
+    trip, expense = _lock_contribution_expense(trip_id, expense_id, actor)
     _assert_expense_version(expense, expected_updated_at)
     normalized_amount = normalize_non_negative_currency_amount(amount, expense.currency_code)
 
