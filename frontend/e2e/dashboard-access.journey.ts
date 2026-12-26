@@ -37,6 +37,7 @@ test("My Trips drops a trip when its captain removes the traveler", async ({ pag
       constructor(url: string | URL, protocols?: string | string[]) {
         super(url, protocols);
         this.addEventListener("open", () => document.body.setAttribute("data-socket", "open"));
+        this.addEventListener("close", () => document.body.setAttribute("data-socket", "closed"));
         this.addEventListener("message", (event) => {
           if (!document.body?.hasAttribute("data-drop-removal")) return;
           if (JSON.parse(event.data).notification?.notification_type !== "TRIP_MEMBER_REMOVED") return;
@@ -88,9 +89,36 @@ test("My Trips drops a trip when its captain removes the traveler", async ({ pag
   await activate(page.getByRole("link", { name: "Reset filters" }));
   await expect(page.getByRole("link", { name: /Planning ·.*Quay boats/ })).toBeVisible();
   await expect(card(page, "Quay boats")).toBeVisible();
+  await activate(button(page, "Load more trips"));
+  await expect(trips(page)).toHaveCount(21);
+
+  // Lose page two and the removal notice after page one included Quay boats.
+  // Hold the next ticket so reconnect cannot mask a stale retry.
+  const pending = Promise.withResolvers<void>();
+  const drop = Promise.withResolvers<void>();
+  const reconnect = Promise.withResolvers<void>();
+  await page.route("**/api/realtime/ws-ticket", async (route) => {
+    await reconnect.promise;
+    await route.continue();
+  });
+  await page.route("**/api/trips?cursor=*", async (route) => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    pending.resolve();
+    await drop.promise;
+    await route.abort("internetdisconnected");
+  }, { times: 1 });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await pending.promise;
   await page.evaluate(() => document.body.setAttribute("data-drop-removal", ""));
-  const reconnected = page.waitForEvent("websocket", (ws) => ws.url().endsWith("/ws/realtime"));
   await removeTraveler(lead, boatsPath!);
+  await expect(page.locator("body")).toHaveAttribute("data-socket", "closed");
+  drop.resolve();
+  await expect(card(page, "Quay boats")).toHaveCount(0);
+  await expect(trips(page)).toHaveCount(20);
+  await expect(card(page, "Quay market")).toBeVisible();
+  const reconnected = page.waitForEvent("websocket", (ws) => ws.url().endsWith("/ws/realtime"));
+  reconnect.resolve();
   await reconnected;
   await expect(page.getByRole("main").getByRole("link", { name: /Quay boats/ })).toHaveCount(0);
   await expect(page.getByRole("main")).not.toContainText("Can Tho");

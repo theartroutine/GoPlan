@@ -2,7 +2,9 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { tokenManager } from "@/features/auth/infrastructure/token-manager";
 import { useNotifications } from "@/features/notifications/application/notifications-context";
+import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 import { getApiErrorStatus } from "@/shared/http/api-errors";
 import { readFailure } from "@/shared/http/read-failure";
 import { useTripAccessEvents } from "@/features/trips/application/use-trip-access-events";
@@ -78,19 +80,59 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
     const controller = new AbortController();
     activeRead.current = controller;
     const { signal } = controller;
+    const session = tokenManager.version();
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-    async function loadTrips(attempt = 0) {
+    // A lost removal notice can invalidate any earlier page. The socket may
+    // still appear connected after the browser has already gone offline.
+    let wentOffline = !navigator.onLine;
+    window.addEventListener("offline", () => { wentOffline = true; }, { signal, once: true });
+    const canResume = () => !wentOffline && wsManager.getStatus() === "connected";
+
+    function denyAccess() {
+      setTrips([]);
+      setNext(null);
+      setUnavailable(true);
+      setError("Trips unavailable. Reload to check access.");
+      setLoading(false);
+      setRefreshing(false);
+    }
+
+    // Token renewal keeps the session version. A replacement session must
+    // never inherit rows or a cursor from a pending page or retry.
+    function isCurrent() {
+      if (signal.aborted) return false;
+      if (session === tokenManager.version()) return true;
+      controller.abort();
+      if (!tokenManager.get()) {
+        denyAccess();
+      } else {
+        setTrips([]);
+        setNext(null);
+        setLoading(true);
+        setRequest({ pages: 1 });
+      }
+      return false;
+    }
+
+    async function loadTrips(
+      attempt = 0,
+      rows: TripListItem[] = [],
+      cursor = request.cursor,
+      remaining = request.cursor ? 1 : request.pages,
+    ) {
+      const resumed = rows.length > 0;
       try {
-        const rows: TripListItem[] = [];
-        let cursor = request.cursor;
-        let remaining = request.cursor ? 1 : request.pages;
         do {
           const data = await bffListTrips(
             { cursor, q: q || undefined, status: status ?? undefined },
             signal,
           );
-          if (signal.aborted) return;
+          if (!isCurrent()) return;
+          if (resumed && !canResume()) {
+            // Spend only the remaining retry budget on a fresh read.
+            throw new Error("Lost trip access updates during retry.");
+          }
           rows.push(...data.results);
           cursor = data.next ?? undefined;
           remaining -= 1;
@@ -106,29 +148,24 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
         setLoading(false);
         setRefreshing(false);
       } catch (error) {
-        if (signal.aborted) return;
+        if (!isCurrent()) return;
 
         const status = getApiErrorStatus(error);
         const reason = readFailure(error);
-        // Reads from the start get bounded network recovery. Load more waits for a retry.
+        // Share one retry budget across the refresh. Load more stays manual.
+        const softAuth = status === 401 && reason === "temporary" && attempt === 0;
         if (!request.cursor && attempt < RETRY_DELAYS_MS.length &&
-          (status === null || status >= 500 || (status === 401 && reason === "temporary" && attempt === 0))) {
+          (status === null || status >= 500 || softAuth)) {
           retryTimer = setTimeout(() => {
-            if (!signal.aborted) {
-              void loadTrips(attempt + 1);
-            }
+            if (!isCurrent()) return;
+            if (softAuth || !canResume()) void loadTrips(attempt + 1);
+            else void loadTrips(attempt + 1, rows, cursor, remaining);
           }, RETRY_DELAYS_MS[attempt]);
           return;
         }
 
-        if (reason === "unavailable") {
-          setTrips([]);
-          setNext(null);
-          setUnavailable(true);
-          setError("Trips unavailable. Reload to check access.");
-        } else {
-          setError(status === 429 ? "Too many requests. Please wait before retrying." : LOAD_TRIPS_ERROR_MESSAGE);
-        }
+        if (reason === "unavailable") return denyAccess();
+        setError(status === 429 ? "Too many requests. Please wait before retrying." : LOAD_TRIPS_ERROR_MESSAGE);
         setLoading(false);
         setRefreshing(false);
       }
