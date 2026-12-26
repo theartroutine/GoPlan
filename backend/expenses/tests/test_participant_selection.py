@@ -2,14 +2,17 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from queue import Queue
 from time import monotonic, sleep
+from unittest.mock import patch
 
 from django.db import connection, connections, transaction
 from django.test import TransactionTestCase
 from rest_framework.test import APITestCase
 
+from accounts.models import User
 from expenses.models import Expense
 from expenses.services import (
     ExpenseServiceError,
+    _selected_members,
     create_expense,
     finalize_settlement,
     set_contribution,
@@ -41,6 +44,20 @@ class ParticipantSelectionTests(APITestCase):
 
     def post(self, **fields):
         return self.client.post(self.url, {"title": "Taxi", "total_amount": "100000", **fields}, format="json")
+
+    def test_subset_loads_only_selected_members_and_users(self):
+        with (
+            patch.object(TripMember, "from_db", wraps=TripMember.from_db) as memberships,
+            patch.object(User, "from_db", wraps=User.from_db) as users,
+            self.assertNumQueries(1),
+        ):
+            members = _selected_members(self.trip, [self.ids[5], self.ids[1]])
+            self.assertEqual(
+                [(m.user_id, m.user.display_name, m.user.identify_tag) for m in members],
+                [(u.id, u.display_name, u.identify_tag) for u in (self.users[1], self.users[5])],
+            )
+        self.assertEqual(memberships.call_count, 2)
+        self.assertEqual(users.call_count, 2)
 
     def test_subset_excludes_captain_and_only_riders_settle(self):
         riders = self.ids[1:4]
