@@ -160,10 +160,23 @@ jobs:
           cache_dependency_path: frontend/pnpm-lock.yaml
       - name: Install browser stack
         run: |
+          # Pull the same images the disposable stack starts after the build.
+          docker pull postgres:16-alpine &
+          postgres=$!
+          docker pull redis:7-alpine &
+          redis=$!
+          python -m pip install -r ../backend/requirements.txt &
+          pip_install=$!
+
+          # Keep both apt users in sequence to avoid package lock contention.
           pnpm install --frozen-lockfile
-          python -m pip install -r ../backend/requirements.txt
           pnpm exec playwright install --with-deps chromium
           sudo apt-get install -y --no-install-recommends ffmpeg
+
+          # A bare wait would hide background failures.
+          wait "$pip_install"
+          wait "$postgres"
+          wait "$redis"
       - name: Verify complete, disjoint browser coverage
         if: matrix.suite == 'desktop'
         run: node e2e/check-suites.mjs

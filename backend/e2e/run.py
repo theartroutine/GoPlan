@@ -216,9 +216,12 @@ def run(stack, tmp, suite):
     browser = dict(base, NEXT_PUBLIC_APP_BASE_URL=web, NEXT_TELEMETRY_DISABLED="1",
                    NEXT_PUBLIC_API_BASE_URL=f"http://{HOST}:{api_port}",
                    NEXT_PUBLIC_WS_URL=f"ws://{HOST}:{api_port}")
-    subprocess.run(["node", "node_modules/next/dist/bin/next", "build"], cwd=frontend, env=browser, check=True)
-
-    mark("Copy and Next.js build")
+    # The build needs only the allocated origins. Prepare the disposable
+    # services while it runs, and stop its process group on early exit.
+    build = subprocess.Popen(["node", "node_modules/next/dist/bin/next", "build"],
+                             cwd=frontend, env=browser, start_new_session=True)
+    stack.callback(stop, build)
+    mark("Copy and start Next.js build")
     os.environ.clear()
     os.environ.update(base, DOCKER_HOST="unix:///var/run/docker.sock")
     proxy_secret = secrets.token_hex(32)
@@ -257,6 +260,9 @@ def run(stack, tmp, suite):
         Image.new("RGB", (320, 180), (40 * index, 120, 200)).save(tmp / f"{index}.jpg")
 
     mark("Seed and media fixtures")
+    if build.wait():
+        raise subprocess.CalledProcessError(build.returncode, build.args)
+    mark("Remaining wait for Next.js build")
     worker = serve(stack, BACKEND, os.environ, sys.executable, "-m", "e2e.worker")
     api = serve(stack, BACKEND, os.environ, sys.executable, "-m", "daphne",
                 "-b", HOST, "-p", api_port, "configs.asgi:application")
