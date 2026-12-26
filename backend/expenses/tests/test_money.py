@@ -109,6 +109,51 @@ class MoneyHelperTests(SimpleTestCase):
             ],
         )
 
+    def test_two_debtors_keep_the_earliest_recipient_on_equal_subset_sums(self):
+        amounts = ["0.01", "-0.05", "0.02", "-0.02", "0.02", "0.02"]
+        balances = dict(zip("ABCDEF", map(Decimal, amounts)))
+
+        # B can pay any two of C, E and F. The first group is ABCE.
+        self.assertEqual(
+            build_settlement_transfers(dict(reversed(balances.items()))),
+            [
+                {"payer": "B", "recipient": "A", "amount": Decimal("0.01")},
+                {"payer": "B", "recipient": "C", "amount": Decimal("0.02")},
+                {"payer": "B", "recipient": "E", "amount": Decimal("0.02")},
+                {"payer": "D", "recipient": "F", "amount": Decimal("0.02")},
+            ],
+        )
+
+    def test_two_creditors_without_a_proper_split_share_a_debtor(self):
+        balances = dict(zip("ABCDE", map(Decimal, [-2, -2, -2, 3, 3])))
+
+        self.assertEqual(
+            build_settlement_transfers(balances),
+            [
+                {"payer": "A", "recipient": "D", "amount": Decimal("2")},
+                {"payer": "B", "recipient": "D", "amount": Decimal("1")},
+                {"payer": "B", "recipient": "E", "amount": Decimal("1")},
+                {"payer": "C", "recipient": "E", "amount": Decimal("2")},
+            ],
+        )
+
+    def test_unique_split_keeps_the_last_cent_of_an_aggregate_above_the_transfer_limit(self):
+        # Only ADG and BCEF balance independently. A owes one cent more
+        # than a transfer can hold, but each payment fits exactly.
+        amounts = ["-1000000000000", "-0.12", "0.04", "999999999999.99", "-0.08", "0.16", "0.01"]
+        balances = dict(zip("ABCDEFG", map(Decimal, amounts)))
+
+        self.assertEqual(
+            build_settlement_transfers(balances),
+            [
+                {"payer": "A", "recipient": "D", "amount": Decimal("999999999999.99")},
+                {"payer": "A", "recipient": "G", "amount": Decimal("0.01")},
+                {"payer": "B", "recipient": "C", "amount": Decimal("0.04")},
+                {"payer": "B", "recipient": "F", "amount": Decimal("0.08")},
+                {"payer": "E", "recipient": "F", "amount": Decimal("0.08")},
+            ],
+        )
+
     def test_small_decimal_plans_match_exhaustive_minimum(self):
         def minimum_moves(amounts):
             if not amounts:
@@ -146,8 +191,24 @@ class MoneyHelperTests(SimpleTestCase):
         amounts = [1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 5, -15, -8, -6, -4, -2, 0]
         balances = {f"user-{i:02}": Decimal(value) for i, value in enumerate(amounts)}
 
-        # The five debtors can each fund a separate group of creditors.
-        self.assertEqual(len(build_settlement_transfers(balances)), 11)
+        # Each debtor can fund a separate group. Preserve ID order among
+        # optimal plans even when an earlier first group leaves fewer groups.
+        transfers = build_settlement_transfers(balances)
+        groups = [
+            (12, [0, 1, 2, 6]),
+            (15, [3]),
+            (13, [4, 5]),
+            (14, [7]),
+            (11, [8, 9, 10]),
+        ]
+        self.assertEqual(
+            [(row["payer"], row["recipient"]) for row in transfers],
+            [
+                (f"user-{payer:02}", f"user-{recipient:02}")
+                for payer, recipients in groups
+                for recipient in recipients
+            ],
+        )
 
     def test_large_group_keeps_greedy_split_when_a_pair_would_overflow(self):
         half = 500_000_000_000
