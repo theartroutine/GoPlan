@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { createContext, memo, useCallback, useContext, useMemo, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
 
+import type { FriendRequest } from "@/features/friends/domain/types";
 import {
   bffAcceptRequest,
   bffCancelRequest,
@@ -20,19 +21,74 @@ import { Spinner } from "@/shared/ui/spinner";
 type Tab = "incoming" | "outgoing";
 type Action = "accept" | "decline" | "cancel";
 
+type Pending = { id: string; action: Action } | null;
+
+// All buttons must disable together, but the user cards do not change.
+const RequestActions = createContext<{
+  pending: Pending;
+  handleAction: (id: string, action: Action) => Promise<void>;
+} | null>(null);
+
+function RequestButtons({ id, tab }: { id: string; tab: Tab }) {
+  const actions = useContext(RequestActions);
+  if (!actions) throw new Error("Missing request actions");
+  const { pending, handleAction } = actions;
+  const active = pending?.id === id ? pending.action : null;
+
+  if (tab === "outgoing") {
+    return (
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={pending !== null}
+        onClick={() => handleAction(id, "cancel")}
+      >
+        {pending?.id === id ? "Cancelling…" : "Cancel request"}
+      </Button>
+    );
+  }
+
+  return (
+    <>
+      <Button
+        size="sm"
+        disabled={pending !== null}
+        onClick={() => handleAction(id, "accept")}
+      >
+        {active === "accept" ? "Accepting…" : "Accept"}
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={pending !== null}
+        onClick={() => handleAction(id, "decline")}
+      >
+        {active === "decline" ? "Declining…" : "Decline"}
+      </Button>
+    </>
+  );
+}
+
+const RequestRow = memo(function RequestRow({ request, tab }: { request: FriendRequest; tab: Tab }) {
+  return (
+    <FriendCard
+      user={tab === "incoming" ? request.sender : request.receiver}
+      actions={<RequestButtons id={request.id} tab={tab} />}
+    />
+  );
+});
+
 export function FriendRequestsContent() {
   const [tab, setTab] = useState<Tab>("incoming");
   const incoming = useCursorList(bffIncomingRequests, (request) => request.id);
   const outgoing = useCursorList(bffOutgoingRequests, (request) => request.id);
   const list = tab === "incoming" ? incoming : outgoing;
-  const [pending, setPending] = useState<{ id: string; action: Action } | null>(null);
+  const [pending, setPending] = useState<Pending>(null);
   const [result, setResult] = useState<{ tab: Tab; message: string } | null>(null);
   const [actionError, setActionError] = useState<Tab | null>(null);
 
-  const handleAction = async (
-    id: string,
-    action: Action,
-  ) => {
+  const { setItems } = list;
+  const handleAction = useCallback(async (id: string, action: Action) => {
     if (pending !== null) return;
     setResult(null);
     setPending({ id, action });
@@ -51,13 +107,14 @@ export function FriendRequestsContent() {
         cancel: "Request cancelled.",
       }[action];
       setResult({ tab, message });
-      list.setItems((prev) => prev.filter((r) => r.id !== id));
+      setItems((prev) => prev.filter((r) => r.id !== id));
     } catch {
       setActionError(tab);
     } finally {
       setPending(null);
     }
-  };
+  }, [pending, setItems, tab]);
+  const actions = useMemo(() => ({ pending, handleAction }), [pending, handleAction]);
 
   return (
     <div className="space-y-5">
@@ -116,49 +173,11 @@ export function FriendRequestsContent() {
 
       {!list.loading && (
         <div className="divide-y">
-          {tab === "incoming" &&
-            incoming.items.map((req) => (
-              <FriendCard
-                key={req.id}
-                user={req.sender}
-                actions={
-                  <>
-                    <Button
-                      size="sm"
-                      disabled={pending !== null}
-                      onClick={() => handleAction(req.id, "accept")}
-                    >
-                      {pending?.id === req.id && pending.action === "accept" ? "Accepting…" : "Accept"}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={pending !== null}
-                      onClick={() => handleAction(req.id, "decline")}
-                    >
-                      {pending?.id === req.id && pending.action === "decline" ? "Declining…" : "Decline"}
-                    </Button>
-                  </>
-                }
-              />
+          <RequestActions value={actions}>
+            {list.items.map((request) => (
+              <RequestRow key={request.id} request={request} tab={tab} />
             ))}
-          {tab === "outgoing" &&
-            outgoing.items.map((req) => (
-              <FriendCard
-                key={req.id}
-                user={req.receiver}
-                actions={
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={pending !== null}
-                    onClick={() => handleAction(req.id, "cancel")}
-                  >
-                    {pending?.id === req.id ? "Cancelling…" : "Cancel request"}
-                  </Button>
-                }
-              />
-            ))}
+          </RequestActions>
           {list.failure ? (
             <ListReadError
               failure={list.failure}

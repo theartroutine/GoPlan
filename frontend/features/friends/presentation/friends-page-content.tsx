@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useCallback, useState } from "react";
 import { UserPlus, Users } from "lucide-react";
 import Link from "next/link";
 
@@ -22,12 +22,45 @@ import { ListReadError, LoadMore } from "@/shared/ui/list-read-state";
 import { Button } from "@/shared/ui/button";
 import { Spinner } from "@/shared/ui/spinner";
 
+const FriendRow = memo(function FriendRow({ friend, removing, onRemove }: {
+  friend: Friend;
+  removing: boolean;
+  onRemove: (friend: Friend) => void;
+}) {
+  return (
+    <FriendCard
+      user={friend.user}
+      actions={
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground hover:text-destructive"
+          disabled={removing}
+          aria-label={`Remove ${friend.user.display_name}`}
+          onClick={() => onRemove(friend)}
+        >
+          {removing ? (
+            <Spinner className="h-4 w-4" />
+          ) : (
+            "Remove"
+          )}
+        </Button>
+      }
+    />
+  );
+});
+
 export function FriendsPageContent() {
   const list = useCursorList(bffFriendList, (friend) => friend.friendship_id);
   const friends = list.items;
   const [removeError, setRemoveError] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<Friend | null>(null);
+
+  const confirmRemove = useCallback((friend: Friend) => {
+    setRemoveError(false);
+    setConfirmTarget(friend);
+  }, []);
 
   const handleRemove = async (friendshipId: string) => {
     setRemovingId(friendshipId);
@@ -80,25 +113,11 @@ export function FriendsPageContent() {
             {friends.length}{list.hasMore ? "+" : ""} friend{friends.length !== 1 ? "s" : ""}
           </p>
           {friends.map((friend) => (
-            <FriendCard
+            <FriendRow
               key={friend.friendship_id}
-              user={friend.user}
-              actions={
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-muted-foreground hover:text-destructive"
-                  disabled={removingId === friend.friendship_id}
-                  aria-label={`Remove ${friend.user.display_name}`}
-                  onClick={() => { setRemoveError(false); setConfirmTarget(friend); }}
-                >
-                  {removingId === friend.friendship_id ? (
-                    <Spinner className="h-4 w-4" />
-                  ) : (
-                    "Remove"
-                  )}
-                </Button>
-              }
+              friend={friend}
+              removing={removingId === friend.friendship_id}
+              onRemove={confirmRemove}
             />
           ))}
         </div>
