@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { tokenManager } from "@/features/auth/infrastructure/token-manager";
 import { bffListTrips, bffLeaveTrip } from "@/features/trips/infrastructure/trips-api";
 import { bindOfflineAccount, checkOfflineDenial, clearOfflineAccount } from "./session";
 
@@ -18,6 +19,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  tokenManager.clear();
   await clearOfflineAccount();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
@@ -151,4 +153,29 @@ it("ignores a late terminal page after an account switch", async () => {
   expect(storage.notifyOfflineChange).not.toHaveBeenCalled();
   expect(storage.forgetOffline).not.toHaveBeenCalled();
   expect(files.removeDocuments).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("scopes a page requested before offline binding to its session (switched: %s)", async (switched) => {
+  tokenManager.set("first-session");
+  const config = { offlineAccount: undefined, authSessionVersion: tokenManager.version() };
+  const data = { results: [{ id: "ab", status: "COMPLETED" }] };
+  const response = Promise.withResolvers<{ config: typeof config; data: typeof data }>();
+  http.get.mockReturnValue(response.promise);
+  const page = bffListTrips();
+
+  if (switched) tokenManager.set("second-session");
+  storage.accountId.mockResolvedValue("viewer");
+  storage.bindOffline.mockResolvedValue({ records: [] });
+  files.bindDocuments.mockResolvedValue(undefined);
+  await bindOfflineAccount("viewer");
+  response.resolve({ config, data });
+  await expect(page).resolves.toBe(data);
+  if (switched) {
+    expect(storage.notifyOfflineChange).not.toHaveBeenCalled();
+    expect(storage.forgetOffline).not.toHaveBeenCalled();
+    expect(files.removeDocuments).not.toHaveBeenCalled();
+  } else {
+    expect(storage.forgetOffline).toHaveBeenCalledExactlyOnceWith(new Set(["ab"]), "viewer");
+    expect(files.removeDocuments).toHaveBeenCalledExactlyOnceWith(new Set(["ab"]), undefined, "viewer");
+  }
 });
