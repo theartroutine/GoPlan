@@ -1,5 +1,7 @@
 import logging
 import uuid
+from collections.abc import Iterable
+from itertools import batched
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
@@ -8,7 +10,7 @@ from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from notifications.models import Notification, NotificationType, PushDevice
-from notifications.push import stage_push
+from notifications.push import stage_push, stage_reminder_pushes
 
 logger = logging.getLogger(__name__)
 
@@ -338,6 +340,42 @@ def create_notification(recipient, notification_type, payload=None, actor=None):
         transaction.on_commit(_push_ws)
         transaction.on_commit(lambda: stage_push(notification), robust=True)
     return notification
+
+
+async def _publish_reminders(notifications: tuple[Notification, ...]) -> None:
+    # Only reminders use this path. Their WebSocket payload needs no ORM reads.
+    for note in notifications:
+        try:
+            await get_channel_layer().group_send(
+                f"notifications_{note.recipient_id}",
+                {"type": "notification_push", "data": build_ws_notification_message(note)},
+            )
+        except Exception:
+            logger.exception("Failed to push notification %s via WebSocket", note.pk)
+
+
+@transaction.atomic(savepoint=False)
+def create_timeline_reminder_notifications(
+    groups: Iterable[tuple[list[uuid.UUID], dict[str, str]]],
+) -> int:
+    """Persist in reminder/member order and publish each chunk after commit."""
+    kind = NotificationType.TRIP_TIMELINE_REMINDER.value
+
+    def rows():
+        for recipient_ids, payload in groups:
+            validated = validate_notification_payload(kind, payload)
+            for recipient_id in recipient_ids:
+                yield Notification(recipient_id=recipient_id, type=kind, payload=validated)
+
+    count = 0
+    for batch in batched(rows(), 500):
+        Notification.objects.bulk_create(batch)
+        transaction.on_commit(
+            lambda notes=batch: async_to_sync(_publish_reminders)(notes), robust=True,
+        )
+        transaction.on_commit(lambda notes=batch: stage_reminder_pushes(notes), robust=True)
+        count += len(batch)
+    return count
 
 
 def push_eligible(note, device):
