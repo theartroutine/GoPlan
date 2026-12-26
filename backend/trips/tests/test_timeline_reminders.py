@@ -247,6 +247,37 @@ class TimelineReminderGenerationTests(APITestCase):
             datetime(2026, 6, 1, 8, 30, tzinfo=dt_timezone.utc),
         )
 
+    def test_timezone_and_day_edits_preserve_dst_reminder_times(self):
+        # Keep ZoneInfo's pre-transition offset for a gap and first occurrence for a fold.
+        # Subtract elapsed minutes in UTC even when the reminder crosses the transition.
+        for day, start, due, next_due in [
+            (date(2027, 3, 14), time(2, 30), time(7), time(6)),
+            (date(2027, 3, 14), time(3, 15), time(6, 45), time(6, 45)),
+            (date(2027, 11, 7), time(1, 30), time(5), time(6)),
+            (date(2027, 11, 7), time(2, 15), time(6, 45), time(6, 45)),
+        ]:
+            with self.subTest(day=day, start=start), _frozen_now():
+                trip = make_trip_with_timeline(
+                    captain=self.captain, start_date=day, end_date=day, timezone="UTC",
+                )
+                section = trip.timeline_sections.get()
+                activity = make_timeline_activity(trip=trip, section=section, start_time=start)
+                activity.reminders.create(
+                    offset_minutes_before=30,
+                    due_at_utc=datetime.combine(day, start, dt_timezone.utc) - timedelta(minutes=30),
+                )
+
+                update_trip(trip, actor=self.captain, timezone="America/New_York")
+                self.assertEqual(
+                    activity.reminders.get().due_at_utc, datetime.combine(day, due, dt_timezone.utc),
+                )
+
+                tomorrow = day + timedelta(days=1)
+                patch_section(trip.pk, section.pk, actor=self.captain, section_date=tomorrow)
+                self.assertEqual(
+                    activity.reminders.get().due_at_utc, datetime.combine(tomorrow, next_due, dt_timezone.utc),
+                )
+
     def test_timezone_change_batches_only_pending_offsets(self):
         activities = [
             make_timeline_activity(trip=self.trip, section=self.section)
