@@ -10,7 +10,7 @@ from rest_framework.test import APITestCase
 
 from test_helpers import auth_headers as _auth, create_completed_user, create_trip_with_captain
 from trips.models import MemberStatus, Trip, TripInvitation, TripMember, TripRole, TripStatus
-from trips.services import leave_trip, transfer_captaincy
+from trips.services import get_user_trips, leave_trip, transfer_captaincy
 
 LIST_URL = "/api/trips/"
 
@@ -63,6 +63,20 @@ class TripListTests(APITestCase):
     def test_list_requires_auth_401(self):
         response = self.client.get(LIST_URL)
         self.assertEqual(response.status_code, 401)
+
+    def test_member_counts_do_not_group_or_deduplicate_the_outer_page(self):
+        solo = _make_trip_with_captain(self.alice, name="Solo")
+        shared = _make_trip_with_captain(self.bob, name="Shared")
+        for status in (MemberStatus.REMOVED, MemberStatus.ACTIVE):
+            TripMember.objects.create(trip=shared, user=self.alice, role=TripRole.MEMBER, status=status)
+
+        page = get_user_trips(self.alice)[:2]
+        # Either operation can force PostgreSQL to count every roster before LIMIT.
+        self.assertIsNone(page.query.group_by)
+        self.assertFalse(page.query.distinct)
+        with self.assertNumQueries(2):
+            counts = {trip.pk: trip.active_member_count for trip in page}
+        self.assertEqual(counts, {solo.pk: 1, shared.pk: 2})
 
     def test_filters_find_page_three_trip_before_pagination(self):
         oldest = _make_trip_with_captain(
