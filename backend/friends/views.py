@@ -67,8 +67,45 @@ def _handle_friend_error(exc):
 
 class FriendListPagination(CursorPagination):
     page_size = 20
-    ordering = "-created_at"
+    ordering = ("-created_at", "-pk")
     cursor_query_param = "cursor"
+
+    def paginate_with_users(self, queryset, request, *, users, fields=()):
+        # Keep both account joins out of the cursor sort and its lookahead row.
+        page = self.paginate_queryset(queryset.values("pk", "created_at"), request)
+        if not page:
+            return []
+
+        # DRF uses page_size as the reverse offset when all timestamps tie.
+        # A partial last page must skip only the rows actually selected.
+        self.page_size = len(page)
+        ids = [row["pk"] for row in page]
+        profile_fields = [
+            f"{user}__{field}"
+            for user in users
+            for field in ("display_name", "identify_name", "identify_code", "avatar")
+        ]
+        # Reapply participant and status filters. Removed or resolved rows
+        # can disappear between reads. Keep the original page for cursor links.
+        rows = (
+            queryset.select_related(*users)
+            .only("created_at", *fields, *profile_fields)
+            .order_by()
+            .in_bulk(ids)
+        )
+        return [rows[pk] for pk in ids if pk in rows]
+
+
+def _friend_request_page(queryset, request):
+    paginator = FriendListPagination()
+    page = paginator.paginate_with_users(
+        queryset,
+        request,
+        users=("sender", "receiver"),
+        fields=("status", "resolved_at"),
+    )
+    serializer = FriendRequestSerializer(page, many=True)
+    return paginator.get_paginated_response(serializer.data)
 
 
 # -------- Views --------
@@ -106,12 +143,8 @@ class IncomingFriendRequestsAPIView(APIView):
         queryset = FriendRequest.objects.filter(
             receiver=request.user,
             status=FriendRequestStatus.PENDING,
-        ).select_related("sender", "receiver")
-
-        paginator = FriendListPagination()
-        page = paginator.paginate_queryset(queryset, request)
-        serializer = FriendRequestSerializer(page, many=True)
-        return paginator.get_paginated_response(serializer.data)
+        )
+        return _friend_request_page(queryset, request)
 
 
 class OutgoingFriendRequestsAPIView(APIView):
@@ -122,12 +155,8 @@ class OutgoingFriendRequestsAPIView(APIView):
         queryset = FriendRequest.objects.filter(
             sender=request.user,
             status=FriendRequestStatus.PENDING,
-        ).select_related("sender", "receiver")
-
-        paginator = FriendListPagination()
-        page = paginator.paginate_queryset(queryset, request)
-        serializer = FriendRequestSerializer(page, many=True)
-        return paginator.get_paginated_response(serializer.data)
+        )
+        return _friend_request_page(queryset, request)
 
 
 class AcceptFriendRequestAPIView(APIView):
@@ -199,10 +228,12 @@ class FriendListAPIView(APIView):
     def get(self, request):
         queryset = Friendship.objects.filter(
             Q(user_low=request.user) | Q(user_high=request.user)
-        ).select_related("user_low", "user_high")
+        )
 
         paginator = FriendListPagination()
-        page = paginator.paginate_queryset(queryset, request)
+        page = paginator.paginate_with_users(
+            queryset, request, users=("user_low", "user_high")
+        )
         serializer = FriendSerializer(
             page, many=True, context={"request_user": request.user}
         )

@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import uuid
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.utils import timezone
+from rest_framework.pagination import CursorPagination
 from rest_framework.test import APITestCase
 
 from accounts.tokens import AccessToken
 from friends.models import FriendRequest, FriendRequestStatus, Friendship
 from friends.services import send_friend_request
+from shared.utils.identity import canonical_pair
 from test_helpers import create_completed_user
 
 User = get_user_model()
@@ -205,6 +208,67 @@ class ListTests(APITestCase):
         self.assertEqual(
             response.data["results"][0]["user"]["identify_tag"], "bob#DEF456"
         )
+
+    def test_pages_load_only_selected_users_and_round_trip_tied_timestamps(self):
+        peers = User.objects.bulk_create(
+            [User(email=f"peer{i}@example.com") for i in range(22)]
+        )
+        friendships = []
+        for peer in peers:
+            low, high = canonical_pair(self.alice, peer)
+            friendships.append(Friendship(user_low=low, user_high=high))
+        Friendship.objects.bulk_create(friendships)
+        incoming = FriendRequest.objects.bulk_create([
+            FriendRequest(sender=peer, receiver=self.bob) for peer in peers
+        ])
+        outgoing = FriendRequest.objects.bulk_create([
+            FriendRequest(sender=self.charlie, receiver=peer) for peer in peers
+        ])
+        now = timezone.now()
+        Friendship.objects.update(created_at=now)
+        FriendRequest.objects.update(created_at=now)
+        FriendRequest.objects.create(
+            sender=self.charlie, receiver=self.bob, status=FriendRequestStatus.DECLINED
+        )
+
+        for url, actor, rows, key in [
+            (FRIEND_LIST_URL, self.alice, friendships, "friendship_id"),
+            (INCOMING_URL, self.bob, incoming, "id"),
+            (OUTGOING_URL, self.charlie, outgoing, "id"),
+        ]:
+            with self.subTest(url):
+                self.client.force_authenticate(user=actor)
+                expected = sorted((str(row.pk) for row in rows), reverse=True)
+                with self.assertNumQueries(2) as queries:
+                    first = self.client.get(url).data
+                self.assertNotIn(User._meta.db_table, queries[0]["sql"])
+                self.assertNotIn("password", queries[1]["sql"])
+                self.assertNotIn(expected[20], queries[1]["sql"])
+                self.assertEqual([row[key] for row in first["results"]], expected[:20])
+                with self.assertNumQueries(2):
+                    last = self.client.get(first["next"]).data
+                self.assertEqual([row[key] for row in last["results"]], expected[20:])
+                self.assertIsNone(last["next"])
+                previous = self.client.get(last["previous"]).data
+                self.assertEqual(previous["results"], first["results"])
+
+    def test_pending_requests_are_rechecked_after_pagination(self):
+        pending = FriendRequest.objects.create(sender=self.alice, receiver=self.bob)
+        FriendRequest.objects.create(sender=self.charlie, receiver=self.bob)
+        paginate = CursorPagination.paginate_queryset
+
+        def change_after_selection(*args, **kwargs):
+            page = paginate(*args, **kwargs)
+            FriendRequest.objects.filter(pk=pending.pk).update(
+                status=FriendRequestStatus.CANCELLED
+            )
+            self.charlie.delete()
+            return page
+
+        with patch.object(CursorPagination, "paginate_queryset", change_after_selection):
+            response = self.client.get(INCOMING_URL, **_auth_header(self.bob))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["results"], [])
 
 
 class RemoveFriendTests(APITestCase):
