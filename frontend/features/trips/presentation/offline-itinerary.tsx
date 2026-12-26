@@ -45,7 +45,9 @@ export function OfflineItinerary({ tripId, blocked }: { tripId: string; blocked:
       if (saved) timer = window.setTimeout(update, Math.max(0, saved.savedAt + lifetime - Date.now()));
     };
     const update = () => void refresh().catch(() => setNotice("Device storage unavailable."));
-    const unsubscribe = onOfflineChange(update);
+    const unsubscribe = onOfflineChange((event) => {
+      if (event?.data !== "documents-only") update();
+    });
     window.addEventListener("focus", update);
     update();
     return () => {

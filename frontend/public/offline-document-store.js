@@ -45,7 +45,7 @@ function transaction(action, signal) {
         signal?.removeEventListener("abort", cancel);
         resolve(result);
         if (dirty) {
-          try { notifyOfflineChange(); } catch { /* A blocked channel cannot undo a committed transaction. */ }
+          try { notifyOfflineChange("documents-only"); } catch { /* A blocked channel cannot undo a committed transaction. */ }
         }
       };
       read.onsuccess = () => {

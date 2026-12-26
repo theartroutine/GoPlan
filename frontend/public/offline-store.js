@@ -8,7 +8,7 @@ export const lifetime = 7 * 24 * 60 * 60 * 1000;
 const encoder = new TextEncoder();
 
 /**
- * @param {() => void} callback
+ * @param {(event?: MessageEvent<unknown>) => void} callback
  */
 export function onOfflineChange(callback) {
   const channel = new BroadcastChannel("goplan-offline");
@@ -16,10 +16,11 @@ export function onOfflineChange(callback) {
   return () => channel.close();
 }
 
-export function notifyOfflineChange() {
+/** @param {"changed" | "documents-only"} [kind] */
+export function notifyOfflineChange(kind = "changed") {
   if (!("BroadcastChannel" in window)) return;
   const channel = new BroadcastChannel("goplan-offline");
-  channel.postMessage("changed");
+  channel.postMessage(kind);
   channel.close();
 }
 

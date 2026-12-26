@@ -165,6 +165,21 @@ test("saved plans reopen locked from home and Timeline, then recheck membership"
   await expect(cold).toHaveURL(timeline);
   await unlock(passphrase);
   await expect(cold.getByText("Today · Sun, Jun 2, 2030")).toBeVisible();
+  // Only the online save button may ignore document changes. The reader must relock.
+  const message = await cold.evaluate(async () => {
+    const path = "/offline-document-store.js";
+    const store: typeof import("../public/offline-document-store") = await import(path);
+    const channel = new BroadcastChannel("goplan-offline");
+    const received = new Promise<unknown>((resolve) => { channel.onmessage = (event) => resolve(event.data); });
+    await store.lockDocuments();
+    const data = await received;
+    channel.close();
+    return data;
+  });
+  expect(message).toBe("documents-only");
+  await expect(cold.getByText("Breakfast")).toHaveCount(0);
+  await unlock(passphrase);
+  await expect(cold.getByText("Breakfast")).toBeVisible();
   await cold.reload();
   await expect(cold.getByText("Breakfast")).toHaveCount(0);
   await unlock(passphrase);
