@@ -273,6 +273,48 @@ it("lets logout cancel a reconnect before the next request starts", async () => 
   expect(tokenManager.get()).toBeNull();
 });
 
+it.each(["online", "timer"])("checks once when the deadline and reconnect coincide (%s first)", async (first) => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const reconnect = () => {
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+  };
+  // Queue both callbacks for the same tick, in either registration order.
+  if (first === "online") setTimeout(reconnect, 5_550);
+  let finish!: (value: BffAuthResponse) => void;
+  answer(failure(null), failure(null), failure(null), new Promise((resolve) => { finish = resolve; }));
+  open();
+  await advance(550);
+  if (first === "timer") setTimeout(reconnect, 5_000);
+  await advance(5_000);
+  expect(calls).toEqual([0, 150, 550, 5_550]);
+  await act(async () => finish(session));
+  await advance(60_000);
+  expect(calls).toHaveLength(4);
+  expect(auth.status).toBe("authenticated");
+});
+
+it("keeps a refused session private when the reconnect retry confirms expiry", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  answer(failure(null), failure(null), failure(null),
+    failure(401, undefined, "refresh_auth_soft_failed"), failure(401, undefined, "session_expired"));
+  open();
+  await advance(1_000);
+  online.mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await advance(149);
+  expect(auth.status).toBe("waiting");
+  expect(screen.queryByText("My Trips")).toBeNull();
+  expect(replace).not.toHaveBeenCalled();
+  await advance(1);
+  fireEvent(window, new Event("online"));
+  await advance(60_000);
+  expect(calls).toEqual([0, 150, 550, 1_000, 1_150]);
+  expect(auth.status).toBe("unauthenticated");
+  expect(tokenManager.get()).toBeNull();
+  expect(replace).toHaveBeenCalledExactlyOnceWith("/login");
+});
+
 it("keeps waiting when a busy server then stops answering", async () => {
   answer(failure(503), failure(503), new Promise(() => {}));
   open();
