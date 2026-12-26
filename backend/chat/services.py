@@ -653,6 +653,8 @@ def _decode_cursor(cursor: str):
     return created_at, message_id
 
 
+# For each two-part cursor, give PostgreSQL an inclusive index range outside
+# the OR. The strict comparisons still decide which IDs to return on ties.
 def _history_page(trip: Trip, *, user, cursor: str | None, limit: int) -> dict:
     queryset = (
         ChatMessage.objects.filter(trip=trip)
@@ -664,7 +666,8 @@ def _history_page(trip: Trip, *, user, cursor: str | None, limit: int) -> dict:
         created_at, message_id = _decode_cursor(cursor)
         queryset = queryset.filter(
             Q(created_at__lt=created_at)
-            | Q(created_at=created_at, id__lt=message_id)
+            | Q(created_at=created_at, id__lt=message_id),
+            created_at__lte=created_at,
         )
 
     rows = list(queryset.order_by("-created_at", "-id")[: limit + 1])
@@ -687,7 +690,8 @@ def _gap_fill_page(trip: Trip, *, user, since, limit: int) -> dict:
         .exclude(hidden_for_users__user=user)
         .filter(
             Q(created_at__gt=anchor.created_at)
-            | Q(created_at=anchor.created_at, id__gt=anchor.id)
+            | Q(created_at=anchor.created_at, id__gt=anchor.id),
+            created_at__gte=anchor.created_at,
         )
         .select_related("sender")
         .prefetch_related("reactions", "ai_action_drafts")
@@ -716,7 +720,8 @@ def _updated_since_page(
     if updated_since_id is not None:
         queryset = queryset.filter(
             Q(updated_at__gt=updated_since)
-            | Q(updated_at=updated_since, id__gt=updated_since_id)
+            | Q(updated_at=updated_since, id__gt=updated_since_id),
+            updated_at__gte=updated_since,
         )
     else:
         queryset = queryset.filter(updated_at__gt=updated_since)
@@ -750,7 +755,8 @@ def _changed_since_page(
     if changed_since_id is not None:
         queryset = queryset.filter(
             Q(change_sequence__gt=changed_since)
-            | Q(change_sequence=changed_since, id__gt=changed_since_id)
+            | Q(change_sequence=changed_since, id__gt=changed_since_id),
+            change_sequence__gte=changed_since,
         )
     else:
         queryset = queryset.filter(change_sequence__gt=changed_since)
