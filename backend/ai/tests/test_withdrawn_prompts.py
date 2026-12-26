@@ -10,7 +10,8 @@ from django.db import connections
 from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
-from ai.agent.runner import AgentRunResult
+from ai.agent.context import build_agent_context_bundle
+from ai.agent.runner import AgentRunResult, run_goplan_ai_agent
 from ai.deepseek import DeepSeekProviderError, DeepSeekToolResult, DeepSeekUsage, ToolCallParsed
 from ai.lifecycle import (
     claim_interaction_for_run,
@@ -88,6 +89,45 @@ class WithdrawalMixin:
         ensure_ai_prompt_available(self.trip)  # The trip is no longer busy.
 
 
+class ClarificationTests(WithdrawalMixin, TestCase):
+    def setUp(self):
+        self.make_trip()
+        self.provider = self.enterContext(patch("ai.agent.runner.complete_with_tools"))
+        self.build = self.enterContext(
+            patch("ai.agent.runner.build_agent_context_bundle", wraps=build_agent_context_bundle)
+        )
+
+    def test_visible_clarification_skips_context(self):
+        interaction = claim_interaction_for_run(self.ask("ok").pk)
+        result = run_goplan_ai_agent(interaction=interaction)
+        self.assertEqual(result, AgentRunResult(message_text="Bạn muốn mình nói rõ hơn về phần nào?"))
+        self.build.assert_not_called()
+        self.provider.assert_not_called()
+
+    def test_hidden_clarification_is_abandoned(self):
+        interaction = claim_interaction_for_run(self.ask("không cần").pk)
+        self.withdraw(interaction, "hidden")
+        self.assertEqual(run_goplan_ai_agent(interaction=interaction), AgentRunResult(abandoned=True))
+        self.build.assert_not_called()
+        self.provider.assert_not_called()
+
+    def test_revoked_access_still_fails_before_visibility_check(self):
+        interaction = claim_interaction_for_run(self.ask("không cần").pk)
+        self.withdraw(interaction, "removed")
+        result = run_goplan_ai_agent(interaction=interaction)
+        self.assertEqual(result, AgentRunResult(error_code=AIInteractionErrorCode.INTERNAL_ERROR))
+        self.build.assert_not_called()
+        self.provider.assert_not_called()
+
+    def test_ordinary_question_still_builds_context(self):
+        interaction = claim_interaction_for_run(self.ask("How much did we spend?").pk)
+        self.provider.return_value = _result(REPLY)
+        result = run_goplan_ai_agent(interaction=interaction)
+        self.assertEqual(result, AgentRunResult(message_text="Late answer"))
+        self.build.assert_called_once()
+        self.provider.assert_called_once()
+
+
 @patch("ai.tasks.push_ai_typing_stopped")
 @patch("ai.tasks.push_ai_typing_started")
 class WithdrawnPromptTaskTests(WithdrawalMixin, TestCase):
@@ -147,7 +187,7 @@ class WithdrawnPromptTaskTests(WithdrawalMixin, TestCase):
 
     def test_withdrawn_after_claim_skips_local_itinerary_and_provider(self, started, stopped):
         for how in WITHDRAWALS:
-            for prompt in ("Optimize day 2", "Add a taxi expense of 200000"):
+            for prompt in ("Optimize day 2", "Add a taxi expense of 200000", "không cần"):
                 with self.subTest(how=how, prompt=prompt):
                     self.make_trip()
                     self.provider.reset_mock()
