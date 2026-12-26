@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import type {
@@ -112,7 +112,7 @@ export function useTimelineActions(
     );
   }
 
-  function changeActivityModal(next: ActivityModalState) {
+  const changeActivityModal = useCallback((next: ActivityModalState) => {
     setActionError(null);
     if (next.kind === "create") {
       const section = data?.sections.find((day) => day.id === next.sectionId);
@@ -123,12 +123,12 @@ export function useTimelineActions(
     } else {
       setActivityModal(next);
     }
-  }
+  }, [data]);
 
-  function changeSectionModal(next: SectionModalState) {
+  const changeSectionModal = useCallback((next: SectionModalState) => {
     setActionError(null);
     setSectionModal(next);
-  }
+  }, []);
 
   function closeActivityModal() {
     changeActivityModal({ kind: "closed" });
@@ -253,7 +253,7 @@ export function useTimelineActions(
     }
   }
 
-  async function handleUpdateActivityStatus(activity: TimelineActivity, status: TimelineActivity["status"]) {
+  const handleUpdateActivityStatus = useCallback(async (activity: TimelineActivity, status: TimelineActivity["status"]) => {
     setActionError(null);
     try {
       await bffUpdateTimelineActivityStatus(tripId, activity.id, { status });
@@ -263,15 +263,17 @@ export function useTimelineActions(
       checkWriteAccess(err);
       setActionError(extractError(err, "Failed to update activity status."));
     }
-  }
+  }, [checkWriteAccess, refetch, tripId]);
 
   const canEdit = !preview && !loading && !error && data?.permissions.can_edit_timeline;
+  const editor = useMemo(() => canEdit ? {
+    openActivityModal: changeActivityModal,
+    openSectionModal: changeSectionModal,
+    setDeleteDialog,
+  } : null, [canEdit, changeActivityModal, changeSectionModal]);
+
   return {
-    editor: canEdit ? {
-      openActivityModal: changeActivityModal,
-      openSectionModal: changeSectionModal,
-      setDeleteDialog,
-    } : null,
+    editor,
     // Assignees may change status without permission to edit the timeline.
     updateStatus: preview || loading || error ? undefined : handleUpdateActivityStatus,
     hasDraft,

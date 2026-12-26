@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 
 import { formatDateOnly } from "@/features/trips/domain/date-only";
@@ -19,7 +19,7 @@ import { TripTabRefreshError, useTimelineData } from "./trip-tab-data";
 import { useTimelineActions } from "./use-timeline-actions";
 import { useTimelineNavigation, type TimelineLinks } from "./use-timeline-navigation";
 
-function DayStrip({ days, selected, links }: {
+const DayStrip = memo(function DayStrip({ days, selected, links }: {
   days: TimelineSection[];
   selected: TimelineSection | null;
   links: TimelineLinks;
@@ -88,12 +88,16 @@ function DayStrip({ days, selected, links }: {
       )}
     </nav>
   );
-}
+});
 
 export function TimelineTab() {
+  const timeline = useTimelineData();
+  return <TimelineContent timeline={timeline} />;
+}
+
+function TimelineContent({ timeline }: { timeline: ReturnType<typeof useTimelineData> }) {
   const { tripId, data: detail } = useTripContext();
   const terminal = detail?.trip.status === "COMPLETED" || detail?.trip.status === "CANCELLED";
-  const timeline = useTimelineData();
   const { data, loading, preview, error, reload } = timeline;
   const now = useTimelineNow(data?.trip_timezone ?? "UTC");
   const { selectedSection, targetActivityId, links } = useTimelineNavigation(tripId, timeline, now.date);
@@ -140,7 +144,9 @@ export function TimelineTab() {
               <DayStrip days={data.sections} selected={selectedSection} links={links} />
               <div className={cn("mt-4 space-y-10", !selectedSection && "pb-4")}>
                 {days.map((day) => (
-                  <TimelineDay key={day.id} data={data} section={day} now={now}
+                  <TimelineDay key={day.id} section={day} timeZone={data.trip_timezone}
+                    now={day.section_date === now.date ? now : null}
+                    showYear={day.section_date.slice(0, 4) !== now.date.slice(0, 4)}
                     targetActivityId={targetActivityId} editor={editor} onUpdateStatus={updateStatus} />
                 ))}
               </div>
