@@ -6,7 +6,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from asgiref.sync import async_to_sync
-from django.db import connection
+from channels.db import database_sync_to_async
+from django.db import DataError, connection
 from django.test import TransactionTestCase
 from django.utils import timezone
 
@@ -88,6 +89,39 @@ class ChatDeliveryTests(TransactionTestCase):
         self.assertIsNone(deleted)
         self.assertIsInstance(expired, WebSocketSessionExpiredError)
 
+    def test_membership_and_session_changes_while_the_database_thread_is_busy(self):
+        removed = create_completed_user("removed@example.test", "removed", "REM001")
+        membership = TripMember.objects.create(
+            trip=self.trip, user=removed, role=TripRole.MEMBER, status=MemberStatus.ACTIVE,
+        )
+        current = copy(self.member)
+        current.auth_version += 1
+        queued = Event()
+
+        @database_sync_to_async
+        def revoke():
+            self.assertTrue(queued.wait(5))
+            TripMember.objects.filter(pk=membership.pk).update(status=MemberStatus.REMOVED)
+            User.objects.filter(pk=current.pk).update(auth_version=current.auth_version)
+
+        async def deliver():
+            # Hold the same thread-sensitive executor used by the visibility query.
+            change = asyncio.create_task(revoke())
+            viewers = (self.sender, removed, self.member, current)
+            tasks = [asyncio.create_task(self.push(viewer)) for viewer in viewers]
+            await asyncio.sleep(0)
+            queued.set()
+            await change
+            return await concurrent(*tasks)
+
+        with patch.object(delivery, "read_chat_viewers", wraps=read_chat_viewers) as read:
+            sender, kicked, expired, allowed = async_to_sync(deliver)()
+            read.assert_called_once()
+        self.assertTrue(sender["message"]["can_delete_for_everyone"])
+        self.assertIsInstance(kicked, TripNotFoundError)
+        self.assertIsInstance(expired, WebSocketSessionExpiredError)
+        self.assertEqual(allowed, self.event)
+
     def test_typing_and_messages_check_live_profile_and_session(self):
         for field in ("email_verified", "is_profile_completed", "is_active"):
             User.objects.filter(pk=self.member.pk).update(**{field: False})
@@ -115,7 +149,7 @@ class ChatDeliveryTests(TransactionTestCase):
         self.assertIsInstance(failed, ValueError)
         self.assertEqual(separate, other)
 
-    async def test_cancelled_waiter_and_failed_read_leave_no_pending_result(self):
+    async def test_cancelled_waiter_does_not_cancel_peer(self):
         first = asyncio.create_task(self.push(self.sender))
         second = asyncio.create_task(self.push(self.member))
         await asyncio.sleep(0)
@@ -124,14 +158,36 @@ class ChatDeliveryTests(TransactionTestCase):
             await first
         self.assertEqual(await second, self.event)
 
-        with patch.object(delivery, "read_chat_viewers", side_effect=RuntimeError) as read:
-            results = await concurrent(self.push(self.sender), self.push(self.member))
-            read.assert_called_once()
-            for result in results:
-                self.assertIsInstance(result, RuntimeError)
-        self.assertFalse(delivery._pending)
-        self.assertFalse(delivery._running)
-        self.assertEqual(await self.push(self.member), self.event)
+    def test_sql_failure_is_confined_to_one_group_and_the_next_read_recovers(self):
+        failed = False
+
+        def fail_one_statement(execute, sql, params, many, context):
+            nonlocal failed
+            if not failed and self.message.pk in (params or ()):
+                failed = True
+                return execute("SELECT 1 / 0", None, False, context)
+            return execute(sql, params, many, context)
+
+        async def deliver():
+            first, second, typing = await concurrent(
+                self.push(self.sender), self.push(self.member),
+                delivery.ensure_typing_access(self.member, str(self.trip.pk)),
+            )
+            self.assertIsInstance(first, DataError)
+            self.assertIsInstance(second, DataError)
+            self.assertIsNone(typing)
+            self.assertFalse(delivery._pending)
+            self.assertFalse(delivery._running)
+
+            await database_sync_to_async(ChatMessageHiddenForUser.objects.create)(
+                message=self.message, user=self.member,
+            )
+            sender, hidden = await concurrent(self.push(self.sender), self.push(self.member))
+            self.assertTrue(sender["message"]["can_delete_for_everyone"])
+            self.assertIsNone(hidden)
+
+        with connection.execute_wrapper(fail_one_statement):
+            async_to_sync(deliver)()
 
     async def test_later_push_cannot_join_a_read_already_in_progress(self):
         loop = asyncio.get_running_loop()
@@ -170,10 +226,30 @@ class ChatDeliveryTests(TransactionTestCase):
             jobs = [pool.submit(asyncio.run, deliver()) for _ in range(2)]
             self.assertEqual([job.result() for job in jobs], [self.event, self.event])
 
-    @patch.object(delivery, "_MAX_BATCHES", 0)
-    async def test_capacity_fallback_still_checks_each_viewer(self):
+    def test_full_registry_falls_back_to_individual_visibility_reads(self):
+        messages = ChatMessage.objects.bulk_create([
+            ChatMessage(trip=self.trip, sender=self.sender, content="Hi")
+            for _ in range(delivery._MAX_BATCHES)
+        ])
+        events = [
+            {**self.event, "message": {**self.event["message"], "id": str(message.pk)}}
+            for message in messages
+        ]
+        ChatMessageHiddenForUser.objects.create(message=self.message, user=self.member)
+        stale = copy(self.sender)
+        stale.auth_version -= 1
+
         with patch.object(delivery, "read_chat_viewers", wraps=read_chat_viewers) as read:
-            sender, member = await concurrent(self.push(self.sender), self.push(self.member))
-        self.assertEqual(read.call_count, 2)
+            *groups, sender, hidden, expired = async_to_sync(concurrent)(
+                *(delivery.visible_chat_event(event, self.member) for event in events),
+                self.push(self.sender), self.push(self.member), self.push(stale),
+            )
+
+        self.assertEqual(groups, events)
+        fallback = [call.args[2] for call in read.call_args_list if call.args[1] == self.message.pk]
+        self.assertCountEqual(fallback, [[self.sender.pk], [self.member.pk], [self.sender.pk]])
         self.assertTrue(sender["message"]["can_delete_for_everyone"])
-        self.assertEqual(member, self.event)
+        self.assertIsNone(hidden)
+        self.assertIsInstance(expired, WebSocketSessionExpiredError)
+        self.assertFalse(delivery._pending)
+        self.assertFalse(delivery._running)
