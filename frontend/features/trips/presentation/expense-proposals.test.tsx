@@ -116,6 +116,45 @@ describe("Expense proposals", () => {
     }));
   });
 
+  it("keeps edits by user and toggles the current membership after a rejoin", async () => {
+    vi.mocked(submitProposal).mockResolvedValueOnce(pending);
+    const view = render(<ExpenseProposals {...props} />);
+    await screen.findByText("Taxi");
+    fireEvent.click(button("Propose expense"));
+    fireEvent.change(screen.getByLabelText("Expense name"), { target: { value: "Museum" } });
+    fireEvent.change(screen.getByLabelText("Amount you paid (USD)"), { target: { value: "10.01" } });
+    fireEvent.click(screen.getByText("Percentages"));
+    const enter = (name: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(`Percentage for ${name}`), { target: { value } });
+    enter("Jo", "25");
+    enter("Ari", "37.50");
+    enter("Dana", "37.49");
+    expect(screen.getByText("0.01% left to assign.")).toBeVisible();
+
+    const rejoined = { ...members[2], membership_id: "new-membership" };
+    const renamed = { ...members[0], user: { ...members[0].user, display_name: "Jo Li" } };
+    view.rerender(<ExpenseProposals {...props} members={[rejoined, members[1], renamed]} />);
+    expect(button("Send proposal")).toBeDisabled();
+    fireEvent.click(button("Use updated split"));
+    const dana = screen.getByRole("checkbox", { name: /Dana/ });
+    expect(dana).not.toBeChecked();
+    fireEvent.click(dana);
+    expect(screen.getByLabelText("Percentage for Jo Li")).toHaveValue("25");
+    expect(screen.getByLabelText("Percentage for Dana")).toHaveValue("37.49");
+    enter("Dana", "37.50");
+    expect(screen.getByText("$3.76")).toBeVisible();
+    fireEvent.click(button("Send proposal"));
+    await screen.findByText("Sent for captain review.");
+    expect(submitProposal).toHaveBeenCalledWith("trip", expect.objectContaining({
+      participant_ids: ["user-2", "user-1", "user-0"], split_mode: "PERCENTAGE",
+      split_values: [
+        { user_id: "user-2", value: "37.50" },
+        { user_id: "user-1", value: "37.50" },
+        { user_id: "user-0", value: "25" },
+      ],
+    }));
+  });
+
   it("keeps the original currency when the dashboard refreshes during entry", async () => {
     vi.mocked(submitProposal).mockRejectedValueOnce({
       response: { status: 409, data: { detail: "The trip currency changed." } },
