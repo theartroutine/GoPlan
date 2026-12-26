@@ -3,7 +3,9 @@
 import base64
 import hashlib
 import json
+import logging
 import re
+from collections import defaultdict
 from datetime import timedelta
 from urllib.parse import urlsplit
 
@@ -17,7 +19,10 @@ from django.utils import timezone
 from py_vapid import Vapid
 from pywebpush import WebPusher
 
-from notifications.models import NotificationType, PushDelivery, PushDevice
+from notifications.models import Notification, NotificationType, PushDelivery, PushDevice
+
+logger = logging.getLogger(__name__)
+MAX_DEVICES = 8
 
 # Accept only known Web Push resources. No ports, credentials, escaped path
 # components, query strings, fragments or arbitrary subdomains.
@@ -75,7 +80,7 @@ def subscribe(user, *, account_id, endpoint, keys, device_id=None):
             else:
                 device = locked.filter(endpoint_hash=digest).first()
                 if not device:
-                    if devices.count() >= 8:
+                    if devices.count() >= MAX_DEVICES:
                         return None
                     device = PushDevice(user=user)
             device.auth_version = user.auth_version
@@ -97,11 +102,44 @@ def stage_push(notification):
     now = timezone.now()
     devices = PushDevice.objects.filter(
         user_id=notification.recipient_id, expires_at__gt=now,
-    ).values_list("pk", flat=True)[:8]
+    ).values_list("pk", flat=True)[:MAX_DEVICES]
     PushDelivery.objects.bulk_create([
         PushDelivery(notification=notification, device_id=pk, due_at=now)
         for pk in devices
     ], ignore_conflicts=True)
+
+
+def stage_reminder_pushes(notifications: tuple[Notification, ...]) -> None:
+    """Stage a committed reminder chunk without looking up devices per reminder."""
+    try:
+        if not application_key():
+            return
+
+        devices = defaultdict(list)
+        for user_id, pk, expiry in PushDevice.objects.filter(
+            user_id__in={note.recipient_id for note in notifications},
+            expires_at__gt=timezone.now(),
+        ).values_list("user_id", "pk", "expires_at"):
+            if len(devices[user_id]) < MAX_DEVICES:
+                devices[user_id].append((pk, expiry))
+
+        deliveries = []
+        for note in notifications:
+            now = timezone.now()
+            deliveries.extend(
+                PushDelivery(notification_id=note.pk, device_id=pk, due_at=now)
+                for pk, expiry in devices[note.recipient_id] if expiry > now
+            )
+        PushDelivery.objects.bulk_create(deliveries, batch_size=500, ignore_conflicts=True)
+    except Exception:
+        # A device can disappear between lookup and insert. Isolate failures
+        # as in single-notification staging, without logging device details.
+        logger.warning("Retrying reminder push staging individually.")
+        for note in notifications:
+            try:
+                stage_push(note)
+            except Exception:
+                logger.warning("Failed to stage push for reminder %s", note.pk)
 
 
 def send(delivery, key):
