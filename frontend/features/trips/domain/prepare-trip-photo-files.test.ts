@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   TRIP_PHOTO_PREPROCESS_TARGET,
+  mergeTripPhotoFiles,
   prepareTripPhotoFiles,
 } from "@/features/trips/domain/prepare-trip-photo-files";
 import type { PreprocessResult } from "@/shared/lib/image-preprocess";
@@ -107,5 +108,59 @@ describe("prepareTripPhotoFiles", () => {
     const result = await prepareTripPhotoFiles(input, preprocess);
 
     expect(result).toEqual({ ok: false, message: "Upload up to 50 MiB of photos at a time." });
+  });
+});
+
+describe("mergeTripPhotoFiles", () => {
+  function photo(bytes: number[], name = "photo.jpg") {
+    const data = Uint8Array.from(bytes);
+    // jsdom's File lacks arrayBuffer().
+    return Object.assign(new File([data], name, { type: "image/jpeg" }), {
+      arrayBuffer: vi.fn(async () => data.buffer),
+    });
+  }
+
+  it.each([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])(
+    "rejects renamed duplicates but keeps any one-byte difference at size %i",
+    async (size) => {
+      const signal = new AbortController().signal;
+      const bytes = Array.from({ length: size }, (_, i) => 255 - i);
+      const original = photo(bytes);
+      const duplicate = photo(bytes, "copy.jpg");
+      const result = await mergeTripPhotoFiles([original], [duplicate], undefined, signal);
+      expect(result).toEqual({ ok: false, message: "This photo is already in your selection." });
+
+      for (let i = 0; i < size; i++) {
+        const changed = photo(bytes.with(i, 0));
+        const merged = await mergeTripPhotoFiles([original], [changed], undefined, signal);
+        expect(merged.ok && merged.files[1]).toBe(changed);
+      }
+    },
+  );
+
+  it("skips other sizes and reuses the candidate bytes across comparisons", async () => {
+    const otherSize = photo([1]);
+    const first = photo([1, 2, 3, 4]);
+    const second = photo([1, 2, 3, 5]);
+    const copy = photo([1, 2, 3, 5]);
+    const signal = new AbortController().signal;
+    const result = await mergeTripPhotoFiles([otherSize, first, second], [copy], undefined, signal);
+    expect(result.ok).toBe(false);
+    expect(otherSize.arrayBuffer).not.toHaveBeenCalled();
+    expect(copy.arrayBuffer).toHaveBeenCalledTimes(1);
+    expect(second.arrayBuffer).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops before reading another same-size file after cancellation", async () => {
+    const controller = new AbortController();
+    const first = photo([1]);
+    const second = photo([2]);
+    first.arrayBuffer.mockImplementationOnce(async () => {
+      controller.abort();
+      return Uint8Array.of(1).buffer;
+    });
+    await expect(mergeTripPhotoFiles([first, second], [photo([2])], undefined, controller.signal))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(second.arrayBuffer).not.toHaveBeenCalled();
   });
 });
