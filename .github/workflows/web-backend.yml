@@ -101,7 +101,11 @@ jobs:
   web:
     needs: scope
     if: needs.scope.outputs.web == 'true'
-    name: Web
+    name: Web (${{ matrix.task }})
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [checks, 1/2, 2/2]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -123,10 +127,14 @@ jobs:
           cache: true
           cache_dependency_path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm exec tsc --noEmit
-      - run: pnpm test --maxWorkers=2 --minWorkers=1
-      - run: pnpm build
+      - if: matrix.task == 'checks'
+        run: pnpm lint
+      - if: matrix.task == 'checks'
+        run: pnpm exec tsc --noEmit
+      - if: matrix.task == 'checks'
+        run: pnpm build
+      - if: matrix.task != 'checks'
+        run: pnpm test --maxWorkers=2 --minWorkers=1 --shard=${{ matrix.task }}
 
   browser:
     needs: scope
