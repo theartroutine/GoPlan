@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
 import type { ComponentProps } from "react";
@@ -20,6 +20,8 @@ vi.mock("next/link", () => ({
 const api = vi.hoisted(() => ({
   bffIncomingRequests: vi.fn(),
   bffOutgoingRequests: vi.fn(),
+  bffAcceptRequest: vi.fn(),
+  bffCancelRequest: vi.fn(),
   bffDeclineRequest: vi.fn(),
 }));
 
@@ -53,6 +55,44 @@ it("recovers one tab and its failed cursor without replaying a decline", async (
   expect(api.bffIncomingRequests.mock.calls.map(([cursor]) => cursor)).toEqual([undefined, undefined, "more", "more"]);
   expect(api.bffOutgoingRequests).toHaveBeenCalledOnce();
   expect(api.bffDeclineRequest).toHaveBeenCalledOnce();
+});
+
+it("updates only request controls while pending and settles on the originating tab", async () => {
+  const readName = vi.fn(() => "Sam");
+  const first = { id: "one", sender: { get display_name() { return readName(); } } };
+  const second = { id: "two", sender: { display_name: "Mai" } };
+  const outgoing = { id: "three", receiver: { display_name: "Linh" } };
+  api.bffIncomingRequests
+    .mockResolvedValueOnce({ results: [first], next: "more" })
+    .mockResolvedValueOnce({ results: [second], next: null });
+  api.bffOutgoingRequests.mockResolvedValueOnce({ results: [outgoing], next: null });
+  const acceptance = Promise.withResolvers<void>();
+  api.bffAcceptRequest.mockReturnValueOnce(acceptance.promise);
+  api.bffCancelRequest.mockResolvedValueOnce(undefined);
+
+  render(<FriendRequestsContent />);
+  await screen.findByText("Sam");
+  readName.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+  const row = within(await screen.findByRole("group", { name: "Mai" }));
+  fireEvent.click(row.getByRole("button", { name: "Accept" }));
+  expect(api.bffAcceptRequest).toHaveBeenCalledWith("two");
+  expect(row.getByRole("button", { name: "Accepting…" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Accept" })).toBeDisabled();
+  expect(readName).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: /Outgoing/ }));
+  const cancel = screen.getByRole("button", { name: "Cancel request" });
+  expect(cancel).toBeDisabled();
+  acceptance.resolve();
+  await waitFor(() => expect(cancel).toBeEnabled());
+  expect(screen.queryByText("Friend request accepted.")).toBeNull();
+  fireEvent.click(cancel);
+  expect(api.bffCancelRequest).toHaveBeenCalledWith("three");
+  await screen.findByText("No outgoing friend requests.");
+  fireEvent.click(screen.getByRole("button", { name: /Incoming/ }));
+  expect(screen.getByText("Sam")).toBeVisible();
+  expect(screen.queryByText("Mai")).toBeNull();
 });
 
 it("reopens Incoming with fresh data when a notification targets the current requests page", async () => {
