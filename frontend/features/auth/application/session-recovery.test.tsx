@@ -158,6 +158,121 @@ it.each([503, null])("retries quickly, then waits, when the server fails with %s
   expect(screen.getByText("My Trips")).toBeVisible();
 });
 
+it("wakes the second offline wait once and keeps protected content hidden until confirmed", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  let finish!: (value: BffAuthResponse) => void;
+  answer(...Array.from({ length: 6 }, () => failure(null)), new Promise((resolve) => { finish = resolve; }));
+  open();
+  await advance(7_500);
+  fireEvent(window, new Event("online")); // Already offline again when the event arrives.
+  await advance(0);
+  expect(calls).toHaveLength(6);
+
+  online.mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  fireEvent(window, new Event("online"));
+  await advance(0);
+  expect(calls).toEqual([0, 150, 550, 5_550, 5_700, 6_100, 7_500]);
+  expect(screen.getByText(/Checking your sign-in again/)).toBeVisible();
+  expect(screen.queryByText("My Trips")).toBeNull();
+  expect(tokenManager.get()).toBeNull();
+
+  fireEvent(window, new Event("online"));
+  await act(async () => finish(session));
+  await advance(60_000);
+  expect(calls).toHaveLength(7);
+  expect(screen.getByText("My Trips")).toBeVisible();
+});
+
+it("spends the normal retry budget across reconnects and stops in manual mode", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  answer(failure(null));
+  open();
+  for (let round = 1; round <= 3; round++) {
+    await advance(600);
+    expect(calls).toHaveLength(round * 3);
+    online.mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    online.mockReturnValue(false);
+    await advance(0);
+    expect(calls).toHaveLength(round * 3 + 1);
+  }
+  await advance(600);
+  online.mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await advance(60_000);
+  fireEvent(window, new Event("online"));
+  await advance(0);
+  expect(calls).toHaveLength(12);
+  expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+});
+
+it.each([
+  ["an online network error", true, failure(null), 5_550],
+  ["a request timeout", false, new AxiosError("Timeout", "ECONNABORTED"), 5_550],
+  ["a throttle", false, failure(429), 5_000],
+  ["a busy server", false, failure(503), 5_550],
+  ["a server deadline", false, failure(503, "30"), 30_000],
+] as const)("keeps the scheduled wait after %s", async (_, connected, error, deadline) => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(connected);
+  answer(error);
+  open();
+  await advance(1_000);
+  const attempts = calls.length;
+  online.mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await advance(deadline - 1_001);
+  expect(calls).toHaveLength(attempts);
+  await advance(1);
+  expect(calls.at(-1)).toBe(deadline);
+});
+
+it("discards a reconnect response when a new login replaces the session", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  let finish!: (value: BffAuthResponse) => void;
+  answer(failure(null), failure(null), failure(null), new Promise((resolve) => { finish = resolve; }));
+  open();
+  await advance(1_000);
+  online.mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await advance(0);
+  expect(calls).toHaveLength(4);
+  act(() => auth.loginSuccess({ ...user, id: "two" }, "new"));
+  await act(async () => finish(session));
+  await advance(60_000);
+  expect(auth.user?.id).toBe("two");
+  expect(tokenManager.get()).toBe("new");
+  expect(calls).toHaveLength(4);
+});
+
+it.each(["replacement", "refresh"])("does not wake a wait across token %s", async (change) => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  tokenManager.set("original");
+  answer(failure(null));
+  open();
+  await advance(1_000);
+  if (change === "replacement") tokenManager.set("original");
+  else tokenManager.refresh("rotated", tokenManager.version());
+  online.mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await advance(1_000);
+  expect(calls).toHaveLength(3);
+});
+
+it("lets logout cancel a reconnect before the next request starts", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  answer(failure(null));
+  open();
+  await advance(1_000);
+  online.mockReturnValue(true);
+  fireEvent(window, new Event("online"));
+  await otherTab("logout");
+  await advance(60_000);
+  expect(calls).toHaveLength(3);
+  expect(auth.status).toBe("unauthenticated");
+  expect(tokenManager.get()).toBeNull();
+});
+
 it("keeps waiting when a busy server then stops answering", async () => {
   answer(failure(503), failure(503), new Promise(() => {}));
   open();
