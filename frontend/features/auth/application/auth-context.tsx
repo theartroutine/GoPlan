@@ -41,18 +41,32 @@ class AuthBootstrapTimeoutError extends Error {
   }
 }
 
-/** Resolves after `ms`, or as soon as the signal aborts. */
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+/** A reconnect can end an offline wait, but never starts a separate check. */
+function sleep(ms: number, signal?: AbortSignal, canWake?: () => boolean): Promise<void> {
   return new Promise((resolve) => {
     const timer = setTimeout(done, ms);
+    function online() {
+      if (navigator.onLine && canWake?.()) done();
+    }
     function done() {
       clearTimeout(timer);
+      if (canWake) window.removeEventListener("online", online);
       signal?.removeEventListener("abort", done);
       resolve();
     }
+    if (canWake) window.addEventListener("online", online);
     signal?.addEventListener("abort", done);
     if (signal?.aborted) done();
   });
+}
+
+function reconnectGuard(error: unknown) {
+  if (!axios.isAxiosError(error) || error.response || error.code !== "ERR_NETWORK" || navigator.onLine !== false) {
+    return;
+  }
+  const version = tokenManager.version();
+  const token = tokenManager.get();
+  return () => version === tokenManager.version() && token === tokenManager.get();
 }
 
 function isQuickRetryError(error: unknown): boolean {
@@ -218,7 +232,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           check.retry = retry;
           dispatch({ type: "AUTH_WAITING", retry });
           if (!retry.automatic) return;
-          await sleep(retry.at - Date.now(), signal);
+          const canWake = reconnectGuard(error);
+          await sleep(retry.at - Date.now(), signal, canWake);
+          if (signal.aborted) return;
+          if (canWake && Date.now() < retry.at) {
+            // Replace the countdown while the early check is in flight.
+            check.retry = { at: Date.now(), automatic: true };
+            dispatch({ type: "AUTH_WAITING", retry: check.retry });
+          }
           waits += 1;
           quick = 0;
           continue;
