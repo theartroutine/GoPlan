@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 
 from django.conf import settings
+from django.db import connection
 from django.http import FileResponse
 from rest_framework import permissions, status
 from rest_framework.pagination import CursorPagination
@@ -346,6 +347,18 @@ class TripPhotoAssetAPIView(APIView):
         return response
 
 
+def _release_stream_connection(response) -> None:
+    # Only these ZIP and video bodies read exclusively from storage. Django
+    # normally holds the request connection until the client finishes reading.
+    if (
+        isinstance(response, MediaStreamingResponse)
+        and connection.connection is not None
+        and not connection.in_atomic_block
+        and connection.get_autocommit()
+    ):
+        connection.close()
+
+
 class TripPhotoBulkDownloadAPIView(APIView):
     permission_classes = TRIP_PHOTO_PERMISSIONS
     throttle_scope = "trip_photos_bulk_download"
@@ -373,6 +386,7 @@ class TripPhotoBulkDownloadAPIView(APIView):
         )
         response.headers["Content-Disposition"] = f'attachment; filename="{filename}"'
         response.headers["Cache-Control"] = "private, no-store"
+        _release_stream_connection(response)
         return response
 
 
@@ -637,6 +651,7 @@ class TripMemoryVideoAssetAPIView(APIView):
                 raise
             return response
 
+        _release_stream_connection(response)
         return response
 
 
@@ -722,6 +737,7 @@ class PublicTripMemoryVideoAssetAPIView(APIView):
                     content_disposition="inline",
                 )
                 response.headers["Cache-Control"] = PUBLIC_MEMORY_ASSET_CACHE_CONTROL
+                _release_stream_connection(response)
                 return response
 
             if variant == "poster":
