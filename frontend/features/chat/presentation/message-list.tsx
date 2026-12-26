@@ -164,6 +164,12 @@ function RoomMessages({
     }
     return ids;
   }, [messages, pendingClientIds, failedClientIds]);
+  // Keep the bubble callback stable while exposing only committed eligibility to clicks.
+  const selectableMessageIdsRef = useRef(selectableMessageIds);
+  useLayoutEffect(() => {
+    selectableMessageIdsRef.current = selectableMessageIds;
+  }, [selectableMessageIds]);
+
   const activeSelectedIds = useMemo(() => {
     const next = new Set<string>();
     for (const id of selectedIds) {
@@ -380,21 +386,22 @@ function RoomMessages({
     setActiveMessageId(null);
     setOpenReactionPickerMessageId(null);
     setBulkHideError(null);
+    const selectableIds = selectableMessageIdsRef.current;
     setSelectedIds((prev) => {
       const next = new Set<string>();
       for (const id of prev) {
-        if (selectableMessageIds.has(id)) {
+        if (selectableIds.has(id)) {
           next.add(id);
         }
       }
       if (next.has(messageId)) {
         next.delete(messageId);
-      } else if (selectableMessageIds.has(messageId)) {
+      } else if (selectableIds.has(messageId)) {
         next.add(messageId);
       }
       return next;
     });
-  }, [selectableMessageIds]);
+  }, []);
 
   const clearSelection = () => {
     if (bulkHideSubmittingRef.current) return;
