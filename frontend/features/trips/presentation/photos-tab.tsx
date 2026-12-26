@@ -135,7 +135,7 @@ function Gallery({ onRefresh }: { onRefresh: () => void }) {
     setSelectedPhoto(photos[selectedPhotoIndex + 1] ?? null);
   }
 
-  async function handleDownloadSingle(photo: TripPhoto) {
+  const handleDownloadSingle = useCallback(async (photo: TripPhoto) => {
     if (downloadingPhotoId === photo.id) return;
     setDownloadError(null);
     setDownloadingPhotoId(photo.id);
@@ -149,15 +149,15 @@ function Gallery({ onRefresh }: { onRefresh: () => void }) {
     } finally {
       setDownloadingPhotoId((current) => (current === photo.id ? null : current));
     }
-  }
+  }, [downloadingPhotoId, previews, tripId]);
 
-  function handleEnterSelection(photo: TripPhoto) {
+  const handleEnterSelection = useCallback((photo: TripPhoto) => {
     setDownloadError(null);
     setSelectionMode(true);
     setSelectedIds(new Set([photo.id]));
-  }
+  }, []);
 
-  function handleToggleSelect(photo: TripPhoto) {
+  const handleToggleSelect = useCallback((photo: TripPhoto) => {
     setDownloadError(null);
     setSelectedIds((current) => {
       const next = new Set(current);
@@ -165,7 +165,7 @@ function Gallery({ onRefresh }: { onRefresh: () => void }) {
       else next.add(photo.id);
       return next;
     });
-  }
+  }, []);
 
   function handleSelectAll() {
     setDownloadError(null);
@@ -287,7 +287,7 @@ function Gallery({ onRefresh }: { onRefresh: () => void }) {
           selectedIds={selectedIds}
           onOpen={setSelectedPhoto}
           onToggleSelect={handleToggleSelect}
-          onRequestDownload={(photo) => void handleDownloadSingle(photo)}
+          onRequestDownload={handleDownloadSingle}
           onEnterSelection={handleEnterSelection}
         />
       ) : null}
@@ -318,7 +318,7 @@ function Gallery({ onRefresh }: { onRefresh: () => void }) {
         }
         onClose={() => setSelectedPhoto(null)}
         onRequestDelete={setPhotoPendingDelete}
-        onRequestDownload={(photo) => void handleDownloadSingle(photo)}
+        onRequestDownload={handleDownloadSingle}
         onNavigatePrevious={handleNavigatePreviousPhoto}
         onNavigateNext={handleNavigateNextPhoto}
         timeZone={data?.trip.timezone}
