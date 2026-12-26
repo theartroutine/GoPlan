@@ -11,7 +11,7 @@ from django.utils import timezone
 from ai.action_types import AI_CONFIRMATION_CAPTAIN, CAPTAIN_MANAGED_ACTIONS, SUPPORTED_AI_ACTIONS
 from ai.agent.context_reads import read_context_dashboard, read_context_timeline
 from ai.agent.coverage import timeline_coverage
-from ai.agent.drafts import can_edit_action_draft, required_confirmation_for_action_type
+from ai.agent.drafts import editable_action_draft_ids, required_confirmation_for_action_type
 from ai.agent.expense_split import active_expense_members, expense_participants
 from ai.models import AIActionDraft, AIActionDraftStatus
 from chat.models import ChatMessage, ChatMessageSenderKind
@@ -103,16 +103,20 @@ def _active_drafts_payload(*, trip, actor, is_captain: bool) -> list[dict]:
         # Other travelers' captain-managed drafts cannot be edited by members.
         drafts = drafts.exclude(captain_managed & ~Q(requested_by=actor))
 
-    def editable(draft) -> bool:
-        # Answer owner and captain checks from loaded rows. Only status and
-        # transfer drafts requested by someone else need the shared rule lookup.
+    page = list(drafts.order_by("-created_at")[:20])
+    editable_ids = set()
+    needs_check = []
+    for draft in page:
         if draft.requested_by_id == actor.id:
-            return True
-        if (draft.required_confirmation or required_confirmation_for_action_type(
+            editable_ids.add(draft.pk)
+        elif (draft.required_confirmation or required_confirmation_for_action_type(
             draft.action_type,
         )) == AI_CONFIRMATION_CAPTAIN:
-            return is_captain
-        return can_edit_action_draft(draft, viewer=actor)
+            if is_captain:
+                editable_ids.add(draft.pk)
+        else:
+            needs_check.append(draft)
+    editable_ids.update(editable_action_draft_ids(needs_check, viewer=actor))
 
     return [
         {
@@ -124,8 +128,8 @@ def _active_drafts_payload(*, trip, actor, is_captain: bool) -> list[dict]:
             "missing_field_labels": [f.get("label") for f in (d.missing_fields or []) if isinstance(f, dict) and f.get("label")],
             "created_at": d.created_at.isoformat(),
         }
-        for d in drafts.order_by("-created_at")[:20]
-        if editable(d)
+        for d in page
+        if d.pk in editable_ids
     ]
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from functools import cached_property
+from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -546,19 +547,29 @@ def can_edit_action_draft(draft: AIActionDraft, *, viewer) -> bool:
     return _can_edit(draft, _DraftReads([draft], viewer=viewer))
 
 
+def _reads_by_trip(drafts, *, viewer) -> dict[UUID, _DraftReads]:
+    by_trip: dict = {}
+    for draft in drafts:
+        by_trip.setdefault(draft.trip_id, []).append(draft)
+    return {
+        trip_id: _DraftReads(trip_drafts, viewer=viewer)
+        for trip_id, trip_drafts in by_trip.items()
+    }
+
+
+def editable_action_draft_ids(drafts: list[AIActionDraft], *, viewer) -> set[UUID]:
+    """Check edit permissions with fresh reads shared only within each trip."""
+    reads = _reads_by_trip(drafts, viewer=viewer)
+    return {draft.pk for draft in drafts if _can_edit(draft, reads[draft.trip_id])}
+
+
 def build_action_draft_payload(draft: AIActionDraft, *, viewer) -> dict:
     return _build_payload(draft, _DraftReads([draft], viewer=viewer))
 
 
 def build_action_draft_payloads(drafts, *, viewer) -> list[dict]:
     """Build payloads in the given order with one set of reads per trip."""
-    by_trip: dict = {}
-    for draft in drafts:
-        by_trip.setdefault(draft.trip_id, []).append(draft)
-    reads = {
-        trip_id: _DraftReads(trip_drafts, viewer=viewer)
-        for trip_id, trip_drafts in by_trip.items()
-    }
+    reads = _reads_by_trip(drafts, viewer=viewer)
     return [_build_payload(draft, reads[draft.trip_id]) for draft in drafts]
 
 
