@@ -49,6 +49,22 @@ describe("InviteMembersModal", () => {
     vi.resetAllMocks();
   });
 
+  it("skips unchanged friends when toggling a selection below the limit", async () => {
+    const readName = vi.fn(() => "Friend 2");
+    const unchanged = { ...friend(2), get display_name() { return readName(); } };
+    tripsApiMock.bffGetInvitableFriends.mockResolvedValue({ users: [friend(1), unchanged] });
+    renderModal();
+
+    const first = await screen.findByRole("checkbox", { name: /^Friend 1\b/ });
+    expect(screen.getByText("Friend 2")).toBeInTheDocument();
+    readName.mockClear();
+    fireEvent.click(first);
+    expect(first).toBeChecked();
+    fireEvent.click(first);
+    expect(first).not.toBeChecked();
+    expect(readName).not.toHaveBeenCalled();
+  });
+
   it("allows 20 friends per batch and blocks the 21st", async () => {
     tripsApiMock.bffGetInvitableFriends.mockResolvedValue({ users: friends(21) });
     tripsApiMock.bffSendInvitations.mockResolvedValue({ invitations: [] });
@@ -75,7 +91,7 @@ describe("InviteMembersModal", () => {
   it("drops recipients a stale list still offered and waits for the captain to review", async () => {
     tripsApiMock.bffGetInvitableFriends
       .mockResolvedValueOnce({ users: friends(3) })
-      .mockResolvedValueOnce({ users: [friend(1), friend(3)] });
+      .mockResolvedValueOnce({ users: [friend(1), { ...friend(3), display_name: "Renamed" }] });
     tripsApiMock.bffSendInvitations
       .mockRejectedValueOnce(rejected("ALREADY_MEMBER"))
       .mockResolvedValueOnce({ invitations: [] });
@@ -89,7 +105,8 @@ describe("InviteMembersModal", () => {
     expect(notice.textContent).not.toMatch(/Friend 2|deactivat|disabled/i);
     expect(screen.queryByRole("checkbox", { name: /^Friend 2\b/ })).not.toBeInTheDocument();
     expect(checkbox("Friend 1")).toBeChecked();
-    expect(checkbox("Friend 3")).toBeChecked();
+    expect(checkbox("Renamed")).toBeChecked();
+    expect(checkbox("Renamed")).toBeEnabled();
     // Nothing is resent until the captain confirms the reviewed selection.
     expect(tripsApiMock.bffSendInvitations).toHaveBeenCalledTimes(1);
     expect(onInvited).not.toHaveBeenCalled();
@@ -179,7 +196,7 @@ describe("InviteMembersModal", () => {
   });
 
   it("sends one request when Invite is clicked twice", async () => {
-    tripsApiMock.bffGetInvitableFriends.mockResolvedValue({ users: friends(1) });
+    tripsApiMock.bffGetInvitableFriends.mockResolvedValue({ users: friends(2) });
     let resolveSend: (value: { invitations: [] }) => void = () => {};
     tripsApiMock.bffSendInvitations.mockReturnValue(new Promise((resolve) => { resolveSend = resolve; }));
     const { onClose } = renderModal();
@@ -189,6 +206,9 @@ describe("InviteMembersModal", () => {
     fireEvent.click(invite);
     fireEvent.click(invite);
     expect(await screen.findByRole("button", { name: "Sending..." })).toBeDisabled();
+    expect(checkbox("Friend 1")).toBeChecked();
+    expect(checkbox("Friend 1")).toBeDisabled();
+    expect(checkbox("Friend 2")).toBeDisabled();
 
     resolveSend({ invitations: [] });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
