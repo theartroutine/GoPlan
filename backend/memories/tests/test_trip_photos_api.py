@@ -197,6 +197,29 @@ class TripPhotosAPITests(APITestCase):
             self.assertEqual(response.status_code, 400)
         self.assertFalse(TripPhoto.objects.exists())
 
+    def test_review_upload_and_retry_read_membership_once_before_and_once_under_lock(self):
+        review_id = uuid.uuid4()
+        for attempt in ("first", "retry"):
+            with self.subTest(attempt=attempt), CaptureQueriesContext(connection) as queries:
+                response = self.client.post(
+                    _photos_url(self.trip.pk),
+                    {
+                        "actor_id": self.member.pk,
+                        "review_id": review_id,
+                        "files": [_make_upload(size=(40, 30))],
+                    },
+                    format="multipart", **_auth(self.member),
+                )
+                self.assertEqual(response.status_code, 201)
+                self.assertTrue(response.data["photos"][0]["can_delete"])
+                reads = [
+                    query["sql"] for query in queries
+                    if f'FROM "{TripMember._meta.db_table}"' in query["sql"]
+                ]
+                self.assertEqual(len(reads), 2)
+                self.assertNotIn("FOR UPDATE", reads[0])
+                self.assertIn("FOR UPDATE", reads[1])
+
     def test_member_can_request_larger_photo_page_size(self):
         TripPhoto.objects.bulk_create(
             [
