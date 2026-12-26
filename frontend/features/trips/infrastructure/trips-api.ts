@@ -23,7 +23,8 @@ import type {
   UpdateTripPayload,
 } from "@/features/trips/domain/types";
 
-import { clearOfflineTrip } from "@/shared/offline/session";
+import { tokenManager } from "@/features/auth/infrastructure/token-manager";
+import { clearOfflineTrip, clearOfflineTrips } from "@/shared/offline/session";
 import { bff } from "@/shared/http/bff-client";
 import { LONG_TRANSFER_TIMEOUT_MS } from "@/shared/http/timeouts";
 
@@ -44,8 +45,17 @@ export async function bffListTrips(
     signal,
     suppressThrottleToast: true,
   });
-  const terminal = res.data.results.filter(({ status }) => status === "COMPLETED" || status === "CANCELLED");
-  await Promise.all(terminal.map(({ id }) => clearOfflineTrip(id)));
+  // The first page can precede offline account binding. Only fall back to the
+  // tab's newly bound owner if the request still belongs to this session.
+  const { offlineAccount, authSessionVersion } = res.config ?? {};
+  if (!offlineAccount && authSessionVersion !== undefined && authSessionVersion !== tokenManager.version()) {
+    return res.data;
+  }
+  const terminal = new Set<string>();
+  for (const { id, status } of res.data.results) {
+    if (status === "COMPLETED" || status === "CANCELLED") terminal.add(id);
+  }
+  await clearOfflineTrips(terminal, offlineAccount);
   return res.data;
 }
 

@@ -54,8 +54,16 @@ export function clearExpiredSession(owner = ownerInTab) {
   return clearOfflineAccount(owner);
 }
 
-export async function clearOfflineTrip(tripId: string, owner = ownerInTab): Promise<void> {
-  await Promise.all([cleanup(() => forgetOffline(tripId)), cleanup(() => removeDocuments(tripId, undefined, owner), database)]);
+export async function clearOfflineTrips(tripIds: ReadonlySet<string>, owner = ownerInTab): Promise<void> {
+  if (!tripIds.size || (owner && owner !== ownerInTab)) return;
+  await Promise.all([
+    cleanup(() => forgetOffline(tripIds, owner)),
+    cleanup(() => removeDocuments(tripIds, undefined, owner), database),
+  ]);
+}
+
+export function clearOfflineTrip(tripId: string, owner = ownerInTab): Promise<void> {
+  return clearOfflineTrips(new Set([tripId]), owner);
 }
 
 export async function checkOfflineDenial(error: unknown, method?: string, url?: string, owner?: string) {
