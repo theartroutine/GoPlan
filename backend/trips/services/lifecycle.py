@@ -4,8 +4,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from expenses.models import SettlementStatus
-from notifications.models import NotificationType
-from notifications.services import create_notification
+from notifications.services import create_trip_cancellation_notifications
 from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import (
     InvitationStatus,
@@ -279,20 +278,17 @@ def cancel_trip(trip_id, actor) -> Trip:
         )
 
         # Notify all active members (except captain)
-        active_members = TripMember.objects.filter(
+        recipient_ids = TripMember.objects.filter(
             trip=trip, status=MemberStatus.ACTIVE
-        ).exclude(user=actor).select_related("user")
-
-        for membership in active_members:
-            create_notification(
-                recipient=membership.user,
-                notification_type=NotificationType.TRIP_CANCELLED,
-                actor=actor,
-                payload={
-                    "trip_id": str(trip.id),
-                    "trip_name": trip.name,
-                    "trip_timezone": trip.timezone,
-                },
-            )
+        ).exclude(user=actor).values_list("user_id", flat=True)
+        create_trip_cancellation_notifications(
+            recipient_ids=recipient_ids,
+            actor=actor,
+            payload={
+                "trip_id": str(trip.id),
+                "trip_name": trip.name,
+                "trip_timezone": trip.timezone,
+            },
+        )
 
     return trip

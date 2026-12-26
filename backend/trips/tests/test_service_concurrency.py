@@ -210,7 +210,7 @@ class TripServiceConcurrencyTests(TransactionTestCase):
 
         with patch.object(Trip, "save", new=blocking_terminal_save), patch(
             "trips.services.invitations.create_notification"
-        ) as notify, patch("trips.services.lifecycle.create_notification") as cancel_notify:
+        ) as notify:
             close_thread, close_outcome = self._run_in_thread(
                 lambda: transition(trip.id, captain)
             )
@@ -227,7 +227,7 @@ class TripServiceConcurrencyTests(TransactionTestCase):
             accept_thread.join(timeout=5)
             close_thread.join(timeout=5)
             notify.assert_not_called()
-            cancel_notify.assert_not_called()
+            self.assertFalse(Notification.objects.exists())
 
         self.assertFalse(close_thread.is_alive())
         self.assertIsNone(close_outcome.get("error"))

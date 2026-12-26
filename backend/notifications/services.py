@@ -308,6 +308,38 @@ def build_ws_notification_message(notification):
 # -------- Service Functions --------
 
 
+def _ws_notification_push(notification):
+    return {"type": "notification_push", "data": build_ws_notification_message(notification)}
+
+
+def create_trip_cancellation_notifications(*, recipient_ids, actor, payload):
+    """Write in membership order inside the trip transaction. Cancellations have no Web Push."""
+    kind = NotificationType.TRIP_CANCELLED.value
+    validated = validate_notification_payload(kind, payload)
+    notes = Notification.objects.bulk_create([
+        Notification(recipient_id=pk, actor=actor, type=kind, payload=validated)
+        for pk in recipient_ids
+    ], batch_size=500)
+
+    async def send_all():
+        for note in notes:
+            try:
+                await get_channel_layer().group_send(
+                    f"notifications_{note.recipient_id}", _ws_notification_push(note),
+                )
+            except Exception:
+                logger.exception("Failed to push notification %s via WebSocket", note.pk)
+
+    def publish():
+        # Resolve any deferred actor fields before entering the async loop.
+        if actor.get_deferred_fields():
+            _build_actor_payload(actor)
+        async_to_sync(send_all)()
+
+    if notes:
+        transaction.on_commit(publish, robust=True)
+
+
 def create_notification(recipient, notification_type, payload=None, actor=None):
     """Persist once, then publish realtime and stage eligible device alerts after commit."""
     type_value = _normalize_notification_type(notification_type)
@@ -323,10 +355,8 @@ def create_notification(recipient, notification_type, payload=None, actor=None):
         def _push_ws():
             try:
                 channel_layer = get_channel_layer()
-                message = build_ws_notification_message(notification)
                 async_to_sync(channel_layer.group_send)(
-                    f"notifications_{recipient.id}",
-                    {"type": "notification_push", "data": message},
+                    f"notifications_{recipient.id}", _ws_notification_push(notification),
                 )
             except Exception:
                 logger.error(
