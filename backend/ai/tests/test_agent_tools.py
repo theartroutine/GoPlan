@@ -1228,6 +1228,68 @@ class ToolHandlerTests(TestCase):
             AIActionDraft.objects.filter(action_type="settlement.finalize").exists()
         )
 
+    def test_finalize_settlement_requires_active_membership_even_without_expenses(self):
+        from ai.agent import handlers, schemas
+        from trips.models import MemberStatus
+        from trips.services import TripNotFoundError
+
+        def request_draft():
+            return handlers.finalize_settlement(
+                trip=self.trip,
+                interaction=self.interaction,
+                actor=self.user,
+                args=schemas.FinalizeSettlementArgs(),
+            )
+
+        result = request_draft()
+        self.assertIsNone(result.draft)
+        self.assertEqual(
+            result.message,
+            "Chưa thể chốt quyết toán vì chuyến đi chưa có chi phí nào.",
+        )
+
+        self.trip.memberships.filter(user=self.user).update(status=MemberStatus.LEFT)
+        with self.assertRaises(TripNotFoundError):
+            request_draft()
+
+    def test_finalize_settlement_creates_draft_without_reading_personal_balances(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from ai.agent import handlers, schemas
+        from ai.models import AIActionDraftStatus
+        from expenses.models import ExpenseParticipant
+        from expenses.services import create_expense, set_contribution
+
+        expense = create_expense(
+            trip_id=self.trip.id,
+            actor=self.user,
+            title="Hotel",
+            total_amount=Decimal("1000000"),
+        )
+        set_contribution(
+            trip_id=self.trip.id,
+            actor=self.user,
+            expense_id=expense.id,
+            target_user_id=self.user.id,
+            amount=expense.total_amount,
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            result = handlers.finalize_settlement(
+                trip=self.trip,
+                interaction=self.interaction,
+                actor=self.user,
+                args=schemas.FinalizeSettlementArgs(),
+            )
+
+        self.assertIsNone(result.message)
+        self.assertEqual(result.draft.action_type, "settlement.finalize")
+        self.assertEqual(result.draft.status, AIActionDraftStatus.READY)
+        self.assertEqual(result.draft.payload, {})
+        for query in queries:
+            self.assertNotIn(ExpenseParticipant._meta.db_table, query["sql"])
+
     def test_finalize_settlement_skips_draft_when_expenses_are_underfunded(self):
         from ai.agent import handlers, schemas
         from ai.models import AIActionDraft

@@ -17,7 +17,7 @@ from expenses.models import (
     SettlementTransfer,
     TripSettlement,
 )
-from expenses.services import build_expense_dashboard
+from expenses.services import expense_bill_totals, get_expense_dashboard_access
 from trips.models import TimelineActivity
 
 
@@ -374,8 +374,8 @@ def finalize_settlement(
             ),
         )
 
-    dashboard = build_expense_dashboard(trip_id=trip.id, actor=actor)
-    summary = dashboard["summary"]
+    current_trip, _ = get_expense_dashboard_access(trip_id=trip.id, actor=actor)
+    summary = expense_bill_totals(current_trip)["summary"]
     if summary["total_amount"] <= 0:
         return HandlerResult(
             message=(
