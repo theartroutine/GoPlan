@@ -4,6 +4,8 @@ from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from unittest.mock import patch
 
 from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from rest_framework.test import APITestCase
@@ -20,7 +22,7 @@ from trips.models import (
     TripStatus,
 )
 from trips.services import create_timeline_activity, patch_section, patch_timeline_activity, update_trip
-from trips.tests.timeline_helpers import make_timeline_activity, make_trip_with_timeline
+from trips.tests.timeline_helpers import make_timeline_activity, make_timeline_section, make_trip_with_timeline
 
 
 # Reminder generation skips offsets whose due time is already in the past
@@ -244,6 +246,75 @@ class TimelineReminderGenerationTests(APITestCase):
             reminder.due_at_utc,
             datetime(2026, 6, 1, 8, 30, tzinfo=dt_timezone.utc),
         )
+
+    def test_timezone_change_batches_only_pending_offsets(self):
+        activities = [
+            make_timeline_activity(trip=self.trip, section=self.section)
+            for _ in range(12)
+        ]
+        other = make_trip_with_timeline(captain=self.captain)
+        untouched = make_timeline_activity(trip=other, section=other.timeline_sections.first())
+        original = untouched.reminders.create(offset_minutes_before=30, due_at_utc=FROZEN_NOW)
+
+        def reminder_queries(queries):
+            return [
+                query["sql"].split()[0] for query in queries
+                if TimelineActivityReminder._meta.db_table in query["sql"]
+            ]
+
+        with _frozen_now(), CaptureQueriesContext(connection) as empty:
+            update_trip(self.trip, actor=self.captain, timezone="UTC")
+        self.assertEqual(reminder_queries(empty), ["SELECT"])
+
+        offsets = [120, 30, 15]
+        TimelineActivityReminder.objects.bulk_create([
+            TimelineActivityReminder(activity=activity, offset_minutes_before=offset, due_at_utc=FROZEN_NOW)
+            for activity in activities for offset in offsets
+        ])
+        with _frozen_now(), CaptureQueriesContext(connection) as populated:
+            update_trip(self.trip, actor=self.captain, timezone="Asia/Tokyo")
+        self.assertEqual(reminder_queries(populated), ["SELECT", "DELETE", "INSERT"])
+        self.assertEqual(len(populated), len(empty) + 2)
+        start = datetime(2026, 6, 1, tzinfo=dt_timezone.utc)
+        self.assertCountEqual(
+            TimelineActivityReminder.objects.filter(activity__trip=self.trip).values_list(
+                "activity_id", "offset_minutes_before", "due_at_utc",
+            ),
+            [(a.pk, offset, start - timedelta(minutes=offset)) for a in activities for offset in offsets],
+        )
+        self.assertEqual(untouched.reminders.get(), original)
+
+    def test_section_change_keeps_sent_collisions_and_drops_ineligible_offsets(self):
+        activity = make_timeline_activity(
+            trip=self.trip, section=self.section, time_mode=TimelineActivityTimeMode.TIME_RANGE,
+            end_time=time(10),
+        )
+        unsupported = make_timeline_activity(
+            trip=self.trip, section=self.section, time_mode=TimelineActivityTimeMode.ALL_DAY, start_time=None,
+        )
+        sibling = make_timeline_activity(trip=self.trip, section=make_timeline_section(trip=self.trip))
+        untouched = sibling.reminders.create(offset_minutes_before=30, due_at_utc=FROZEN_NOW)
+        unsupported.reminders.create(offset_minutes_before=30, due_at_utc=FROZEN_NOW)
+        new_start = datetime(2026, 6, 2, 2, tzinfo=dt_timezone.utc)
+        sent = activity.reminders.create(
+            offset_minutes_before=30, due_at_utc=new_start - timedelta(minutes=30), sent_at=FROZEN_NOW,
+        )
+        history = activity.reminders.create(
+            offset_minutes_before=45, due_at_utc=FROZEN_NOW, sent_at=FROZEN_NOW,
+        )
+        for offset in [120, 60, 30, 15]:
+            activity.reminders.create(offset_minutes_before=offset, due_at_utc=FROZEN_NOW)
+        activity.reminders.create(offset_minutes_before=15, due_at_utc=FROZEN_NOW + timedelta(hours=1))
+
+        with _frozen_now(new_start - timedelta(hours=1)):
+            patch_section(self.trip.pk, self.section.pk, actor=self.captain, section_date=date(2026, 6, 2))
+
+        self.assertCountEqual(activity.reminders.filter(sent_at=FROZEN_NOW), [sent, history])
+        pending = activity.reminders.get(sent_at=None)
+        self.assertEqual(pending.offset_minutes_before, 15)
+        self.assertEqual(pending.due_at_utc, new_start - timedelta(minutes=15))
+        self.assertFalse(unsupported.reminders.exists())
+        self.assertEqual(sibling.reminders.get(), untouched)
 
     def test_timeline_response_returns_configured_offsets(self):
         url = f"/api/trips/{self.trip.id}/timeline/sections/{self.section.id}/activities"
