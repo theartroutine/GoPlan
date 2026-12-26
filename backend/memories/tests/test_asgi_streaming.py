@@ -142,6 +142,16 @@ class MediaASGITests(SimpleTestCase):
         self.assertEqual(len(source.reads), 1)
 
     async def test_daphne_pauses_until_transport_drains(self):
+        await self.assert_daphne_pauses([(b"Content-Type", b"video/mp4")])
+
+    async def test_daphne_pauses_for_public_images(self):
+        await self.assert_daphne_pauses([
+            (b"Content-Type", b"image/webp"),
+            (b"Content-Disposition", b'inline; filename="cover.webp"'),
+            (b"Cache-Control", b"public, max-age=31536000, immutable"),
+        ])
+
+    async def assert_daphne_pauses(self, headers):
         # Use Daphne's actual send callback shape so changes on upgrade are visible.
         request = Mock(spec=WebRequest)
         request.channel = Mock()
@@ -160,7 +170,7 @@ class MediaASGITests(SimpleTestCase):
             await send({
                 "type": "http.response.start",
                 "status": 200,
-                "headers": [(b"Content-Type", b"video/mp4")],
+                "headers": headers,
             })
             await send({"type": "http.response.body", "body": b"a", "more_body": True})
             await send({"type": "http.response.body"})

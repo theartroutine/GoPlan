@@ -1,8 +1,8 @@
 from asgiref.sync import sync_to_async
-from django.http import StreamingHttpResponse
+from django.http import FileResponse, StreamingHttpResponse
 
 
-class MediaStreamingResponse(StreamingHttpResponse):
+class _ASGIChunkMixin:
     """Pull one synchronous storage/ZIP chunk per ASGI iteration."""
 
     def __init__(self, source, **kwargs):
@@ -20,3 +20,11 @@ class MediaStreamingResponse(StreamingHttpResponse):
                 yield chunk
         finally:
             await sync_to_async(self.source.close)()
+
+
+class MediaStreamingResponse(_ASGIChunkMixin, StreamingHttpResponse):
+    """Stream a closable iterator, such as a video range or ZIP archive."""
+
+
+class MediaFileResponse(_ASGIChunkMixin, FileResponse):
+    """Keep FileResponse headers, block size and WSGI file wrapper support."""

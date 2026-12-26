@@ -4,7 +4,7 @@ import uuid
 
 from django.conf import settings
 from django.core.files.storage import default_storage
-from django.http import FileResponse, Http404
+from django.http import Http404
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -16,6 +16,7 @@ from media.services import (
     open_public_media_file,
     process_trip_cover,
 )
+from shared.streaming import MediaFileResponse
 
 
 # -------- Views --------
@@ -58,7 +59,7 @@ class PublicMediaFileAPIView(APIView):
         except PublicMediaNotFoundError as exc:
             raise Http404("Media file not found.") from exc
 
-        response = FileResponse(
+        response = MediaFileResponse(
             media_file.file_obj,
             content_type=media_file.content_type,
         )

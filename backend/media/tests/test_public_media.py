@@ -3,8 +3,11 @@ from __future__ import annotations
 import importlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock
+from wsgiref.util import FileWrapper
 
-from django.test import override_settings
+from django.core.handlers.wsgi import WSGIHandler
+from django.test import RequestFactory, override_settings
 from django.urls import clear_url_caches
 from rest_framework.test import APITestCase
 
@@ -45,6 +48,16 @@ class PublicMediaFileTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(b"".join(response.streaming_content), b"cover-jpg")
         self.assertEqual(response["Content-Type"], "image/jpeg")
+
+    def test_wsgi_uses_the_server_file_wrapper(self):
+        self.write_media_file("avatars/avatar.webp", b"avatar-webp")
+        environ = RequestFactory().get("/api/media/files/avatars/avatar.webp").environ
+        environ["wsgi.file_wrapper"] = FileWrapper
+
+        response = WSGIHandler()(environ, Mock())
+        self.addCleanup(response.close)
+        self.assertIsInstance(response, FileWrapper)
+        self.assertEqual(b"".join(response), b"avatar-webp")
 
     def test_rejects_non_public_prefix(self):
         self.write_media_file("private/secret.webp", b"secret")
