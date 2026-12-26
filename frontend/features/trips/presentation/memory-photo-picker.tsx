@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 
 import type { TripPhoto } from "@/features/trips/domain/photo-types";
 import { bffListTripPhotos } from "@/features/trips/infrastructure/photos-api";
@@ -17,7 +17,7 @@ type MemoryPhotoPickerProps = {
   maxSelectable: number;
   selectedIds: string[];
   tripId: string;
-  onSelectionChange: (ids: string[]) => void;
+  onTogglePhoto: (photoId: string) => void;
   /** Trip IANA zone for upload dates. */
   timeZone?: string;
 };
@@ -32,12 +32,12 @@ function formatPhotoDate(value: string, timeZone?: string): string {
   return formatTripInstant(value, { day: "numeric", month: "short" }, timeZone, "en") ?? "Uploaded photo";
 }
 
-export function MemoryPhotoPicker({
+export const MemoryPhotoPicker = memo(function MemoryPhotoPicker({
   disabled = false,
   maxSelectable,
   selectedIds,
   tripId,
-  onSelectionChange,
+  onTogglePhoto,
   timeZone,
 }: MemoryPhotoPickerProps) {
   const { items: photos, empty, failure, loading, hasMore, loadingMore, loadPage } = useCursorList(
@@ -45,21 +45,10 @@ export function MemoryPhotoPicker({
     (photo) => photo.id,
     { onError: useTripListAccessCheck() },
   );
-  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedOrderById = useMemo(
     () => new Map(selectedIds.map((id, index) => [id, index + 1])),
     [selectedIds],
   );
-
-  function togglePhoto(photoId: string) {
-    if (disabled) return;
-    if (selectedIdSet.has(photoId)) {
-      onSelectionChange(selectedIds.filter((id) => id !== photoId));
-      return;
-    }
-    if (selectedIds.length >= maxSelectable) return;
-    onSelectionChange([...selectedIds, photoId]);
-  }
 
   if (loading) {
     return (
@@ -81,62 +70,17 @@ export function MemoryPhotoPicker({
     <div className="space-y-3">
       <div className="grid empty:hidden grid-cols-3 gap-2 sm:grid-cols-5">
         {photos.map((photo) => {
-          const checked = selectedIdSet.has(photo.id);
           const selectedOrder = selectedOrderById.get(photo.id);
-          const selectionDisabled = disabled || (!checked && selectedIds.length >= maxSelectable);
           return (
-            <label
+            <MemoryPhotoOption
               key={photo.id}
-              className={cn(
-                "group relative overflow-hidden rounded-md border bg-background text-sm shadow-xs transition",
-                "hover:border-foreground/30 hover:shadow-sm",
-                "focus-within:ring-[3px] focus-within:ring-ring/50",
-                checked && "border-foreground ring-2 ring-foreground/10",
-                selectionDisabled && "cursor-not-allowed opacity-60",
-                !selectionDisabled && "cursor-pointer",
-              )}
-            >
-              <input
-                type="checkbox"
-                aria-label={`${checked ? "Deselect" : "Select"} photo ${photo.id} uploaded by ${photo.uploaded_by.display_name}`}
-                checked={checked}
-                disabled={selectionDisabled}
-                onChange={() => togglePhoto(photo.id)}
-                className="sr-only"
-              />
-              <span className="relative block aspect-square overflow-hidden bg-muted">
-                <PhotoThumbnail
-                  tripId={tripId}
-                  photo={photo}
-                  alt={photoAlt(photo)}
-                  className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-                />
-                <span
-                  className={cn(
-                    "absolute inset-0 bg-black/0 transition-colors group-hover:bg-black/10",
-                    checked && "bg-black/20 group-hover:bg-black/20",
-                  )}
-                />
-                <span
-                  className={cn(
-                    "absolute left-2 top-2 flex size-6 items-center justify-center rounded-full border text-xs font-semibold shadow-sm",
-                    checked
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-border bg-background/90 text-transparent",
-                  )}
-                >
-                  {selectedOrder}
-                </span>
-              </span>
-              <span className="block min-w-0 px-1.5 py-1.5">
-                <span className="block truncate text-xs font-medium">
-                  {photo.uploaded_by.display_name}
-                </span>
-                <span className="block truncate text-xs text-muted-foreground">
-                  {formatPhotoDate(photo.created_at, timeZone)}
-                </span>
-              </span>
-            </label>
+              photo={photo}
+              tripId={tripId}
+              timeZone={timeZone}
+              selectedOrder={selectedOrder}
+              disabled={disabled || (selectedOrder === undefined && selectedIds.length >= maxSelectable)}
+              onTogglePhoto={onTogglePhoto}
+            />
           );
         })}
       </div>
@@ -151,4 +95,82 @@ export function MemoryPhotoPicker({
       )}
     </div>
   );
-}
+});
+
+type MemoryPhotoOptionProps = {
+  photo: TripPhoto;
+  tripId: string;
+  timeZone?: string;
+  selectedOrder?: number;
+  disabled: boolean;
+  onTogglePhoto: (photoId: string) => void;
+};
+
+const MemoryPhotoOption = memo(function MemoryPhotoOption({
+  photo,
+  tripId,
+  timeZone,
+  selectedOrder,
+  disabled,
+  onTogglePhoto,
+}: MemoryPhotoOptionProps) {
+  const checked = selectedOrder !== undefined;
+  const date = useMemo(
+    () => formatPhotoDate(photo.created_at, timeZone),
+    [photo.created_at, timeZone],
+  );
+
+  return (
+    <label
+      className={cn(
+        "group relative overflow-hidden rounded-md border bg-background text-sm shadow-xs transition",
+        "hover:border-foreground/30 hover:shadow-sm",
+        "focus-within:ring-[3px] focus-within:ring-ring/50",
+        checked && "border-foreground ring-2 ring-foreground/10",
+        disabled && "cursor-not-allowed opacity-60",
+        !disabled && "cursor-pointer",
+      )}
+    >
+      <input
+        type="checkbox"
+        aria-label={`${checked ? "Deselect" : "Select"} photo ${photo.id} uploaded by ${photo.uploaded_by.display_name}`}
+        checked={checked}
+        disabled={disabled}
+        onChange={() => onTogglePhoto(photo.id)}
+        className="sr-only"
+      />
+      <span className="relative block aspect-square overflow-hidden bg-muted">
+        <PhotoThumbnail
+          tripId={tripId}
+          photo={photo}
+          alt={photoAlt(photo)}
+          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+        />
+        <span
+          className={cn(
+            "absolute inset-0 bg-black/0 transition-colors group-hover:bg-black/10",
+            checked && "bg-black/20 group-hover:bg-black/20",
+          )}
+        />
+        <span
+          className={cn(
+            "absolute left-2 top-2 flex size-6 items-center justify-center rounded-full border text-xs font-semibold shadow-sm",
+            checked
+              ? "border-foreground bg-foreground text-background"
+              : "border-border bg-background/90 text-transparent",
+          )}
+        >
+          {selectedOrder}
+        </span>
+      </span>
+      <span className="block min-w-0 px-1.5 py-1.5">
+        <span className="block truncate text-xs font-medium">
+          {photo.uploaded_by.display_name}
+        </span>
+        <span className="block truncate text-xs text-muted-foreground">
+          {date}
+        </span>
+      </span>
+    </label>
+  );
+});

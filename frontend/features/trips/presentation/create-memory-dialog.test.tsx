@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TripMemoryVideo } from "@/features/trips/domain/memory-types";
 import type { TripPhoto } from "@/features/trips/domain/photo-types";
+import * as zonedTime from "@/shared/utils/zoned-time";
 
 const memoriesApiMock = vi.hoisted(() => ({
   bffCreateTripMemory: vi.fn(),
@@ -143,6 +144,27 @@ describe("CreateMemoryDialog", () => {
     renderDialog(vi.fn(), "Asia/Tokyo");
 
     expect(await screen.findByText("Dec 11")).toBeInTheDocument();
+  });
+
+  it("reuses photo dates while editing the title and changing playback order", async () => {
+    memoriesApiMock.bffGetTripMemoryCreateOptions.mockResolvedValueOnce({
+      photo_limits: { min: 1, max: 2, auto_pick: 2 },
+    });
+    const format = vi.spyOn(zonedTime, "formatTripInstant");
+    renderDialog(vi.fn(), "Asia/Tokyo");
+    const [first, second, third] = await screen.findAllByRole("checkbox");
+    expect(format).toHaveBeenCalled();
+    format.mockClear();
+
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Morning" } });
+    fireEvent.click(second);
+    fireEvent.click(first);
+    expect(first.closest("label")).toContainElement(screen.getByText("2"));
+    expect(third).toBeDisabled();
+    fireEvent.click(second);
+    expect(first.closest("label")).toContainElement(screen.getByText("1"));
+    expect(third).toBeEnabled();
+    expect(format).not.toHaveBeenCalled();
   });
 
   it("requires 5 to 50 selected photos in manual mode", async () => {
