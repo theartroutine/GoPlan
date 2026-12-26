@@ -61,11 +61,10 @@ export function buildProtectedRangeHeaders(
   return headers;
 }
 
-async function resolveBearer(
+function assetCredentials(
   jar: Awaited<ReturnType<typeof cookies>>,
   incomingAuth: string | null,
-  sourceHeaders: Headers,
-): Promise<AuthResult> {
+): AuthResult | { refreshToken: string } {
   if (incomingAuth) {
     return { ok: true, bearer: incomingAuth, refreshedAccessToken: null };
   }
@@ -78,6 +77,23 @@ async function resolveBearer(
     };
   }
 
+  return { refreshToken };
+}
+
+// Check for a possible session without rotating a cookie before upload validation.
+export async function missingAssetCredentials(request: AssetRequest) {
+  const credentials = assetCredentials(await cookies(), request.headers.get("Authorization"));
+  return "response" in credentials ? credentials.response : null;
+}
+
+async function resolveBearer(
+  jar: Awaited<ReturnType<typeof cookies>>,
+  incomingAuth: string | null,
+  sourceHeaders: Headers,
+): Promise<AuthResult> {
+  const credentials = assetCredentials(jar, incomingAuth);
+  if (!("refreshToken" in credentials)) return credentials;
+  const { refreshToken } = credentials;
   const refreshResult = await refreshWithSingleFlight(refreshToken, sourceHeaders);
   const failureResponse = handleRefreshFailure(jar, refreshResult);
   if (failureResponse) return { ok: false, response: failureResponse };

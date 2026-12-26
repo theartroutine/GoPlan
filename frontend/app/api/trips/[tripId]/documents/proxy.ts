@@ -9,16 +9,25 @@ export function failure(detail: string, status: number) {
   return setNoStoreHeaders(NextResponse.json({ detail }, { status }));
 }
 
-export async function forward(
-  request: NextRequest,
-  { tripId, documentId }: { tripId: string; documentId?: string },
-  body: BodyInit | null = null,
-  original = false,
-) {
+type DocumentPath = { tripId: string; documentId?: string };
+
+export function documentPathError({ tripId, documentId }: DocumentPath) {
   if (!z.uuid().safeParse(tripId).success ||
       (documentId !== undefined && !z.uuid().safeParse(documentId).success)) {
     return failure("Invalid document path.", 400);
   }
+  return null;
+}
+
+export async function forward(
+  request: NextRequest,
+  params: DocumentPath,
+  body: BodyInit | null = null,
+  original = false,
+) {
+  const invalid = documentPathError(params);
+  if (invalid) return invalid;
+  const { tripId, documentId } = params;
   const path = `/api/trips/${tripId}/documents${documentId ? "/" + documentId : ""}`;
   const response = await proxyProtectedAsset({
     request,
