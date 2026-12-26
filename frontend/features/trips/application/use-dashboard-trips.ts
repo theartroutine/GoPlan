@@ -4,6 +4,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { tokenManager } from "@/features/auth/infrastructure/token-manager";
 import { useNotifications } from "@/features/notifications/application/notifications-context";
+import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 import { getApiErrorStatus } from "@/shared/http/api-errors";
 import { readFailure } from "@/shared/http/read-failure";
 import { useTripAccessEvents } from "@/features/trips/application/use-trip-access-events";
@@ -82,6 +83,12 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
     const session = tokenManager.version();
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
+    // A lost removal notice can invalidate any earlier page. The socket may
+    // still appear connected after the browser has already gone offline.
+    let wentOffline = !navigator.onLine;
+    window.addEventListener("offline", () => { wentOffline = true; }, { signal, once: true });
+    const canResume = () => !wentOffline && wsManager.getStatus() === "connected";
+
     function denyAccess() {
       setTrips([]);
       setNext(null);
@@ -114,6 +121,7 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
       cursor = request.cursor,
       remaining = request.cursor ? 1 : request.pages,
     ) {
+      const resumed = rows.length > 0;
       try {
         do {
           const data = await bffListTrips(
@@ -121,6 +129,10 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
             signal,
           );
           if (!isCurrent()) return;
+          if (resumed && !canResume()) {
+            // Spend only the remaining retry budget on a fresh read.
+            throw new Error("Lost trip access updates during retry.");
+          }
           rows.push(...data.results);
           cursor = data.next ?? undefined;
           remaining -= 1;
@@ -140,14 +152,13 @@ export function useDashboardTrips(status: TripStatus | null, q: string) {
 
         const status = getApiErrorStatus(error);
         const reason = readFailure(error);
-        // Share one retry budget across the refresh. Only a failed auth
-        // refresh needs to recheck earlier pages. Load more stays manual.
+        // Share one retry budget across the refresh. Load more stays manual.
         const softAuth = status === 401 && reason === "temporary" && attempt === 0;
         if (!request.cursor && attempt < RETRY_DELAYS_MS.length &&
           (status === null || status >= 500 || softAuth)) {
           retryTimer = setTimeout(() => {
             if (!isCurrent()) return;
-            if (softAuth) void loadTrips(attempt + 1);
+            if (softAuth || !canResume()) void loadTrips(attempt + 1);
             else void loadTrips(attempt + 1, rows, cursor, remaining);
           }, RETRY_DELAYS_MS[attempt]);
           return;

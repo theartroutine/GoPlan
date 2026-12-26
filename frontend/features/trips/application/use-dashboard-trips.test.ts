@@ -2,6 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { tokenManager } from "@/features/auth/infrastructure/token-manager";
+import { wsManager } from "@/features/realtime/infrastructure/ws-manager";
 import type { TripListResponse } from "@/features/trips/domain/types";
 import { bffListTrips } from "@/features/trips/infrastructure/trips-api";
 import { useDashboardTrips } from "./use-dashboard-trips";
@@ -23,10 +24,12 @@ const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAs
 
 beforeEach(() => {
   vi.useFakeTimers();
+  vi.spyOn(wsManager, "getStatus").mockReturnValue("connected");
   tokenManager.set("initial");
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   list.mockReset();
   tokenManager.clear();
   vi.useRealTimers();
@@ -108,6 +111,34 @@ it("cancels a pending retry when a newer refresh invalidates the list", async ()
   await advance(1000);
   expect(signal?.aborted).toBe(true);
   expect(cursors()).toEqual([undefined, "second", undefined]);
+  expect(result.current.trips).toEqual(page("fresh").results);
+});
+
+it.each(["socket", "browser"])("rechecks earlier pages after losing the %s connection during backoff", async (loss) => {
+  const { result } = await loaded();
+  list.mockResolvedValueOnce(page("removed", "second")).mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(page("added", "new-cursor")).mockResolvedValueOnce(page("last"));
+  await refresh();
+  if (loss === "socket") vi.mocked(wsManager.getStatus).mockReturnValue("reconnecting");
+  else window.dispatchEvent(new Event("offline"));
+  await advance(150);
+  expect(cursors()).toEqual([undefined, "second", undefined, "new-cursor"]);
+  expect(result.current.trips.map(({ id }) => id)).toEqual(["added", "last"]);
+});
+
+it("discards a resumed page if the socket drops in flight and spends only the remaining retry", async () => {
+  const { result } = await loaded();
+  const original = result.current.trips;
+  const pending = Promise.withResolvers<TripListResponse>();
+  list.mockResolvedValueOnce(page("removed", "second")).mockRejectedValueOnce(new Error("offline"))
+    .mockReturnValueOnce(pending.promise).mockResolvedValueOnce(page("fresh"));
+  await refresh();
+  await advance(150);
+  vi.mocked(wsManager.getStatus).mockReturnValue("disconnected");
+  await act(async () => pending.resolve(page("late")));
+  expect(result.current.trips).toBe(original);
+  await advance(400);
+  expect(cursors()).toEqual([undefined, "second", "second", undefined]);
   expect(result.current.trips).toEqual(page("fresh").results);
 });
 
