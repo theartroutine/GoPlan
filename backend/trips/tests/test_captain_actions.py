@@ -1,16 +1,23 @@
 from datetime import date
 from decimal import Decimal
 from functools import partial
+from unittest.mock import AsyncMock, call, patch
 
+from django.db import connection, transaction
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
+
+from accounts.models import User
 from expenses.services import create_expense, finalize_settlement, reopen_settlement, set_contribution
 from notifications.models import Notification, NotificationType
+from notifications.services import build_ws_notification_message
 from test_helpers import auth_headers as _auth, create_completed_user, create_trip_with_captain
 from trips.models import (
     InvitationStatus, MemberStatus, TimelineActivityAssigneeScope,
     TimelineSection, TripInvitation, TripMember,
     TripRole, TripStatus,
 )
+from trips.services import cancel_trip
 from trips.tests.timeline_helpers import make_timeline_activity
 
 
@@ -210,6 +217,66 @@ class CancelTripTests(APITestCase):
         self.client.post(f"/api/trips/{trip.id}/cancel", **_auth(self.captain))
         inv.refresh_from_db()
         self.assertEqual(inv.status, InvitationStatus.CANCELLED)
+
+    def test_cancel_batches_active_members_and_publishes_in_join_order_after_commit(self):
+        trip = _make_trip(self.captain, timezone="Asia/Tokyo")
+        members = [
+            create_completed_user(f"mem{i}@example.com", f"member{i}", f"MEM{i:03}")
+            for i in range(4)
+        ]
+        for member in members:
+            _add_member(trip, member)
+        TripMember.objects.filter(user=members[1]).update(status=MemberStatus.LEFT)
+        TripMember.objects.filter(user=members[2]).update(status=MemberStatus.REMOVED)
+        _make_invitation(trip, self.captain, self.invitee)
+
+        captain = User.objects.only("id").get(pk=self.captain.pk)
+        send = AsyncMock(side_effect=[RuntimeError("offline"), None])
+        with (
+            patch("notifications.services.get_channel_layer") as layer,
+            patch("notifications.services.stage_push") as stage,
+            patch("realtime.trip_tabs.get_channel_layer", return_value=AsyncMock()),
+            self.assertLogs("notifications.services", level="ERROR"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            layer.return_value.group_send = send
+            with CaptureQueriesContext(connection) as queries:
+                cancel_trip(trip.pk, captain)
+            send.assert_not_awaited()
+
+        notes = list(Notification.objects.order_by("created_at"))
+        self.assertEqual([n.recipient_id for n in notes], [members[0].pk, members[3].pk])
+        for note in notes:
+            self.assertEqual(note.type, NotificationType.TRIP_CANCELLED)
+            self.assertEqual(note.actor_id, self.captain.pk)
+            self.assertEqual(note.payload, {
+                "trip_id": str(trip.pk), "trip_name": trip.name, "trip_timezone": trip.timezone,
+            })
+        self.assertEqual(send.await_args_list, [
+            call(f"notifications_{n.recipient_id}", {
+                "type": "notification_push", "data": build_ws_notification_message(n),
+            })
+            for n in notes
+        ])
+        self.assertEqual(sum('INSERT INTO "notifications_notification"' in q["sql"] for q in queries), 1)
+        stage.assert_not_called()
+
+    def test_cancel_rollback_discards_notifications_and_callbacks(self):
+        trip = _make_trip(self.captain)
+        _add_member(trip, create_completed_user("mem@example.com", "member", "MEM001"))
+        invitation = _make_invitation(trip, self.captain, self.invitee)
+        with self.captureOnCommitCallbacks() as callbacks:
+            with transaction.atomic():
+                cancel_trip(trip.pk, self.captain)
+                self.assertEqual(Notification.objects.count(), 1)
+                transaction.set_rollback(True)
+        self.assertEqual(callbacks, [])
+        trip.refresh_from_db()
+        invitation.refresh_from_db()
+        self.assertEqual(trip.status, TripStatus.PLANNING)
+        self.assertIsNone(trip.cancelled_at)
+        self.assertEqual(invitation.status, InvitationStatus.PENDING)
+        self.assertFalse(Notification.objects.exists())
 
     def test_only_captain_403(self):
         trip = _make_trip(self.captain)
