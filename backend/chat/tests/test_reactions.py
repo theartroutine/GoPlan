@@ -24,6 +24,7 @@ from chat.services import (
     ChatReactionNotFoundError,
     add_reaction,
     build_reactions_payload,
+    list_chat_messages,
     remove_reaction,
     _push_reaction_update,
 )
@@ -112,6 +113,31 @@ class BuildReactionsPayloadTests(APITestCase):
         payload = build_reactions_payload(self.message)
         emojis = {r["emoji"] for r in payload}
         self.assertEqual(emojis, {"❤️", "😂"})
+
+    def test_page_batches_reactions_without_loading_models(self):
+        other = _make_message(self.trip, self.member)
+        empty = _make_message(self.trip, self.captain)
+        MessageReaction.objects.create(message=self.message, user=self.member, emoji="😂")
+        MessageReaction.objects.create(message=other, user=self.member, emoji="👍")
+        MessageReaction.objects.create(message=self.message, user=self.captain, emoji="😂")
+        MessageReaction.objects.create(message=other, user=self.captain, emoji="❤️")
+
+        # Membership, trip, messages, reactions and action drafts.
+        with (
+            self.assertNumQueries(5),
+            patch.object(MessageReaction, "from_db", wraps=MessageReaction.from_db) as load,
+        ):
+            page = list_chat_messages(user=self.member, trip_id=self.trip.pk)
+        load.assert_not_called()
+        reactions = {row["id"]: row["reactions"] for row in page["results"]}
+        self.assertEqual(reactions[str(empty.pk)], [])
+        (group,) = reactions[str(self.message.pk)]
+        self.assertEqual((group["emoji"], group["count"]), ("😂", 2))
+        self.assertCountEqual(group["reacted_by_ids"], [str(self.member.pk), str(self.captain.pk)])
+        self.assertCountEqual(reactions[str(other.pk)], [
+            {"emoji": "👍", "count": 1, "reacted_by_ids": [str(self.member.pk)]},
+            {"emoji": "❤️", "count": 1, "reacted_by_ids": [str(self.captain.pk)]},
+        ])
 
     def test_one_user_can_have_only_one_reaction_per_message_at_db_level(self):
         MessageReaction.objects.create(

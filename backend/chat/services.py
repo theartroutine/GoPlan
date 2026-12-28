@@ -6,6 +6,7 @@ import logging
 from datetime import datetime, timedelta
 from uuid import UUID
 
+import django.db.models
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.core.exceptions import ValidationError
@@ -220,12 +221,7 @@ def allocate_chat_change_sequence(*, locked_trip: Trip) -> int:
 
 
 def build_reactions_payload(message: ChatMessage) -> list[dict]:
-    """Aggregate reactions for a message grouped by emoji.
-
-    Uses the Django prefetch cache when available (set by prefetch_related in
-    list queries) to avoid N+1. Falls back to a direct query for single-message
-    mutations where prefetch is not present.
-    """
+    """Use prefetched reactions when available for a single message."""
     prefetch_cache = getattr(message, "_prefetched_objects_cache", {})
     if "reactions" in prefetch_cache:
         reactions_iter = prefetch_cache["reactions"]
@@ -236,10 +232,26 @@ def build_reactions_payload(message: ChatMessage) -> list[dict]:
     for reaction in reactions_iter:
         grouped.setdefault(reaction.emoji, []).append(str(reaction.user_id))
 
+    return _reaction_groups_payload(grouped)
+
+
+def _reaction_groups_payload(grouped: dict[str, list[str]]) -> list[dict]:
     return [
         {"emoji": emoji, "count": len(ids), "reacted_by_ids": ids}
         for emoji, ids in grouped.items()
     ]
+
+
+def _page_reactions(page: list[ChatMessage]) -> dict[UUID, dict[str, list[str]]]:
+    grouped: dict[UUID, dict[str, list[str]]] = {
+        message.id: {} for message in page if message.deleted_for_everyone_at is None
+    }
+    rows = MessageReaction.objects.filter(message_id__in=grouped).values_list(
+        "message_id", "emoji", "user_id",
+    )
+    for message_id, emoji, user_id in rows:
+        grouped[message_id].setdefault(emoji, []).append(str(user_id))
+    return grouped
 
 
 def build_action_drafts_payload(message: ChatMessage, *, viewer=None) -> list[dict]:
@@ -276,11 +288,16 @@ def _can_viewer_delete_for_everyone(message: ChatMessage, viewer) -> bool:
 
 
 def build_chat_message_payload(
-    message: ChatMessage, *, viewer=None, action_drafts: list[dict] | None = None,
+    message: ChatMessage,
+    *,
+    viewer=None,
+    action_drafts: list[dict] | None = None,
+    reactions: list[dict] | None = None,
 ) -> dict:
     is_deleted = message.deleted_for_everyone_at is not None
     if is_deleted:
         action_drafts = []
+        reactions = []
     elif action_drafts is None:
         action_drafts = build_action_drafts_payload(message, viewer=viewer)
     delete_for_everyone_until = (
@@ -323,7 +340,7 @@ def build_chat_message_payload(
             else None
         ),
         "can_delete_for_everyone": _can_viewer_delete_for_everyone(message, viewer),
-        "reactions": [] if is_deleted else build_reactions_payload(message),
+        "reactions": reactions if reactions is not None else build_reactions_payload(message),
         "action_drafts": action_drafts,
         "sender_kind": message.sender_kind,
         "ai_status": message.ai_status,
@@ -331,7 +348,9 @@ def build_chat_message_payload(
 
 
 def _build_page_payloads(page: list[ChatMessage], *, viewer) -> list[dict]:
-    """Build one page of messages, reading what their drafts need together."""
+    """Read reactions before action drafts, once per page."""
+    reactions = _page_reactions(page)
+    django.db.models.prefetch_related_objects(page, "ai_action_drafts")
     drafts = [
         draft
         for message in page
@@ -346,6 +365,7 @@ def _build_page_payloads(page: list[ChatMessage], *, viewer) -> list[dict]:
     return [
         build_chat_message_payload(
             message, viewer=viewer, action_drafts=by_message.get(message.id, []),
+            reactions=_reaction_groups_payload(reactions.get(message.id, {})),
         )
         for message in page
     ]
@@ -658,7 +678,6 @@ def _history_page(trip: Trip, *, user, cursor: str | None, limit: int) -> dict:
         ChatMessage.objects.filter(trip=trip)
         .exclude(hidden_for_users__user=user)
         .select_related("sender")
-        .prefetch_related("reactions", "ai_action_drafts")
     )
     if cursor:
         created_at, message_id = _decode_cursor(cursor)
@@ -690,7 +709,6 @@ def _gap_fill_page(trip: Trip, *, user, since, limit: int) -> dict:
             | Q(created_at=anchor.created_at, id__gt=anchor.id)
         )
         .select_related("sender")
-        .prefetch_related("reactions", "ai_action_drafts")
         .order_by("created_at", "id")[: limit + 1]
     )
     page = rows[:limit]
@@ -724,7 +742,6 @@ def _updated_since_page(
     rows = list(
         queryset
         .select_related("sender")
-        .prefetch_related("reactions", "ai_action_drafts")
         .order_by("updated_at", "id")[: limit + 1]
     )
     page = rows[:limit]
@@ -758,7 +775,6 @@ def _changed_since_page(
     rows = list(
         queryset
         .select_related("sender")
-        .prefetch_related("reactions", "ai_action_drafts")
         .order_by("change_sequence", "id")[: limit + 1]
     )
     page = rows[:limit]
