@@ -175,9 +175,12 @@ type Person = SettlementTransfer["payer"];
 /** Names are not unique; when two people share one, their tags tell them apart. */
 function personNamer(people: Person[]): (person: Person) => string {
   const byId = new Map(people.map((person) => [person.id, person.display_name]));
-  const names = [...byId.values()];
+  const nameCounts = new Map<string, number>();
+  for (const name of byId.values()) {
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
   return (person) =>
-    person.identify_tag && names.filter((name) => name === person.display_name).length > 1
+    person.identify_tag && (nameCounts.get(person.display_name) ?? 0) > 1
       ? `${person.display_name} ${person.identify_tag}`
       : person.display_name;
 }
