@@ -49,6 +49,24 @@ it("streams only bounded attachments and never forwards a public cache policy", 
   );
 });
 
+it("preserves the upload result if the upstream Response is collected before Next reads it", async () => {
+  const saved = Response.json({ id: documentId }, { status: 201 });
+  const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(saved);
+  const body = new TextEncoder().encode("--test--\r\n");
+  const response = await POST(new NextRequest(url, {
+    method: "POST", body, headers: {
+      ...headers, "Content-Type": "multipart/form-data; boundary=test", "Content-Length": String(body.length),
+    },
+  }), { params: Promise.resolve({ tripId }) });
+
+  // Model Undici's finalizer deterministically during the gap before Next reads the body.
+  if (saved.body && !saved.body.locked && !saved.bodyUsed) await saved.body.cancel();
+
+  expect(response.status).toBe(201);
+  expect(await response.json()).toEqual({ id: documentId });
+  expect(upstream).toHaveBeenCalledTimes(1);
+});
+
 it("stages and forwards the multipart share opt-in to Django unchanged", async () => {
   const boundary = "synthetic-boundary";
   const type = `multipart/form-data; boundary=${boundary}`;
@@ -69,22 +87,4 @@ it("stages and forwards the multipart share opt-in to Django unchanged", async (
   expect(upstream).toHaveBeenCalledWith(`https://django.test/api/trips/${tripId}/documents`,
     expect.objectContaining({ method: "POST", headers: { ...headers, "Content-Type": type } }));
   expect(forwarded).toBe(new TextDecoder().decode(body));
-});
-
-it("preserves the upload result if the upstream Response is collected before Next reads it", async () => {
-  const saved = Response.json({ id: documentId }, { status: 201 });
-  const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(saved);
-  const body = new TextEncoder().encode("--test--\r\n");
-  const response = await POST(new NextRequest(url, {
-    method: "POST", body, headers: {
-      ...headers, "Content-Type": "multipart/form-data; boundary=test", "Content-Length": String(body.length),
-    },
-  }), { params: Promise.resolve({ tripId }) });
-
-  // Model Undici's finalizer deterministically during the gap before Next reads the body.
-  if (saved.body && !saved.body.locked && !saved.bodyUsed) await saved.body.cancel();
-
-  expect(response.status).toBe(201);
-  expect(await response.json()).toEqual({ id: documentId });
-  expect(upstream).toHaveBeenCalledTimes(1);
 });
