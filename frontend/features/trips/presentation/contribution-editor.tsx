@@ -45,7 +45,6 @@ export function ContributionEditor({
 }: ContributionEditorProps) {
   const checkWriteAccess = useTripWriteAccessCheck();
   const [original, setOriginal] = useState<ExpenseParticipantContribution | null>(null);
-  const [draftAmount, setDraftAmount] = useState("");
   const [pendingUserId, setPendingUserId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // A 409 means another session saved first; the captain reloads before saving again.
@@ -55,7 +54,6 @@ export function ContributionEditor({
 
   function startEditing(participant: ExpenseParticipantContribution) {
     setOriginal(participant);
-    setDraftAmount(participant.contributed_amount);
     setError(null);
     setStale(false);
   }
@@ -73,7 +71,7 @@ export function ContributionEditor({
     }
   }
 
-  async function saveContribution(participant: ExpenseParticipantContribution) {
+  async function saveContribution(participant: ExpenseParticipantContribution, draftAmount: string) {
     const normalizedAmount = normalizeExpenseMoneyInput(draftAmount, detail.currency_code);
     if (
       normalizedAmount.value === null ||
@@ -113,9 +111,12 @@ export function ContributionEditor({
   }
 
   // Names are not unique; when two people share one, their tags tell them apart.
-  const names = detail.participants.map(({ display_name }) => display_name);
+  const nameCounts = new Map<string, number>();
+  for (const { display_name } of detail.participants) {
+    nameCounts.set(display_name, (nameCounts.get(display_name) ?? 0) + 1);
+  }
   const labelFor = (participant: ExpenseParticipantContribution) =>
-    participant.identify_tag && names.filter((name) => name === participant.display_name).length > 1
+    participant.identify_tag && (nameCounts.get(participant.display_name) ?? 0) > 1
       ? `${participant.display_name} ${participant.identify_tag}`
       : participant.display_name;
 
@@ -224,56 +225,85 @@ export function ContributionEditor({
                 </p>
               )}
 
-              {/* Edit form */}
               {isEditing && (
-                <div className="mt-2.5 flex flex-wrap items-end gap-2">
-                  <div className="min-w-40 flex-1 space-y-1">
-                    <Label
-                      htmlFor={`contribution-${participant.user_id}`}
-                      className="text-sm"
-                    >
-                      Amount {label} contributed
-                    </Label>
-                    <Input
-                      id={`contribution-${participant.user_id}`}
-                      value={draftAmount}
-                      onChange={(e) => setDraftAmount(e.target.value)}
-                      inputMode="decimal"
-                      disabled={isPending}
-                      className="h-8 text-sm"
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="h-8"
-                    disabled={isPending || readOnly || changed || stale}
-                    onClick={() => void saveContribution(participant)}
-                    aria-label={`Save contribution for ${label}`}
-                  >
-                    {isPending ? (
-                      <Loader2 className="size-3.5 animate-spin" />
-                    ) : (
-                      <Check className="size-3.5" />
-                    )}
-                    Save
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-8"
-                    disabled={isPending}
-                    onClick={() => setOriginal(null)}
-                  >
-                    Cancel
-                  </Button>
-                </div>
+                <ContributionForm
+                  original={original}
+                  label={label}
+                  isPending={isPending}
+                  saveBlocked={readOnly || changed || stale}
+                  onSave={(amount) => void saveContribution(participant, amount)}
+                  onCancel={() => setOriginal(null)}
+                />
               )}
             </div>
           );
         })}
       </div>
+    </div>
+  );
+}
+
+type ContributionFormProps = {
+  original: ExpenseParticipantContribution;
+  label: string;
+  isPending: boolean;
+  saveBlocked: boolean;
+  onSave: (amount: string) => void;
+  onCancel: () => void;
+};
+
+function ContributionForm({
+  original,
+  label,
+  isPending,
+  saveBlocked,
+  onSave,
+  onCancel,
+}: ContributionFormProps) {
+  // The participant row owns this draft. Refreshes keep it, switching rows or cancelling resets it.
+  const [draftAmount, setDraftAmount] = useState(original.contributed_amount);
+
+  return (
+    <div className="mt-2.5 flex flex-wrap items-end gap-2">
+      <div className="min-w-40 flex-1 space-y-1">
+        <Label htmlFor={`contribution-${original.user_id}`} className="text-sm">
+          Amount {label} contributed
+        </Label>
+        {/* Contain layout only on the explicitly sized field. Block display avoids a baseline gap. */}
+        <Input
+          id={`contribution-${original.user_id}`}
+          value={draftAmount}
+          onChange={(e) => setDraftAmount(e.target.value)}
+          inputMode="decimal"
+          disabled={isPending}
+          className="block h-8 text-sm [contain:size_layout]"
+        />
+      </div>
+      <Button
+        type="button"
+        size="sm"
+        className="h-8"
+        disabled={isPending || saveBlocked}
+        onClick={() => onSave(draftAmount)}
+        aria-label={`Save contribution for ${label}`}
+      >
+        {isPending ? (
+          <Loader2 className="size-3.5 animate-spin" />
+        ) : (
+          <Check className="size-3.5" />
+        )}
+        Save
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-8"
+        disabled={isPending}
+        onClick={onCancel}
+      >
+        Cancel
+      </Button>
     </div>
   );
 }
