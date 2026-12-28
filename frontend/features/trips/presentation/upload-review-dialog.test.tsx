@@ -192,6 +192,60 @@ describe("UploadReviewDialog", () => {
     expect(screen.getByRole("button", { name: "Remove a.jpg" })).toBeDisabled();
   });
 
+  it("keeps matching camera filenames distinct and uses the shifted indexes for retake and remove", () => {
+    const camera = (bytes: string) => new File([bytes], "camera.jpg", {
+      type: "image/jpeg", lastModified: 1700000000000,
+    });
+    const first = camera("a");
+    const second = camera("b");
+    const third = camera("c");
+    const props = {
+      open: true, uploading: false, optimizing: false, error: null,
+      onAddFiles: vi.fn(), onRemoveFile: vi.fn(), onCancel: vi.fn(), onConfirm: vi.fn(),
+    };
+    const view = render(<UploadReviewDialog {...props} files={[first, second, third]} />);
+    const images = () => screen.getAllByAltText("camera.jpg");
+    const [, secondImage, thirdImage] = images();
+    view.rerender(<UploadReviewDialog {...props} files={[second, third]} />);
+    expect(images()[0]).toBe(secondImage);
+    expect(images()[1]).toBe(thirdImage);
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([["blob:staged-1"]]);
+
+    const replacement = camera("d");
+    const input = screen.getByRole("dialog").querySelector('input[capture="environment"]');
+    if (!input) throw new Error("Missing retake input");
+    fireEvent.change(input, { target: { files: [replacement] } });
+    expect(props.onAddFiles).toHaveBeenCalledWith([replacement], 0);
+    view.rerender(<UploadReviewDialog {...props} files={[replacement, third]} />);
+    expect(images()[0]).toHaveAttribute("src", "blob:staged-4");
+    expect(images()[1]).toBe(thirdImage);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:staged-2");
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove camera.jpg" })[1]);
+    expect(props.onRemoveFile).toHaveBeenCalledWith(1);
+    view.unmount();
+    expect(vi.mocked(URL.revokeObjectURL).mock.calls.flat().sort()).toEqual([
+      "blob:staged-1", "blob:staged-2", "blob:staged-3", "blob:staged-4",
+    ]);
+  });
+
+  it("moves focus to the next remove button, falling back to the previous one at the end", () => {
+    const files = [makeFile("a.jpg"), makeFile("b.jpg"), makeFile("c.jpg")];
+    const props = {
+      open: true, uploading: false, optimizing: false, error: null,
+      onAddFiles: vi.fn(), onRemoveFile: vi.fn(), onCancel: vi.fn(), onConfirm: vi.fn(),
+    };
+    const view = render(<UploadReviewDialog {...props} files={files} />);
+    const remove = (name: string) => screen.getByRole("button", { name: `Remove ${name}` });
+    remove("b.jpg").focus();
+    fireEvent.click(remove("b.jpg"));
+    view.rerender(<UploadReviewDialog {...props} files={[files[0], files[2]]} />);
+    expect(remove("c.jpg")).toHaveFocus();
+    fireEvent.click(remove("c.jpg"));
+    view.rerender(<UploadReviewDialog {...props} files={[files[0]]} />);
+    expect(remove("a.jpg")).toHaveFocus();
+  });
+
   it("replaces only the retaken preview and releases every URL under Strict Mode", () => {
     const first = makeFile("camera.jpg");
     const other = makeFile("other.jpg");
