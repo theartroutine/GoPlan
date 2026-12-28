@@ -1,5 +1,6 @@
 import { Check, ChevronDown, Clock3, UserRound, UsersRound } from "lucide-react";
 import { DropdownMenu as Menu } from "radix-ui";
+import { memo } from "react";
 
 import type { TimelineActivityTimeMode, TripMemberItem } from "@/features/trips/domain/types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/shared/ui/dropdown-menu";
@@ -116,19 +117,34 @@ export function ActivityAssigneePicker({ members, value, onChange, disabled }: {
         collisionPadding={12}
         className="max-h-[min(18rem,var(--radix-dropdown-menu-content-available-height))] w-[max(14rem,var(--radix-dropdown-menu-trigger-width))] max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain rounded-xl bg-card p-1.5"
       >
-        <Menu.RadioGroup value={value} onValueChange={onChange}>
+        <Menu.Group>
           {choices.map(({ id, label }) => (
-            <Menu.RadioItem
-              key={id}
-              value={id}
-              className="flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm wrap-anywhere outline-none select-none data-highlighted:bg-muted"
-            >
-              {label}
-              <Menu.ItemIndicator><Check aria-hidden className="size-4" /></Menu.ItemIndicator>
-            </Menu.RadioItem>
+            <AssigneeOption key={id} id={id} label={label} checked={value === id} onChange={onChange} />
           ))}
-        </Menu.RadioGroup>
+        </Menu.Group>
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
+
+// Radix RadioGroup broadcasts each change to every row during the exit animation.
+// Keep Radix item interactions and pass each row just its own checked state.
+const AssigneeOption = memo(function AssigneeOption({ id, label, checked, onChange }: {
+  id: string;
+  label: string;
+  checked: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Menu.Item
+      role="menuitemradio"
+      aria-checked={checked}
+      data-state={checked ? "checked" : "unchecked"}
+      onSelect={() => onChange(id)}
+      className="flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm wrap-anywhere outline-none select-none data-highlighted:bg-muted"
+    >
+      {label}
+      {checked && <span data-state="checked"><Check aria-hidden className="size-4" /></span>}
+    </Menu.Item>
+  );
+});
