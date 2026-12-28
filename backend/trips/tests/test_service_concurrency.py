@@ -7,11 +7,12 @@ from functools import partial
 from queue import Queue
 from unittest.mock import AsyncMock, patch
 
-from django.db import IntegrityError, close_old_connections, connection, connections, transaction
+from django.db import IntegrityError, OperationalError, close_old_connections, connection, connections, transaction
 from django.test import TransactionTestCase
 
 from expenses.services import create_expense, finalize_settlement, reopen_settlement, set_contribution
 from friends.models import Friendship
+from friends.services import remove_friendship
 from notifications.models import Notification
 from notifications.services import create_notification
 from test_helpers import create_completed_user, create_trip_with_captain
@@ -142,6 +143,30 @@ class TripServiceConcurrencyTests(TransactionTestCase):
                 self.assertEqual(notification.payload["invitation_id"], str(invitation.pk))
                 push.assert_not_awaited()
             push.assert_awaited_once()
+
+    def test_unfriend_waits_for_invitation_batch_commit(self):
+        captain = create_completed_user("cap@example.com", "captain", "CAP001")
+        friends = [create_completed_user(f"f{i}@example.com", f"friend{i}", f"INV00{i}") for i in range(2)]
+        trip = _make_trip(captain)
+        pairs = [_make_friendship(captain, friend) for friend in friends]
+
+        def unfriend():
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL lock_timeout = '300ms'")
+                remove_friendship(pairs[1].pk, friends[1])
+
+        with transaction.atomic():
+            send_trip_invitations(trip, captain, [friend.pk for friend in friends])
+            thread, outcome = self._run_in_thread(unfriend)
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+            self.assertIsInstance(outcome.get("error"), OperationalError)
+            self.assertEqual(outcome["error"].__cause__.sqlstate, "55P03")
+
+        unfriend()
+        self.assertFalse(Friendship.objects.filter(pk=pairs[1].pk).exists())
+        self.assertEqual(TripInvitation.objects.filter(trip=trip).count(), 2)
 
     def test_send_trip_invitations_waits_for_terminal_trip_transition(self):
         captain = create_completed_user("cap@example.com", "captain", "CAP001")

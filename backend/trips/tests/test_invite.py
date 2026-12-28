@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache as throttle_cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.test import APITestCase
 
@@ -41,7 +43,7 @@ class SendInvitationTests(APITestCase):
         self.stranger = create_completed_user("str@example.com", "stranger", "STR001")
         self.trip = _make_trip(self.captain)
         _make_friendship(self.captain, self.friend1)
-        _make_friendship(self.captain, self.friend2)
+        self.friendship2 = _make_friendship(self.captain, self.friend2)
 
     def test_captain_can_invite_friends_201(self):
         res = self.client.post(
@@ -87,6 +89,41 @@ class SendInvitationTests(APITestCase):
             **_auth(self.captain),
         )
         self.assertEqual(res.status_code, 400)
+
+    def test_mixed_batch_preserves_recipient_error_priority_and_rolls_back(self):
+        TripInvitation.objects.create(trip=self.trip, inviter=self.captain, invitee=self.friend2)
+        TripMember.objects.create(trip=self.trip, user=self.friend2, role=TripRole.MEMBER)
+
+        def assert_rejected(code):
+            with self.captureOnCommitCallbacks() as callbacks:
+                res = self.client.post(
+                    _invite_url(self.trip.pk),
+                    {"invitee_ids": [str(self.friend1.pk), str(self.friend2.pk)]},
+                    format="json",
+                    **_auth(self.captain),
+                )
+            self.assertEqual(res.status_code, 400)
+            self.assertEqual(res.data["error_code"], code)
+            self.assertEqual(self.trip.invitations.count(), 1)
+            self.assertFalse(Notification.objects.exists())
+            self.assertEqual(callbacks, [])
+
+        assert_rejected("ALREADY_MEMBER")
+        self.friendship2.delete()
+        assert_rejected("NOT_FRIEND")
+        _make_friendship(self.captain, self.friend2)
+        self.trip.memberships.filter(user=self.friend2).update(status=MemberStatus.LEFT)
+        assert_rejected("ALREADY_INVITED")
+
+    def test_self_invite_takes_priority_over_friendship_and_membership(self):
+        res = self.client.post(
+            _invite_url(self.trip.pk),
+            {"invitee_ids": [str(self.captain.pk)]},
+            format="json",
+            **_auth(self.captain),
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.data["detail"], "Cannot invite yourself.")
 
     def test_non_captain_cannot_invite_403(self):
         TripMember.objects.create(trip=self.trip, user=self.friend1, role=TripRole.MEMBER, status=MemberStatus.ACTIVE)
@@ -304,10 +341,19 @@ class InvitationBatchTests(APITestCase):
         )
 
     def test_twenty_invitees_are_accepted(self):
-        res = self._send(self.friends[:20])
+        with CaptureQueriesContext(connection) as queries:
+            res = self._send(self.friends[:20])
         self.assertEqual(res.status_code, 201)
         self.assertEqual(len(res.data["invitations"]), 20)
         self.assertEqual(TripInvitation.objects.filter(trip=self.trip).count(), 20)
+        # No request key here, so there is no separate replay lookup.
+        for model in (Friendship, TripInvitation):
+            table = connection.ops.quote_name(model._meta.db_table)
+            reads = [
+                query["sql"] for query in queries
+                if query["sql"].startswith("SELECT") and f"FROM {table}" in query["sql"]
+            ]
+            self.assertEqual(len(reads), 1, model.__name__)
 
     def test_twenty_one_invitees_are_rejected_without_invitations(self):
         res = self._send(self.friends)
