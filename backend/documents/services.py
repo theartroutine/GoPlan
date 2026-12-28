@@ -1,4 +1,4 @@
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import F, Q
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 
@@ -84,8 +84,18 @@ def upload(trip_id, actor, *, file, activity_id=None, shared=False):
         trip=trip, owner=actor, shared=shared, activity_id=activity_id,
         name=file.name, content_type=file.content_type, size=file.size,
     )
-    for position, chunk in enumerate(file.chunks(CHUNK_SIZE)):
-        DocumentChunk.objects.create(document=document, position=position, data=chunk)
+    size = 0
+    with connection.cursor() as cursor, connection.wrap_database_errors:
+        with cursor.copy(
+            "COPY documents_documentchunk (document_id, position, data) FROM STDIN (FORMAT BINARY)"
+        ) as stream:
+            # Binary COPY needs the exact column types even for small positions.
+            stream.set_types(["uuid", "int4", "bytea"])
+            for position, chunk in enumerate(file.chunks(CHUNK_SIZE)):
+                stream.write_row((document.pk, position, chunk))
+                size += len(chunk)
+    if size != document.size:
+        raise OSError("Incomplete document upload")
     if shared:
         invalidate_trip_tab(trip_id, "documents")
     return metadata(document, actor)
