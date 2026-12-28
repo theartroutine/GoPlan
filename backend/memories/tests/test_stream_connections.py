@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from django.core.files.storage import default_storage
 from django.db import connection, connections, transaction
 from rest_framework.test import APITransactionTestCase
 
@@ -58,18 +59,38 @@ class StreamConnectionTests(APITransactionTestCase):
         response = self.client.get(f"{self.asset}/download", **self.auth)
         self.assertEqual(self.read_stream(response, 200), b"0123456789")
 
-    def test_zip_releases_before_first_byte_and_stays_disconnected(self):
+    def zip_response(self):
         photo = TripPhoto.objects.create(
             trip=self.trip, original_filename="one.jpg", medium="photo.webp",
             original_width=1, original_height=1, medium_width=1, medium_height=1,
             thumbnail_width=1, thumbnail_height=1,
         )
-        response = self.client.post(
+        return self.client.post(
             f"/api/trips/{self.trip.pk}/photos/download",
             {"photo_ids": [str(photo.pk)]}, format="json", **self.auth,
         )
+
+    def test_zip_releases_before_first_byte_and_stays_disconnected(self):
+        response = self.zip_response()
         with ZipFile(BytesIO(self.read_stream(response, 200))) as archive:
             self.assertEqual(archive.read("one.webp"), b"photo")
+
+    def test_midstream_read_failure_closes_file_without_reconnecting(self):
+        for kind in ("video", "zip"):
+            source = BytesIO()
+            with (
+                self.subTest(kind=kind),
+                patch.object(default_storage, "open", return_value=source),
+                patch.object(source, "read", side_effect=[b"first", OSError("read failed")]),
+            ):
+                if kind == "video":
+                    response = self.client.get(f"{self.asset}/download", **self.auth)
+                else:
+                    response = self.zip_response()
+                with self.assertRaisesRegex(OSError, "read failed"):
+                    self.read_stream(response, 200)
+                self.assertTrue(source.closed)
+                self.assertIsNone(connection.connection)
 
     def test_poster_and_invalid_range_keep_normal_request_lifetime(self):
         poster = self.client.get(f"{self.asset}/poster", **self.auth)
