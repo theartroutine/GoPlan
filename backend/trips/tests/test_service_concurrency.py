@@ -11,8 +11,8 @@ from django.db import IntegrityError, OperationalError, close_old_connections, c
 from django.test import TransactionTestCase
 
 from expenses.services import create_expense, finalize_settlement, reopen_settlement, set_contribution
+from friends import services as friend_services
 from friends.models import Friendship
-from friends.services import remove_friendship
 from notifications.models import Notification
 from notifications.services import create_notification
 from test_helpers import create_completed_user, create_trip_with_captain
@@ -154,7 +154,7 @@ class TripServiceConcurrencyTests(TransactionTestCase):
             with transaction.atomic():
                 with connection.cursor() as cursor:
                     cursor.execute("SET LOCAL lock_timeout = '300ms'")
-                remove_friendship(pairs[1].pk, friends[1])
+                friend_services.remove_friendship(pairs[1].pk, friends[1])
 
         with transaction.atomic():
             send_trip_invitations(trip, captain, [friend.pk for friend in friends])
