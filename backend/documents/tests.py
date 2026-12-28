@@ -3,7 +3,7 @@ from io import BytesIO
 from unittest.mock import patch
 
 from asgiref.sync import async_to_sync, sync_to_async
-from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.files.uploadedfile import SimpleUploadedFile, TemporaryUploadedFile
 from django.test import override_settings
 from PIL import Image
 from pypdf import PdfWriter
@@ -211,6 +211,22 @@ class DocumentsTests(APITestCase):
         self.assertEqual(self.share(False).status_code, 200)
         self.client.force_authenticate(later)
         self.assertEqual(self.client.get(self.url).data["documents"], [])
+
+    def test_upload_preserves_bytes_at_chunk_boundary(self):
+        block = bytes(range(256)) * (CHUNK_SIZE // 256)
+        for size in (CHUNK_SIZE - 1, CHUNK_SIZE, CHUNK_SIZE + 1):
+            with self.subTest(size=size):
+                data = (block + b"\x7f")[:size]
+                with TemporaryUploadedFile("ticket.pdf", "application/pdf", size, None) as file:
+                    file.write(data)
+                    file.seek(0)
+                    document = upload(self.trip.pk, self.owner, file=file)
+
+                chunks = DocumentChunk.objects.filter(document_id=document["id"]).order_by("position")
+                expected = [(0, data[:CHUNK_SIZE])]
+                if size > CHUNK_SIZE:
+                    expected.append((1, b"\x7f"))
+                self.assertEqual(list(chunks.values_list("position", "data")), expected)
 
     def test_incomplete_upload_rolls_back_chunks_and_share(self):
         def interrupted_chunks(raise_error):
