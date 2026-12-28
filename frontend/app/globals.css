@@ -138,6 +138,12 @@ body {
   outline-offset: -2px;
 }
 
+/* Show keyboard focus on the current destination when navigation focuses main.
+   Keep :has() on the nav so content changes don't restyle the workspace. */
+.trip-workspace > nav:has(+ main:focus-visible) [aria-current] {
+  text-decoration-line: underline;
+}
+
 [data-photo-lightbox-controls] button:focus-visible {
   outline-color: white;
 }
