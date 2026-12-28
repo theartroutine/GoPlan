@@ -220,3 +220,54 @@ it("asks before discarding a resumed owner choice after the filter changes", asy
   fireEvent.click(button("Cancel"));
   expect(screen.getByRole("alertdialog", { name: "Discard changes?" })).toBeVisible();
 });
+
+it("skips unchanged rows when a draft starts or clears, then acts on the refreshed task", async () => {
+  const title = vi.fn(() => "Book ferry");
+  const updated = { ...list.tasks[0], title: "Book train", version: 2 };
+  vi.mocked(getChecklist).mockResolvedValueOnce({
+    ...list, tasks: [{ ...list.tasks[0], get title() { return title(); } }],
+  }).mockResolvedValueOnce({ ...list, tasks: [updated] });
+  vi.mocked(changeChecklist).mockResolvedValue(list);
+  render(<TripDraftsProvider><ChecklistPanel tripId="trip" terminal={false} /></TripDraftsProvider>);
+  fireEvent.click(await screen.findByText("Add task"));
+  const input = screen.getByLabelText("Task name");
+  title.mockClear();
+  fireEvent.change(input, { target: { value: "B" } });
+  fireEvent.change(input, { target: { value: "" } });
+  expect(title).not.toHaveBeenCalled();
+
+  fireEvent(window, new Event("online"));
+  const box = await screen.findByRole("checkbox", { name: "Book train" });
+  expect(box).toBeDisabled();
+  expect(button("Edit task: Book train")).toBeDisabled();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(button("Add task")).toHaveFocus();
+  expect(box).toBeEnabled();
+  expect(box).not.toHaveAttribute("aria-disabled");
+  fireEvent.click(box);
+  await waitFor(() => expect(changeChecklist).toHaveBeenCalledOnce());
+  expect(vi.mocked(changeChecklist).mock.calls[0][1]).toEqual({ kind: "complete", task: updated, done: true });
+});
+
+it("keeps rows disabled without rebuilding them while a new task is saving", async () => {
+  const title = vi.fn(() => "Book ferry");
+  const pending = Promise.withResolvers<Checklist>();
+  vi.mocked(getChecklist).mockResolvedValue({
+    ...list, tasks: [{ ...list.tasks[0], get title() { return title(); } }],
+  });
+  vi.mocked(changeChecklist).mockReturnValueOnce(pending.promise);
+  render(<TripDraftsProvider><ChecklistPanel tripId="trip" terminal={false} /></TripDraftsProvider>);
+  fireEvent.click(await screen.findByText("Add task"));
+  fireEvent.change(screen.getByLabelText("Task name"), { target: { value: "Book train" } });
+  title.mockClear();
+  fireEvent.click(button("Save task"));
+  expect(button("Saving...")).toBeDisabled();
+  expect(screen.getByRole("checkbox")).toBeDisabled();
+  expect(screen.getByRole("checkbox")).toHaveAttribute("aria-disabled", "true");
+  expect(button("Delete task: Book ferry")).toBeDisabled();
+  expect(title).not.toHaveBeenCalled();
+  await act(async () => pending.reject(new Error("Offline")));
+  expect(button("Save task")).toBeEnabled();
+  expect(screen.getByRole("checkbox")).toBeDisabled();
+  expect(title).not.toHaveBeenCalled();
+});
