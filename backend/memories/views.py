@@ -344,11 +344,12 @@ class TripPhotoAssetAPIView(APIView):
             content_disposition=f'attachment; filename="{filename}"',
         )
         response.headers["Cache-Control"] = "private, no-store"
+        _release_stream_connection(response)
         return response
 
 
 def _release_stream_connection(response) -> None:
-    # Only these ZIP and video bodies read exclusively from storage. Django
+    # These photo, ZIP and video bodies read exclusively from storage. Django
     # normally holds the request connection until the client finishes reading.
     if (
         isinstance(response, MediaStreamingResponse)
