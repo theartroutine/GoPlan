@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import * as memoryPermissions from "@/features/trips/domain/memory-permissions";
 import type { TripMemoryVideo } from "@/features/trips/domain/memory-types";
 
 const memoriesApiMock = vi.hoisted(() => ({
@@ -391,6 +392,30 @@ describe("MemoriesTab", () => {
     }
     const failure = (status: number, headers = {}, data = {}) =>
       ({ isAxiosError: true, response: { status, headers, data } });
+
+    it("updates permissions on the polled card without rendering its ready neighbor", async () => {
+      const queued = memory({ status: "queued", can_delete: false, can_download: false, can_enable_share: false });
+      const ready = memory({ id: "ready", title: "Ready" });
+      await openTab([queued, ready]);
+      const card = within(screen.getByTestId("memory-card-memory_1"));
+      expect(card.getByRole("button", { name: "Memory actions" })).toBeVisible();
+      expect(screen.getByRole("img", { name: "Ready preview" })).toBeVisible();
+
+      // Each card computes its actions during render. Permissions can change
+      // even when the status and updated_at are identical.
+      const actions = vi.spyOn(memoryPermissions, "getMemoryActions");
+      const restricted = { ...queued, can_manage: false, can_rename: false };
+      memoriesApiMock.bffListTripMemoryStatuses.mockResolvedValueOnce({ results: [restricted] });
+      await advance(15_000);
+      expect(card.queryByRole("button", { name: "Memory actions" })).toBeNull();
+      expect(actions).toHaveBeenCalledWith(restricted, "PLANNING");
+      expect(actions).not.toHaveBeenCalledWith(ready, "PLANNING");
+
+      await advance(15_000);
+      expect(card.getByText("Rendering…")).toBeVisible();
+      expect(actions).not.toHaveBeenCalledWith(ready, "PLANNING");
+      expect(memoriesApiMock.bffFetchTripMemoryAssetBlob).toHaveBeenCalledTimes(1);
+    });
 
     it("sends nothing while hidden or offline and shows a late result on return", async () => {
       await openTab();

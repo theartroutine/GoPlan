@@ -92,6 +92,20 @@ describe("MemoryVideoCard", () => {
     expect(screen.getByText("12 photos")).toBeInTheDocument();
   });
 
+  it("uses the latest retry handler even when the video is unchanged", () => {
+    const props = {
+      memory: memory({ status: "failed", can_retry: true }),
+      onDelete: vi.fn(), onPlay: vi.fn(), onShare: vi.fn(), onRetry: vi.fn(),
+    };
+    const { rerender } = render(<MemoryVideoCard {...props} tripStatus="ONGOING" />);
+    const retry = vi.fn();
+    rerender(<MemoryVideoCard {...props} tripStatus="ONGOING" onRetry={retry} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Choose photos again" }));
+    expect(retry).toHaveBeenCalledOnce();
+    expect(props.onRetry).not.toHaveBeenCalled();
+  });
+
   it("announces a download until it finishes", async () => {
     let finish: (download: { blob: Blob; filename: string }) => void = () => {};
     memoriesApiMock.bffDownloadTripMemoryVideo.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));

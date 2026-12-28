@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import { retryAfterMs } from "@/features/auth/application/session-retry";
 import type { TripMemoryVideo } from "@/features/trips/domain/memory-types";
@@ -242,14 +242,14 @@ export function useMemoryStatus(
     };
   }, [hasActiveMemory, previews, setMemories, tripId]);
 
-  function checkStatus(memory: TripMemoryVideo) {
+  const checkStatus = useCallback((memory: TripMemoryVideo) => {
     if (stalled.get(memory.id)?.checking) return;
     setStalled((current) => new Map(current).set(memory.id, {
       checking: true, message: null, status: memory.status,
     }));
     requestedRef.current.add(memory.id);
     pollRef.current();
-  }
+  }, [stalled]);
 
   /** Null while automatic checks still cover the video. */
   function statusCheckFor(memory: TripMemoryVideo): MemoryStatusCheck | null {

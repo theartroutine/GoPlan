@@ -1,7 +1,7 @@
 "use client";
 
 import { Film, Loader2, Plus } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import type {
   TripMemoryShare,
@@ -108,6 +108,23 @@ export function MemoriesTab() {
     deleting || getMemoryActions(memoryPendingDelete, tripStatus).delete
   );
 
+  const handleRename = useCallback((target: TripMemoryVideo, trigger: HTMLElement | null) => {
+    setMenuTrigger(trigger);
+    setRenameMemory(target);
+  }, []);
+
+  const handleRetry = useCallback(() => setCreateOpen(true), []);
+
+  const handleDelete = useCallback((target: TripMemoryVideo, trigger: HTMLElement | null) => {
+    setMenuTrigger(trigger);
+    setMemoryPendingDelete(target);
+  }, []);
+
+  const handleShare = useCallback((target: TripMemoryVideo, trigger: HTMLElement | null = null) => {
+    setMenuTrigger(trigger);
+    setShareMemory(target);
+  }, []);
+
   function handleCreated(memory: TripMemoryVideo) {
     setMemories((current) => [memory, ...current.filter((item) => item.id !== memory.id)]);
     setCreateOpen(false);
@@ -199,29 +216,23 @@ export function MemoriesTab() {
 
       {memories.length > 0 && (
         <div className="grid grid-cols-1 gap-x-5 gap-y-8 sm:grid-cols-2 xl:grid-cols-3">
-          {memories.map((memory) => (
-            <MemoryVideoCard
-              key={memory.id}
-              memory={memory}
-              tripStatus={tripStatus}
-              statusCheck={statusCheckFor(memory)}
-              onCheckStatus={checkStatus}
-              onRename={(target, trigger) => {
-                setMenuTrigger(trigger);
-                setRenameMemory(target);
-              }}
-              onRetry={() => setCreateOpen(true)}
-              onDelete={(target, trigger) => {
-                setMenuTrigger(trigger);
-                setMemoryPendingDelete(target);
-              }}
-              onPlay={setViewerMemory}
-              onShare={(target, trigger = null) => {
-                setMenuTrigger(trigger);
-                setShareMemory(target);
-              }}
-            />
-          ))}
+          {memories.map((memory) => {
+            const statusCheck = statusCheckFor(memory);
+            return (
+              <MemoryVideoCard
+                key={memory.id}
+                memory={memory}
+                tripStatus={tripStatus}
+                statusCheck={statusCheck}
+                onCheckStatus={statusCheck ? checkStatus : undefined}
+                onRename={handleRename}
+                onRetry={handleRetry}
+                onDelete={handleDelete}
+                onPlay={setViewerMemory}
+                onShare={handleShare}
+              />
+            );
+          })}
         </div>
       )}
 

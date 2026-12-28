@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 
 import {
   Clock3,
@@ -95,7 +95,7 @@ function buildDownloadFileName(title: string): string {
   return `${slug || "trip-memory"}.mp4`;
 }
 
-export function MemoryVideoCard({
+export const MemoryVideoCard = memo(function MemoryVideoCard({
   memory,
   tripStatus,
   onRetry,
@@ -381,4 +381,4 @@ export function MemoryVideoCard({
       </div>
     </article>
   );
-}
+});
