@@ -1,6 +1,11 @@
+from uuid import UUID
+
 from django.db.models import Q
+from django.utils.dateparse import parse_datetime
+from django.utils.timezone import is_naive
 from rest_framework import permissions, serializers, status
-from rest_framework.pagination import CursorPagination
+from rest_framework.exceptions import NotFound
+from rest_framework.pagination import Cursor, CursorPagination
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -67,8 +72,58 @@ def _handle_friend_error(exc):
 
 class FriendListPagination(CursorPagination):
     page_size = 20
-    ordering = ("-created_at", "-pk")
-    cursor_query_param = "cursor"
+
+    def _boundary_filter(self, position, reverse):
+        timestamp, separator, key = position.partition("|")
+        try:
+            created_at = parse_datetime(timestamp)
+            if created_at is None or is_naive(created_at):
+                raise ValueError
+            pk = UUID(key) if separator else None
+        except (ValueError, OverflowError) as exc:
+            raise NotFound(self.invalid_cursor_message) from exc
+
+        boundary = Q(created_at__gt=created_at) if reverse else Q(created_at__lt=created_at)
+        if pk is not None:
+            same_time = Q(pk__gt=pk) if reverse else Q(pk__lt=pk)
+            boundary |= Q(created_at=created_at) & same_time
+        return boundary
+
+    def _page_link(self, row, reverse, *, tied):
+        # Keep ordinary DRF links unchanged. Offsets within a timestamp can
+        # shift on deletion and cannot reliably reverse across several pages.
+        position = str(row["created_at"])
+        if tied:
+            position += f'|{row["pk"]}'
+        return self.encode_cursor(Cursor(0, reverse, position))
+
+    def paginate_queryset(self, queryset, request, view=None):
+        self.base_url = request.build_absolute_uri()
+        offset, reverse, position = self.decode_cursor(request) or Cursor(0, False, None)
+        if position is not None:
+            queryset = queryset.filter(self._boundary_filter(position, reverse))
+
+        # Honor offsets in links issued before the UUID tie-breaker.
+        order = ("created_at", "pk") if reverse else ("-created_at", "-pk")
+        rows = list(queryset.order_by(*order)[offset:offset + self.page_size + 1])
+        page = rows[:self.page_size]
+        onward = back = None
+        if len(rows) > self.page_size:
+            tied = page[-1]["created_at"] == rows[-1]["created_at"]
+            onward = self._page_link(page[-1], reverse, tied=tied)
+        if page and (position or offset):
+            tied = offset > 0 or "|" in (position or "")
+            back = self._page_link(page[0], not reverse, tied=tied)
+        elif not page and position:
+            back = self.encode_cursor(Cursor(0, not reverse, position))
+        self.next_link, self.previous_link = (back, onward) if reverse else (onward, back)
+        return page[::-1] if reverse else page
+
+    def get_next_link(self):
+        return self.next_link
+
+    def get_previous_link(self):
+        return self.previous_link
 
     def paginate_with_users(self, queryset, request, *, users, fields=()):
         # Keep both account joins out of the cursor sort and its lookahead row.
@@ -76,9 +131,6 @@ class FriendListPagination(CursorPagination):
         if not page:
             return []
 
-        # DRF uses page_size as the reverse offset when all timestamps tie.
-        # A partial last page must skip only the rows actually selected.
-        self.page_size = len(page)
         ids = [row["pk"] for row in page]
         profile_fields = [
             f"{user}__{field}"

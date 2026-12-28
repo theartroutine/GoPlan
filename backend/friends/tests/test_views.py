@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.utils import timezone
-from rest_framework.pagination import CursorPagination
+from rest_framework.pagination import Cursor, CursorPagination
 from rest_framework.test import APITestCase
 
 from accounts.tokens import AccessToken
 from friends.models import FriendRequest, FriendRequestStatus, Friendship
 from friends.services import send_friend_request
+from friends.views import FriendListPagination
 from shared.utils.identity import canonical_pair
 from test_helpers import create_completed_user
 
@@ -211,7 +213,7 @@ class ListTests(APITestCase):
 
     def test_pages_load_only_selected_users_and_round_trip_tied_timestamps(self):
         peers = User.objects.bulk_create(
-            [User(email=f"peer{i}@example.com") for i in range(22)]
+            [User(email=f"peer{i}@example.com") for i in range(62)]
         )
         friendships = []
         for peer in peers:
@@ -245,30 +247,81 @@ class ListTests(APITestCase):
                 self.assertNotIn("password", queries[1]["sql"])
                 self.assertNotIn(expected[20], queries[1]["sql"])
                 self.assertEqual([row[key] for row in first["results"]], expected[:20])
-                with self.assertNumQueries(2):
-                    last = self.client.get(first["next"]).data
-                self.assertEqual([row[key] for row in last["results"]], expected[20:])
-                self.assertIsNone(last["next"])
-                previous = self.client.get(last["previous"]).data
-                self.assertEqual(previous["results"], first["results"])
+                pages = [first]
+                for start in range(20, len(expected), 20):
+                    with self.assertNumQueries(2):
+                        page = self.client.get(pages[-1]["next"]).data
+                    self.assertEqual(
+                        [row[key] for row in page["results"]], expected[start:start + 20]
+                    )
+                    pages.append(page)
+                self.assertIsNone(pages[-1]["next"])
+                for current, previous in zip(pages[1:], pages):
+                    back = self.client.get(current["previous"]).data
+                    self.assertEqual(back["results"], previous["results"])
+                    again = self.client.get(back["next"]).data
+                    self.assertEqual(again["results"], current["results"])
 
-    def test_pending_requests_are_rechecked_after_pagination(self):
-        pending = FriendRequest.objects.create(sender=self.alice, receiver=self.bob)
-        FriendRequest.objects.create(sender=self.charlie, receiver=self.bob)
-        paginate = CursorPagination.paginate_queryset
+    def test_pending_requests_are_rechecked_without_skipping_the_next_tied_rows(self):
+        peers = User.objects.bulk_create(
+            [User(email=f"peer{i}@example.com") for i in range(24)]
+        )
+        requests = FriendRequest.objects.bulk_create([
+            FriendRequest(sender=peer, receiver=self.bob) for peer in peers
+        ])
+        FriendRequest.objects.update(created_at=timezone.now())
+        requests.sort(key=lambda row: row.pk, reverse=True)
+        paginate = FriendListPagination.paginate_queryset
 
         def change_after_selection(*args, **kwargs):
             page = paginate(*args, **kwargs)
-            FriendRequest.objects.filter(pk=pending.pk).update(
+            # Remove the boundary row and two other now-ineligible profiles.
+            FriendRequest.objects.filter(pk=requests[19].pk).update(
                 status=FriendRequestStatus.CANCELLED
             )
-            self.charlie.delete()
+            requests[18].sender.delete()
+            FriendRequest.objects.filter(pk=requests[17].pk).update(receiver=self.alice)
             return page
 
-        with patch.object(CursorPagination, "paginate_queryset", change_after_selection):
-            response = self.client.get(INCOMING_URL, **_auth_header(self.bob))
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["results"], [])
+        self.client.force_authenticate(user=self.bob)
+        with patch.object(FriendListPagination, "paginate_queryset", change_after_selection):
+            first = self.client.get(INCOMING_URL).data
+        last = self.client.get(first["next"]).data
+        self.assertIsNone(last["next"])
+        self.assertEqual(
+            [row["id"] for row in first["results"]], [str(r.pk) for r in requests[:17]]
+        )
+        self.assertEqual(
+            [row["id"] for row in last["results"]], [str(r.pk) for r in requests[20:]]
+        )
+        self.assertEqual(self.client.get(last["previous"]).data["results"], first["results"])
+
+    def test_legacy_cursor_offsets_and_invalid_positions(self):
+        now = timezone.now()
+        older = now - timedelta(days=1)
+        newest = FriendRequest.objects.create(sender=self.alice, receiver=self.bob)
+        FriendRequest.objects.filter(pk=newest.pk).update(created_at=now)
+        peers = User.objects.bulk_create(
+            [User(email=f"peer{i}@example.com") for i in range(22)]
+        )
+        tied = FriendRequest.objects.bulk_create([
+            FriendRequest(sender=peer, receiver=self.bob) for peer in peers
+        ])
+        FriendRequest.objects.exclude(pk=newest.pk).update(created_at=older)
+        expected = sorted((str(row.pk) for row in tied), reverse=True)
+        legacy = CursorPagination()
+        legacy.base_url = INCOMING_URL
+        self.client.force_authenticate(user=self.bob)
+        for cursor in (Cursor(20, False, None), Cursor(19, False, str(now))):
+            page = self.client.get(legacy.encode_cursor(cursor)).data
+            self.assertEqual([row["id"] for row in page["results"]], expected[19:])
+            previous = self.client.get(page["previous"]).data
+            self.assertEqual(
+                [row["id"] for row in previous["results"]], [str(newest.pk), *expected[:19]]
+            )
+        for position in ("invalid", f"{now}|invalid"):
+            url = legacy.encode_cursor(Cursor(0, False, position))
+            self.assertEqual(self.client.get(url).status_code, 404)
 
 
 class RemoveFriendTests(APITestCase):
