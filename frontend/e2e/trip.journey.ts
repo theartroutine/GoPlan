@@ -332,12 +332,40 @@ test("two friends plan, chat, settle and complete a trip", { tag: "@window-trip"
 });
 
 test("publish and revoke a video made from five uploaded photos", async ({ page, browser }) => {
+  const touch = test.info().project.use.hasTouch;
+  const reads = "**/api/trips/*/{timeline,expenses}";
+  const release = Promise.withResolvers<void>();
+  if (touch) {
+    await page.route(reads, async (route) => {
+      await release.promise;
+      await route.continue();
+    });
+  }
   await createTrip(page, "Photo day", "artist");
   await test.step("Save About inline and reopen the confirmed description", async () => {
     const overview = page.url();
     const description = "Five views of Hội An";
     const editor = page.getByRole("textbox", { name: "Description", exact: true });
-    await activate(button(page, "Add a description"));
+    const add = button(page, "Add a description");
+    if (touch) {
+      // Both sections above About finish loading between finger down and finger up.
+      await expect(page.getByText("Checking the itinerary…")).toBeVisible();
+      await expect(page.getByText("Checking spending…")).toBeVisible();
+      await add.scrollIntoViewIfNeeded();
+      const box = await add.boundingBox();
+      if (!box) throw new Error("Add a description is not on screen");
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const input = await page.context().newCDPSession(page);
+      await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+      release.resolve();
+      await expect(page.getByText("Free day")).toBeVisible();
+      await expect(page.getByText("No expenses yet.")).toBeVisible();
+      await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await input.detach();
+      await page.unroute(reads);
+    } else {
+      await add.click();
+    }
     await expect(editor).toBeFocused();
     await editor.fill(description);
     const saved = page.waitForResponse((res) =>
