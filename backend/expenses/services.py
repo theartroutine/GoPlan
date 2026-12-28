@@ -249,15 +249,29 @@ def _saved_settlement(trip: Trip, settlement_id) -> TripSettlement:
     return settlement
 
 
+_PAYMENT_ORDERING = ("-created_at", "-id")
+
+
 def list_my_payments(*, actor):
     # Payment obligations survive membership changes, including before finalization.
-    return (
-        SettlementTransfer.objects.filter(
-            Q(payer=actor) | Q(recipient=actor),
-            settlement__status=SettlementStatus.FINALIZED,
-        )
-        .select_related("payer", "recipient", "settlement__trip")
-        .order_by("-created_at", "-id")
+    return SettlementTransfer.objects.filter(
+        Q(payer=actor) | Q(recipient=actor),
+        settlement__status=SettlementStatus.FINALIZED,
+    ).order_by(*_PAYMENT_ORDERING)
+
+
+def my_payment_page(payments, *, count: int, offset: int, limit: int):
+    page = payments[offset:offset + limit]
+    if count > limit:
+        # Sort just the authorized transfer IDs before joining both profiles and the trip.
+        # Keep the slice in SQL so a reopened settlement cannot slip in between reads.
+        page = SettlementTransfer.objects.filter(pk__in=page.values("pk")).order_by(*_PAYMENT_ORDERING)
+
+    return page.select_related("payer", "recipient", "settlement__trip").only(
+        "amount", "payer_marked_sent_at", "recipient_confirmed_at",
+        "payer__display_name", "payer__identify_name", "payer__identify_code",
+        "recipient__display_name", "recipient__identify_name", "recipient__identify_code",
+        "settlement__trip__name", "settlement__trip__currency_code",
     )
 
 
