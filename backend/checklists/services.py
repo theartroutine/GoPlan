@@ -49,8 +49,10 @@ def _snapshot(trip, viewer):
         "writable": writable,
         "can_manage": writable and viewer.role == TripRole.CAPTAIN,
         "members": [
-            {"id": m.id, "name": m.user.display_name, "tag": m.user.identify_tag}
-            for m in _active(trip).select_related("user")
+            {"id": member_id, "name": name, "tag": f"{alias}#{code}" if alias and code else None}
+            for member_id, name, alias, code in _active(trip).values_list(
+                "id", "user__display_name", "user__identify_name", "user__identify_code",
+            )
         ],
         "tasks": list(Task.objects.filter(trip=trip, deleted=False).values(
             "id", "version", "title", "assignee_id", "completed_at",
