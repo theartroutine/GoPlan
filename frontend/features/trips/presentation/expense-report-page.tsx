@@ -2,7 +2,7 @@
 
 import { ArrowLeft, Download, RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { memo, useState } from "react";
 
 import { expenseReportCsv, reportName, sharePercent, transferStatus } from "@/features/trips/domain/expense-report";
 import { splitLabel } from "@/features/trips/domain/expense-split";
@@ -22,26 +22,14 @@ function Amount({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Report({ report, expanded, onExpand }: {
-  report: ExpenseReport;
-  expanded: boolean;
-  onExpand: (open: boolean) => void;
-}) {
-  const { summary, expenses, people, settlement, currency_code: currency } = report;
+const ReportSummary = memo(function ReportSummary({ report }: { report: ExpenseReport }) {
+  const { summary, people, settlement, currency_code: currency } = report;
   const money = (value: string) => formatExpenseMoney(value, currency);
   const transfers = settlement?.transfers ?? [];
   const received = transfers.filter((row) => row.recipient_confirmed_at).length;
 
-  if (!expenses.length) {
-    return (
-      <p className="rounded-xl border border-dashed p-6 text-center text-sm">
-        No expenses to report yet. Recorded expenses and approved proposals will appear here.
-      </p>
-    );
-  }
-
   return (
-    <div className="space-y-5 wrap-anywhere text-sm">
+    <>
       <section aria-label="Trip totals" className="rounded-xl border bg-card p-4 sm:p-5">
         <p className="text-xs font-medium text-muted-foreground">Total spending · {currency}</p>
         <p className="mt-1 text-3xl font-bold tracking-tight tabular-nums">{money(summary.total_amount)}</p>
@@ -108,6 +96,29 @@ function Report({ report, expanded, onExpand }: {
           )}
         </section>
       )}
+    </>
+  );
+});
+
+function Report({ report, expanded, onExpand }: {
+  report: ExpenseReport;
+  expanded: boolean;
+  onExpand: (open: boolean) => void;
+}) {
+  const { expenses, currency_code: currency } = report;
+  const money = (value: string) => formatExpenseMoney(value, currency);
+
+  if (!expenses.length) {
+    return (
+      <p className="rounded-xl border border-dashed p-6 text-center text-sm">
+        No expenses to report yet. Recorded expenses and approved proposals will appear here.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-5 wrap-anywhere text-sm">
+      <ReportSummary report={report} />
 
       <details open={expanded} onToggle={(event) => onExpand(event.currentTarget.open)}
         className="rounded-xl border bg-card px-4">
