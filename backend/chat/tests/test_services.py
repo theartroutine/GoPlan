@@ -5,7 +5,9 @@ from functools import partial
 from uuid import uuid4
 from unittest.mock import patch
 
+from django.db import connection
 from django.test import TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -241,6 +243,39 @@ class ListChatMessagesServiceTests(APITestCase):
         )
         self.assertEqual([m["content"] for m in next_page["results"]], ["two", "one"])
         self.assertIsNone(next_page["next_cursor"])
+
+    def test_cursor_ranges_keep_ties_and_bound_the_message_scan(self):
+        timestamp = self.messages[0].created_at
+        ChatMessage.objects.filter(trip=self.trip).update(
+            created_at=timestamp, updated_at=timestamp, change_sequence=7,
+        )
+        first, second, anchor, last = sorted(message.id for message in self.messages)
+        history = list_chat_messages(user=self.member, trip_id=self.trip.id, limit=2)
+        self.assertEqual(
+            [row["id"] for row in history["results"]], [str(last), str(anchor)],
+        )
+
+        for params, bound, expected in [
+            ({"cursor": history["next_cursor"]}, '"created_at" <=', [second, first]),
+            ({"since": anchor}, '"created_at" >=', [last]),
+            (
+                {"updated_since": timestamp, "updated_since_id": anchor},
+                '"updated_at" >=',
+                [last],
+            ),
+            (
+                {"changed_since": 7, "changed_since_id": anchor},
+                '"change_sequence" >=',
+                [last],
+            ),
+        ]:
+            with self.subTest(bound=bound):
+                with CaptureQueriesContext(connection) as queries:
+                    page = list_chat_messages(user=self.member, trip_id=self.trip.id, **params)
+                self.assertEqual(
+                    [row["id"] for row in page["results"]], [str(pk) for pk in expected],
+                )
+                self.assertTrue(any(f'"chat_chatmessage".{bound}' in q["sql"] for q in queries))
 
     def test_gap_fill_returns_ascending_with_has_more(self):
         page = list_chat_messages(
