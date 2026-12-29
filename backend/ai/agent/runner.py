@@ -50,6 +50,7 @@ from ai.deepseek import (
 )
 from ai.lifecycle import requester_left_since_prompt
 from ai.models import AIActionDraft, AIInteraction, AIInteractionErrorCode, AIInteractionStatus
+from expenses.services import get_expense_dashboard_access
 from trips.models import MemberStatus
 from trips.services.errors import TripTerminalError
 
@@ -420,6 +421,13 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
 
     try:
         follow_up = advice_follow_up(interaction)
+        if follow_up and follow_up.clarification:
+            # Keep the context's access check before testing prompt visibility.
+            get_expense_dashboard_access(trip_id=interaction.trip_id, actor=interaction.requested_by)
+            if not _prompt_visible(interaction):
+                return AgentRunResult(abandoned=True)
+            return AgentRunResult(message_text=follow_up.clarification)
+
         include_chat = follow_up.topic == "recent_chat" if follow_up else requests_chat(interaction.prompt)
         bundle = build_agent_context_bundle(
             include_chat=include_chat,
@@ -430,8 +438,6 @@ def run_goplan_ai_agent(*, interaction) -> AgentRunResult:
         )
         if not _prompt_visible(interaction):
             return AgentRunResult(abandoned=True)
-        if follow_up and follow_up.clarification:
-            return AgentRunResult(message_text=follow_up.clarification)
         context = provider_context(bundle.context, include_chat=include_chat, follow_up=follow_up)
         read_only = follow_up is not None or include_chat
         target_versions = bundle.target_versions
