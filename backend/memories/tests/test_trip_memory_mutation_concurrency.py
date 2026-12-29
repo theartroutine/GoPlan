@@ -9,10 +9,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import close_old_connections, connections, transaction
+from django.db import close_old_connections, connection, connections, transaction
 from django.test import TransactionTestCase, override_settings
 from PIL import Image as PILImage
 
+from memories import services
 from memories.memory_video_services import create_trip_memory_video
 from memories.models import (
     TripMemoryVideo,
@@ -151,6 +152,57 @@ class TripMemoryMutationConcurrencyTests(TransactionTestCase):
             self.assertNotIn("error", outcome)
         self.assertEqual(workers[0][1]["value"], workers[1][1]["value"])
         self.assertEqual(TripPhoto.objects.count(), 1)
+
+    def _retry_during_delete(self, *, reupload):
+        upload = partial(
+            create_trip_photos, trip_id=self.trip.pk, actor=self.member, review_id=uuid.uuid4(),
+        )
+        original = upload(files=[_make_image_upload()])[0]
+        locking = threading.Event()
+        get_membership = services._get_active_membership
+        render = services._render_trip_photo_variants
+
+        def signal_lock(*args, **kwargs):
+            if kwargs.get("for_update"):
+                locking.set()
+            return get_membership(*args, **kwargs)
+
+        def render_unlocked(*args, **kwargs):
+            self.assertFalse(reupload, "The replacement already has both variants.")
+            self.assertFalse(connection.in_atomic_block)
+            return render(*args, **kwargs)
+
+        def retry():
+            with (
+                patch.object(services, "_get_active_membership", side_effect=signal_lock),
+                patch.object(services, "_render_trip_photo_variants", side_effect=render_unlocked),
+            ):
+                return upload(files=[_make_image_upload()])
+
+        with transaction.atomic():
+            services.delete_trip_photo(
+                trip_id=self.trip.pk, photo_id=original.pk, actor=self.member,
+            )
+            if reupload:
+                replacement = upload(files=[_make_image_upload()])[0]
+            # Other transactions still see the original row until this delete commits.
+            thread, outcome = self._run_in_thread(retry)
+            self.assertTrue(locking.wait(timeout=5))
+
+        thread.join(timeout=10)
+        self.assertFalse(thread.is_alive())
+        self.assertNotIn("error", outcome)
+        current = TripPhoto.objects.get()
+        self.assertNotEqual(current.pk, original.pk)
+        self.assertEqual(outcome["value"], [current])
+        if reupload:
+            self.assertEqual(current.pk, replacement.pk)
+
+    def test_review_retry_recreates_photo_deleted_while_waiting_for_trip_lock(self):
+        self._retry_during_delete(reupload=False)
+
+    def test_review_retry_returns_replacement_when_key_and_count_stay_the_same(self):
+        self._retry_during_delete(reupload=True)
 
     def test_create_trip_photos_waits_for_cancelled_trip_transition(self):
         allow_commit, close_thread, close_outcome = self._start_cancel_transition()
