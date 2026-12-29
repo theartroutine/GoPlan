@@ -37,13 +37,52 @@ describe("formatRelativeTime", () => {
     expect(formatRelativeTime(ACROSS_MIDNIGHT, "Asia/Tokyo", NOW)).toBe("12/11/2026, 01:30 AM");
   });
 
+  it("reuses formatters across interleaved trips without caching dates or elapsed labels", () => {
+    const create = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      const zone = "Asia/Ho_Chi_Minh";
+      const then = Date.parse(ACROSS_MIDNIGHT);
+      expect(formatRelativeTime(ACROSS_MIDNIGHT, zone, then)).toBe("just now");
+      expect(formatRelativeTime(ACROSS_MIDNIGHT, zone, then + HOUR)).toBe("1 hour ago");
+      expect(create).not.toHaveBeenCalled();
+      expect(formatRelativeTime(ACROSS_MIDNIGHT, zone, NOW)).toBe("12/10/2026, 11:30 PM");
+      expect(formatRelativeTime(ACROSS_MIDNIGHT, "Europe/Paris", NOW)).toBe("12/10/2026, 05:30 PM");
+      expect(formatRelativeTime("2026-12-10T17:30:00Z", zone, NOW)).toBe("12/11/2026, 12:30 AM");
+      expect(formatRelativeTime("invalid", zone, NOW)).toBe("");
+      expect(create).toHaveBeenCalledTimes(2);
+    } finally {
+      create.mockRestore();
+    }
+  });
+
+  it("evicts old trip formatters when many different zones arrive", () => {
+    const zone = "Pacific/Auckland";
+    const label = formatRelativeTime(ACROSS_MIDNIGHT, zone, NOW);
+    for (let i = 1; i <= 8; i++) {
+      formatRelativeTime(ACROSS_MIDNIGHT, `Etc/GMT+${i}`, NOW);
+      formatRelativeTime(ACROSS_MIDNIGHT, `Etc/GMT-${i}`, NOW);
+    }
+    const create = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      expect(formatRelativeTime(ACROSS_MIDNIGHT, zone, NOW)).toBe(label);
+      expect(create).toHaveBeenCalledOnce();
+    } finally {
+      create.mockRestore();
+    }
+  });
+
   it("keeps personal events in the viewer's zone without a label", () => {
     expect(formatRelativeTime(ACROSS_MIDNIGHT, undefined, NOW)).toBe("12/10/2026, 08:30 AM");
   });
 
-  it("names the viewer's zone when a trip event has no usable trip zone", () => {
-    expect(formatRelativeTime(ACROSS_MIDNIGHT, null, NOW)).toBe("12/10/2026, 08:30 AM PST");
-    expect(formatRelativeTime(ACROSS_MIDNIGHT, "Mars/Base", NOW)).toBe("12/10/2026, 08:30 AM PST");
+  it.each([null, "Mars/Base"])("names the current viewer's zone for trip zone %s", (zone) => {
+    expect(formatRelativeTime(ACROSS_MIDNIGHT, zone, NOW)).toBe("12/10/2026, 08:30 AM PST");
+    try {
+      process.env.TZ = "UTC";
+      expect(formatRelativeTime(ACROSS_MIDNIGHT, zone, NOW)).toBe("12/10/2026, 04:30 PM UTC");
+    } finally {
+      process.env.TZ = "America/Los_Angeles";
+    }
   });
 
   it("follows the trip zone across a daylight saving change", () => {

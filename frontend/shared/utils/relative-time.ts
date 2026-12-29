@@ -14,6 +14,28 @@ const ABSOLUTE_FIELDS: Intl.DateTimeFormatOptions = {
   minute: "2-digit",
 };
 const dtf = new Intl.DateTimeFormat("en", ABSOLUTE_FIELDS);
+const MAX_TRIP_FORMATTERS = 16;
+const tripFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function tripFormatter(timeZone: string): Intl.DateTimeFormat | null {
+  const cached = tripFormatters.get(timeZone);
+  if (cached) return cached;
+
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat("en", { ...ABSOLUTE_FIELDS, timeZone });
+  } catch {
+    // A fallback formatter would capture the viewer's current zone.
+    return null;
+  }
+
+  if (tripFormatters.size >= MAX_TRIP_FORMATTERS) {
+    const oldest = tripFormatters.keys().next().value;
+    if (oldest !== undefined) tripFormatters.delete(oldest);
+  }
+  tripFormatters.set(timeZone, formatter);
+  return formatter;
+}
 
 /**
  * Elapsed label for the last week, then an absolute date and time.
@@ -34,5 +56,7 @@ export function formatRelativeTime(
   if (diff < WEEK) return rtf.format(-Math.floor(diff / DAY), "day");
 
   if (tripTimeZone === undefined) return dtf.format(date);
-  return formatTripInstant(date, ABSOLUTE_FIELDS, tripTimeZone, "en") ?? "";
+  if (Number.isNaN(date.getTime())) return "";
+  const formatter = tripTimeZone ? tripFormatter(tripTimeZone) : null;
+  return formatter?.format(date) ?? formatTripInstant(date, ABSOLUTE_FIELDS, null, "en") ?? "";
 }
