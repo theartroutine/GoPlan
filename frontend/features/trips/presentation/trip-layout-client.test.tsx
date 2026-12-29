@@ -1,6 +1,6 @@
 import { StrictMode, Suspense, use } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { TripLayoutClient } from "./trip-layout-client";
 import { TimelineTab } from "./timeline-tab";
@@ -10,7 +10,8 @@ import { OverviewBudgetCard } from "./overview-budget-card";
 import { useTripContext } from "./trip-context";
 import { useTripDrafts } from "./trip-drafts";
 import { buildTimelineResponse, buildTimelineSection } from "./timeline-test-helpers";
-import { buildExpenseDashboardResponse } from "./expenses-test-helpers";
+import * as expenseReport from "../domain/expense-report";
+import { buildExpenseDashboardResponse, buildExpenseParticipantContribution, buildTripSettlement } from "./expenses-test-helpers";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -132,6 +133,41 @@ describe("authenticated trip entry", () => {
       "/api/trips/one", `/api/trips/one/${tab}`,
       ...(tab === "expenses" ? ["/api/trips/one/expense-proposals"] : []),
     ]);
+  });
+
+  it("reuses traveler shares on toggle but updates the open report after subscribing", async () => {
+    const share = vi.spyOn(expenseReport, "sharePercent");
+    onTestFinished(() => { share.mockRestore(); });
+    const pending = requests();
+    const person = { ...buildExpenseParticipantContribution(), former: false, surplus_held: "0", net_amount: "-300000" };
+    const report = { ...buildExpenseDashboardResponse(), people: [person] };
+    render(page("expenses/report"));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    await act(async () => {
+      pending[0].respond(detail);
+      pending[1].respond(report);
+    });
+    expect(screen.getByText("50%")).toBeVisible();
+    expect(share).toHaveBeenCalled();
+    share.mockClear();
+
+    fireEvent.click(screen.getByText("Included expenses (1)"));
+    expect(await screen.findByText(report.expenses[0].title)).toBeVisible();
+    expect(share).not.toHaveBeenCalled();
+
+    act(() => emit("trip.subscribed", { trip_id: "one" }));
+    await waitFor(() => expect(pending[2]?.path).toBe("/api/trips/one/expenses/report"));
+    await act(async () => pending[2].respond({
+      ...report, people: [{ ...person, share_amount: "300000", net_amount: "0" }], settlement: buildTripSettlement(),
+    }));
+    expect(screen.getByText("25%")).toBeVisible();
+    expect(screen.getByText(/0 of 1 received/)).toBeVisible();
+    expect(screen.getByText(report.expenses[0].title)).toBeVisible();
+
+    share.mockClear();
+    fireEvent.click(screen.getByText("Included expenses (1)"));
+    await waitFor(() => expect(screen.queryByText(report.expenses[0].title)).toBeNull());
+    expect(share).not.toHaveBeenCalled();
   });
 
   it("exports only a freshly authorized report, never a preview or a superseded response", async () => {
