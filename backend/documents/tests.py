@@ -1,8 +1,9 @@
 from datetime import date
 from io import BytesIO
+from unittest.mock import patch
 
 from asgiref.sync import async_to_sync, sync_to_async
-from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.files.uploadedfile import SimpleUploadedFile, TemporaryUploadedFile
 from django.test import override_settings
 from PIL import Image
 from pypdf import PdfWriter
@@ -13,7 +14,7 @@ from accounts.tokens import AccessToken
 from ai.agent.context import build_agent_context
 from ai.agent.provider_context import provider_context
 from documents.models import DocumentChunk, TripDocument
-from documents.services import CHUNK_SIZE, get_owned_document
+from documents.services import CHUNK_SIZE, get_owned_document, upload
 from memories.models import TripPhoto
 from memories.memory_video_services import MemoryVideoValidationError, select_auto_pick_photos
 from test_helpers import create_completed_user
@@ -210,6 +211,38 @@ class DocumentsTests(APITestCase):
         self.assertEqual(self.share(False).status_code, 200)
         self.client.force_authenticate(later)
         self.assertEqual(self.client.get(self.url).data["documents"], [])
+
+    def test_upload_preserves_bytes_at_chunk_boundary(self):
+        block = bytes(range(256)) * (CHUNK_SIZE // 256)
+        for size in (CHUNK_SIZE - 1, CHUNK_SIZE, CHUNK_SIZE + 1):
+            with self.subTest(size=size):
+                data = (block + b"\x7f")[:size]
+                with TemporaryUploadedFile("ticket.pdf", "application/pdf", size, None) as file:
+                    file.write(data)
+                    file.seek(0)
+                    document = upload(self.trip.pk, self.owner, file=file)
+
+                chunks = DocumentChunk.objects.filter(document_id=document["id"]).order_by("position")
+                expected = [(0, data[:CHUNK_SIZE])]
+                if size > CHUNK_SIZE:
+                    expected.append((1, b"\x7f"))
+                self.assertEqual(list(chunks.values_list("position", "data")), expected)
+
+    def test_incomplete_upload_rolls_back_chunks_and_share(self):
+        def interrupted_chunks(raise_error):
+            yield b"x" * CHUNK_SIZE
+            if raise_error:
+                raise OSError("Failed to read the next chunk")
+
+        for raise_error in (True, False):
+            with self.subTest(raise_error=raise_error):
+                file = SimpleUploadedFile("ticket.pdf", b"x" * (CHUNK_SIZE + 1), "application/pdf")
+                with patch.object(file, "chunks", return_value=interrupted_chunks(raise_error)):
+                    with self.captureOnCommitCallbacks() as callbacks, self.assertRaises(OSError):
+                        upload(self.trip.pk, self.owner, file=file, shared=True)
+                self.assertEqual(callbacks, [])
+                self.assertFalse(TripDocument.objects.exists())
+                self.assertFalse(DocumentChunk.objects.exists())
 
     def test_stream_original_and_recheck_access(self):
         data = pdf()
