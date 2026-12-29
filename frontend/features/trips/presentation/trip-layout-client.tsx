@@ -115,7 +115,7 @@ function TripContent({ children }: { children: React.ReactNode }) {
         ) : undefined}
         secondaryLabel={secondaryTripLabel(pathname.split("/")[3])}
       />
-      <div className="trip-workspace group/workspace flex min-h-0 min-w-0 flex-1 flex-col @rail/trip:flex-row">
+      <div className="trip-workspace flex min-h-0 min-w-0 flex-1 flex-col @rail/trip:flex-row">
         <TripTabBar />
         <TripViewport path={pathname}>
           <TripPage>{children}</TripPage>

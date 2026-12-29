@@ -48,9 +48,7 @@ export function secondaryTripLabel(path: string) {
 
 const itemClass =
   "relative flex items-center wrap-anywhere font-medium hover:bg-muted active:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 motion-safe:transition-colors";
-// The non-interactive scroll region receives focus after navigation. Indicate
-// the keyboard destination locally instead of outlining the entire workspace.
-const activeClass = "font-semibold text-foreground group-has-[>main:focus-visible]/workspace:underline underline-offset-4";
+const activeClass = "font-semibold text-foreground underline-offset-4";
 // Labels keep their full requested size and stay whole. Only when five no longer
 // fit does the row wrap, with fixed icons so the bar gets no taller.
 const dockClass =
