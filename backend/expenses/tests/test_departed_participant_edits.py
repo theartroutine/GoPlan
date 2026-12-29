@@ -6,6 +6,7 @@ from expenses.models import Expense, ExpenseLedgerEventType
 from expenses.services import set_contribution
 from expenses.tests.test_flexible_splits import split
 from expenses.tests.test_participant_selection import make_group
+from trips.models import TripMember, TripRole
 from trips.services import leave_trip, remove_member
 
 
@@ -71,6 +72,19 @@ class DepartedParticipantEditTests(APITestCase):
         self.assertEqual(dropped_payer.status_code, 409)
         self.assertTrue(dropped_payer.data["detail"].startswith("Keep participants who have contributed"))
         self.assertEqual([p["user_id"] for p in self.detail()["participants"]], [self.a, self.c, self.b])
+
+    def test_returning_participant_uses_active_order_and_keeps_saved_identity(self):
+        TripMember.objects.create(trip=self.trip, user=self.dropped, role=TripRole.MEMBER)
+        self.dropped.display_name = "Renamed Rider"
+        self.dropped.save(update_fields=["display_name"])
+        self.assertEqual(self.edit([self.a, self.c, self.b, self.d]).status_code, 409)
+        ids = [self.a, self.c, self.d, self.b]
+        saved = self.edit(ids)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        rows = saved.data["participants"]
+        self.assertEqual([row["user_id"] for row in rows], ids)
+        self.assertEqual(rows[2]["display_name"], "Rider 3")
+        self.assertEqual(self.expense.ledger_entries.first().payload["participant_ids"], ids)
 
     def test_custom_shares_can_include_the_retained_former_member(self):
         ids = [self.a, self.c, self.b, self.d]
