@@ -238,25 +238,23 @@ class TripResponseSerializer(serializers.ModelSerializer):
         ]
 
 
-class TripMemberSerializer(serializers.ModelSerializer):
-    membership_id = serializers.UUIDField(source="id", read_only=True)
-    user = serializers.SerializerMethodField()
-    can_receive_captaincy = serializers.SerializerMethodField()
-
-    class Meta:
-        model = TripMember
-        fields = ["membership_id", "user", "role", "joined_at", "can_receive_captaincy"]
-
-    def get_can_receive_captaincy(self, obj):
-        return self.context.get("can_transfer", False) and obj.eligible_for_captaincy
-
-    def get_user(self, obj):
-        return {
-            "id": str(obj.user.id),
-            "display_name": obj.user.display_name,
-            "identify_tag": obj.user.identify_tag,
-            "avatar_url": resolve_avatar_url(obj.user),
+def serialize_trip_members(members: list[TripMember], *, can_transfer: bool) -> list[dict]:
+    joined_at = serializers.DateTimeField()
+    return [
+        {
+            "membership_id": str(member.id),
+            "user": {
+                "id": str(member.user_id),
+                "display_name": member.user.display_name,
+                "identify_tag": member.user.identify_tag,
+                "avatar_url": resolve_avatar_url(member.user),
+            },
+            "role": member.role,
+            "joined_at": joined_at.to_representation(member.joined_at),
+            "can_receive_captaincy": can_transfer and member.eligible_for_captaincy,
         }
+        for member in members
+    ]
 
 
 class TransferCaptaincySerializer(serializers.Serializer):

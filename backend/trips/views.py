@@ -26,7 +26,6 @@ from trips.serializers import (
     TripInvitationSerializer,
     TripListItemSerializer,
     TripListQuerySerializer,
-    TripMemberSerializer,
     TripResponseSerializer,
     UpdateTimelineActivityStatusSerializer,
     UpdateTripSerializer,
@@ -36,6 +35,7 @@ from trips.serializers import (
     serialize_close_out,
     serialize_custom_type,
     serialize_section,
+    serialize_trip_members,
 )
 from trips.services import (
     CannotRemoveSelfError,
@@ -257,6 +257,12 @@ class TripDetailUpdateAPIView(ReadWriteThrottleScopeMixin, APIView):
         members = list(
             trip.memberships.filter(status=MemberStatus.ACTIVE)
             .select_related("user")
+            # The reverse manager also needs trip_id to attach the trip without extra queries.
+            .only(
+                "id", "trip_id", "user_id", "role", "status", "joined_at",
+                "user__display_name", "user__identify_name", "user__identify_code", "user__avatar",
+                "user__is_active", "user__email_verified", "user__is_profile_completed",
+            )
             .order_by("joined_at", "id")
         )
         # A handoff may have committed since the initial access check.
@@ -270,10 +276,11 @@ class TripDetailUpdateAPIView(ReadWriteThrottleScopeMixin, APIView):
                 "status": my_membership.status,
                 "joined_at": my_membership.joined_at,
             },
-            "members": TripMemberSerializer(members, many=True, context={
-                "can_transfer": my_membership.role == TripRole.CAPTAIN
+            "members": serialize_trip_members(
+                members,
+                can_transfer=my_membership.role == TripRole.CAPTAIN
                 and trip.status in (TripStatus.PLANNING, TripStatus.ONGOING),
-            }).data,
+            ),
         })
 
     def patch(self, request, trip_id):
