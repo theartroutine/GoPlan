@@ -25,7 +25,7 @@ export type BffRegisterResponse = {
 export type FieldErrors = Record<string, string[]>;
 
 export type SessionRetry = {
-  /** Epoch milliseconds. Nothing may check the session again before this. */
+  /** Next check in epoch milliseconds. Only an offline network wait can end early on reconnect. */
   at: number;
   /** False once only the person can start the next check. */
   automatic: boolean;

@@ -26,7 +26,7 @@ Open `http://localhost:3000`. In the local templates, `NEXT_PUBLIC_APP_BASE_URL`
 
 ### Session check at page load
 
-[AuthProvider](features/auth/application/auth-context.tsx) calls `GET /api/auth/me` once per page load. Only a confirmed refusal ends the session. After a 429, a 5xx or a network failure the status becomes `waiting`, protected pages stay unmounted and the [retry plan](features/auth/application/session-retry.ts) sets the next check. It never runs before a valid `Retry-After`. Automatic waits are limited, then the person decides. Three requests that never settle still end in the signed-out state. Handle `waiting` wherever a screen reads the auth status.
+[AuthProvider](features/auth/application/auth-context.tsx) checks `GET /api/auth/me` on page load. After a 429, a 5xx or a network failure the status becomes `waiting`, protected pages stay unmounted and the [retry plan](features/auth/application/session-retry.ts) sets the next check. If the request failed without a response while the browser was offline, reconnecting can bring the next automatic check forward. This consumes the same retry and never shortens a server deadline. Automatic waits are limited, then the person decides. A confirmed refusal or three requests that never settle still end in the signed-out state. Handle `waiting` wherever a screen reads the auth status.
 
 ## Realtime and trip reads
 
