@@ -1,8 +1,10 @@
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import * as dates from "@/features/trips/domain/date-only";
 import { TripInvalidations, type TripListener } from "@/features/trips/presentation/trip-invalidation";
 import { removeDocuments } from "@/public/offline-document-store";
 import { changeDocument, listDocuments, original, uploadDocument, type TripDocument } from "./api";
+import * as fields from "./document-fields";
 import { DocumentsPanel } from "./trip-documents";
 import { useDocuments } from "./use-documents";
 
@@ -19,7 +21,48 @@ const vault = { viewer_id: "viewer", membership_id: "membership", documents: [it
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.resetAllMocks();
+});
+
+it("skips unchanged rows and activity dates while typing and remounts only returning rows", async () => {
+  const icon = vi.spyOn(fields, "FileIcon");
+  const date = vi.spyOn(dates, "formatDateOnly");
+  vi.mocked(listDocuments).mockResolvedValue({
+    ...vault, activities: [{ id: "train", title: "Train", date: "2026-12-13" }],
+    documents: [item, { ...item, id: "two", name: "booking.png" }],
+  });
+  render(<DocumentsPanel tripId="trip" />);
+  const search = await screen.findByRole("textbox", { name: "Search documents" });
+  expect(icon).toHaveBeenCalled();
+  expect(date).toHaveBeenCalled();
+  icon.mockClear();
+  date.mockClear();
+  fireEvent.change(search, { target: { value: "bo" } });
+  fireEvent.change(search, { target: { value: "boa" } });
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  expect(icon).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+  expect(icon).toHaveBeenCalledOnce();
+  expect(date).not.toHaveBeenCalled();
+});
+
+it("uses the current version and owner actions after a filtered row is refreshed", async () => {
+  const listeners = new Set<TripListener>();
+  const updated = { ...item, version: 2, is_owner: true, shared: false };
+  vi.mocked(listDocuments).mockResolvedValueOnce(vault).mockResolvedValue({ ...vault, documents: [updated] });
+  render(<TripInvalidations.Provider value={listeners}><DocumentsPanel tripId="trip" /></TripInvalidations.Provider>);
+  const search = await screen.findByRole("textbox", { name: "Search documents" });
+  fireEvent.change(search, { target: { value: "board" } });
+  expect(screen.queryByRole("button", { name: "Manage boarding.png" })).toBeNull();
+  await act(async () => listeners.forEach((listener) => listener("timeline")));
+  expect(search).toHaveValue("board");
+  expect(screen.getByText("Only you")).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Manage boarding.png" }), { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Share" }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Share with trip" })));
+  expect(changeDocument).toHaveBeenCalledWith("trip", updated, "toggle", expect.any(AbortSignal));
 });
 
 it("revokes previews on shared changes and discards a late download after teardown", async () => {

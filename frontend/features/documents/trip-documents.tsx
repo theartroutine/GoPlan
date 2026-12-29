@@ -1,13 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import Image from "next/image";
 import { ChevronDown, Download, Eye, Files, LockKeyhole, Plus, Search, Share2, Trash2, UsersRound, X } from "lucide-react";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/shared/ui/dropdown-menu";
 import { Input } from "@/shared/ui/input";
-import { uploadDocument, type TripDocument } from "./api";
+import { uploadDocument, type TripDocument, type Vault } from "./api";
 import { ActivityPicker, dialogStyle, FileIcon, UploadDialog } from "./document-fields";
 import { DOCUMENT_TYPES } from "./limits";
 import { OfflineControls, useOfflineCopies } from "./offline-controls";
@@ -75,11 +75,68 @@ function matchesName(name: string, query: string) {
   return name.normalize().toLowerCase().includes(query.trim().normalize().toLowerCase());
 }
 
+type Documents = ReturnType<typeof useDocuments>;
+
+const DocumentRow = memo(function DocumentRow({ tripId, data, item, copies, closed, disabled, open, change }: {
+  tripId: string;
+  data: Vault;
+  item: TripDocument;
+  copies: ReturnType<typeof useOfflineCopies>;
+  closed: boolean;
+  disabled: boolean;
+  open: Documents["open"];
+  change: Documents["change"];
+}) {
+  const linked = data.activities.find((entry) => entry.id === item.activity_id);
+  const pdf = item.content_type === "application/pdf";
+  const Privacy = item.shared ? UsersRound : LockKeyhole;
+  return (
+    <article aria-label={item.name}
+      className="flex min-w-0 flex-col gap-x-4 gap-y-1 py-4 @3xl/tool:flex-row @3xl/tool:items-center">
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <FileIcon pdf={pdf} />
+        <div className="min-w-0 space-y-1">
+          <h2 className="text-[0.9375rem] leading-snug font-semibold wrap-anywhere">{item.name}</h2>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5"><Privacy aria-hidden className="size-3.5" />
+              {item.shared ? item.is_owner ? "Shared by you" : "Shared with trip" : "Only you"}
+            </span>
+            <span className="tabular-nums">{Math.ceil(item.size / 1024)} KiB</span>
+            {linked && <span className="min-w-0 wrap-anywhere">{linked.title}</span>}
+          </div>
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2 @3xl/tool:grid @3xl/tool:grid-cols-[9.5rem_10rem_6rem] @3xl/tool:justify-items-start">
+        <Button variant="outline" className="h-11 rounded-lg shadow-none has-[>svg]:px-2 @lg/tool:has-[>svg]:px-3"
+          disabled={disabled} title={pdf ? "Download to view in a trusted reader." : undefined}
+          onClick={() => void open(item, pdf)}>
+          {pdf ? <><Download className="hidden @lg/tool:block" aria-hidden />Download PDF</> : <><Eye aria-hidden />Preview</>}
+        </Button>
+        {!closed && <OfflineControls trip={tripId} vault={data} item={item} disabled={disabled}
+          copy={copies.find((copy) => copy.id === item.id && copy.version === item.version)} />}
+        {item.is_owner && <OwnerActions key={item.version} item={item} closed={closed} disabled={disabled}
+          change={(action) => void change(item, action)} />}
+      </div>
+    </article>
+  );
+});
+
+const ActivityFilter = memo(ActivityPicker);
+
 export function DocumentsPanel({ tripId, terminal = false }: { tripId: string; terminal?: boolean }) {
   const vault = useDocuments(tripId);
+  return <DocumentBrowser tripId={tripId} terminal={terminal} vault={vault} />;
+}
+
+// Keep local search updates below the hook so rows receive stable handlers until the vault changes.
+function DocumentBrowser({ tripId, terminal, vault }: { tripId: string; terminal: boolean; vault: Documents }) {
   const { data, busy, error, preview, hide, write, open } = vault;
   const copies = useOfflineCopies(tripId, data);
   const [filter, setFilter] = useState("");
+  const changeFilter = useCallback((value: string) => {
+    hide();
+    setFilter(value);
+  }, [hide]);
   const [query, setQuery] = useState("");
   const picker = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -148,7 +205,7 @@ export function DocumentsPanel({ tripId, terminal = false }: { tripId: string; t
               {query && <button type="button" aria-label="Clear search" className="absolute top-0 right-0 grid size-11 place-items-center rounded-lg"
                 onClick={() => setQuery("")}><X aria-hidden className="size-4" /></button>}
             </div>
-            {data.activities.length > 0 && <ActivityPicker activities={data.activities} value={filtered} change={(value) => { hide(); setFilter(value); }} />}
+            {data.activities.length > 0 && <ActivityFilter activities={data.activities} value={filtered} change={changeFilter} />}
           </div>
         )}
         {!visible?.length && (
@@ -164,40 +221,10 @@ export function DocumentsPanel({ tripId, terminal = false }: { tripId: string; t
           </div>
         )}
         <div className="min-w-0 divide-y divide-border/70 empty:hidden">
-          {visible?.map((item) => {
-            const linked = data.activities.find((entry) => entry.id === item.activity_id);
-            const pdf = item.content_type === "application/pdf";
-            const Privacy = item.shared ? UsersRound : LockKeyhole;
-            return (
-              <article key={item.id} aria-label={item.name}
-                className="flex min-w-0 flex-col gap-x-4 gap-y-1 py-4 @3xl/tool:flex-row @3xl/tool:items-center">
-                <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <FileIcon pdf={pdf} />
-                  <div className="min-w-0 space-y-1">
-                    <h2 className="text-[0.9375rem] leading-snug font-semibold wrap-anywhere">{item.name}</h2>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.8125rem] text-muted-foreground">
-                      <span className="inline-flex items-center gap-1.5"><Privacy aria-hidden className="size-3.5" />
-                        {item.shared ? item.is_owner ? "Shared by you" : "Shared with trip" : "Only you"}
-                      </span>
-                      <span className="tabular-nums">{Math.ceil(item.size / 1024)} KiB</span>
-                      {linked && <span className="min-w-0 wrap-anywhere">{linked.title}</span>}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex min-w-0 flex-wrap items-center gap-2 @3xl/tool:grid @3xl/tool:grid-cols-[9.5rem_10rem_6rem] @3xl/tool:justify-items-start">
-                  <Button variant="outline" className="h-11 rounded-lg shadow-none has-[>svg]:px-2 @lg/tool:has-[>svg]:px-3"
-                    disabled={!!busy} title={pdf ? "Download to view in a trusted reader." : undefined}
-                    onClick={() => void open(item, pdf)}>
-                    {pdf ? <><Download className="hidden @lg/tool:block" aria-hidden />Download PDF</> : <><Eye aria-hidden />Preview</>}
-                  </Button>
-                  {!closed && <OfflineControls trip={tripId} vault={data} item={item} disabled={!!busy}
-                    copy={copies.find((copy) => copy.id === item.id && copy.version === item.version)} />}
-                  {item.is_owner && <OwnerActions key={item.version} item={item} closed={closed} disabled={!!busy}
-                    change={(action) => void vault.change(item, action)} />}
-                </div>
-              </article>
-            );
-          })}
+          {visible?.map((item) => (
+            <DocumentRow key={item.id} tripId={tripId} data={data} item={item} copies={copies}
+              closed={closed} disabled={!!busy} open={open} change={vault.change} />
+          ))}
         </div>
         {image && preview && (
           <Dialog open onOpenChange={(next) => { if (!next) { hide(); vault.setError(""); } }}>
