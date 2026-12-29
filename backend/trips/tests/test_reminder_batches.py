@@ -14,7 +14,7 @@ from notifications.models import Notification, NotificationType
 from notifications.services import create_notification
 from test_helpers import create_completed_user
 from trips.models import TimelineActivity, TimelineActivityReminder, TimelineActivityTimeMode
-from trips.services import cancel_trip, dispatch_due_timeline_reminders, leave_trip
+from trips.services import cancel_trip, dispatch_due_timeline_reminders, leave_trip, update_trip
 from trips.tests.timeline_helpers import make_trip_with_timeline
 
 
@@ -127,6 +127,29 @@ class ReminderBatchTests(TransactionTestCase):
             self.notifications.values_list("payload__trip_id", flat=True),
             [str(self.trip.pk), str(self.trip.pk), str(other.pk)],
         )
+
+    def test_dispatch_skips_trip_until_rescheduled_reminders_commit(self):
+        self._seed(self.trip, 1)
+
+        def worker():
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SET lock_timeout = '2s'")
+                return dispatch_due_timeline_reminders(now=NOW)
+            finally:
+                connection.close()
+
+        with transaction.atomic(), patch("trips.services.reminder_schedule.timezone") as clock:
+            clock.now.return_value = NOW
+            update_trip(self.trip, actor=self.captain, timezone="UTC")
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                self.assertEqual(pool.submit(worker).result(timeout=5), 0)
+
+        self.assertEqual(dispatch_due_timeline_reminders(now=NOW), 0)
+        due = NOW + timedelta(hours=7)
+        self.assertEqual(dispatch_due_timeline_reminders(now=due), 2)
+        self.assertEqual(dispatch_due_timeline_reminders(now=due), 0)
+        self.assertEqual(self.notifications.count(), 2)
 
     def test_invalid_limits_fail_before_dispatch(self):
         for options in ({"batch_size": 0}, {"max_batches": -1}):
