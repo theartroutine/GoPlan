@@ -122,6 +122,37 @@ describe("TimelineActivityForm", () => {
     });
   });
 
+  it("tracks the checked assignee by user ID across duplicate names and member updates", async () => {
+    const onSubmit = vi.fn();
+    const second = {
+      ...MEMBERS[0],
+      membership_id: "m2",
+      user: { ...MEMBERS[0].user, id: "user-2", identify_tag: "linh#DEF456" },
+    };
+    const props = { systemTypes: SYSTEM_TYPES, customTypes: CUSTOM_TYPES, onCancel: vi.fn(), onSubmit };
+    const { rerender } = render(<TimelineActivityForm {...props} members={[...MEMBERS, second]} />);
+    const assignee = screen.getByRole("button", { name: "Assignee" });
+    fireEvent.keyDown(assignee, { key: "Enter" });
+    expect(screen.getByRole("menuitemradio", { checked: true })).toHaveTextContent("Unassigned");
+    fireEvent.keyDown(screen.getAllByRole("menuitemradio", { name: "Linh" })[1], { key: "Enter" });
+    await waitFor(() => expect(assignee).toHaveFocus());
+
+    fireEvent.keyDown(assignee, { key: "Enter" });
+    const renamed = { ...second, user: { ...second.user, display_name: "Linh Nguyễn" } };
+    rerender(<TimelineActivityForm {...props} members={[renamed, ...MEMBERS]} />);
+    expect(screen.getByRole("menuitemradio", { checked: true })).toHaveTextContent("Linh Nguyễn");
+    expect(screen.getByRole("menuitemradio", { name: "Linh" })).toHaveAttribute("aria-checked", "false");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(assignee).toHaveFocus());
+
+    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "Market" } });
+    fireEvent.change(screen.getByLabelText("Start time *"), { target: { value: "08:30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add activity" }));
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      assignee_scope: "USER", assignee_user_id: "user-2",
+    }));
+  });
+
   it("rejects TIME_RANGE when end is not after start", () => {
     const onSubmit = vi.fn();
     render(

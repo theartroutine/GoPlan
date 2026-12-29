@@ -173,17 +173,21 @@ function TimelineActivityFormFields({
 
   const isEdit = !!initial;
 
-  function markDirty() {
+  const markDirty = useCallback(() => {
     if (dirtyRef.current) return;
     dirtyRef.current = true;
     onDirtyChangeRef.current?.(true);
-  }
+  }, []);
 
-  function update<K extends keyof LocalState>(key: K, value: LocalState[K]) {
+  const update = useCallback(<K extends keyof LocalState>(key: K, value: LocalState[K]) => {
     markDirty();
     setLocalError(null);
     setS((prev) => ({ ...prev, [key]: value }));
-  }
+  }, [markDirty]);
+
+  const handleAssigneeChange = useCallback((value: string) => {
+    update("assignee_choice", value);
+  }, [update]);
 
   function handleScheduleChange(value: TimelineActivityTimeMode) {
     markDirty();
@@ -407,7 +411,7 @@ function TimelineActivityFormFields({
             <ActivityAssigneePicker
               members={members}
               value={s.assignee_choice}
-              onChange={(value) => update("assignee_choice", value)}
+              onChange={handleAssigneeChange}
               disabled={submitting}
             />
           </div>
