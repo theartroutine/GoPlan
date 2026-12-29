@@ -1,9 +1,9 @@
 "use client";
 
 import { Check, Pencil, Plus, RefreshCw, Trash2, UserRound } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 
-import { canComplete, taskOwnerLabels } from "@/features/checklists/domain/checklist";
+import { canComplete, taskOwnerLabels, type Checklist, type Task } from "@/features/checklists/domain/checklist";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import { TaskEditor } from "./task-dialog";
@@ -44,12 +44,14 @@ export function ChecklistPanel({ tripId, terminal, myTasks = false }: { tripId: 
     edit(next);
   }
 
-  const owners = taskOwnerLabels(data?.members ?? []);
+  function complete(task: Task, done: boolean) {
+    if (busy) return;
+    if (filter === "Outstanding") activeFilter.current?.focus();
+    void save({ kind: "complete", task, done });
+  }
+
   const all = data?.tasks ?? [];
   const done = all.filter((task) => task.completed_at).length;
-  const tasks = all.filter((task) => filter === "Mine" ? task.assignee_id === data?.membership_id
-    : filter === "Outstanding" ? !task.completed_at : true);
-  if (filter === "Mine") tasks.sort((a, b) => Number(!!a.completed_at) - Number(!!b.completed_at));
 
   return (
     <div className="min-w-0 space-y-4 text-sm">
@@ -102,55 +104,75 @@ export function ChecklistPanel({ tripId, terminal, myTasks = false }: { tripId: 
       {!data && (!editor || terminal) && (loading ? <p role="status">Loading checklist...</p> : (
         <Button variant="outline" className="min-h-11" onClick={() => void reload()}>Retry checklist</Button>
       ))}
-      {data && <>
-        {!data.writable && <p className="text-muted-foreground">This trip is closed. Tasks are read-only.</p>}
-        {!tasks.length && !creating && (
-          <p className="rounded-xl bg-muted/60 px-5 py-8 text-[0.9375rem] font-medium">
-            {!all.length ? "No tasks yet." : filter === "Mine" ? "No tasks assigned to you." : "All tasks done."}
-          </p>
-        )}
-        <ul className="divide-y divide-border/70">
-          {tasks.map((task) => {
-            const mine = task.assignee_id === data.membership_id;
-            const enabled = canComplete(data, task) && !creating;
-            const assigned = task.assignee_id && owners.get(task.assignee_id);
-            return (
-              <li key={task.id} className="flex min-w-0 items-center gap-1 py-2 @xl/tool:gap-3">
-                <div className="flex min-w-0 flex-1 items-center gap-1">
-                  <label className={cn("relative grid size-11 shrink-0 place-items-center", enabled && "cursor-pointer")}>
-                    <input type="checkbox" id={`task-${task.id}`} className="peer size-5 cursor-inherit appearance-none rounded-md border-[1.5px] border-foreground/55 checked:border-foreground checked:bg-foreground enabled:hover:border-foreground focus-visible:outline-offset-4 disabled:border-foreground/25 disabled:checked:bg-muted-foreground motion-safe:transition-colors motion-safe:duration-150"
-                      checked={!!task.completed_at} aria-label={task.title} aria-describedby={`task-owner-${task.id}`}
-                      disabled={!enabled} aria-disabled={busy || undefined}
-                      onChange={(event) => {
-                        if (busy) return;
-                        if (filter === "Outstanding") activeFilter.current?.focus();
-                        void save({ kind: "complete", task, done: event.target.checked });
-                      }} />
-                    <Check aria-hidden strokeWidth={3} className="pointer-events-none absolute size-3.5 scale-75 text-background opacity-0 peer-checked:scale-100 peer-checked:opacity-100 motion-safe:transition-[scale,opacity] motion-safe:duration-150" />
-                  </label>
-                  <div className="grid min-w-0 flex-1 items-center gap-1 py-1 wrap-anywhere @xl/tool:grid-cols-[minmax(0,1fr)_30%] @xl/tool:gap-4">
-                    <label htmlFor={`task-${task.id}`} className={cn("w-fit text-[0.9375rem] leading-relaxed font-medium", enabled && "cursor-pointer", task.completed_at && "text-muted-foreground line-through")}>
-                      {task.title}
-                    </label>
-                    <span id={`task-owner-${task.id}`} className={cn("flex min-w-0 items-center gap-1.5 text-[0.8125rem] text-muted-foreground", mine && "font-medium text-foreground")}>
-                      <UserRound aria-hidden className="size-3.5 shrink-0" />
-                      <span>{assigned ? assigned + (mine ? " (you)" : "") : "Unassigned"}</span>
-                    </span>
-                  </div>
-                </div>
-                {data.can_manage && (
-                  <div className="flex shrink-0 items-center">
-                    <Button variant="ghost" className="size-11 text-muted-foreground" size="icon" aria-label={`Edit task: ${task.title}`}
-                      disabled={busy || creating} onClick={(event) => openEditor(event.currentTarget, { kind: "edit", task })}><Pencil aria-hidden /></Button>
-                    <Button variant="ghost" className="size-11 text-muted-foreground hover:text-destructive" size="icon" aria-label={`Delete task: ${task.title}`}
-                      disabled={busy || creating} onClick={(event) => openEditor(event.currentTarget, { kind: "delete", task })}><Trash2 aria-hidden /></Button>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </>}
+      {data && (
+        <TaskList data={data} filter={filter} actions={creating ? null : { busy, complete, openEditor }} />
+      )}
     </div>
   );
 }
+
+// While creating, rows are disabled and need no callbacks from the changing draft.
+const TaskList = memo(function TaskList({ data, filter, actions }: {
+  data: Checklist;
+  filter: typeof filters[number];
+  actions: {
+    busy: boolean;
+    complete: (task: Task, done: boolean) => void;
+    openEditor: (button: HTMLButtonElement, next: { kind: "edit" | "delete"; task: Task }) => void;
+  } | null;
+}) {
+  const disabled = !actions || actions.busy;
+  const owners = taskOwnerLabels(data.members);
+  const all = data.tasks;
+  const tasks = all.filter((task) => filter === "Mine" ? task.assignee_id === data.membership_id
+    : filter === "Outstanding" ? !task.completed_at : true);
+  if (filter === "Mine") tasks.sort((a, b) => Number(!!a.completed_at) - Number(!!b.completed_at));
+
+  return (
+    <>
+      {!data.writable && <p className="text-muted-foreground">This trip is closed. Tasks are read-only.</p>}
+      {!tasks.length && actions && (
+        <p className="rounded-xl bg-muted/60 px-5 py-8 text-[0.9375rem] font-medium">
+          {!all.length ? "No tasks yet." : filter === "Mine" ? "No tasks assigned to you." : "All tasks done."}
+        </p>
+      )}
+      <ul className="divide-y divide-border/70">
+        {tasks.map((task) => {
+          const mine = task.assignee_id === data.membership_id;
+          const enabled = !!actions && canComplete(data, task);
+          const assigned = task.assignee_id && owners.get(task.assignee_id);
+          return (
+            <li key={task.id} className="flex min-w-0 items-center gap-1 py-2 @xl/tool:gap-3">
+              <div className="flex min-w-0 flex-1 items-center gap-1">
+                <label className={cn("relative grid size-11 shrink-0 place-items-center", enabled && "cursor-pointer")}>
+                  <input type="checkbox" id={`task-${task.id}`} className="peer size-5 cursor-inherit appearance-none rounded-md border-[1.5px] border-foreground/55 checked:border-foreground checked:bg-foreground enabled:hover:border-foreground focus-visible:outline-offset-4 disabled:border-foreground/25 disabled:checked:bg-muted-foreground motion-safe:transition-colors motion-safe:duration-150"
+                    checked={!!task.completed_at} aria-label={task.title} aria-describedby={`task-owner-${task.id}`}
+                    disabled={!enabled} aria-disabled={disabled || undefined}
+                    onChange={(event) => actions?.complete(task, event.target.checked)} />
+                  <Check aria-hidden strokeWidth={3} className="pointer-events-none absolute size-3.5 scale-75 text-background opacity-0 peer-checked:scale-100 peer-checked:opacity-100 motion-safe:transition-[scale,opacity] motion-safe:duration-150" />
+                </label>
+                <div className="grid min-w-0 flex-1 items-center gap-1 py-1 wrap-anywhere @xl/tool:grid-cols-[minmax(0,1fr)_30%] @xl/tool:gap-4">
+                  <label htmlFor={`task-${task.id}`} className={cn("w-fit text-[0.9375rem] leading-relaxed font-medium", enabled && "cursor-pointer", task.completed_at && "text-muted-foreground line-through")}>
+                    {task.title}
+                  </label>
+                  <span id={`task-owner-${task.id}`} className={cn("flex min-w-0 items-center gap-1.5 text-[0.8125rem] text-muted-foreground", mine && "font-medium text-foreground")}>
+                    <UserRound aria-hidden className="size-3.5 shrink-0" />
+                    <span>{assigned ? assigned + (mine ? " (you)" : "") : "Unassigned"}</span>
+                  </span>
+                </div>
+              </div>
+              {data.can_manage && (
+                <div className="flex shrink-0 items-center">
+                  <Button variant="ghost" className="size-11 text-muted-foreground" size="icon" aria-label={`Edit task: ${task.title}`}
+                    disabled={disabled} onClick={(event) => actions?.openEditor(event.currentTarget, { kind: "edit", task })}><Pencil aria-hidden /></Button>
+                  <Button variant="ghost" className="size-11 text-muted-foreground hover:text-destructive" size="icon" aria-label={`Delete task: ${task.title}`}
+                    disabled={disabled} onClick={(event) => actions?.openEditor(event.currentTarget, { kind: "delete", task })}><Trash2 aria-hidden /></Button>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+});
