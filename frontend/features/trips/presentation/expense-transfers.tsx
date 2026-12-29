@@ -1,7 +1,7 @@
 "use client";
 
 import { Check } from "lucide-react";
-import { useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 
 import type { TransferLine } from "@/features/trips/domain/expense-overview";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
@@ -31,15 +31,23 @@ const COLUMNS_WITH_ACTION = "@3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_9rem_7.
 
 const YOU = "You";
 
+type ConfirmTransfer = (
+  transfer: SettlementTransfer,
+  action: "sent" | "received",
+  checkWriteAccess: (error: unknown) => void,
+) => void;
+
 /** Every settlement transfer in one table: the viewer's rows first, with the action on the row. */
 export function ExpenseTransfers({ mine, others, tripId, refreshing, onChanged }: Props) {
-  const checkWriteAccess = useTripWriteAccessCheck();
+  // Lock immediately, even if a dashboard update removes and reinserts the row.
+  const inFlight = useRef(new Set<string>());
   const [pending, setPending] = useState<Set<string>>(() => new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
 
-  async function act(transfer: SettlementTransfer, action: "sent" | "received") {
-    if (pending.has(transfer.id)) return;
-    setPending((current) => new Set(current).add(transfer.id));
+  const act = useCallback<ConfirmTransfer>(async (transfer, action, checkWriteAccess) => {
+    if (inFlight.current.has(transfer.id)) return;
+    inFlight.current.add(transfer.id);
+    setPending(new Set(inFlight.current));
     setErrors((current) => ({ ...current, [transfer.id]: "" }));
     try {
       if (action === "sent") await markSettlementTransferSent(tripId, transfer.id);
@@ -54,16 +62,16 @@ export function ExpenseTransfers({ mine, others, tripId, refreshing, onChanged }
       // Concurrent changes (a reopened settlement, a role change) need the server's state.
       await onChanged();
     } finally {
-      setPending((current) => {
-        const next = new Set(current);
-        next.delete(transfer.id);
-        return next;
-      });
+      inFlight.current.delete(transfer.id);
+      setPending(new Set(inFlight.current));
     }
-  }
+  }, [onChanged, tripId]);
 
-  const lines = [...mine, ...others];
-  const nameOf = personNamer(lines.flatMap(({ transfer }) => [transfer.payer, transfer.recipient]));
+  const lines = useMemo(() => [...mine, ...others], [mine, others]);
+  const nameOf = useMemo(
+    () => personNamer(lines.flatMap(({ transfer }) => [transfer.payer, transfer.recipient])),
+    [lines],
+  );
   const received = lines.filter((line) => line.status === "Received").length;
   const columns = mine.some((line) => line.action) ? COLUMNS_WITH_ACTION : COLUMNS;
 
@@ -104,7 +112,7 @@ export function ExpenseTransfers({ mine, others, tripId, refreshing, onChanged }
                 disabled={pending.has(line.transfer.id) || refreshing}
                 // A lost response can still succeed; drop the error once the action is gone.
                 error={line.action ? errors[line.transfer.id] : undefined}
-                onConfirm={(action) => void act(line.transfer, action)}
+                onConfirm={act}
               />
             ))}
           </ul>
@@ -114,7 +122,7 @@ export function ExpenseTransfers({ mine, others, tripId, refreshing, onChanged }
   );
 }
 
-function TransferRow({
+const TransferRow = memo(function TransferRow({
   line,
   columns,
   nameOf,
@@ -127,8 +135,9 @@ function TransferRow({
   nameOf: (person: Person) => string;
   disabled: boolean;
   error?: string;
-  onConfirm: (action: "sent" | "received") => void;
+  onConfirm: ConfirmTransfer;
 }) {
+  const checkWriteAccess = useTripWriteAccessCheck();
   const { transfer, counterparty, action } = line;
   const mine = counterparty !== null;
   const id = `transfer-${transfer.id}`;
@@ -161,14 +170,14 @@ function TransferRow({
             context={line.amount}
             describedBy={`${id}-who ${id}-amount`}
             nameOf={nameOf}
-            onConfirm={() => onConfirm(action)}
+            onConfirm={() => onConfirm(transfer, action, checkWriteAccess)}
           />
         </div>
       )}
       {error && <p role="alert" className="col-span-full text-sm font-medium text-destructive">{error}</p>}
     </li>
   );
-}
+});
 
 type Person = SettlementTransfer["payer"];
 

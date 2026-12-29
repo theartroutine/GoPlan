@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getViewerMoney } from "@/features/trips/domain/expense-overview";
@@ -8,6 +8,7 @@ import {
   buildSettlementTransfer,
   buildTripSettlement,
 } from "@/features/trips/presentation/expenses-test-helpers";
+import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 
 const expensesApiMock = vi.hoisted(() => ({
   markSettlementTransferSent: vi.fn(),
@@ -20,7 +21,7 @@ import { ExpenseTransfers } from "@/features/trips/presentation/expense-transfer
 
 const paid = buildExpenseSummary({ paid_amount: "1200000.00", missing_amount: "0.00" });
 
-function renderMoney(
+function moneyView(
   transfers: ReturnType<typeof buildSettlementTransfer>[],
   userId: string,
   onChanged = vi.fn(),
@@ -31,15 +32,19 @@ function renderMoney(
     settlement: buildTripSettlement({ transfers }),
   });
   const money = getViewerMoney(dashboard, userId);
-  return render(
+  return (
     <ExpenseTransfers
       mine={money.mine}
       others={money.others}
       tripId="trip-1"
       refreshing={false}
       onChanged={onChanged}
-    />,
+    />
   );
+}
+
+function renderMoney(...args: Parameters<typeof moneyView>) {
+  return render(moneyView(...args));
 }
 
 describe("ExpenseTransfers", () => {
@@ -76,6 +81,64 @@ describe("ExpenseTransfers", () => {
     await waitFor(() => {
       expect(expensesApiMock.confirmSettlementTransferReceived).toHaveBeenCalledWith("trip-1", "transfer-1");
     });
+  });
+
+  it("keeps a receipt locked across reordering and reinsertion until the reload finishes", async () => {
+    const first = buildSettlementTransfer({ payer_marked_sent_at: "2026-05-01T12:30:00Z" });
+    const second = { ...first, id: "transfer-2", payer: { ...first.payer, id: "other-payer" } };
+    const post = Promise.withResolvers<void>();
+    const reload = Promise.withResolvers<void>();
+    const onChanged = vi.fn(() => reload.promise);
+    const receive = expensesApiMock.confirmSettlementTransferReceived;
+    receive.mockReturnValueOnce(post.promise);
+    const view = (rows: typeof first[]) => moneyView(rows, "user-recipient", onChanged);
+    const buttons = () => screen.getAllByRole("button", { name: "I received it" });
+    const { rerender } = render(view([first, second]));
+
+    fireEvent.click(buttons()[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    rerender(view([second, first]));
+    expect(buttons()[1]).toBeDisabled();
+    rerender(view([second]));
+    rerender(view([second, { ...first }]));
+    expect(buttons()[0]).toBeEnabled();
+    expect(buttons()[1]).toBeDisabled();
+    fireEvent.click(buttons()[1]);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(receive).toHaveBeenCalledExactlyOnceWith("trip-1", first.id);
+
+    await act(async () => post.reject(new Error("Lost response")));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(buttons()[1]).toBeDisabled();
+    const [other, failed] = screen.getAllByRole("listitem");
+    expect(within(other).queryByRole("alert")).toBeNull();
+    expect(within(failed).getByRole("alert")).toHaveTextContent("Could not update the transfer.");
+    rerender(view([second, { ...first, recipient_confirmed_at: "2026-05-01T12:35:00Z" }]));
+    await act(async () => reload.resolve());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("Received")).toBeInTheDocument();
+    expect(buttons()).toHaveLength(1);
+  });
+
+  it("checks denied writes and reloads using the current trip callbacks", async () => {
+    const denied = vi.fn();
+    const reload = vi.fn();
+    const transfer = buildSettlementTransfer();
+    const { rerender } = render(
+      <TripPreviewProvider>{moneyView([transfer], "user-payer")}</TripPreviewProvider>,
+    );
+    rerender(
+      <TripPreviewProvider onRoleDenied={denied}>
+        {moneyView([transfer], "user-payer", reload)}
+      </TripPreviewProvider>,
+    );
+    expensesApiMock.markSettlementTransferSent.mockRejectedValueOnce({
+      response: { status: 403, data: { error_code: "NOT_CAPTAIN" } },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "I sent it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(denied).toHaveBeenCalledTimes(1));
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 
   it("shows an inline error and reloads when an action fails", async () => {
