@@ -41,4 +41,11 @@ test("a long ledger shows the newest page, loads older expenses on request and s
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toHaveAccessibleName("Open Receipt 03");
   await expect(page).toHaveURL(/q=Receipt\+03/);
+
+  await activate(rows.first());
+  const details = page.getByRole("complementary", { name: "Expense details" });
+  await expect(details.getByRole("heading", { name: "Details for Receipt 03" })).toBeVisible();
+  await activate(button(page, "Close expense details"));
+  await expect(rows.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/q=Receipt\+03/);
 });

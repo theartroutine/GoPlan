@@ -1,5 +1,7 @@
 "use client";
 
+import { memo } from "react";
+
 import { getExpenseRowProblem } from "@/features/trips/domain/expense-overview";
 import type { ExpenseListItem } from "@/features/trips/domain/expenses-types";
 import { formatExpenseMoney } from "@/features/trips/domain/expenses-money";
@@ -14,14 +16,20 @@ type ExpenseListRowProps = {
   active?: boolean;
   /** Says "You" for the viewer's own collections. */
   currentUserId?: string | null;
-  onSelect: () => void;
+  onSelect: (expenseId: string) => void;
 };
 
 /** Columns shared with the ledger header, so amounts line up in one column. */
 export const LEDGER_COLUMNS = "@xl:grid-cols-[minmax(0,1fr)_minmax(0,14rem)_10rem]";
 
 /** One ledger line: what, who collected it, how much, and a problem only when there is one. */
-export function ExpenseListRow({ expense, selected, active = selected, currentUserId, onSelect }: ExpenseListRowProps) {
+export const ExpenseListRow = memo(function ExpenseListRow({
+  expense,
+  selected,
+  active = selected,
+  currentUserId,
+  onSelect,
+}: ExpenseListRowProps) {
   const problem = getExpenseRowProblem(expense);
   const collector = expense.collector;
   const id = `expense-row-${expense.id}`;
@@ -32,7 +40,7 @@ export function ExpenseListRow({ expense, selected, active = selected, currentUs
       aria-pressed={selected}
       aria-label={`Open ${expense.title}`}
       aria-describedby={`${id}-amount ${id}-collector${problem ? ` ${id}-problem` : ""}`}
-      onClick={onSelect}
+      onClick={() => onSelect(expense.id)}
       className={cn(
         // Rows sit inside the card margin like ledger lines; the highlight reaches a little past the text.
         "-mx-2 grid w-[calc(100%+1rem)] min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 @max-[18rem]:grid-cols-1 rounded-md px-2 py-3 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring",
@@ -66,4 +74,4 @@ export function ExpenseListRow({ expense, selected, active = selected, currentUs
       )}
     </button>
   );
-}
+});

@@ -344,6 +344,25 @@ export function ExpensesTab() {
   const tripMembers = tripData?.members ?? [];
   const docked = useMediaQuery(DOCKED_DETAIL_QUERY);
 
+  function handleExpenseSelected(expenseId: string) {
+    updateExpenseUrlState({
+      expenseId,
+      filter: expenseUrlState.filter,
+      query: expenseUrlState.query,
+    });
+    if (expenseId === selectedExpenseId && !detailLoading && (detailError || !selectedExpenseDetail || detailOutdated)) {
+      void loadSelectedExpenseDetail(expenseId);
+    }
+    setDetailDrawerOpen(true);
+  }
+
+  // Keep one callback for all rows, using the latest committed URL and detail state before a press.
+  const selectExpenseRef = useRef(handleExpenseSelected);
+  useLayoutEffect(() => {
+    selectExpenseRef.current = handleExpenseSelected;
+  });
+  const selectExpense = useCallback((expenseId: string) => selectExpenseRef.current(expenseId), []);
+
   if (loading && !dashboard) return <ExpensesLoadingState />;
 
   const hasDraft = proposalDraft || createDialogOpen || editDialogOpen || detailDrawerOpen;
@@ -540,18 +559,6 @@ export function ExpensesTab() {
         : visibleExpenses[0]?.id ?? null;
 
     updateExpenseUrlState({ expenseId: nextExpenseId, filter: expenseUrlState.filter, query });
-  }
-
-  function handleExpenseSelected(expenseId: string) {
-    updateExpenseUrlState({
-      expenseId,
-      filter: expenseUrlState.filter,
-      query: expenseUrlState.query,
-    });
-    if (expenseId === selectedExpenseId && !detailLoading && (detailError || !selectedExpenseDetail || detailOutdated)) {
-      void loadSelectedExpenseDetail(expenseId);
-    }
-    setDetailDrawerOpen(true);
   }
 
   async function handleContributionChanged(changedExpenseId: string) {
@@ -769,7 +776,7 @@ export function ExpensesTab() {
                             currentUserId={user?.id ?? null}
                             selected={expense.id === selectedExpense?.id}
                             active={detailDrawerOpen && expense.id === selectedExpense?.id}
-                            onSelect={() => handleExpenseSelected(expense.id)}
+                            onSelect={selectExpense}
                           />
                         </div>
                       ))}
