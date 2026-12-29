@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
+import { memo } from "react";
 
 import { formatDateOnly } from "@/features/trips/domain/date-only";
 import { formatTripMoneyAmount } from "@/features/trips/domain/money";
 import type { TripListItem } from "@/features/trips/domain/types";
 import { TripCoverImage } from "@/features/trips/presentation/trip-cover-image";
 
-export function TripCard({
+export const TripCard = memo(function TripCard({
   trip,
   eagerImage = false,
 }: {
@@ -61,4 +62,4 @@ export function TripCard({
       <ChevronRight aria-hidden className="size-5 text-muted-foreground" />
     </Link>
   );
-}
+});

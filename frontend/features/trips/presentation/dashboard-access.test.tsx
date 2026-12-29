@@ -82,6 +82,31 @@ beforeEach(() => {
   state.next.mockResolvedValue(null);
 });
 
+it("skips unchanged cards across friend notifications and pagination but promotes the new first cover", async () => {
+  const readName = vi.fn(() => "Trip a");
+  const first = { ...trip("a"), get name() { return readName(); } };
+  state.list.mockResolvedValueOnce({ ...page([], "two"), results: [first] })
+    .mockResolvedValueOnce(page(["b"]))
+    .mockReturnValue(new Promise(() => {}));
+  render(dashboard());
+  const more = await screen.findByRole("button", { name: "Load more trips" });
+  expect(readName).toHaveBeenCalled();
+  readName.mockClear();
+
+  await receive("FRIEND_REQUEST", "friend");
+  expect(screen.getByRole("button", { name: "History 1" })).toBeVisible();
+  fireEvent.click(more);
+  const cover = (await screen.findByRole("link", { name: /Trip b/ })).querySelector("img");
+  expect(readName).not.toHaveBeenCalled();
+  expect(cover).not.toHaveAttribute("fetchpriority", "high");
+
+  // The remaining trip object stays the same until the access refresh resolves.
+  await receive("TRIP_MEMBER_REMOVED", "a");
+  expect(row("a")).toBeNull();
+  expect(cover).toHaveAttribute("loading", "eager");
+  expect(cover).toHaveAttribute("fetchpriority", "high");
+});
+
 it("drops a removed trip at once, discards its late page and keeps filters, pages and focus", async () => {
   state.query = "status=PLANNING&q=Trip";
   const late = Promise.withResolvers<TripListResponse>();
