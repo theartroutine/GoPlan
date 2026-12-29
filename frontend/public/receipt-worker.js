@@ -1,4 +1,4 @@
-import { createOCREngine } from "/receipt-ocr/lib.js";
+import { createOCREngine } from "/receipt-ocr/0.11.0/lib.js";
 
 self.onmessage = async ({ data }) => {
   try {
