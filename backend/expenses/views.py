@@ -52,6 +52,7 @@ from expenses.services import (
     list_dashboard_expenses,
     list_my_payments,
     mark_transfer_sent,
+    my_payment_page,
     reopen_settlement,
     set_contribution,
     update_expense,
@@ -308,6 +309,17 @@ class SettlementReopenAPIView(ExpenseAPIView):
 class MyPaymentsPagination(LimitOffsetPagination):
     default_limit = 10
     max_limit = 20
+
+    def paginate_queryset(self, queryset, request, view=None):
+        self.request = request
+        self.limit = self.get_limit(request)
+        self.offset = self.get_offset(request)
+        self.count = self.get_count(queryset)
+        if self.count > self.limit and self.template is not None:
+            self.display_page_controls = True
+        if self.count == 0 or self.offset > self.count:
+            return []
+        return list(my_payment_page(queryset, count=self.count, offset=self.offset, limit=self.limit))
 
 
 class MyPaymentsAPIView(APIView):

@@ -4,6 +4,8 @@ from decimal import Decimal
 from functools import partial
 from uuid import uuid4
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
 
 from expenses.models import Expense, ExpenseLedgerEntry, ExpenseLedgerEventType, SettlementTransfer
@@ -481,6 +483,38 @@ class SettlementAPITests(APITestCase):
         current = self.client.get("/api/payments/", **_auth(self.member_c)).data["results"]
         self.assertEqual(len(current), 2)
         self.assertTrue(all(row["id"] not in ids for row in current))
+
+    def test_my_payments_pages_break_ties_without_loading_private_profile_fields(self):
+        self.assertEqual(self._finalize().status_code, 200)
+        transfers = list(SettlementTransfer.objects.order_by("-id"))
+        SettlementTransfer.objects.update(created_at=transfers[0].created_at)
+        # A newer transfer in the same settlement must not consume a page slot.
+        SettlementTransfer.objects.create(
+            settlement_id=transfers[0].settlement_id,
+            payer=self.captain,
+            recipient=self.member_a,
+            amount=Decimal("1000"),
+        )
+        self.client.force_authenticate(self.member_c)
+
+        with CaptureQueriesContext(connection) as queries:
+            first = self.client.get("/api/payments/?limit=1").json()
+            second = self.client.get(first["next"]).json()
+
+        self.assertEqual(first["count"], 2)
+        self.assertIsNone(first["previous"])
+        self.assertEqual(first["next"], "http://testserver/api/payments/?limit=1&offset=1")
+        self.assertEqual(second["previous"], "http://testserver/api/payments/?limit=1")
+        self.assertIsNone(second["next"])
+        self.assertEqual(
+            [page["results"][0]["id"] for page in (first, second)],
+            [str(transfer.id) for transfer in transfers],
+        )
+        self.assertEqual(len(queries), 4)  # One count and one detail query per page.
+        for query in queries.captured_queries[1::2]:
+            self.assertIn(" IN (SELECT ", query["sql"])
+            self.assertNotIn('"password"', query["sql"])
+            self.assertNotIn('"email"', query["sql"])
 
     def test_departed_payer_can_mark_finalized_transfer_sent(self):
         self._finalize()
