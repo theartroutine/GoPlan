@@ -91,6 +91,62 @@ const baseProps = {
   onReactionPickerOpenChange: () => {},
 };
 
+describe("MessageBubble timestamps", () => {
+  it("applies the trip zone to each instant across daylight saving and trip changes", () => {
+    const before = makeMessage({ created_at: "2026-03-08T06:59:00Z" });
+    const after = makeMessage({ created_at: "2026-03-08T07:00:00Z" });
+    const { rerender } = render(
+      <MessageBubble {...baseProps} message={before} timeZone="America/New_York" />,
+    );
+    expect(screen.getByText("01:59")).toBeVisible();
+
+    rerender(<MessageBubble {...baseProps} message={after} timeZone="America/New_York" />);
+    expect(screen.getByText("03:00")).toBeVisible();
+
+    rerender(
+      <MessageBubble
+        {...baseProps}
+        currentUserId="user-2"
+        message={{ ...after, trip_id: "trip-2" }}
+        timeZone="Asia/Ho_Chi_Minh"
+      />,
+    );
+    expect(screen.getByText("14:00")).toBeVisible();
+    expect(screen.getByRole("group", { name: "Message from Alice at 14:00" })).toBeVisible();
+  });
+
+  it("uses the device time when a trip zone is no longer supplied", () => {
+    const message = makeMessage();
+    const { rerender } = render(
+      <MessageBubble {...baseProps} message={message} timeZone="Asia/Tokyo" />,
+    );
+    rerender(<MessageBubble {...baseProps} message={message} />);
+    const localTime = new Date(message.created_at).toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    expect(screen.getByText(localTime)).toBeVisible();
+  });
+
+  it("keeps the invalid date label and leaves invalid zone times blank", () => {
+    const message = makeMessage();
+    const { rerender } = render(
+      <MessageBubble {...baseProps} message={message} timeZone="UTC" />,
+    );
+    expect(screen.getByText("10:00")).toBeVisible();
+
+    rerender(<MessageBubble {...baseProps} message={message} timeZone="Invalid/Zone" />);
+    expect(screen.getByRole("group")).toHaveAttribute("aria-label", "Message from Alice at ");
+
+    const invalid = makeMessage({ created_at: "bad date" });
+    rerender(<MessageBubble {...baseProps} message={invalid} timeZone="Invalid/Zone" />);
+    expect(screen.getByText("Invalid Date")).toBeVisible();
+
+    rerender(<MessageBubble {...baseProps} message={invalid} timeZone="UTC" />);
+    expect(screen.getByText("Invalid Date")).toBeVisible();
+  });
+});
+
 describe("MessageBubble — sender_kind routing", () => {
   it("renders AI message with markdown — **text** becomes <strong>", () => {
     const msg = makeMessage({ sender_kind: "AI", content: "**bold**" });

@@ -58,14 +58,24 @@ type Props = {
   onRestoreListFocus?: () => void;
 };
 
+const timeOptions: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
+let lastTripClock: { timeZone: string; formatter: Intl.DateTimeFormat } | undefined;
+
 function formatTime(iso: string, timeZone?: string): string {
   try {
-    const d = new Date(iso);
-    return d.toLocaleTimeString("en-GB", {
-      timeZone,
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    const date = new Date(iso);
+    // The device zone can change, and toLocaleTimeString preserves the invalid date label.
+    if (timeZone === undefined || Number.isNaN(date.getTime())) {
+      return date.toLocaleTimeString("en-GB", { ...timeOptions, timeZone });
+    }
+
+    if (lastTripClock?.timeZone !== timeZone) {
+      lastTripClock = {
+        timeZone,
+        formatter: new Intl.DateTimeFormat("en-GB", { ...timeOptions, timeZone }),
+      };
+    }
+    return lastTripClock.formatter.format(date);
   } catch {
     return "";
   }
