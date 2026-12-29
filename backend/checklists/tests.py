@@ -12,7 +12,7 @@ from trips.models import TripInvitation, TripMember, TripRole, TripStatus
 from trips.services import accept_invitation, cancel_trip, create_trip, leave_trip, remove_member
 
 from .models import Task
-from .services import MAX_TASKS
+from .services import MAX_TASKS, _snapshot
 
 
 def group():
@@ -41,6 +41,30 @@ class ChecklistTests(TestCase):
         task = response.json()["tasks"][0]
         self.assertEqual(task["title"], "Pack")
         return f"{self.url}/{task['id']}"
+
+    def test_snapshot_reads_only_roster_details_and_tasks(self):
+        captain = self.trip.memberships.get(user=self.lead)
+        self.member.display_name = "Guest"
+        self.member.save(update_fields=["display_name"])
+        with self.assertNumQueries(2) as queries:
+            result = _snapshot(self.trip, captain)
+        self.assertEqual(result["members"], [
+            {"id": captain.pk, "name": self.lead.display_name, "tag": self.lead.identify_tag},
+            {"id": self.assigned.pk, "name": "Guest", "tag": self.member.identify_tag},
+        ])
+        for query in queries:
+            self.assertNotIn('"password"', query["sql"])
+            self.assertNotIn('"email"', query["sql"])
+
+    def test_roster_tag_matches_incomplete_profiles(self):
+        self.member.is_profile_completed = False
+        for name, code in [(None, "TSK001"), ("", "TSK001"), ("member", None), ("member", "")]:
+            with self.subTest(name=name, code=code):
+                self.member.identify_name = name
+                self.member.identify_code = code
+                self.member.save(update_fields=["is_profile_completed", "identify_name", "identify_code"])
+                members = self.client.get(self.url).json()["members"]
+                self.assertEqual(members[1]["tag"], self.member.identify_tag)
 
     def test_input_scope_and_limits(self):
         self.client.force_authenticate(None)
@@ -121,6 +145,10 @@ class ChecklistTests(TestCase):
         self.assertIsNotNone(completed)
         remove_member(self.trip.pk, self.member.pk, self.lead)
         self.assertEqual(self.client.get(self.url).status_code, 404)
+        self.client.force_authenticate(self.lead)
+        roster = self.client.get(self.url).json()
+        self.assertEqual([m["id"] for m in roster["members"]], [roster["membership_id"]])
+        self.client.force_authenticate(self.member)
         invitation = TripInvitation.objects.create(trip=self.trip, inviter=self.lead, invitee=self.member)
         joined = accept_invitation(invitation.pk, self.member)
         task = Task.objects.get()
