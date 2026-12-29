@@ -63,6 +63,57 @@ describe("TimelineTab", () => {
     vi.useRealTimers();
   });
 
+  it("updates today's marker without rereading other days on a tick or delete dialog toggle", async () => {
+    vi.useFakeTimers({ now: new Date("2026-06-01T01:59:00Z") });
+    const tomorrow = buildTimelineActivity({ id: "tomorrow", title: "Museum" });
+    const readPlace = vi.fn(() => "Gate B");
+    Object.defineProperty(tomorrow, "meeting_point", { get: readPlace });
+    tripsApiMock.bffGetTimeline.mockResolvedValueOnce(buildTimelineResponse({
+      permissions: { can_edit_timeline: true, can_create_sections: true, can_manage_custom_types: true },
+      sections: [
+        buildTimelineSection({ activities: [buildTimelineActivity({
+          title: "Breakfast", capabilities: { can_edit: true, can_delete: true, can_update_status: true },
+        })] }),
+        buildTimelineSection({ id: "sec_2", section_date: "2026-06-02", label: "Day 2", activities: [tomorrow] }),
+      ],
+    }));
+
+    render(<TimelineTab />);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByText("Gate B")).toBeVisible();
+    readPlace.mockClear();
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(screen.getByRole("separator", { name: "Current time: 09:00" })).toBeVisible();
+    expect(screen.getByText("Breakfast").closest("[data-current]")).toBeTruthy();
+    expect(readPlace).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete Breakfast" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(readPlace).not.toHaveBeenCalled();
+  });
+
+  it("updates year labels even on non-current days when returning after local New Year", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-31T16:59:00Z") });
+    tripsApiMock.bffGetTimeline.mockResolvedValueOnce(buildTimelineResponse({
+      sections: [
+        buildTimelineSection({ section_date: "2026-12-30" }),
+        buildTimelineSection({ id: "sec_2", section_date: "2027-01-02", label: "Day 2" }),
+      ],
+    }));
+    render(<TimelineTab />);
+    await act(async () => { await Promise.resolve(); });
+    const december = within(screen.getByRole("region", { name: "Day 1" }));
+    const january = within(screen.getByRole("region", { name: "Day 2" }));
+    expect(december.getByText("Wed, Dec 30")).toBeVisible();
+    expect(january.getByText("Sat, Jan 2, 2027")).toBeVisible();
+
+    vi.setSystemTime(new Date("2026-12-31T17:00:00Z"));
+    fireEvent(document, new Event("visibilitychange"));
+    expect(december.getByText("Wed, Dec 30, 2026")).toBeVisible();
+    expect(january.getByText("Sat, Jan 2")).toBeVisible();
+  });
+
   it("moves the overview clock to the next day at trip-local midnight", async () => {
     vi.useFakeTimers({ now: new Date("2026-06-01T16:59:00Z") });
     tripsApiMock.bffGetTimeline.mockResolvedValueOnce(buildTimelineResponse({
@@ -124,6 +175,29 @@ describe("TimelineTab", () => {
     expect(await screen.findByText("In progress")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Change status" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit Sample activity" })).toBeNull();
+  });
+
+  it("opens a new activity on the latest date after a status refresh moves the same day", async () => {
+    const permissions = { can_edit_timeline: true, can_manage_custom_types: true, can_create_sections: true };
+    const stop = buildTimelineActivity({
+      capabilities: { can_edit: true, can_delete: true, can_update_status: true },
+    });
+    tripsApiMock.bffGetTimeline
+      .mockResolvedValueOnce(buildTimelineResponse({
+        permissions, sections: [buildTimelineSection({ activities: [stop] })],
+      }))
+      .mockResolvedValueOnce(buildTimelineResponse({
+        permissions, sections: [buildTimelineSection({
+          section_date: "2026-06-02", activities: [{ ...stop, status: "IN_PROGRESS" }],
+        })],
+      }));
+
+    render(<TimelineTab />);
+    fireEvent.keyDown(await screen.findByRole("button", { name: "Change status" }), { key: "Enter" });
+    fireEvent.click(screen.getByRole("menuitem", { name: "Start activity" }));
+    expect(await screen.findByText("In progress")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Add activity to Day 1" }));
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(/Tue, Jun 2, 2026/);
   });
 
   it("locks a pending day edit and keeps its draft for retry after a rejected write", async () => {

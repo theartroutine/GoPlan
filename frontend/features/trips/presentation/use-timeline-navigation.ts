@@ -147,15 +147,13 @@ export function useTimelineNavigation(
     }
   }, [today, preview, loading, error, searchParamString, selectedSection, shouldFocusNowMarker, targetActivityId]);
 
-  return {
-    selectedSection,
-    targetActivityId,
-    links: {
-      overview: () => buildOverviewHref(pathname, searchParamString),
-      day: (id: string) => buildDayHref(pathname, searchParamString, id),
-      now: (id: string) => buildNowHref(pathname, searchParamString, id),
-    },
-  };
+  const links = useMemo(() => ({
+    overview: () => buildOverviewHref(pathname, searchParamString),
+    day: (id: string) => buildDayHref(pathname, searchParamString, id),
+    now: (id: string) => buildNowHref(pathname, searchParamString, id),
+  }), [pathname, searchParamString]);
+
+  return { selectedSection, targetActivityId, links };
 }
 
 export type TimelineLinks = ReturnType<typeof useTimelineNavigation>["links"];

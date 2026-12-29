@@ -4,19 +4,17 @@ import { expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/shared/ui/tooltip";
 import { TimelineActivityNode } from "./timeline-activity-node";
 import { TimelineDay } from "./timeline-day";
-import { buildTimelineActivity as stop, buildTimelineResponse, buildTimelineSection } from "./timeline-test-helpers";
+import { buildTimelineActivity as stop, buildTimelineSection } from "./timeline-test-helpers";
 import { localDateParts } from "./timeline-view-model";
 import type { TimelineEditor } from "./use-timeline-actions";
 
 const instant = new Date("2026-06-01T03:30:00Z");
 function day(section = buildTimelineSection(), editor: TimelineEditor | null = null) {
-  const data = buildTimelineResponse({
-    sections: [section],
-    permissions: { can_edit_timeline: !!editor, can_create_sections: !!editor, can_manage_custom_types: false },
-  });
+  const timeZone = "Asia/Ho_Chi_Minh";
+  const now = { instant, ...localDateParts(timeZone, instant) };
   return (
     <TooltipProvider>
-      <TimelineDay data={data} section={section} now={{ instant, ...localDateParts(data.trip_timezone, instant) }}
+      <TimelineDay timeZone={timeZone} section={section} now={section.section_date === now.date ? now : null} showYear={false}
         targetActivityId="target" editor={editor} />
     </TooltipProvider>
   );

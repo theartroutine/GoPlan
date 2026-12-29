@@ -24,7 +24,7 @@ export function useTripPreviews() {
 export function useTripWriteAccessCheck() {
   const previews = useTripPreviews();
   const onRoleDenied = useContext(RoleDeniedContext);
-  return (error: unknown, permission?: "role") => {
+  return useCallback((error: unknown, permission?: "role") => {
     const code = getApiErrorCode(error);
     const status = getApiErrorStatus(error);
     const roleDenied = code === "NOT_CAPTAIN" || (permission === "role" && code === "PERMISSION_DENIED");
@@ -33,7 +33,7 @@ export function useTripWriteAccessCheck() {
     } else if (status === 401 || code === "TRIP_NOT_FOUND") {
       previews?.checkAccess(error);
     }
-  };
+  }, [onRoleDenied, previews]);
 }
 
 export function TripAccessLost() {

@@ -1,8 +1,8 @@
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { Fragment } from "react";
+import { Fragment, memo } from "react";
 
 import { formatDateOnly } from "@/features/trips/domain/date-only";
-import type { TimelineActivity, TimelineResponse, TimelineSection } from "@/features/trips/domain/types";
+import type { TimelineActivity, TimelineSection } from "@/features/trips/domain/types";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
@@ -113,25 +113,25 @@ function EditActions({ title, edit, remove }: {
   );
 }
 
-export function TimelineDay({
-  data, section, now, targetActivityId, editor, onUpdateStatus,
+export const TimelineDay = memo(function TimelineDay({
+  timeZone, section, now, showYear, targetActivityId, editor, onUpdateStatus,
 }: {
-  data: TimelineResponse;
+  timeZone: string;
   section: TimelineSection;
-  now: TimelineNow;
+  now: TimelineNow | null;
+  showYear: boolean;
   targetActivityId: string | null;
   editor: TimelineEditor | null;
   onUpdateStatus?: (activity: TimelineActivity, status: TimelineActivity["status"]) => void;
 }) {
   const groups = groupActivitiesForDay(section.activities);
-  const isToday = section.section_date === now.date;
-  const placement: NowMarkerPlacement = isToday
-    ? getNowMarkerPlacement(groups.timeline, data.trip_timezone, now.instant)
+  const placement: NowMarkerPlacement = now
+    ? getNowMarkerPlacement(groups.timeline, timeZone, now.instant)
     : { kind: "none" };
-  const activeIds = isToday ? getActiveActivityIds(groups.timeline, now.minutes) : null;
+  const activeIds = now ? getActiveActivityIds(groups.timeline, now.minutes) : null;
   const date = formatDateOnly(section.section_date, {
     weekday: "short", month: "short", day: "numeric",
-    year: section.section_date.slice(0, 4) === now.date.slice(0, 4) ? undefined : "numeric",
+    year: showYear ? "numeric" : undefined,
   });
 
   function renderActions(activity: TimelineActivity) {
@@ -157,18 +157,18 @@ export function TimelineDay({
               || (placement.kind === "after" && placement.activityId === activity.id);
             return (
               <Fragment key={activity.id}>
-                {before && <NowMarkerItem displayTime={now.displayTime} />}
+                {now && before && <NowMarkerItem displayTime={now.displayTime} />}
                 <li id={timelineActivityElementId(activity.id)} tabIndex={-1} className={targetStyle}>
                   <TimelineActivityNode
                     activity={activity}
                     actions={renderActions(activity)}
-                    isCurrent={isToday && (activity.status === "IN_PROGRESS" || activeIds?.has(activity.id)
+                    isCurrent={!!now && (activity.status === "IN_PROGRESS" || activeIds?.has(activity.id)
                       || activity.start_time?.slice(0, 5) === now.displayTime)}
                     isHighlighted={targetActivityId === activity.id}
                     onStatusChange={onUpdateStatus ? (status) => onUpdateStatus(activity, status) : undefined}
                   />
                 </li>
-                {after && <NowMarkerItem displayTime={now.displayTime} />}
+                {now && after && <NowMarkerItem displayTime={now.displayTime} />}
               </Fragment>
             );
           })}
@@ -179,10 +179,10 @@ export function TimelineDay({
 
   return (
     <section aria-label={section.label} className="@container/day min-w-0">
-      <DayHeading section={section} editor={editor} date={date} isToday={isToday} />
+      <DayHeading section={section} editor={editor} date={date} isToday={!!now} />
 
       {renderGroup("All-day", groups.allDay)}
-      {isToday && placement.kind === "none" && (
+      {now && placement.kind === "none" && (
         <div id={TIMELINE_NOW_MARKER_ELEMENT_ID} tabIndex={-1} className={targetStyle}>
           <NowDivider displayTime={now.displayTime} />
         </div>
@@ -194,4 +194,4 @@ export function TimelineDay({
       )}
     </section>
   );
-}
+});
