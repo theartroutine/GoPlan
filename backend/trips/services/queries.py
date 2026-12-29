@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from django.db.models import (
     Count,
+    OuterRef,
     Prefetch,
     Q,
     Subquery,
@@ -15,21 +16,25 @@ from .access import _get_visible_trip_membership
 def get_user_trips(user, *, q: str = "", status: str = ""):
     """Return matching trips where the user has an ACTIVE membership."""
     viewer_memberships = TripMember.objects.filter(status=MemberStatus.ACTIVE, user=user)
-    trips = Trip.objects.filter(id__in=Subquery(viewer_memberships.values("trip_id")))
+    trips = Trip.objects.filter(id__in=viewer_memberships.values("trip_id"))
     if status:
         trips = trips.filter(status=status)
     if q:
         trips = trips.filter(Q(name__icontains=q) | Q(destination__icontains=q))
+    # Keep aggregation out of the outer query so PostgreSQL can count just the page.
+    # Every visible trip has at least the viewer's active membership.
+    active_counts = (
+        TripMember.objects.filter(trip_id=OuterRef("pk"), status=MemberStatus.ACTIVE)
+        .order_by()
+        .values("trip_id")
+        .annotate(total=Count("*"))
+        .values("total")
+    )
     return (
         # Only the viewer's own row, so large rosters stay in the database.
         trips.prefetch_related(Prefetch("memberships", queryset=viewer_memberships, to_attr="viewer_memberships"))
-        .annotate(active_member_count=Count(
-            "memberships",
-            filter=Q(memberships__status=MemberStatus.ACTIVE),
-            distinct=True,
-        ))
+        .annotate(active_member_count=Subquery(active_counts))
         .order_by("-created_at", "-id")
-        .distinct()
     )
 
 
