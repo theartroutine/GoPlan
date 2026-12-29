@@ -237,12 +237,53 @@ class TripMemoryVideoServiceTests(TestCase):
     def test_auto_pick_caps_selection_at_twenty_photos(self):
         photos = self._photos(25)
 
-        selected = select_auto_pick_photos(trip_id=self.trip.id, actor=self.member)
+        # One membership check and a single snapshot of usable photos.
+        with (
+            self.assertNumQueries(2),
+            patch.object(TripPhoto, "from_db", wraps=TripPhoto.from_db) as load,
+        ):
+            selected = select_auto_pick_photos(trip_id=self.trip.id, actor=self.member)
+            selected_ids = [photo.id for photo in selected]
 
-        self.assertEqual(len(selected), 20)
-        self.assertEqual(len({photo.id for photo in selected}), 20)
-        self.assertEqual(selected[0].id, photos[0].id)
-        self.assertEqual(selected[-1].id, photos[-1].id)
+        self.assertLessEqual(load.call_count, 20)
+        self.assertEqual(selected_ids, [photos[round(i * 24 / 19)].id for i in range(20)])
+
+    def test_auto_pick_single_photo_returns_the_first_usable_model(self):
+        _make_photo(self.trip, self.member, index=0, medium="")
+        photos = self._photos(5)
+
+        with self.settings(TRIP_MEMORY_AUTO_PICK_PHOTOS=1):
+            selected = select_auto_pick_photos(trip_id=self.trip.id, actor=self.member)
+
+        self.assertEqual(selected, photos[:1])
+        self.assertEqual(selected[0].medium.name, photos[0].medium.name)
+
+    def test_auto_pick_saves_evenly_spaced_usable_ids_with_timestamp_ties(self):
+        photos = self._photos(11)
+        TripPhoto.objects.filter(trip=self.trip).update(created_at=photos[0].created_at)
+        _make_photo(self.trip, self.member, index=11, medium="")
+        _make_photo(_make_trip(self.outsider), self.outsider, index=12)
+
+        with self.settings(TRIP_MEMORY_AUTO_PICK_PHOTOS=5):
+            memory = create_trip_memory_video(
+                trip_id=self.trip.id,
+                actor=self.member,
+                title="Auto recap",
+                source_mode=TripMemoryVideoSourceMode.AUTO,
+                photo_ids=[],
+            )
+
+        # At half steps Python rounds 2.5 down to 2 and 7.5 up to 8.
+        ids = sorted(photo.id for photo in photos)
+        self.assertEqual(memory.source_photo_ids, [str(ids[i]) for i in (0, 2, 5, 8, 10)])
+        self.assertEqual(memory.source_photo_count, 5)
+
+    def test_auto_pick_requires_active_membership(self):
+        self._photos(5)
+        TripMember.objects.filter(trip=self.trip, user=self.member).update(status=MemberStatus.LEFT)
+
+        with self.assertRaises(TripNotFoundError):
+            select_auto_pick_photos(trip_id=self.trip.id, actor=self.member)
 
     def test_completed_trip_allows_memory_creation(self):
         self.trip.status = TripStatus.COMPLETED

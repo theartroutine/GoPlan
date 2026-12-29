@@ -245,26 +245,27 @@ def _resolve_manual_photos(*, trip_id, photo_ids: list) -> list[TripPhoto]:
 
 def select_auto_pick_photos(*, trip_id, actor) -> list[TripPhoto]:
     _get_active_membership(trip_id, actor)
-    photos = list(_usable_trip_photos_queryset(trip_id))
-    if len(photos) < _min_photos():
+    # Keep the count and positions on the same snapshot even during uploads.
+    photos = _usable_trip_photos_queryset(trip_id)
+    rows = list(photos.values_list("id"))
+    if len(rows) < _min_photos():
         raise MemoryVideoValidationError(
             "MEMORY_INVALID_PHOTO_SELECTION",
             f"At least {_min_photos()} usable photos are required.",
         )
 
-    target_count = min(_auto_pick_photos(), len(photos))
-    if len(photos) <= target_count:
-        return photos
-
+    target_count = _auto_pick_photos()
     if target_count <= 1:
-        return photos[:target_count]
+        rows = rows[:target_count]
+    elif len(rows) > target_count:
+        max_index = len(rows) - 1
+        rows = [
+            rows[round(index * max_index / (target_count - 1))]
+            for index in range(target_count)
+        ]
 
-    max_index = len(photos) - 1
-    selected_indexes = [
-        round(index * max_index / (target_count - 1))
-        for index in range(target_count)
-    ]
-    return [photos[index] for index in selected_indexes]
+    # Only construct the selected models, deferring all fields except the ID.
+    return [TripPhoto.from_db(photos.db, ["id"], row) for row in rows]
 
 
 def list_trip_memory_videos(*, trip_id, actor):
