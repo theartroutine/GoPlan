@@ -5,8 +5,7 @@ from collections import defaultdict
 from django.db import transaction
 from django.utils import timezone
 
-from notifications.models import NotificationType
-from notifications.services import create_notification
+from notifications.services import create_timeline_reminder_notifications
 from trips.models import (
     MemberStatus,
     TimelineActivityReminder,
@@ -84,19 +83,14 @@ def dispatch_due_timeline_reminders(
             memberships = TripMember.objects.filter(
                 trip_id__in={row.activity.trip_id for row in reminders},
                 status=MemberStatus.ACTIVE,
-            ).select_related("user")
-            for membership in memberships:
-                recipients[membership.trip_id].append(membership.user)
+            ).values_list("trip_id", "user_id")
+            for trip_id, user_id in memberships:
+                recipients[trip_id].append(user_id)
 
-            for reminder in reminders:
-                payload = _timeline_reminder_payload(reminder)
-                for recipient in recipients[reminder.activity.trip_id]:
-                    create_notification(
-                        recipient=recipient,
-                        notification_type=NotificationType.TRIP_TIMELINE_REMINDER,
-                        payload=payload,
-                    )
-                    dispatched += 1
+            dispatched += create_timeline_reminder_notifications(
+                (recipients[row.activity.trip_id], _timeline_reminder_payload(row))
+                for row in reminders
+            )
             TimelineActivityReminder.objects.filter(
                 pk__in=[row.pk for row in reminders]
             ).update(sent_at=now)
