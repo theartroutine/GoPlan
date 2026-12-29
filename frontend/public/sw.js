@@ -7,6 +7,8 @@ const version = prefix + "3";
 const assets = [
   "/offline.html", "/offline-reader.js", "/offline-store.js", "/offline-documents.js", "/offline-document-store.js",
 ];
+// Distinguish shells with scoped broadcasts across independent reader upgrades.
+const cacheName = version + "-document-events";
 
 async function installShell(cache) {
   await cache.addAll(assets.map((path) => new Request(path, {
@@ -16,7 +18,7 @@ async function installShell(cache) {
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
-    await installShell(await caches.open(version));
+    await installShell(await caches.open(cacheName));
     await self.skipWaiting();
   })());
 });
@@ -24,7 +26,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     for (const key of await caches.keys()) {
-      if (key.startsWith(prefix) && key !== version) await caches.delete(key);
+      if (key.startsWith(prefix) && key !== cacheName) await caches.delete(key);
     }
     await self.clients.claim();
   })());
@@ -39,7 +41,7 @@ self.addEventListener("message", (event) => {
   if (!["prepare-offline", "prepare-offline-documents"].includes(event.data) || !event.ports[0]) return;
   event.waitUntil((async () => {
     try {
-      const cache = await caches.open(version);
+      const cache = await caches.open(cacheName);
       if (!await ready(cache)) await installShell(cache);
       event.ports[0].postMessage(true);
     } catch {
@@ -49,7 +51,7 @@ self.addEventListener("message", (event) => {
 });
 
 async function cached(path) {
-  const cache = await caches.open(version);
+  const cache = await caches.open(cacheName);
   if (path === "/offline.html" && !await ready(cache)) {
     return new Response("Offline files unavailable. Reconnect and save your trip again.", {
       headers: { "Content-Type": "text/plain", "Cache-Control": "no-store" },
