@@ -9,7 +9,6 @@ from friends.models import Friendship
 from notifications.models import NotificationType
 from notifications.services import create_notification
 from realtime.trip_tabs import invalidate_trip_tab
-from shared.utils.identity import canonical_pair
 from trips.models import (
     InvitationStatus,
     MemberStatus,
@@ -37,10 +36,19 @@ from .errors import (
 User = get_user_model()
 
 
-def _are_friends(user_a, user_b) -> bool:
-    """Check if two users are friends (canonical pair order)."""
-    low, high = canonical_pair(user_a, user_b)
-    return Friendship.objects.filter(user_low=low, user_high=high).exists()
+def _lock_invitee_friendships(captain, invitee_pks):
+    # Unfriending locks the friendship itself, not the trip or the users.
+    # Keep each matched pair valid until the whole batch commits.
+    pairs = (
+        Friendship.objects.select_for_update()
+        .filter(
+            Q(user_low=captain, user_high_id__in=invitee_pks)
+            | Q(user_high=captain, user_low_id__in=invitee_pks)
+        )
+        .order_by("pk")
+        .values_list("user_low_id", "user_high_id")
+    )
+    return {high if low == captain.pk else low for low, high in pairs}
 
 
 def get_invitable_friends(trip, captain):
@@ -150,17 +158,26 @@ def send_trip_invitations(trip, captain, invitee_ids: list, *, request_id=None) 
         if locked_trip.status in (TripStatus.COMPLETED, TripStatus.CANCELLED):
             raise InviteError("Cannot invite members to a trip that is completed or cancelled.")
 
+        friend_ids = _lock_invitee_friendships(captain, invitee_pks)
+        pending_ids = set(
+            locked_trip.invitations.filter(
+                invitee_id__in=invitee_pks, status=InvitationStatus.PENDING,
+            ).order_by().values_list("invitee_id", flat=True)
+        )
+
         for invitee in invitees:
             if invitee == captain:
                 raise InviteError("Cannot invite yourself.")
 
-            if not _are_friends(captain, invitee):
+            if invitee.pk not in friend_ids:
                 raise NotFriendError("Cannot invite this user.")
 
+            # A membership added by an earlier write in this transaction
+            # must still abort the batch before inviting that recipient.
             if locked_trip.memberships.filter(user=invitee, status=MemberStatus.ACTIVE).exists():
                 raise AlreadyMemberError("Cannot invite this user.")
 
-            if locked_trip.invitations.filter(invitee=invitee, status=InvitationStatus.PENDING).exists():
+            if invitee.pk in pending_ids:
                 raise AlreadyInvitedError("Cannot invite this user.")
 
             try:

@@ -6,11 +6,13 @@ from decimal import Decimal
 from functools import partial
 from queue import Queue
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
-from django.db import IntegrityError, close_old_connections, connection, connections, transaction
+from django.db import IntegrityError, OperationalError, close_old_connections, connection, connections, transaction
 from django.test import TransactionTestCase
 
 from expenses.services import create_expense, finalize_settlement, reopen_settlement, set_contribution
+from friends import services as friend_services
 from friends.models import Friendship
 from notifications.models import Notification, NotificationType
 from notifications.services import create_notification
@@ -144,6 +146,122 @@ class TripServiceConcurrencyTests(TransactionTestCase):
                 self.assertEqual(notification.payload["invitation_id"], str(invitation.pk))
                 push.assert_not_awaited()
             push.assert_awaited_once()
+
+    def test_unfriend_waits_for_invitation_batch_commit(self):
+        captain = create_completed_user("cap@example.com", "captain", "CAP001")
+        friends = [create_completed_user(f"f{i}@example.com", f"friend{i}", f"INV00{i}") for i in range(2)]
+        trip = _make_trip(captain)
+        pairs = [_make_friendship(captain, friend) for friend in friends]
+
+        def unfriend():
+            with transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL lock_timeout = '300ms'")
+                friend_services.remove_friendship(pairs[1].pk, friends[1])
+
+        with transaction.atomic():
+            send_trip_invitations(trip, captain, [friend.pk for friend in friends])
+            thread, outcome = self._run_in_thread(unfriend)
+            thread.join(timeout=5)
+            self.assertFalse(thread.is_alive())
+            self.assertIsInstance(outcome.get("error"), OperationalError)
+            self.assertEqual(outcome["error"].__cause__.sqlstate, "55P03")
+
+        unfriend()
+        self.assertFalse(Friendship.objects.filter(pk=pairs[1].pk).exists())
+        self.assertEqual(TripInvitation.objects.filter(trip=trip).count(), 2)
+
+    def _send_waiting_batch(self, first_write, trip, captain, invitees, *, request_id=None):
+        worker_pid = Queue()
+
+        def send():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                worker_pid.put(cursor.fetchone()[0])
+            return send_trip_invitations(trip, captain, invitees, request_id=request_id)
+
+        # Only release the first writer once the second session is blocked on it.
+        blocked = False
+        with transaction.atomic():
+            first_write()
+            thread, outcome = self._run_in_thread(send)
+            pid = worker_pid.get(timeout=5)
+            deadline = time.monotonic() + 5
+            with connection.cursor() as cursor:
+                while thread.is_alive() and time.monotonic() < deadline:
+                    cursor.execute("SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", [pid])
+                    if cursor.fetchone()[0]:
+                        blocked = True
+                        break
+                    time.sleep(0.01)
+
+        thread.join(timeout=5)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(blocked, outcome)
+        return outcome
+
+    def _invitation_batch(self, *, other_captain=None):
+        captain = create_completed_user("cap@example.com", "captain", "CAP001")
+        friends = [create_completed_user(f"f{i}@example.com", f"friend{i}", f"INV00{i}") for i in range(3)]
+        for friend in friends:
+            _make_friendship(captain, friend)
+            if other_captain is not None:
+                _make_friendship(other_captain, friend)
+        return _make_trip(captain), captain, [friend.pk for friend in friends]
+
+    def _assert_invited_once(self, trip, expected):
+        invitations = list(trip.invitations.all())
+        self.assertCountEqual([inv.invitee_id for inv in invitations], expected)
+        self.assertCountEqual(
+            Notification.objects.filter(payload__trip_id=str(trip.pk)).values_list(
+                "recipient_id", "payload__invitation_id",
+            ),
+            [(inv.invitee_id, str(inv.pk)) for inv in invitations],
+        )
+
+    def test_waiting_overlap_does_not_invite_the_extra_recipient(self):
+        trip, captain, ids = self._invitation_batch()
+        outcome = self._send_waiting_batch(
+            lambda: send_trip_invitations(trip, captain, ids[:2]), trip, captain, ids[::-1],
+        )
+        self.assertIsInstance(outcome.get("error"), InviteError)
+        self.assertEqual(outcome["error"].error_code, "ALREADY_INVITED")
+        self._assert_invited_once(trip, ids[:2])
+
+    def test_waiting_reversed_replay_returns_original_invitations(self):
+        trip, captain, ids = self._invitation_batch()
+        key = uuid4()
+        outcome = self._send_waiting_batch(
+            lambda: send_trip_invitations(trip, captain, ids, request_id=key),
+            trip, captain, ids[::-1], request_id=key,
+        )
+        self.assertNotIn("error", outcome)
+        self.assertCountEqual(outcome["value"], trip.invitations.filter(request_id=key))
+        self._assert_invited_once(trip, ids)
+
+    def test_reversed_batches_on_different_trips_wait_for_shared_recipients(self):
+        other = create_completed_user("other@example.com", "other", "OTH001")
+        trip, captain, ids = self._invitation_batch(other_captain=other)
+        second = _make_trip(other)
+        outcome = self._send_waiting_batch(
+            lambda: send_trip_invitations(trip, captain, ids), second, other, ids[::-1],
+        )
+        self.assertNotIn("error", outcome)
+        self._assert_invited_once(trip, ids)
+        self._assert_invited_once(second, ids)
+
+    def test_waiting_batch_sees_committed_unfriend_and_creates_nothing(self):
+        trip, captain, ids = self._invitation_batch()
+        low, high = sorted([captain.pk, ids[-1]])
+        pair = Friendship.objects.get(user_low_id=low, user_high_id=high)
+        with patch("notifications.services.stage_push") as stage:
+            outcome = self._send_waiting_batch(
+                lambda: friend_services.remove_friendship(pair.pk, captain), trip, captain, ids,
+            )
+            stage.assert_not_called()
+        self.assertIsInstance(outcome.get("error"), InviteError)
+        self.assertEqual(outcome["error"].error_code, "NOT_FRIEND")
+        self._assert_invited_once(trip, [])
 
     def test_send_trip_invitations_waits_for_terminal_trip_transition(self):
         captain = create_completed_user("cap@example.com", "captain", "CAP001")
