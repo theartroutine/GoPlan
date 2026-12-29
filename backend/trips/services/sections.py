@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from django.db import IntegrityError, transaction
+from django.db.models import prefetch_related_objects
 
 from realtime.trip_tabs import invalidate_trip_tab
 from trips.models import TimelineSection, Trip
@@ -13,6 +14,7 @@ from .errors import (
     TimelineSectionNotEmptyError,
     TimelineSectionNotFoundError,
 )
+from .queries import _timeline_activities_prefetch
 from .reminder_schedule import regenerate_unsent_section_reminders
 
 _TIMELINE_STARTER_DAY_COUNT = 2
@@ -146,6 +148,8 @@ def patch_section(
             ) from exc
         if date_changed:
             regenerate_unsent_section_reminders(section)
+        # Read the updated schedule while the trip lock still protects the response.
+        prefetch_related_objects([section], _timeline_activities_prefetch(trip))
         invalidate_trip_tab(trip.id, "timeline")
     return trip, section
 
