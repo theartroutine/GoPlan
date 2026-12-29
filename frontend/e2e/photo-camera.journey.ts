@@ -38,8 +38,14 @@ test("review camera photos and retry after a lost upload response", async ({ pag
 
   await choose("Take photo", []);
   await expect(dialog).toHaveCount(0);
-  await choose("Upload photos", ["../0.jpg"]);
-  await expect(dialog.getByAltText("0.jpg")).toBeVisible();
+  await choose("Upload photos", ["../4.jpg", "../0.jpg"]);
+  const retained = dialog.getByAltText("0.jpg");
+  await expect(retained).toBeVisible();
+  const preview = await retained.getAttribute("src");
+  await activate(button("Remove 4.jpg"));
+  await expect(button("Remove 4.jpg")).toHaveCount(0);
+  await expect(button("Remove 0.jpg")).toBeFocused();
+  expect(await retained.getAttribute("src")).toBe(preview);
   await choose("Take photo", ["../1.jpg"]);
   await expect(dialog.getByAltText("1.jpg")).toBeVisible();
   await choose("Retake 0.jpg", []);

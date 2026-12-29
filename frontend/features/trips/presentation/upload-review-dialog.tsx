@@ -3,7 +3,7 @@
 /* eslint-disable @next/next/no-img-element -- Blob object URLs cannot be optimized by next/image. */
 
 import { Loader2, X } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { CameraButton, PhotoPickers } from "./photo-pickers";
 import { Button } from "@/shared/ui/button";
@@ -23,6 +23,19 @@ function formatBytes(bytes: number): string {
   if (bytes >= ONE_MB) return `${(bytes / ONE_MB).toFixed(1)} MB`;
   if (bytes >= ONE_KB) return `${(bytes / ONE_KB).toFixed(1)} KB`;
   return `${bytes} B`;
+}
+
+// Camera metadata can repeat. Keep keys stable without retaining discarded files.
+function createPreviewKey() {
+  const keys = new WeakMap<File, number>();
+  let next = 0;
+  return (file: File) => {
+    const existing = keys.get(file);
+    if (existing !== undefined) return existing;
+    const key = next++;
+    keys.set(file, key);
+    return key;
+  };
 }
 
 function LocalPreview({ file }: { file: File }) {
@@ -61,6 +74,8 @@ export function UploadReviewDialog({
   onCancel,
   onConfirm,
 }: UploadReviewDialogProps) {
+  const [previewKey] = useState(createPreviewKey);
+  const removeButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const busy = uploading || optimizing;
   const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
   const count = files.length;
@@ -85,15 +100,23 @@ export function UploadReviewDialog({
         <div className="grid max-h-[42dvh] grid-cols-2 gap-2 overflow-y-auto sm:[&:has(>div:nth-child(3))]:grid-cols-3">
           {open && files.map((file, index) => (
             <div
-              key={index}
+              key={previewKey(file)}
               className={count === 1 ? "col-span-full" : "min-w-0"}
             >
               <div className={`relative overflow-hidden rounded-lg bg-muted ${count === 1 ? "h-[32dvh]" : "aspect-square"}`}>
                 <LocalPreview file={file} />
                 <button
+                  ref={(button) => { removeButtons.current[index] = button; }}
                   type="button"
                   aria-label={`Remove ${file.name}`}
-                  onClick={() => onRemoveFile(index)}
+                  onClick={(event) => {
+                    if (event.currentTarget === document.activeElement) {
+                      const buttons = removeButtons.current;
+                      const neighbor = buttons[index + 1] ?? buttons[index - 1];
+                      neighbor?.focus({ preventScroll: true });
+                    }
+                    onRemoveFile(index);
+                  }}
                   disabled={busy}
                   className="absolute right-1 top-1 flex size-11 items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-inset disabled:opacity-50"
                 >
