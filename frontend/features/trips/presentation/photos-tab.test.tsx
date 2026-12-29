@@ -39,6 +39,8 @@ vi.mock("@/features/trips/domain/prepare-trip-photo-files", async (importOrigina
 });
 
 import { prepareTripPhotoFiles } from "@/features/trips/domain/prepare-trip-photo-files";
+import { PhotoGrid } from "@/features/trips/presentation/photo-grid";
+import * as thumbnails from "@/features/trips/presentation/photo-thumbnail";
 import { TripPreviewProvider } from "@/features/trips/presentation/trip-previews";
 import { PhotosTab } from "@/features/trips/presentation/photos-tab";
 
@@ -148,6 +150,72 @@ describe("PhotosTab", () => {
 
     expect(await screen.findByText("No photos yet.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Upload photos" })).toBeInTheDocument();
+  });
+
+  it("skips unchanged tiles on individual toggles and downloads in gallery order", async () => {
+    const thumbnail = vi.spyOn(thumbnails, "PhotoThumbnail");
+    photosApiMock.bffListTripPhotos.mockResolvedValueOnce({
+      results: [PHOTO, SECOND_PHOTO], nextCursor: null,
+    });
+    photosApiMock.bffDownloadTripPhotosZip.mockRejectedValueOnce(new Error("offline"));
+    render(<TripPreviewProvider><PhotosTab /></TripPreviewProvider>);
+    await screen.findByAltText("Photo uploaded by Minh");
+    await screen.findByAltText("Photo uploaded by Lan");
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    const first = screen.getByRole("button", { name: "Select photo uploaded by Minh, 1" });
+    const second = screen.getByRole("button", { name: "Select photo uploaded by Lan, 2" });
+
+    thumbnail.mockClear();
+    fireEvent.click(second);
+    expect(second).toHaveAttribute("aria-pressed", "true");
+    expect(first).toHaveAttribute("aria-pressed", "false");
+    expect(thumbnail.mock.calls.map(([props]) => props.photo.id)).toEqual([SECOND_PHOTO.id]);
+    fireEvent.click(first);
+    fireEvent.click(screen.getByRole("button", { name: "Download 2 selected photos" }));
+    await screen.findByRole("alert");
+    expect(photosApiMock.bffDownloadTripPhotosZip).toHaveBeenCalledWith(
+      "trip_1", [PHOTO.id, SECOND_PHOTO.id],
+    );
+    fireEvent.click(second);
+    expect(second).toHaveAccessibleName("Select photo uploaded by Lan, 2");
+    expect(first).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(photosApiMock.bffFetchTripPhotoAssetBlob).toHaveBeenCalledTimes(2);
+  });
+
+  it("blocks duplicate context menu downloads only while the photo is downloading", async () => {
+    const pending = Promise.withResolvers<never>();
+    photosApiMock.bffListTripPhotos.mockResolvedValueOnce({ results: [PHOTO], nextCursor: null });
+    photosApiMock.bffDownloadTripPhoto.mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new Error("offline"));
+    render(<PhotosTab />);
+    const tile = await screen.findByRole("button", { name: /Open photo uploaded by Minh/ });
+    async function download() {
+      fireEvent.contextMenu(tile);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Download" }));
+    }
+
+    await download();
+    await download();
+    expect(photosApiMock.bffDownloadTripPhoto).toHaveBeenCalledOnce();
+    await act(async () => pending.reject(new Error("offline")));
+    await download();
+    expect(photosApiMock.bffDownloadTripPhoto).toHaveBeenCalledTimes(2);
+    expect(photosApiMock.bffDownloadTripPhoto).toHaveBeenLastCalledWith("trip_1", PHOTO.id);
+  });
+
+  it("updates thumbnail metadata and opens the current photo when its ID stays the same", async () => {
+    const props = {
+      tripId: "trip_1", selectionMode: false, selectedIds: new Set<string>(),
+      onOpen: vi.fn(), onToggleSelect: vi.fn(), onRequestDownload: vi.fn(), onEnterSelection: vi.fn(),
+    };
+    const view = render(<PhotoGrid {...props} photos={[PHOTO]} />);
+    await screen.findByAltText("Photo uploaded by Minh");
+    const updated = { ...PHOTO, uploaded_by: SECOND_PHOTO.uploaded_by, thumbnail_width: 240 };
+    view.rerender(<PhotoGrid {...props} photos={[updated]} />);
+    expect(screen.getByAltText("Photo uploaded by Lan")).toHaveAttribute("width", "240");
+    fireEvent.click(screen.getByRole("button", { name: "Open photo uploaded by Lan, 1" }));
+    expect(props.onOpen).toHaveBeenCalledWith(updated);
   });
 
   it("distinguishes loaded photos and keeps ZIP errors next to the selection", async () => {
