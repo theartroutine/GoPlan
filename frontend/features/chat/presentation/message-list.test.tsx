@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { HideMessagesOutcome } from "@/features/chat/application/chat-message-mutations";
 import type { ChatMessage } from "@/features/chat/domain/types";
+import * as aiContent from "@/features/chat/presentation/ai-message-content";
 import { MessageList } from "@/features/chat/presentation/message-list";
 
 const CURRENT_USER_ID = "user-self";
@@ -33,6 +34,20 @@ function makeMessage(overrides: Partial<ChatMessage> = {}): ChatMessage {
     reactions: [],
     action_drafts: [],
     ...overrides,
+  };
+}
+
+function makeSelectableListProps() {
+  return {
+    currentUserId: CURRENT_USER_ID,
+    pendingClientIds: new Set<string>(),
+    failedClientIds: new Set<string>(),
+    hasMoreOlder: false,
+    isLoadingOlder: false,
+    onLoadOlder: vi.fn(),
+    onRetry: vi.fn(),
+    onHideMessagesForMe: vi.fn<(ids: string[]) => Promise<HideMessagesOutcome>>(),
+    onToggleReaction: vi.fn(),
   };
 }
 
@@ -235,6 +250,62 @@ describe("MessageList", () => {
 
     expect(screen.getByText("Captain").classList.contains("text-destructive"))
       .toBe(true);
+  });
+
+  it("updates a reaction without rendering an unchanged AI reply again", ({ onTestFinished }) => {
+    const renderReply = vi.spyOn(aiContent, "AiMessageContent");
+    onTestFinished(() => renderReply.mockRestore());
+    const reply = makeMessage({
+      id: "ai",
+      sender_kind: "AI",
+      sender: { id: null, display_name: "GoPlanAI", avatar_url: null, identify_tag: null },
+      ai_status: "SUCCESS",
+      can_delete_for_everyone: false,
+      content: "**Itinerary**",
+    });
+    const message = makeMessage();
+    const props = makeSelectableListProps();
+    const { rerender } = render(<MessageList {...props} messages={[reply, message]} />);
+    expect(renderReply).toHaveBeenCalled();
+    renderReply.mockClear();
+
+    const updated: ChatMessage = {
+      ...message,
+      reactions: [{ emoji: "👍", count: 1, reacted_by_ids: ["other"] }],
+    };
+    rerender(<MessageList {...props} messages={[reply, updated]} />);
+
+    expect(screen.getByRole("button", { name: "👍 1" })).toBeVisible();
+    expect(renderReply).not.toHaveBeenCalled();
+  });
+
+  it("uses current delivery states when toggling selection and hiding messages", async () => {
+    const props = {
+      ...makeSelectableListProps(),
+      messages: [
+        makeMessage({ id: "first", content: "one", client_message_id: "a" }),
+        makeMessage({ id: "second", content: "two", client_message_id: "b" }),
+        makeMessage({ id: "third", content: "three" }),
+      ],
+    };
+    props.onHideMessagesForMe.mockResolvedValue({
+      status: "ok", hiddenIds: ["third", "second"], failedIds: [],
+    });
+    const { rerender } = render(<MessageList {...props} pendingClientIds={new Set(["b"])} />);
+    fireEvent.mouseEnter(getBubbleForMessage("one"));
+    fireEvent.click(screen.getByRole("button", { name: "Select message" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select message", pressed: false }));
+
+    rerender(<MessageList {...props} failedClientIds={new Set(["a"])} />);
+    expect(screen.getByText("1 selected")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Select message", pressed: false }));
+    // Once the first message recovers it must not rejoin the selection.
+    rerender(<MessageList {...props} />);
+    expect(screen.getByText("2 selected")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Hide for me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide 2 messages" }));
+    expect(props.onHideMessagesForMe).toHaveBeenCalledWith(["third", "second"]);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 
   it("bulk selection confirms count and personal scope before hiding for current user", async () => {
