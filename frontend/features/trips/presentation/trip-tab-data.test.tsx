@@ -139,6 +139,21 @@ describe("trip tab revisits", () => {
     expect(api.bffGetTimeline).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the offline trigger but drops Add day while rechecking and after losing edit access", async () => {
+    render(visit("timeline"));
+    await screen.findByRole("button", { name: "Add day" });
+    const offline = screen.getByRole("button", { name: "Save offline itinerary" });
+    api.bffGetTimeline.mockResolvedValueOnce(buildTimelineResponse());
+    invalidate("timeline");
+    expect(screen.queryByRole("button", { name: "Add day" })).toBeNull();
+    fireEvent.click(offline);
+    expect(screen.getByRole("button", { name: "Save for offline" })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save for offline" })).toBeEnabled());
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(await screen.findByRole("button", { name: "Save offline itinerary" })).toBe(offline);
+    expect(screen.queryByRole("button", { name: "Add day" })).toBeNull();
+  });
+
   it("keeps expense names but waits for fresh money, actions, selection and detail", async () => {
     const { rerender } = render(visit("expenses"));
     await screen.findByText("I sent it");

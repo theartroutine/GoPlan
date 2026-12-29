@@ -46,15 +46,60 @@ async function openOfflineItinerary(page: Page) {
   return dialog;
 }
 
-async function saveTrip(page: Page, passphrase: string, scenario: "read" | "tabs" | "session") {
-  const info = test.info();
-  const phone = info.project.use.hasTouch;
+async function openKyoto(page: Page, account: string) {
   await page.goto("/login");
-  await page.getByLabel("Email", { exact: true }).fill(`today-${phone ? "member" : "lead"}-offline-${scenario}-${info.project.name}@example.test`);
+  await page.getByLabel("Email", { exact: true }).fill(`today-${account}-${test.info().project.name}@example.test`);
   await page.getByLabel("Password", { exact: true }).fill("testpass123!");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   const heading = page.getByRole("heading", { name: "Kyoto mornings", exact: true });
   await page.getByRole("link").filter({ has: heading }).click();
+}
+
+for (const role of ["lead", "member"]) {
+  test(`Save offline stays under the press while Timeline checks permissions for a ${role}`, async ({ page }, info) => {
+    const phone = info.project.use.hasTouch;
+    await page.setExtraHTTPHeaders({ "X-Real-IP": phone ? "203.0.113.150" : "203.0.113.151" });
+    // Keep the Overview read cached without a subscription handshake invalidating it.
+    await page.routeWebSocket(/\/ws\/realtime/, () => {});
+    await openKyoto(page, role);
+    await expect(page.getByRole("button", { name: "Today", exact: true })).toBeVisible();
+    const release = Promise.withResolvers<void>();
+    await page.route("**/api/trips/*/timeline", async (route) => {
+      await release.promise;
+      await route.continue();
+    }, { times: 1 });
+    await timelineLink(page).click();
+    const preview = page.getByText("Checking for timeline updates...");
+    const save = page.getByRole("button", { name: "Save offline itinerary" });
+    const add = page.getByRole("button", { name: "Add day", exact: true });
+    await expect(preview).toBeVisible();
+    await expect(add).toHaveCount(0);
+    await expect(save).toBeInViewport({ ratio: 1 });
+    const before = await save.boundingBox();
+    if (!before) throw new Error("Save offline is not on screen");
+    const input = phone ? await page.context().newCDPSession(page) : null;
+    if (input) {
+      const point = { x: before.x + before.width / 2, y: before.y + before.height / 2 };
+      await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    } else {
+      await save.focus();
+      await page.keyboard.down("Space");
+    }
+    release.resolve();
+    await expect(preview).toBeHidden();
+    await expect(add).toHaveCount(role === "lead" ? 1 : 0);
+    const after = await save.boundingBox();
+    if (input) await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    else await page.keyboard.up("Space");
+    expect.soft(after).toEqual(before);
+    await expect(page.getByRole("dialog")).toHaveAccessibleName("Offline itinerary");
+    await expect(page.getByRole("button", { name: "Save for offline" })).toBeEnabled();
+  });
+}
+
+async function saveTrip(page: Page, passphrase: string, scenario: "read" | "tabs" | "session") {
+  const phone = test.info().project.use.hasTouch;
+  await openKyoto(page, `${phone ? "member" : "lead"}-offline-${scenario}`);
   await timelineLink(page).click();
   const dialog = await openOfflineItinerary(page);
   if (scenario === "read") {

@@ -53,7 +53,13 @@ export async function forward(
       }
       const retry = upstream.headers.get("Retry-After");
       if (retry) headers.set("Retry-After", retry);
-      return new NextResponse(upstream.body, { status: upstream.status, headers });
+
+      // Lock the upload response before staging cleanup yields. Otherwise Undici
+      // can collect the upstream Response and cancel its still-unread stream.
+      const responseBody = request.method === "POST" && upstream.body
+        ? upstream.body.pipeThrough(new TransformStream())
+        : upstream.body;
+      return new NextResponse(responseBody, { status: upstream.status, headers });
     },
   });
   return setNoStoreHeaders(response);

@@ -81,7 +81,7 @@ export function OverviewBudgetCard({ canEdit, tripId, memberCount }: Props) {
         {retryAt ? (
           <p className="text-muted-foreground">{error}</p>
         ) : checking ? (
-          <p className="text-muted-foreground">Checking spending…</p>
+          <p className="min-h-18 text-muted-foreground">Checking spending…</p>
         ) : !comparison ? (
           <div className="flex flex-wrap items-center gap-2">
             <p>Couldn’t load spending.</p>
