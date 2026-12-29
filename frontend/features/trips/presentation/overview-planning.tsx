@@ -19,6 +19,11 @@ const TimelineDialogs = dynamic(() => import("./timeline-dialogs").then((module)
 });
 
 const PAGE_SIZE = 6;
+const titleClass = "text-[1.75rem] leading-[1.3] font-semibold tracking-tight text-balance sm:text-[2.75rem]";
+
+function openDayTitle(date: string) {
+  return `${formatDateOnly(date, { weekday: "long", month: "short", day: "numeric" })} is open`;
+}
 
 // Calendar offsets stay independent of the viewer's time zone and DST.
 function dateAt(start: string, offset: number) {
@@ -122,9 +127,23 @@ export function OverviewPlanning({ tripId, canEdit, read, actions }: {
   const { editor, dialogs, hasDraft, discardDraft } = actions;
   const timeline = `/trips/${tripId}/timeline`;
   if (!detail) return null;
+  const { start_date: start, end_date: end } = detail.trip;
   // Keep an open form mounted across refreshes, just as Timeline does.
   if (preview || (loading && (!data || !hasDraft))) {
-    return <p role="status" className="text-muted-foreground">Checking the itinerary…</p>;
+    // On phones the plan precedes About. Reserve one row of days and the actions,
+    // and let the first day's title wrap at the actual width before the read finishes.
+    return (
+      <>
+        <p role="status" className="text-muted-foreground">Checking the itinerary…</p>
+        {(!data || preview) && (
+          <div
+            aria-hidden="true"
+            data-title={openDayTitle(start)}
+            className={cn(titleClass, "invisible pb-38 before:content-[attr(data-title)] sm:pb-41 @rail/trip:hidden")}
+          />
+        )}
+      </>
+    );
   }
   if (!data || (error && !hasDraft)) return (
     <div className="flex flex-wrap items-center gap-3">
@@ -133,14 +152,13 @@ export function OverviewPlanning({ tripId, canEdit, read, actions }: {
     </div>
   );
 
-  const { start_date: start, end_date: end } = detail.trip;
   const plan = coverage(start, end, data.sections);
   const openDate = plan.gap === null ? null : dateAt(start, plan.gap);
   const openDay = plan.gap === null ? null : plan.days.get(plan.gap);
   const href = canEdit && editor && openDay ? buildDayHref(timeline, "", openDay.id) : timeline;
   const canAdd = canEdit && editor && openDate && (openDay || data.permissions.can_create_sections);
   const title = openDate
-    ? `${formatDateOnly(openDate, { weekday: "long", month: "short", day: "numeric" })} is open`
+    ? openDayTitle(openDate)
     : plan.total === 1 ? "Your day is planned" : "Every day has a plan";
 
   return (
@@ -153,9 +171,7 @@ export function OverviewPlanning({ tripId, canEdit, read, actions }: {
           ? (date) => editor.openSectionModal({ kind: "create", initialDate: date }) : undefined}
       />
       <div>
-        <h2 className="text-[1.75rem] leading-[1.3] font-semibold tracking-tight text-balance sm:text-[2.75rem]">
-          {title}
-        </h2>
+        <h2 className={titleClass}>{title}</h2>
         <div className="mt-4 flex flex-wrap items-center gap-2">
           {canAdd && (
             <Button id="plan-add" type="button" className="min-h-11 rounded-lg shadow-none" onClick={() => {
