@@ -1,12 +1,12 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type SetStateAction, useCallback, useState } from "react";
 
 import type { ExpenseProposal } from "@/features/trips/domain/expense-proposals";
 import { newRequestId } from "@/features/trips/domain/expense-request";
 import { expenseTitleError } from "@/features/trips/domain/expense-title";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
-import { initialSplit, previewSplit, splitLabel } from "@/features/trips/domain/expense-split";
+import { initialSplit, previewSplit, type SplitDraft, splitLabel } from "@/features/trips/domain/expense-split";
 import {
   expenseAmountHint,
   normalizeExpenseMoneyInput,
@@ -52,7 +52,8 @@ export function ExpenseProposalForm({
   // A roster refresh can remove a participant or replace a membership after rejoining.
   const [everyone] = useState(() => members.map((member) => member.membership_id));
   const [selected, setSelected] = useState(() => kept?.selected ?? everyone);
-  const participants = members.filter((member) => selected.includes(member.membership_id));
+  const selectedMemberships = new Set(selected);
+  const participants = members.filter((member) => selectedMemberships.has(member.membership_id));
   const splitChanged = participants.length !== selected.length;
   const ids = participants.map(({ user }) => user.id);
   const [scanned, setScanned] = useState(kept?.scanned ?? false);
@@ -71,6 +72,17 @@ export function ExpenseProposalForm({
   const [error, setError] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<{ field: "title" | "amount"; message: string } | null>(null);
   const amountReadBack = readBackExpenseAmount(total, currencyCode);
+
+  const changeSplit = useCallback((next: SetStateAction<SplitDraft>) => {
+    setDraft(next);
+    setError(null);
+  }, []);
+  const toggleParticipant = useCallback((id: string, checked: boolean) => {
+    const member = members.find(({ user }) => user.id === id);
+    if (!member) return;
+    setSelected((current) => checked ? [...current, member.membership_id]
+      : current.filter((key) => key !== member.membership_id));
+  }, [members]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -167,15 +179,10 @@ export function ExpenseProposalForm({
             <fieldset className="min-w-0 space-y-2">
               <legend className="text-sm font-medium">Who shares this cost</legend>
               <ExpenseSplitEditor
-                draft={draft} onChange={(next) => { setDraft(next); setError(null); }}
+                draft={draft} onChange={changeSplit}
                 currency={currencyCode} preview={preview} people={members.map(({ user }) => user)}
                 selected={new Set(ids)} payerId={userId}
-                onToggle={(id, checked) => {
-                  const member = members.find(({ user }) => user.id === id);
-                  if (!member) return;
-                  setSelected(checked ? [...selected, member.membership_id]
-                    : selected.filter((key) => key !== member.membership_id));
-                }}
+                onToggle={toggleParticipant}
               >
                 <p className="text-sm font-medium">
                   {draft.mode === "EQUAL" ? "Split equally" : splitLabel[draft.mode]} ({participants.length} selected)
@@ -186,7 +193,7 @@ export function ExpenseProposalForm({
               <div role="alert" className="space-y-2 text-sm">
                 <p>A selected member left. Review who is sharing this expense before sending.</p>
                 <Button type="button" variant="outline" className="min-h-11" onClick={() => {
-                  setSelected(members.filter((m) => m.user.id === userId || selected.includes(m.membership_id))
+                  setSelected(members.filter((m) => m.user.id === userId || selectedMemberships.has(m.membership_id))
                     .map((m) => m.membership_id));
                   setError(null);
                 }}>

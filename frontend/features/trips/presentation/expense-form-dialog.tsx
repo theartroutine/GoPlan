@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2, Pencil, Plus } from "lucide-react";
-import { FormEvent, useState } from "react";
+import { FormEvent, type SetStateAction, useCallback, useState } from "react";
 
 import type { TripMemberItem } from "@/features/trips/domain/types";
 import type {
@@ -12,7 +12,7 @@ import type {
 import { newRequestId } from "@/features/trips/domain/expense-request";
 import { expenseTitleError } from "@/features/trips/domain/expense-title";
 import { getExpenseErrorMessage } from "@/features/trips/domain/expenses-errors";
-import { expenseSelection, initialSplit, previewSplit } from "@/features/trips/domain/expense-split";
+import { expenseSelection, initialSplit, previewSplit, type SplitDraft } from "@/features/trips/domain/expense-split";
 import {
   expenseAmountHint,
   normalizeExpenseMoneyInput,
@@ -131,6 +131,20 @@ function ExpenseForm({
       id: row.user_id, display_name: row.display_name, identify_tag: row.identify_tag, departed: true,
     })),
   ];
+
+  const changeSplit = useCallback((next: SetStateAction<SplitDraft>) => {
+    setDraft(next);
+    setError(null);
+  }, []);
+  const toggleParticipant = useCallback((id: string, checked: boolean) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    setError(null);
+  }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -336,15 +350,9 @@ function ExpenseForm({
           <legend className="text-sm font-medium">Who shares this cost</legend>
           <ExpenseSplitEditor
             draft={draft}
-            onChange={(next) => { setDraft(next); setError(null); }}
+            onChange={changeSplit}
             currency={currencyCode} preview={preview} people={people} selected={selected}
-            onToggle={(id, checked) => {
-              const next = new Set(selected);
-              if (checked) next.add(id);
-              else next.delete(id);
-              setSelected(next);
-              setError(null);
-            }}
+            onToggle={toggleParticipant}
           >
             <div className="flex items-center justify-between gap-2">
               <span role="status" className="text-sm text-muted-foreground">
