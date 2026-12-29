@@ -152,6 +152,7 @@ body {
   }
   body {
     @apply bg-background text-foreground;
+    --removed-body-scroll-bar-size: 0px;
   }
 }
 
