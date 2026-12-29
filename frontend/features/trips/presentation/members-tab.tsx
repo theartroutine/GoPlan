@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -36,9 +36,9 @@ import { Spinner } from "@/shared/ui/spinner";
 import { Button } from "@/shared/ui/button";
 import { UserAvatar } from "@/shared/ui/user-avatar";
 
-function MemberRow({ member, onRequestRemove }: {
+const MemberRow = memo(function MemberRow({ member, onRequestRemove }: {
   member: TripMemberItem;
-  onRequestRemove?: () => void;
+  onRequestRemove?: (member: TripMemberItem) => void;
 }) {
   const { user, role } = member;
   return (
@@ -54,18 +54,18 @@ function MemberRow({ member, onRequestRemove }: {
         )}
       </div>
       {onRequestRemove && (
-        <Button variant="ghost" onClick={onRequestRemove} aria-label={`Remove ${user.display_name}`}
+        <Button variant="ghost" onClick={() => onRequestRemove(member)} aria-label={`Remove ${user.display_name}`}
           className="min-h-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive">
           <UserMinus aria-hidden /> Remove
         </Button>
       )}
     </li>
   );
-}
+});
 
-function PendingInvitationRow({ inv, onRequestCancel }: {
+const PendingInvitationRow = memo(function PendingInvitationRow({ inv, onRequestCancel }: {
   inv: TripInvitation;
-  onRequestCancel: (trigger: HTMLButtonElement) => void;
+  onRequestCancel: (inv: TripInvitation, trigger: HTMLButtonElement) => void;
 }) {
   const invitee = { ...inv.invitee, avatar_url: null };
   return (
@@ -77,14 +77,14 @@ function PendingInvitationRow({ inv, onRequestCancel }: {
         <p className="text-sm">{inv.invitee.display_name}</p>
         <p className="text-[0.8125rem] text-muted-foreground">Pending</p>
       </div>
-      <Button variant="ghost" onClick={(event) => onRequestCancel(event.currentTarget)}
+      <Button variant="ghost" onClick={(event) => onRequestCancel(inv, event.currentTarget)}
         aria-label={`Cancel invite for ${inv.invitee.display_name}`}
         className="min-h-11 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive">
         <MailX aria-hidden /> Cancel invite
       </Button>
     </li>
   );
-}
+});
 
 function LeaveTrip() {
   const { tripId, refresh } = useTripContext();
@@ -147,6 +147,8 @@ function LeaveTrip() {
   );
 }
 
+const MemoizedTransferCaptaincy = memo(TransferCaptaincy);
+
 const InviteLinkDialog = dynamic(() =>
   import("@/features/trips/presentation/invite-link-dialog").then(module => module.InviteLinkDialog),
 );
@@ -176,7 +178,9 @@ export function MembersTab() {
   const isTerminal =
     data?.trip.status === "COMPLETED" || data?.trip.status === "CANCELLED";
 
-  const roster = data?.members.map((member) => member.membership_id).join(",");
+  const members = data?.members;
+  const captain = members?.find((m) => m.role === "CAPTAIN");
+  const roster = members?.map((member) => member.membership_id).join(",");
 
   // Closing a trip cancels all pending invitations.
   const canManage = isCaptain && !isTerminal;
@@ -207,10 +211,21 @@ export function MembersTab() {
     return () => controller.abort();
   }, [canManage, checkAccess, invitationRequest, refresh, roster, tripId]);
 
-  if (!data) return null;
+  const requestCancelInvitation = useCallback((inv: TripInvitation, trigger: HTMLButtonElement) => {
+    cancelTriggerRef.current = trigger;
+    setActionError(null);
+    setInvitationToCancel(inv);
+  }, []);
 
-  const { trip, members } = data;
-  const captain = members.find((m) => m.role === "CAPTAIN");
+  // The transfer dialog builds an option for each eligible member even when closed.
+  const candidates = useMemo(() => {
+    if (!canManage || !captain || !members || !roster) return [];
+    return members.filter((m) => m.membership_id !== captain.membership_id && m.can_receive_captaincy);
+  }, [canManage, captain, members, roster]);
+
+  if (!data || !members) return null;
+
+  const { trip } = data;
   const others = captain
     ? members.filter((m) => m.membership_id !== captain.membership_id)
     : members;
@@ -336,16 +351,16 @@ export function MembersTab() {
           {captain && <MemberRow member={captain} />}
           {others.map((member) => (
             <MemberRow key={member.membership_id} member={member}
-              onRequestRemove={canManage ? () => setMemberToRemove(member) : undefined} />
+              onRequestRemove={canManage ? setMemberToRemove : undefined} />
           ))}
         </ul>
 
         {/* Invitations change height as they load. Below this button they cannot move it under a finger. */}
         {canManage && captain && (
-          <TransferCaptaincy
+          <MemoizedTransferCaptaincy
             key={`${captain.membership_id}:${trip.updated_at}`}
             captainId={captain.membership_id}
-            candidates={others.filter((member) => member.can_receive_captaincy)}
+            candidates={candidates}
             revision={trip.updated_at}
           />
         )}
@@ -355,11 +370,7 @@ export function MembersTab() {
             <h2 className="font-semibold">Pending invitations · {pendingInvitations.length}</h2>
             <ul className="divide-y">
               {pendingInvitations.map((inv) => (
-                <PendingInvitationRow key={inv.id} inv={inv} onRequestCancel={(trigger) => {
-                  cancelTriggerRef.current = trigger;
-                  setActionError(null);
-                  setInvitationToCancel(inv);
-                }} />
+                <PendingInvitationRow key={inv.id} inv={inv} onRequestCancel={requestCancelInvitation} />
               ))}
             </ul>
           </section>
