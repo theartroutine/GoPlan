@@ -62,16 +62,32 @@ export async function prepareTripPhotoFiles(
   return { ok: true, files: processed };
 }
 
+function samePhotoBytes(a: ArrayBuffer, b: ArrayBuffer): boolean {
+  // Compare four bytes at a time without copying either buffer, then check the trailing bytes.
+  const wordCount = Math.floor(a.byteLength / Uint32Array.BYTES_PER_ELEMENT);
+  const wordsA = new Uint32Array(a, 0, wordCount);
+  const wordsB = new Uint32Array(b, 0, wordCount);
+  for (let i = 0; i < wordCount; i++) {
+    if (wordsA[i] !== wordsB[i]) return false;
+  }
+
+  const bytesA = new Uint8Array(a);
+  const bytesB = new Uint8Array(b);
+  for (let i = wordsA.byteLength; i < bytesA.length; i++) {
+    if (bytesA[i] !== bytesB[i]) return false;
+  }
+  return true;
+}
+
 // Compare only same-size prepared files. Camera filenames and timestamps can repeat,
 // while re-encoding the same selection can change its name and lastModified.
 async function alreadyStaged(files: File[], candidate: File, signal: AbortSignal) {
-  let bytes: Uint8Array | undefined;
+  let bytes: ArrayBuffer | undefined;
   for (const file of files) {
     if (file.size !== candidate.size) continue;
     signal.throwIfAborted();
-    bytes ??= new Uint8Array(await candidate.arrayBuffer());
-    const other = new Uint8Array(await file.arrayBuffer());
-    if (bytes.every((byte, index) => byte === other[index])) return true;
+    bytes ??= await candidate.arrayBuffer();
+    if (samePhotoBytes(bytes, await file.arrayBuffer())) return true;
   }
   return false;
 }
