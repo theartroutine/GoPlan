@@ -47,6 +47,7 @@ from expenses.services import (
     create_expense,
     delete_expense,
     finalize_settlement,
+    mark_all_participants_paid,
     mark_transfer_sent,
     reopen_settlement,
     set_contribution,
@@ -317,14 +318,6 @@ def _extract_explicit_contribution_payloads(payload: dict) -> list[dict]:
     return []
 
 
-def _should_mark_all_participants_paid(payload: dict) -> bool:
-    return str(payload.get("scope", "")).lower() in {
-        "all_participants_paid",
-        "all_participants",
-        "everyone_paid",
-    }
-
-
 def _build_all_participant_share_payloads(*, draft: AIActionDraft, payload: dict) -> list[dict]:
     try:
         expense = (
@@ -465,7 +458,14 @@ def _execute(draft: AIActionDraft, *, actor) -> dict:
 
     if draft.action_type == AI_ACTION_EXPENSE_CONTRIBUTION_SET:
         contribution_payloads = _extract_explicit_contribution_payloads(payload)
-        if not contribution_payloads and _should_mark_all_participants_paid(payload):
+        updated = []
+        scope = str(payload.get("scope", "")).lower()
+        if not contribution_payloads and scope == "all_participants_paid":
+            contributions = mark_all_participants_paid(
+                trip_id=draft.trip_id, expense_id=payload["expense_id"], actor=actor,
+            )
+            updated = [str(row.pk) for row in contributions]
+        elif not contribution_payloads and scope in {"all_participants", "everyone_paid"}:
             contribution_payloads = _build_all_participant_share_payloads(
                 draft=draft,
                 payload=payload,
@@ -480,7 +480,6 @@ def _execute(draft: AIActionDraft, *, actor) -> dict:
             ]
             if len({str(target) for target in targets}) != len(targets):
                 raise AIActionDraftNotReadyError("Each person can appear only once in a contribution update.")
-            updated = []
             for contribution_payload, target in zip(contribution_payloads, targets, strict=True):
                 contribution = _set_single_contribution(
                     draft=draft,
@@ -489,6 +488,8 @@ def _execute(draft: AIActionDraft, *, actor) -> dict:
                     target_user_id=target,
                 )
                 updated.append(str(contribution.id))
+
+        if updated:
             return {
                 "object_type": "expense_contribution_batch",
                 "object_ids": updated,
