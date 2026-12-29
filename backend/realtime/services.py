@@ -130,9 +130,14 @@ def check_ws_session(user, **checks) -> dict:
         )
     except (User.DoesNotExist, ValueError, TypeError) as exc:
         raise WebSocketSessionExpiredError from exc
-    if not state["is_active"] or state["auth_version"] != user.auth_version:
-        raise WebSocketSessionExpiredError
+    validate_ws_session(user, state)
     return state
+
+
+def validate_ws_session(user, state) -> None:
+    """Compare the live account row against this socket's own ticket version."""
+    if not state or not state["is_active"] or state["auth_version"] != user.auth_version:
+        raise WebSocketSessionExpiredError
 
 
 def is_ws_user_session_valid(user) -> bool:
@@ -144,15 +149,15 @@ def is_ws_user_session_valid(user) -> bool:
     return True
 
 
-def active_trip_membership(trip_id, user) -> Exists:
+def active_trip_membership(trip_id, user_id) -> Exists:
     return Exists(TripMember.objects.filter(
-        trip_id=trip_id, user_id=user.pk, status=MemberStatus.ACTIVE,
+        trip_id=trip_id, user_id=user_id, status=MemberStatus.ACTIVE,
     ))
 
 
 def can_ws_user_read_trip(user, trip_id) -> bool:
     """Recheck the session and active membership before a trip push."""
-    return check_ws_session(user, can_read=active_trip_membership(trip_id, user))["can_read"]
+    return check_ws_session(user, can_read=active_trip_membership(trip_id, user.pk))["can_read"]
 
 
 def prune_expired_ws_tickets(*, now=None, grace=timedelta(hours=1)) -> int:
